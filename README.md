@@ -128,5 +128,6 @@ ros2 service call /jetcobot_dual/reset_execution_fault std_srvs/srv/SetBool '{da
 
 ## 현재 상태와 남은 일
 
-- 최근 정리: [2026-11-27 작업 정리](docs/worklog/2026-11-27_작업정리.md)(팀 관제 연결 2차), 다음 할 일: [2026-11-28 할 일](docs/worklog/2026-11-28_할일.md)
+- 최근 정리: [2026-11-28 작업 정리](docs/worklog/2026-11-28_작업정리.md)(세 구역 찍기, 사본 `pick_mult.launch.py`), 다음 할 일: [2026-11-29 할 일](docs/worklog/2026-11-29_할일.md)
+- 그 전: [2026-11-27 작업 정리](docs/worklog/2026-11-27_작업정리.md)(팀 관제 연결 2차)
 - 그 전: [2026-11-20 작업 기록](docs/worklog/2026-11-20_작업정리.md)의 1절(설계 대비 구현)과 8절(다음 할 일)
