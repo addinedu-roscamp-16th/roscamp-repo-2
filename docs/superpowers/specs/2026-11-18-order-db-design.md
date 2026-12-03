@@ -1,6 +1,6 @@
 # 주문 관리 DB 설계 (ERD)
 
-- 작성일: 2026-11-18 · 고침: 2026-12-03 (DB v1.2로 올림: 이력 사유 `OPERATOR_ABORT` · 원장 SHIP 고유 제약(로드맵 #4 · #6), `COMMAND_UNCONFIRMED`(로드맵 #5), `run_state`(로드맵 #9). 4.17 `run_state` 추가, 4.9 작업 모드 현재 값 · `request_id` 설명. 로드맵 #9) · 2026-12-02 (4.9 `admin_action` 관리 명령 칸: `request_id` = `Idempotency-Key`, `payload`의 `via` · `confirm`, 브리지가 쓰는 `final_result`, 알림 코드 `COMMAND_UNCONFIRMED`. 로드맵 #5) · 2026-11-19 (기능 목록 11-19 변경 · fleet-v1 검토 · 마감 토의 결정 · 주문 나눔 · 시험 모드 반영) · 2026-11-25 (SB-04 확정: `trip_dispatch` 테이블 추가 4.16, V2 접수 부분 확정: 주문 접수도 7001 공유, `basket_capacity` 원본은 DB · 관제 전달은 `Hello` + 서비스 4.13) · 2026-11-24 (SB-01 · SB-03 · SB-05 확정: 같거나 작은 번호는 `DUPLICATE`, 허용 전이 표, 잠금 순서 7001 → orders → trip → 원장 행, 잠금 7001 설명) · 2026-11-20 (DB v1.1: 통신 규칙 검토 3장 #18 · #20 · #21 · #22 · #25 · #34 · #37 반영 — 보고 번호 · 중복 키 칸, `ws_event` · `bridge_session`, 사유 코드 contract 이름, 보고 반영 규칙)
+- 작성일: 2026-11-18 · 고침: 2026-12-03 (4.14 `ws_event`에 `alert_raised` · `alert_resolved` 사건 칸과 `trip_changed`의 `hold_reason` 반영, 로드맵 #5-2) · 2026-12-03 (DB v1.2로 올림: 이력 사유 `OPERATOR_ABORT` · 원장 SHIP 고유 제약(로드맵 #4 · #6), `COMMAND_UNCONFIRMED`(로드맵 #5), `run_state`(로드맵 #9). 4.17 `run_state` 추가, 4.9 작업 모드 현재 값 · `request_id` 설명. 로드맵 #9) · 2026-12-02 (4.9 `admin_action` 관리 명령 칸: `request_id` = `Idempotency-Key`, `payload`의 `via` · `confirm`, 브리지가 쓰는 `final_result`, 알림 코드 `COMMAND_UNCONFIRMED`. 로드맵 #5) · 2026-11-19 (기능 목록 11-19 변경 · fleet-v1 검토 · 마감 토의 결정 · 주문 나눔 · 시험 모드 반영) · 2026-11-25 (SB-04 확정: `trip_dispatch` 테이블 추가 4.16, V2 접수 부분 확정: 주문 접수도 7001 공유, `basket_capacity` 원본은 DB · 관제 전달은 `Hello` + 서비스 4.13) · 2026-11-24 (SB-01 · SB-03 · SB-05 확정: 같거나 작은 번호는 `DUPLICATE`, 허용 전이 표, 잠금 순서 7001 → orders → trip → 원장 행, 잠금 7001 설명) · 2026-11-20 (DB v1.1: 통신 규칙 검토 3장 #18 · #20 · #21 · #22 · #25 · #34 · #37 반영 — 보고 번호 · 중복 키 칸, `ws_event` · `bridge_session`, 사유 코드 contract 이름, 보고 반영 규칙)
 - 상태: 승인 (2026-11-19) · 구현 계획 `docs/superpowers/plans/2026-11-19-order-db.md` · 구현 `design/db/`
 - 산출물: `design/db/order_db.dbml` (원본), 여기서 만드는 ERD PNG(제출용)와 PostgreSQL DDL
 - 관련 문서: `docs/설계/통신_규칙.md` · `docs/설계/인터페이스_명세.md`(11-20. 결정 표 원문은 커밋 `869c359`의 `docs/통신_규칙_인터페이스_검토.md` 3장), `docs/fleet-v1_HELD_검토.md`(5장 논의 결과), `2026-11-19-close-db-discussion.md`(마감 토의 기록), `design/다이어그램_수정_요청.md`(R-15 ~ R-20)
@@ -417,8 +417,8 @@ action 값:
 | 칼럼 | 자료형 | 제약 · 설명 |
 |---|---|---|
 | seq | bigint identity | PK. 사건 순번 |
-| type | text | NOT NULL. 사건 종류. 상태 변화 트리거는 테이블 이름(`orders` · `trip` · `alert`)을 넣는다 |
-| data | jsonb | NOT NULL. 사건 내용. 상태 변화 트리거가 화면 WS `data` 칸(명세 3.1, 2026-11-23)을 그 시점 값으로 채운다: `orders` → `{order_id, status}`, `trip` → `{trip_id, order_id, status, robot_id, items}`(`items`는 `trip_item`에서). 고객 말(`status_text`)로 바꾸기는 웹 서비스가 보낼 때 한다 ※ |
+| type | text | NOT NULL. 사건 종류(`order_changed` · `trip_changed` · `alert_raised` · `alert_resolved` · 관리 명령 결과 등). 상태 변화 트리거는 테이블마다 종류를 정해 넣는다(`orders` → `order_changed`, `trip` → `trip_changed`, `alert` → 새로 생기면 `alert_raised` · RESOLVED가 되면 `alert_resolved`) |
+| data | jsonb | NOT NULL. 사건 내용. 상태 변화 트리거가 화면 WS `data` 칸(명세 3.1, 2026-11-23)을 그 시점 값으로 채운다: `orders` → `{order_id, status}`, `trip` → `{trip_id, order_id, status, robot_id, items, hold_reason}`(`items`는 `trip_item`에서, `hold_reason`은 HELD인 동안만 마지막 `status_history.reason`), `alert` 생김 → `{alert_id, level, code, message, order_id, trip_id, robot_id, product_id, detail, created_at}`, `alert` RESOLVED → `{alert_id, code, resolved_at}`(2026-12-03, 로드맵 #5-2). 고객 말(`status_text`)로 바꾸기는 웹 서비스가 보낼 때 한다 ※ |
 | created_at | timestamptz | NOT NULL DEFAULT now() |
 
 - **같은 트랜잭션에서 INSERT 후 NOTIFY**: `ws_event` AFTER INSERT 트리거가 `NOTIFY`한다. 그래서 변경이 롤백되면 사건도 알림도 남지 않는다. 주문 · 운반 건 · 알림의 상태 변화는 그 테이블 트리거가 `ws_event`에 넣고, 관리 명령 결과처럼 테이블 상태 변화가 아닌 사건은 웹 서비스가 같은 트랜잭션에서 직접 넣는다.
