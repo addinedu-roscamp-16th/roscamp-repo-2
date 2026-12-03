@@ -73,6 +73,7 @@ class ScanApp(base.MultiApp):
                      'started': time.monotonic(), 'moving_to': None,
                      'steps': ['left', 'right'] if self.args.enable_execute else []}
         print(f'SCAN: three-zone capture -> {folder}', flush=True)
+        self._scan_prestart()          # 12-03: see_left worker plans during this capture
         self._scan_capture('center', fresh=False)
 
     def _scan_capture(self, zone, fresh=True):
@@ -200,19 +201,57 @@ class ScanApp(base.MultiApp):
         return objects, overlay
 
     # ------------------------------------------------------- scan moves
-    def _scan_next(self):
+    def _next_target(self):
         scan = self.scan
         if scan['steps']:
-            zone = scan['steps'].pop(0)
-            self._scan_move(zone)
-        elif scan['moving_to'] not in (None, 'center'):
-            self._scan_move('center')        # back to see_center before picking
-        else:
-            self._scan_finish()
+            return scan['steps'].pop(0)
+        if scan['moving_to'] not in (None, 'center'):
+            return 'center'                  # back to see_center before picking
+        return None
 
-    def _scan_move(self, target):
+    def _scan_prestart(self):
+        """12-03 user decision: start the next move's worker before the capture. It
+        connects and plans while the app captures, then waits for the go file."""
+        scan = self.scan
+        if self.motion_child is not None:
+            return
+        before = (list(scan['steps']), scan['moving_to'])
+        target = self._next_target()
+        if target is None:
+            return
+        try:
+            self._scan_move(target, hold=True)
+        except (RuntimeError, OSError) as exc:
+            scan['steps'], scan['moving_to'] = before
+            scan['go'] = None
+            print(f'SCAN: prestart of {target} failed ({exc}); it starts after the capture.',
+                  flush=True)
+
+    def _scan_next(self):
+        scan = self.scan
+        go = scan.pop('go', None)
+        if go is not None:                   # prestarted worker: release it now
+            go.touch()
+            print(f'SCAN: capture done; go -> {scan["moving_to"]}.', flush=True)
+            return
+        target = self._next_target()
+        if target is None:
+            self._scan_finish()
+            return
+        try:
+            self._scan_move(target, hold=False)
+        except (RuntimeError, OSError) as exc:
+            self._scan_move_failed(target, f'worker did not start ({exc})')
+
+    def _scan_move(self, target, hold=False):
+        """Start the move worker. hold: it waits for the go file (written after the capture);
+        otherwise the go file exists already and it moves as soon as it has planned."""
         scan = self.scan
         scan['moving_to'] = target
+        go = scan['folder'] / f'.scan_go_{target}'
+        go.unlink(missing_ok=True)
+        if not hold:
+            go.touch()
         workers = base.HERE.parent / 'right_place_trial'
         if target == 'center':
             # Same target as C (start_reset_return).
@@ -222,10 +261,9 @@ class ScanApp(base.MultiApp):
         else:
             script, args = workers / 'trial_scan_pose.py', ['--execute', '--pose', SCAN_POSE[target]]
         self.status = f'SCAN: MOVING TO {"see_center" if target == "center" else SCAN_POSE[target]}'
-        try:
-            self._launch_worker(SCAN_STAGE, script, args, scan['folder'])
-        except (RuntimeError, OSError) as exc:
-            self._scan_move_failed(target, f'worker did not start ({exc})')
+        self._launch_worker(SCAN_STAGE, script, [*args, '--go-file', str(go)], scan['folder'])
+        if hold:
+            scan['go'] = go
 
     def _scan_move_failed(self, target, reason):
         if target == 'center':
@@ -260,6 +298,8 @@ class ScanApp(base.MultiApp):
             if child.returncode != 0:
                 self._scan_move_failed(target, f'exit={child.returncode}')
                 return
+            if target != 'center':
+                self._scan_prestart()        # 12-03: next move plans during this capture
             self._wait_arms_still()
             if target == 'center':
                 self._scan_finish()

@@ -6,7 +6,9 @@ trial_see_center.py --named-see-center (one combined both-arm plan, coordinated
 gate), only the target state name differs. Grippers are never commanded.
 """
 import argparse
+import time
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 from rcl_interfaces.srv import GetParameters
 
@@ -38,11 +40,33 @@ def named_goal(coord, name):
     return goal
 
 
+GO_TIMEOUT_S = 120.0
+
+
+def wait_go(coord, go_file):
+    """12-03 (scan prestart): the app starts this worker before its capture so the
+    process start, connections and planning overlap the capture. Hold the checked plan
+    until the app writes go_file (capture done). execute_phases then re-checks the start
+    (drift <= 5 deg, else it replans from the measured arms)."""
+    if go_file is None:
+        return
+    print(f'Plan ready; waiting for the app capture ({go_file.name}).', flush=True)
+    deadline = time.monotonic() + GO_TIMEOUT_S
+    while not go_file.exists():
+        if time.monotonic() > deadline:
+            raise RuntimeError(f'no go signal from the app in {GO_TIMEOUT_S:g} s')
+        coord.spin()
+        time.sleep(0.03)
+    print('Go signal received.', flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--pose', required=True, choices=('see_left', 'see_right', 'see_center'))
     parser.add_argument('--execute', action='store_true',
                         help='Send the checked path to the combined execution gate')
+    parser.add_argument('--go-file', type=Path,
+                        help='Plan first, then wait for this file before moving (scan prestart)')
     args = parser.parse_args()
     coord = DualArmCoordinator(URDF, velocity=.10, acceleration=.10,
                                plan_time=8.0, max_plans=2, planning_budget=30.0)
@@ -58,6 +82,7 @@ def main():
         if not args.execute:
             print(f'SCAN POSE {args.pose} PLAN ONLY COMPLETE.', flush=True)
             return
+        wait_go(coord, args.go_file)
         execute_phases(coord, [phase])
         print(f'SCAN POSE {args.pose} COMPLETE.', flush=True)
     finally:

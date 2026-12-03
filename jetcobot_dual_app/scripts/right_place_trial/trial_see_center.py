@@ -9,6 +9,7 @@ from coordinated_right_case import execute_phases, plan_phase, require_coordinat
 from coordinated_see_center import display_return, see_center_goals
 from dual_arm_coordinator_real import DualArmCoordinator, StopRequested
 from place_right_in_case import URDF
+from trial_scan_pose import wait_go  # 12-03 scan prestart
 
 
 DEFAULT_STEREO_REFERENCE = (Path(__file__).resolve().parents[1] /
@@ -48,6 +49,8 @@ def main():
     observation.add_argument('--left-observation-deg', type=float, nargs=6,
                              metavar='DEG',
                              help='Test left J1–J6 while holding the right arm at its measured pose')
+    parser.add_argument('--go-file', type=Path,
+                        help='Plan first, then wait for this file before moving (scan prestart)')
     args = parser.parse_args()
 
     coord = DualArmCoordinator(URDF, velocity=.10, acceleration=.10,
@@ -87,6 +90,7 @@ def main():
         if not args.execute:
             print('TRIAL SEE_CENTER PLAN ONLY COMPLETE.', flush=True)
             return
+        wait_go(coord, args.go_file)
         execute_phases(coord, [phase])
         if tolerance_deg is not None:
             measured = coord.state()

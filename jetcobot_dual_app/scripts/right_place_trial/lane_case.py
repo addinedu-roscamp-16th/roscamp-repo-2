@@ -194,21 +194,37 @@ def lane_execute_phases(coord, phases):
             # the same lane goal again; still blocked while it stands -> plan a fresh return
             # around it now (it may stay there, e.g. holding and waiting for the basket ->
             # no deadlock); if that fails too, wait for its next move and stop.
-            print(f'{label}: lane blocked by the other arm ({exc}); waiting at pre_place '
-                  'until the other arm stands still.', flush=True)
+            # 12-03 user decision: blocked at once -> lift-rotate-lower right away (no 1.5 s
+            # stand-still wait and no resend of the same straight goal first). If that is
+            # blocked too (the other arm moving), the wait loop below runs as before.
+            print(f'{label}: lane blocked by the other arm ({exc}); lift-rotate-lower now.',
+                  flush=True)
+            cleared = lift_rotate_return(coord, client, arm, goal, label)
+            if not cleared:
+                print(f'{label}: lift-rotate-lower blocked too; waiting where the arm is '
+                      'until the other arm stands still.', flush=True)
             deadline = time.monotonic() + LANE_WAIT_TIMEOUT_S
-            cleared = need_move = False
-            while wait_other_stop(coord, arm, deadline, need_move):
+            need_move = False
+            lane_start = phase['result'].trajectory.joint_trajectory
+            lane_start = dict(zip(lane_start.joint_names, lane_start.points[0].positions))
+            while not cleared and wait_other_stop(coord, arm, deadline, need_move):
                 need_move = True
-                try:
-                    crc.wait_action(coord, client,
-                                    lane_goal(phase['result'].trajectory.joint_trajectory, arm),
-                                    label, timeout=600.0)
-                    cleared = True
-                    break
-                except RuntimeError as again:
-                    if 'collides with the other arm path; no Pi goal sent' not in str(again):
-                        raise
+                # 12-03 fix: a lift-rotate-lower blocked midway leaves the arm off pre_place;
+                # the stored straight path starts at pre_place (the gate rejects a start
+                # > 5 deg away), so only resend it while the arm is still there.
+                state = coord.state()
+                at_start = max(abs(math.degrees(state[n] - lane_start[n]))
+                               for n in arm_joints(arm)) <= 5.0
+                if at_start:
+                    try:
+                        crc.wait_action(coord, client,
+                                        lane_goal(phase['result'].trajectory.joint_trajectory, arm),
+                                        label, timeout=600.0)
+                        cleared = True
+                        break
+                    except RuntimeError as again:
+                        if 'collides with the other arm path; no Pi goal sent' not in str(again):
+                            raise
                 print(f'{label}: still blocked while the other arm stands; lift-rotate-lower, '
                       'then a fresh planned return around it.', flush=True)
                 if lift_rotate_return(coord, client, arm, goal, label):
