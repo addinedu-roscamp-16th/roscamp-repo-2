@@ -69,5 +69,6 @@ test("words: 알림 코드 말", () => {
   eq(alertCodeText("NEGATIVE_STOCK"), "재고 부족 출고");
   eq(alertCodeText("COMMAND_UNCONFIRMED"), "관리 명령 결과 모름");
   eq(alertCodeText("LOW_STOCK"), "재고 부족 주문 거절");
+  eq(alertCodeText("CENTRAL_RESTART"), "central 재시작");
   eq(alertCodeText("WHATEVER"), "WHATEVER");
 });

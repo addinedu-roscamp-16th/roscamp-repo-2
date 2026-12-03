@@ -177,7 +177,7 @@ export function holdReasonText(reason) {
 export const ALERT_CODE_TEXT = {
   COMMAND_UNCONFIRMED: "관리 명령 결과 모름", NEGATIVE_STOCK: "재고 부족 출고",
   STOCK_SHIP_FAILED: "출고 재고 빼기 실패", LATE_REPORT: "늦은 보고", LATE_COMMAND_RESULT: "늦은 명령 결과",
-  DISPATCH_STALLED: "운반 건 넘기기 멈춤", LOW_STOCK: "재고 부족 주문 거절",
+  DISPATCH_STALLED: "운반 건 넘기기 멈춤", LOW_STOCK: "재고 부족 주문 거절", CENTRAL_RESTART: "central 재시작",
 };
 
 // 표에 없으면 코드 그대로
