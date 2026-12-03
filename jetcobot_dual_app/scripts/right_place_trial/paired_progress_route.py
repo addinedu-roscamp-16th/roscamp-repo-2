@@ -182,6 +182,8 @@ class PlanningMargin:
             raise RuntimeError('MoveIt rejected gripper padding change')
 
     def __enter__(self):
+        import time
+        started = time.monotonic()   # 12-03 timing log
         from moveit_msgs.msg import PlanningSceneComponents
         from moveit_msgs.srv import GetPlanningScene
         client = __import__('held_object').cached_client(self.coord.node, 
@@ -197,6 +199,7 @@ class PlanningMargin:
         tool_extra = self.extra + (self.tool_extra_mm/1000.0 if self.extra > 0 else 0.0)
         self._apply({n: p + (tool_extra if n in tool_links else self.extra)
                      for n, p in self.original.items()})
+        padded = time.monotonic()
         # The held object gets the same planning margin (per side); it is
         # re-attached at its true size on exit.
         import held_object
@@ -212,14 +215,21 @@ class PlanningMargin:
               f'+{tool_extra*1000:.0f} mm, held object +{self.object_extra_mm:.0f} mm '
               f'(long side +{self.object_extra_mm + self.long_extra_mm:.0f} mm) '
               'while planning; execution keeps the launch padding.', flush=True)
+        print(f'TIME planning margin on: padding {padded-started:.1f} s, '
+              f'held object {time.monotonic()-padded:.1f} s', flush=True)
         return self
 
     def __exit__(self, *_):
         if self.original is not None:
+            import time
             import held_object
+            started = time.monotonic()   # 12-03 timing log
             wait = lambda f, t: self.coord.wait(f, t, stoppable=False)
             for arm, kind in getattr(self, 'held', []):
                 held_object.apply(self.coord.node, wait, kind, arm)
+            restored = time.monotonic()
             self._apply(self.original)
+            print(f'TIME planning margin off: held object {restored-started:.1f} s, '
+                  f'padding {time.monotonic()-restored:.1f} s', flush=True)
             print('PLANNING MARGIN: execution padding restored.', flush=True)
         return False

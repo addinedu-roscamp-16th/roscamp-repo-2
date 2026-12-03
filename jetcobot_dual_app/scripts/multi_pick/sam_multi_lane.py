@@ -266,6 +266,10 @@ class LaneApp(ScanApp):
     def _c_straight(self, open_grippers=True):
         return super().start_return_see_center(open_grippers=open_grippers)
 
+    def _map_place_script(self, script):
+        script = Path(script)    # 12-03: the prestarted B worker uses the same lane worker
+        return script.with_name('lane_case.py') if script.name == 'coordinated_right_case.py' else script
+
     def _launch_worker(self, stage, script, args, folder):
         script = Path(script)
         if script.name == 'coordinated_right_case.py':

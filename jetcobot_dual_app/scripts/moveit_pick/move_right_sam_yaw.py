@@ -34,9 +34,19 @@ FINE_PRE_MOTION_RETRY_EXIT = 75
 PICK_FEEDBACK_WAIT_S = 30.0
 
 
-def grasp_tcp_target_z_m(side):
+# 2026-12-03 user decision (가): the left arm grasped Mentos too high, mostly the first bar
+# of a fill (the Mentos nearest the left base, y 150-190 mm; the arm is folded there and
+# stops higher). Lower the LEFT Mentos descent target by 5 mm in the same single descent
+# (no extra small move: few-mm follow-up moves fail on this hardware). Chocobar and the
+# right arm are unchanged. Backup: ~/pinky_ws/backups/jetcobot_dual/move_right_sam_yaw.py.before_left_mentos_z_*
+GRASP_LOWER_MM = {('left', 'mentos_pair'): 5.0}
+
+
+def grasp_tcp_target_z_m(side, object_type=None):
+    """Descent TCP Z target. object_type (target file 'object_type') may lower it."""
     return (GRASP_FLOOR_Z_MM + GRASP_CLOSED_TIP_ABOVE_FLOOR_MM +
-            GRASP_CLOSED_TIP_OFFSET_MM[side]) / 1000.0
+            GRASP_CLOSED_TIP_OFFSET_MM[side] -
+            GRASP_LOWER_MM.get((side, object_type), 0.0)) / 1000.0
 
 
 def fine_request_argv(request_path):
@@ -536,27 +546,55 @@ def main():
     # with the exact current orientation; 2.5-5 deg of tilt gives J3 about -144.
     DESCENT_TILT_DEG = (2.5, 5.0)
 
+    # 2026-12-03 user decision: compute the descent IK with room to the joint limits (the
+    # real servo stopped at right J3 -145.5 deg while the model limit is -150 and the first
+    # tilted solution sat at the limit; 16:29 the descent never settled). Not a new limit and
+    # never an error: candidates exact -> tilt 2.5 -> 5 deg (x4 axes) are solved in order, the
+    # first one with every joint >= DESCENT_LIMIT_MARGIN_DEG inside the limits is used; if
+    # none has that room, the candidate farthest from the limits is used.
+    DESCENT_LIMIT_MARGIN_DEG = 5.0
+
+    def limit_margin_deg(goal):
+        from jetcobot_dual_control.model import LEFT_LIMITS_DEG, LIMITS_DEG
+        limits = LEFT_LIMITS_DEG if args.arm == 'left' else LIMITS_DEG
+        rows = [(i, min(math.degrees(goal[f'{args.arm}_{i+1}_Joint']) - low,
+                        high - math.degrees(goal[f'{args.arm}_{i+1}_Joint'])))
+                for i, (low, high) in enumerate(limits)]
+        index, margin = min(rows, key=lambda row: row[1])
+        return margin, f'J{index+1}'
+
     def descent_ik_goal(position, orientation, state):
         from joint_goal import pose_joint_goal
-        goal = pose_joint_goal(node, await_future, state, args.arm, position, orientation)
-        if goal is not None:
-            return goal
         x, y, z, w = map(float, orientation)
+        candidates = [('exact', None, (x, y, z, w))]
         for tilt in DESCENT_TILT_DEG:
             half = math.radians(tilt) / 2.0
             for name, (ax, ay) in (('+x', (1, 0)), ('-x', (-1, 0)), ('+y', (0, 1)), ('-y', (0, -1))):
                 # World-frame rotation about a horizontal axis, applied before the current one.
                 s, c = math.sin(half), math.cos(half)
                 rx, ry, rz, rw = ax * s, ay * s, 0.0, c
-                tilted = (rw*x + rx*w + ry*z - rz*y, rw*y - rx*z + ry*w + rz*x,
-                          rw*z + rx*y - ry*x + rz*w, rw*w - rx*x - ry*y - rz*z)
-                goal = pose_joint_goal(node, await_future, state, args.arm, position, tilted)
-                if goal is not None:
-                    print(f'G descent: tilted {tilt:g} deg about world {name} '
-                          '(exact orientation had no IK).', flush=True)
-                    return goal
-        raise RuntimeError(f'No direct IK solution for {args.arm} TCP goal '
-                           f'(also tilted up to {DESCENT_TILT_DEG[-1]:g} deg)')
+                candidates.append((f'{tilt:g} deg about world {name}', tilt, (
+                    rw*x + rx*w + ry*z - rz*y, rw*y - rx*z + ry*w + rz*x,
+                    rw*z + rx*y - ry*x + rz*w, rw*w - rx*x - ry*y - rz*z)))
+        best = None
+        for label, tilt, quat in candidates:
+            goal = pose_joint_goal(node, await_future, state, args.arm, position, quat)
+            if goal is None:
+                continue
+            margin, joint = limit_margin_deg(goal)
+            if best is None or margin > best[0]:
+                best = (margin, joint, label, goal)
+            if margin >= DESCENT_LIMIT_MARGIN_DEG:
+                break
+        if best is None:
+            raise RuntimeError(f'No direct IK solution for {args.arm} TCP goal '
+                               f'(also tilted up to {DESCENT_TILT_DEG[-1]:g} deg)')
+        margin, joint, label, goal = best
+        room = ('' if margin >= DESCENT_LIMIT_MARGIN_DEG else
+                f'; no candidate had {DESCENT_LIMIT_MARGIN_DEG:g} deg, using the farthest')
+        print(f'G descent: IK {label}, closest joint to its limit {joint} '
+              f'{margin:.1f} deg{room}.', flush=True)
+        return goal
 
     def run_joint_goal(goal, label):
         from joint_goal import JOINT_GOAL_ACTION, endpoint_request
@@ -995,7 +1033,11 @@ def main():
                 if fk.error_code.val != MoveItErrorCodes.SUCCESS or len(fk.pose_stamped) != 1:
                     raise RuntimeError(f'Could not compute current {args.tip_link} pose: {fk.error_code.val}')
                 pose = fk.pose_stamped[0].pose
-                target_z_m = grasp_tcp_target_z_m(args.arm)
+                # 12-03: left Mentos target 5 mm lower (GRASP_LOWER_MM).
+                lower_mm = GRASP_LOWER_MM.get((args.arm, target_data.get('object_type')), 0.0)
+                target_z_m = grasp_tcp_target_z_m(args.arm, target_data.get('object_type'))
+                lowered = (f' ({target_data.get("object_type")} -{lower_mm:g} mm)'
+                           if lower_mm else '')
                 down_mm = (pose.position.z - target_z_m) * 1000.0
                 if not -10.0 <= down_mm <= 100.0:
                     raise RuntimeError(f'G needs a -10..100 mm SDK vertical move, but current TCP Z={pose.position.z*1000:.1f} mm and calibrated target Z={target_z_m*1000:.1f} mm require {down_mm:.1f} mm')
@@ -1003,7 +1045,8 @@ def main():
                 quat = np.array([pose.orientation.x, pose.orientation.y,
                                  pose.orientation.z, pose.orientation.w])
                 print(f'Measured TCP xyz [m]: {[pose.position.x, pose.position.y, pose.position.z]}; '
-                      f'G calibrated TCP Z target: {target_z_m*1000:.1f} mm, down {down_mm:.1f} mm', flush=True)
+                      f'G calibrated TCP Z target: {target_z_m*1000:.1f} mm{lowered}, '
+                      f'down {down_mm:.1f} mm', flush=True)
                 if descend_pos[2] < args.min_z_m or np.linalg.norm(descend_pos) > args.max_radius_m:
                     raise RuntimeError(f'Descent target outside configured workspace: {descend_pos.tolist()}')
                 descent_plan_tolerance_mm = min(args.pos_tolerance_mm, 2.0)

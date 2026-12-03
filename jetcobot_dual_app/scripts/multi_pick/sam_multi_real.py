@@ -188,6 +188,8 @@ class MultiApp(sam.SAMYawApp):
     fleet_spares = ()         # recognised bars of the requested class that were not queued
     fleet_gate_latched = False  # 11-27: sent motion canceled -> gate fault latch (fault_resolved clears)
     fleet_last_error = ''     # 11-27: last worker error line for the fleet detail
+    place_next = None         # 12-03: prestarted B worker waiting for its turn (go file)
+    place_next_count = 0
     exec_retry = None         # 11-27: {'deadline', 'next'} while waiting for fresh joints
     self_recovery = None      # 11-27: {'n', 'at', 'state', 'key', 'reason'} automatic U pending
     self_recovery_used = {}   # 11-27: key -> automatic U attempts (max SELF_RECOVERY_MAX)
@@ -1077,6 +1079,8 @@ class MultiApp(sam.SAMYawApp):
         """Concurrent mode: stage 2/3 worker beside the pick worker."""
         if self.place_child is not None:
             raise RuntimeError('Another placement worker is already active')
+        if self._take_place_next(stage, args, folder):
+            return
         folder.mkdir(parents=True, exist_ok=True)
         logpath = folder / f'{stage.lower()}_{datetime.now():%Y%m%d_%H%M%S_%f}.log'
         writer = logpath.open('w')
@@ -1112,6 +1116,104 @@ class MultiApp(sam.SAMYawApp):
     def _on_place_output(self, stage, text):
         """Placement worker output hook (12-02; used by sam_multi_lane.py only)."""
 
+    # ------------------------------------------------ 12-03 B worker prestart (user decision (가))
+    # Every B worker spent 2-5 s on process start, ROS connections and ready() before it
+    # could plan (15:28 run: B return 3 + 4.9 s, B enter 2-3.7 s). In concurrent mode the next
+    # B worker of a job is started early and waits for a go file: B return when C starts,
+    # B enter when the grasp worker starts. When its turn comes _launch_place_worker writes
+    # the go file and takes it over as place_child instead of starting a new process. It reads
+    # the checkpoint, the held object and the measured arms only after go. No prestarted
+    # worker (or it already exited) -> a new worker as before.
+    def _place_command(self, job, stage):
+        side = job['arm']
+        checkpoint = str((job['folder'] / 'placement_checkpoint.json').resolve())
+        workers = HERE.parent / 'right_place_trial'
+        if stage == 'STAGE2_ENTER':
+            return workers / 'coordinated_right_case.py', [
+                '--execute', '--place', '--from-pick', '--transport-stage', 'enter',
+                '--arm', side, '--checkpoint', checkpoint]
+        if stage == 'STAGE2_RETURN':
+            return workers / 'coordinated_right_case.py', [
+                '--execute', '--transport-stage', 'return', '--arm', side,
+                '--checkpoint', checkpoint]
+        return workers / 'stage3_place.py', ['--placing', side, '--checkpoint', checkpoint]
+
+    def _map_place_script(self, script):
+        return Path(script)    # sam_multi_lane.py: coordinated_right_case.py -> lane_case.py
+
+    def _drop_place_next(self, why):
+        nxt, self.place_next = self.place_next, None
+        if nxt is None:
+            return
+        child = nxt['child']
+        if child.poll() is None:
+            child.send_signal(signal.SIGINT)
+            try:
+                child.wait(timeout=5.)
+            except subprocess.TimeoutExpired:
+                print(f'STATE: prestarted worker still active, PID={child.pid}.', flush=True)
+        nxt['reader'].close()
+        nxt['writer'].close()
+        print(f'STATE: prestarted {nxt["stage"]} ({nxt["arm"]}) dropped ({why}); '
+              f'log={nxt["log"]}', flush=True)
+
+    def _prestart_place(self, job, stage):
+        if not (MULTI.concurrent_pick_place and self.args.enable_execute):
+            return
+        if self.place_next is not None:
+            if self.place_next['child'].poll() is None:
+                return                       # one waiting worker at a time
+            self._drop_place_next('it exited before its turn')
+        script, args = self._place_command(job, stage)
+        folder = job['folder']
+        folder.mkdir(parents=True, exist_ok=True)
+        go = folder / f'.go_{stage.lower()}'
+        go.unlink(missing_ok=True)
+        logpath = folder / f'{stage.lower()}_{datetime.now():%Y%m%d_%H%M%S_%f}.log'
+        writer = logpath.open('w')
+        reader = logpath.open('r')
+        # Own node name per prestart: two nodes with one name lost service replies (11-20).
+        MultiApp.place_next_count += 1
+        env = dict(os.environ,
+                   JETCOBOT_COORD_NODE=f'dual_arm_coordinator_prestart_{MultiApp.place_next_count}')
+        try:
+            child = subprocess.Popen(
+                [str(self.args.motion_python), str(self._map_place_script(script)), *args,
+                 '--go-file', str(go)],
+                stdout=writer, stderr=subprocess.STDOUT, start_new_session=True, env=env)
+        except Exception as exc:
+            reader.close()
+            writer.close()
+            print(f'STATE: {stage} prestart failed ({exc}); it starts at its turn.', flush=True)
+            return
+        self.place_next = {'stage': stage, 'arm': job['arm'], 'folder': folder, 'child': child,
+                           'reader': reader, 'writer': writer, 'go': go, 'log': logpath}
+        print(f'STATE {stage} ({job["arm"]}) prestarted: {child.pid}; waits for its turn; '
+              f'log={logpath}', flush=True)
+
+    def _take_place_next(self, stage, args, folder):
+        nxt = self.place_next
+        if nxt is None or (nxt['stage'], nxt['arm'], nxt['folder']) != (stage, job_arm(args), folder):
+            return False
+        if nxt['child'].poll() is not None:
+            self._drop_place_next(f'it exited ({nxt["child"].returncode}) before its turn')
+            return False
+        self.place_next = None
+        nxt['go'].touch()
+        self.place_child, self.place_stage = nxt['child'], stage
+        self.place_log_reader, self.place_log_writer = nxt['reader'], nxt['writer']
+        print(f'STATE {stage} ({nxt["arm"]}): prestarted worker {nxt["child"].pid} goes; '
+              f'log={nxt["log"]}', flush=True)
+        return True
+
+    def start_grasp(self, automatic=False):
+        before = self.motion_child
+        super().start_grasp(automatic=automatic)
+        if (self.motion_child is not None and self.motion_child is not before and
+                self.active_arm is not None and self.preview_file is not None):
+            self._prestart_place({'arm': self.active_arm, 'folder': self.preview_file.parent},
+                                 'STAGE2_ENTER')
+
     def _start_place(self, job):
         side = job['arm']
         if self.work.basket_owner != side:
@@ -1119,29 +1221,19 @@ class MultiApp(sam.SAMYawApp):
                 self.status = f'{side.upper()} PLACE WAITING - BASKET OCCUPIED'
                 print(self.status, flush=True)
                 return
-        script = HERE.parent / 'right_place_trial' / 'coordinated_right_case.py'
-        checkpoint = job['folder'] / 'placement_checkpoint.json'
-        checkpoint.unlink(missing_ok=True)
-        args = ['--execute', '--place', '--from-pick', '--transport-stage', 'enter', '--arm', side,
-                '--checkpoint', str(checkpoint.resolve())]
+        (job['folder'] / 'placement_checkpoint.json').unlink(missing_ok=True)
+        script, args = self._place_command(job, 'STAGE2_ENTER')
         self._launch_worker('STAGE2_ENTER', script, args, job['folder'])
         job['stage'], job['stage_ok'] = 'STAGE2_ENTER', False  # 11-27: for U (_recover_place)
 
     def _continue_place(self, job, stage):
-        side = job['arm']
-        checkpoint = str((job['folder'] / 'placement_checkpoint.json').resolve())
-        workers = HERE.parent / 'right_place_trial'
-        if stage == 'STAGE2_RETURN':
-            script = workers / 'coordinated_right_case.py'
-            args = ['--execute', '--transport-stage', 'return', '--arm', side,
-                    '--checkpoint', checkpoint]
-        else:
-            script = workers / 'stage3_place.py'
-            args = ['--placing', side, '--checkpoint', checkpoint]
+        script, args = self._place_command(job, stage)
         self._launch_worker(stage, script, args, job['folder'])
         job['stage'], job['stage_ok'] = stage, False  # 11-27: for U (_recover_place)
+        if stage == 'STAGE3_PLACE':
+            self._prestart_place(job, 'STAGE2_RETURN')   # 12-03: waits until C is done
         if stage == 'STAGE2_RETURN' and not MULTI.concurrent_pick_place:
-            self.bg_pending_arm = side  # plan the next approach from the return endpoint
+            self.bg_pending_arm = job["arm"]  # plan the next approach from the return endpoint
 
     def _finish_custom(self, child, stage):
         separate = child is self.place_child
@@ -1345,6 +1437,17 @@ class MultiApp(sam.SAMYawApp):
     def _fleet_start_fill(self, command):
         """Same steps a person does: R reset -> capture -> M (YOLO + match) -> auto execute."""
         if not self._fleet_idle() or self.reset() is False:
+            # 12-03 log only: say which condition refused the goal.
+            why = ([f'{arm}={state}' for arm, state in self.work.arms.items() if state != 'idle'] +
+                   [text for flag, text in (
+                       (self.queue_started, 'queue running'),
+                       (self.operator_paused, 'PAUSED (C or resume first)'),
+                       (self.held_jobs, 'holding an item'),
+                       (self.motion_child is not None, 'pick worker running'),
+                       (self.place_child is not None, 'place worker running'),
+                       (self.fleet_goal is not None, 'goal still open')) if flag]
+                   or ['reset refused'])
+            print(f'FLEET NOT_READY: {", ".join(why)}.', flush=True)
             self.fleet.finish_fill(command['goal'], False, 0, 'NOT_READY')
             return
         items = command['items']
@@ -2276,6 +2379,7 @@ class MultiApp(sam.SAMYawApp):
 
     def stop_motion(self):
         super().stop_motion()
+        self._drop_place_next('stop requested')
         child = self.place_child
         if child is not None and child.poll() is None:
             print('Requesting placement worker cancellation.', flush=True)

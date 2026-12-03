@@ -167,6 +167,81 @@ def lift_rotate_return(coord, client, arm, see_center, label):
     return True
 
 
+# 2026-12-03 user decision (나): the gate moves a lane goal as ONE straight line to its end,
+# and that line hits the other arm (15:28 run: all three B returns blocked -> lift-rotate,
+# 14-21 s). The stored path itself goes around the other arm. When the straight return is
+# blocked, first follow the stored path as a few straight sections: from where the arm is,
+# the farthest stored-path point reachable by a straight joint line that MoveIt finds
+# collision-free with the other arm where it stands now. All sections are found before any
+# motion; more than SECTION_MAX needed -> no motion, lift-rotate-lower as before. Each section
+# is still a one-point goal the gate checks against the other arm's remaining path.
+SECTION_MAX = 3
+SECTION_STEP_DEG = 2.0        # interpolation step of the straight-line check
+SECTION_CANDIDATES = 15       # stored-path points tried as section ends (evenly spaced)
+
+
+def _straight_free(coord, state, arm, start, end, cache):
+    names = arm_joints(arm)
+    span = max(abs(math.degrees(end[n] - start[n])) for n in names)
+    steps = max(1, int(math.ceil(span / SECTION_STEP_DEG)))
+    for k in range(1, steps + 1):
+        q = dict(state)
+        q.update({n: start[n] + (end[n] - start[n]) * k / steps for n in names})
+        key = tuple(round(q[n], 4) for n in names)
+        if key not in cache:
+            cache[key] = coord.valid(q, group_name='both_arms')
+        if not cache[key]:
+            return False
+    return True
+
+
+def path_sections(coord, arm, trajectory):
+    """Section ends (own-arm joint dicts) along the stored path, or None."""
+    names = arm_joints(arm)
+    index = [trajectory.joint_names.index(n) for n in names]
+    path = [{n: float(p.positions[i]) for n, i in zip(names, index)} for p in trajectory.points]
+    stride = max(1, len(path) // SECTION_CANDIDATES)
+    candidates = list(range(stride, len(path) - 1, stride)) + [len(path) - 1]
+    state = coord.state()
+    current = {n: state[n] for n in names}
+    cache, sections, done = {}, [], -1
+    while not sections or done != len(path) - 1:
+        if len(sections) == SECTION_MAX:
+            return None
+        for j in reversed([c for c in candidates if c > done]):
+            if _straight_free(coord, state, arm, current, path[j], cache):
+                sections.append(path[j])
+                current, done = path[j], j
+                break
+        else:
+            return None
+    return sections
+
+
+def path_section_return(coord, client, arm, trajectory, label):
+    """Follow the stored path in straight sections. False: none found or the gate blocked
+    one (the arm stays where it is; the caller goes on with lift-rotate-lower)."""
+    started = time.monotonic()
+    sections = path_sections(coord, arm, trajectory)
+    if sections is None:
+        print(f'{label}: no stored-path sections (max {SECTION_MAX}) clear of the other arm '
+              f'({time.monotonic()-started:.1f} s).', flush=True)
+        return False
+    print(f'{label}: stored path in {len(sections)} straight section(s) '
+          f'(found in {time.monotonic()-started:.1f} s).', flush=True)
+    for number, joints in enumerate(sections, 1):
+        print(f'{label}: stored-path section {number}/{len(sections)}.', flush=True)
+        try:
+            crc.wait_action(coord, client, single_goal(arm, joints),
+                            f'{label} section {number}', timeout=600.0)
+        except RuntimeError as exc:
+            if 'collides with the other arm path; no Pi goal sent' not in str(exc):
+                raise
+            print(f'{label}: section {number} blocked ({exc}).', flush=True)
+            return False
+    return True
+
+
 def lane_execute_phases(coord, phases):
     """Lane phases: one-arm path goal. Other phases: unchanged combined execution."""
     from control_msgs.action import FollowJointTrajectory
@@ -197,9 +272,11 @@ def lane_execute_phases(coord, phases):
             # 12-03 user decision: blocked at once -> lift-rotate-lower right away (no 1.5 s
             # stand-still wait and no resend of the same straight goal first). If that is
             # blocked too (the other arm moving), the wait loop below runs as before.
-            print(f'{label}: lane blocked by the other arm ({exc}); lift-rotate-lower now.',
-                  flush=True)
-            cleared = lift_rotate_return(coord, client, arm, goal, label)
+            print(f'{label}: lane blocked by the other arm ({exc}); stored-path sections, '
+                  'else lift-rotate-lower now.', flush=True)
+            cleared = (path_section_return(coord, client, arm,
+                                           phase['result'].trajectory.joint_trajectory, label)
+                       or lift_rotate_return(coord, client, arm, goal, label))
             if not cleared:
                 print(f'{label}: lift-rotate-lower blocked too; waiting where the arm is '
                       'until the other arm stands still.', flush=True)

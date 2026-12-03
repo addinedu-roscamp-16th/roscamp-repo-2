@@ -564,7 +564,8 @@ def _save_preplace_cache(phase, arm, held_type):
         'goal': {n: float(v) for n, v in phase['goal'].items()}}, indent=2))
 
 
-def preplace_route(coord, state, arm, held_type, use_cache=True, *, from_center=False):
+def preplace_route(coord, state, arm, held_type, use_cache=True, *, from_center=False,
+                   cache_only=False):
     """Lift pose -> see_center -> pre_place with the peer held where it is.
 
     Single-arm joint goals only: no pose-goal RRT retries, no yield search, no
@@ -594,6 +595,8 @@ def preplace_route(coord, state, arm, held_type, use_cache=True, *, from_center=
         projected = phase['end']
     label = f'{arm.upper()} SEE_CENTER->PRE_PLACE'
     phase = _load_preplace_cache(coord, projected, arm, held_type, label) if use_cache else None
+    if phase is None and cache_only:
+        return None    # 12-03: no usable stored path; the caller plans with the margin
     if phase is None:
         for _ in range(3):
             phase = plan_phase(coord, projected, arm, pre_place, label)
@@ -707,6 +710,9 @@ def main():
     parser.add_argument('--checkpoint', type=Path,
                         help='Record completed placement stages for the scheduler')
     parser.add_argument('--transport-stage', choices=('enter', 'return'))
+    parser.add_argument('--go-file', type=Path,
+                        help='12-03 prestart: connect first, then wait for this file '
+                             '(the app writes it when this B stage is due)')
     args = parser.parse_args()
 
     def checkpoint(stage):
@@ -725,6 +731,14 @@ def main():
         state = coord.ready()
         require_coordinated_gate(coord)
         check_case_scene(coord, case_xy, args.case_config, allow_absent=True)
+        if args.go_file is not None:
+            # 12-03 user decision (가): started early by the app; the checkpoint, the held
+            # object and the arms are read only after go (they change until then).
+            from trial_scan_pose import wait_go
+            mark('connect (prestarted)')
+            wait_go(coord, args.go_file)
+            mark('waiting for the go file')
+            state = coord.state()
         arm = args.arm
         wait = lambda f, t: coord.wait(f, t)
         if args.transport_stage == 'return':
@@ -782,10 +796,25 @@ def main():
                 phases = None
         via_preplace = False
         if phases is None and args.route == 'preplace' and not args.save_plan:
-            with PlanningMargin(coord, args.planning_extra_mm/1000.0):
-                phases = preplace_route(coord, state, arm, own_held_type,
-                                        use_cache=not args.no_preplace_cache,
-                                        from_center=args.transport_stage == 'enter')
+            # 12-03 user decision (가): turning the planning margin on/off costs ~3.5 s
+            # (MoveIt padding + held-object inflation, then restore) while the stored
+            # see_center -> pre_place check itself takes 0.4 s. B enter (start = see_center):
+            # try the stored path first under the execution padding (it was planned with the
+            # margin for a peer pose within 3 deg; the gate checks it again before motion).
+            # No usable stored path -> plan with the margin exactly as before.
+            if args.transport_stage == 'enter' and not args.no_preplace_cache:
+                phases = preplace_route(coord, state, arm, own_held_type, use_cache=True,
+                                        from_center=True, cache_only=True)
+                mark('stored pre_place path (execution padding)')
+            if phases is None:
+                mark('before planning margin')  # 12-03 timing log
+                with PlanningMargin(coord, args.planning_extra_mm/1000.0):
+                    mark('planning margin on')
+                    phases = preplace_route(coord, state, arm, own_held_type,
+                                            use_cache=not args.no_preplace_cache,
+                                            from_center=args.transport_stage == 'enter')
+                    mark('pre_place route (cache or plan)')
+                mark('planning margin off')
             if phases is None:
                 if args.transport_stage == 'enter':
                     raise RuntimeError('No checked stage 2 route from see_center to pre_place')

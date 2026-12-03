@@ -91,6 +91,20 @@ def app_idle(snapshot):
         snapshot.get('motion_busy') or snapshot.get('place_busy') or snapshot.get('fleet_goal'))
 
 
+def not_idle_reasons(snapshot):
+    """12-03 log only: which app_idle condition failed (NOT_READY had no detail)."""
+    arms = snapshot.get('arms') or {}
+    reasons = [f'{arm}={state}' for arm, state in sorted(arms.items()) if state != 'idle']
+    if not arms:
+        reasons.append('no arm state yet')
+    for key, text in (('paused', 'PAUSED (C or resume first)'), ('queue_started', 'queue running'),
+                      ('held', 'holding an item'), ('motion_busy', 'pick worker running'),
+                      ('place_busy', 'place worker running'), ('fleet_goal', 'goal still open')):
+        if snapshot.get(key):
+            reasons.append(text)
+    return reasons
+
+
 def fill_feedbacks(snapshot):
     """[(arm_id, phase, placed_total)]: 움직이는 팔마다 하나 (사용자 결정 11-26, 두 팔이면 둘)."""
     goal = snapshot.get('fleet_goal')
@@ -574,8 +588,10 @@ class FleetLink:
         if unlocked:  # 팀 통합 절차 3.1: 락이 풀린 동안 담기는 LOCK_RELEASED
             return LOCK_RELEASED
         if self._goal is not None:
+            print('FLEET NOT_READY: the previous fill goal is still running.', flush=True)
             return NOT_READY
         if not app_idle(snapshot):
+            print(f'FLEET NOT_READY: {", ".join(not_idle_reasons(snapshot))}.', flush=True)
             return NOT_READY
         if goal.station_id != STATION:
             return UNKNOWN_TARGET

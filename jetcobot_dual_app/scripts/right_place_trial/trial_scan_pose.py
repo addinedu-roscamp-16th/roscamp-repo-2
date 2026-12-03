@@ -50,9 +50,11 @@ def wait_go(coord, go_file):
     (drift <= 5 deg, else it replans from the measured arms)."""
     if go_file is None:
         return
-    print(f'Plan ready; waiting for the app capture ({go_file.name}).', flush=True)
+    print(f'Ready; waiting for the app go signal ({go_file.name}).', flush=True)
     deadline = time.monotonic() + GO_TIMEOUT_S
     while not go_file.exists():
+        if getattr(coord, 'stop', False):     # SIGINT/SIGTERM from the app (P, abort, reset)
+            raise StopRequested()
         if time.monotonic() > deadline:
             raise RuntimeError(f'no go signal from the app in {GO_TIMEOUT_S:g} s')
         coord.spin()

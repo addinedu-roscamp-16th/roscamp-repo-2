@@ -32,6 +32,14 @@ from .coordinated_route import (ALL_JOINTS, ARM_JOINTS, ordered_endpoint, ordere
                                 independent_arms_valid, dense_path,
                                 chord_deviation)
 
+# 2026-12-03 (user decision): measured joints shake by more than 0.5 deg even while an arm
+# stands still, which kept restarting the 3-sample stationary count. STATIONARY_DEG is that
+# per-sample check. After a goal the Pi reported settled, the next goal of that arm starts
+# from one fresh sample when it is within SETTLED_REUSE_DEG of where the arm stopped
+# (3 deg, the same number as the arm-moved check during gripper motion).
+STATIONARY_DEG = 1.0
+SETTLED_REUSE_DEG = 3.0
+
 
 def validate_trial(request, side, current, allow_path=False):
     trajectory = request.trajectory
@@ -204,6 +212,9 @@ class ExecutionGate(Node):
         # other lane always sees a target that is already moving (no deadlock).
         self.dispatch_lock = threading.Lock()
         self.faulted = False
+        # Where each arm stopped when its last goal finished cleanly (see SETTLED_REUSE_DEG).
+        # Cleared when that arm is sent a motion and when a fault latches.
+        self.settled_ref = {'left': None, 'right': None}
         self.latest = None
         self.gripper_feedback = {}
         self.pending_remote = None
@@ -369,6 +380,15 @@ class ExecutionGate(Node):
             self.latest = None
             return
         stamp = msg.header.stamp.sec*1_000_000_000+msg.header.stamp.nanosec
+        previous = self.latest
+        if previous is not None:
+            # An arm seen moving between two samples (also motions that do not pass this
+            # gate, e.g. the native SDK fine/descent moves) no longer has a reusable stop pose.
+            for side in ('left', 'right'):
+                if self.settled_ref[side] is not None and max(
+                        abs(q[f'{side}_{i}_Joint']-previous[2][f'{side}_{i}_Joint'])
+                        for i in range(1, 7)) > math.radians(STATIONARY_DEG):
+                    self.settled_ref[side] = None
         self.latest = (time.monotonic(), stamp, q)
 
     def positions(self, side, max_age=1.5):
@@ -784,9 +804,11 @@ class ExecutionGate(Node):
             if stamp != previous_stamp:
                 if not self._combined_valid(measured):
                     raise RuntimeError('Measured arms entered a MoveIt collision state')
+                if self._settled_reusable('left', measured) and self._settled_reusable('right', measured):
+                    return measured
                 if (previous is not None and
                         max(abs(a-b) for a, b in zip(measured, previous))
-                        <= math.radians(0.5)):
+                        <= math.radians(STATIONARY_DEG)):
                     settled_samples += 1
                 else:
                     settled_samples = 0
@@ -941,6 +963,8 @@ class ExecutionGate(Node):
         previous_may_move = self.combined_may_move
         clients = (self.drag_hybrid_clients if route == 'endpoint'
                    else {side: self.sdk_clients[side, 'arm'] for side in sides})
+        for side in sides:
+            self.settled_ref[side] = None
         pending = {side: clients[side].send_goal_async(
             self._section_goal(side, checked_path)) for side in sides}
         self.combined_pending = pending
@@ -998,6 +1022,9 @@ class ExecutionGate(Node):
         measured = self._wait_combined_update(completed_stamp)
         if max(abs(a-b) for a, b in zip(measured, command_target)) > math.radians(5.0):
             raise RuntimeError('Measured arms are outside the Pi goal tolerance')
+        for side in sides:
+            offset = 0 if side == 'left' else 6
+            self.settled_ref[side] = tuple(measured[offset:offset+6])
         self.combined_remotes = {}
 
     def execute_combined(self, handle, endpoint_only=False):
@@ -1129,6 +1156,13 @@ class ExecutionGate(Node):
         self.get_logger().info(f'{side} stored path: its end as one straight endpoint')
         return points[-1]
 
+    def _settled_reusable(self, side, measured):
+        offset = 0 if side == 'left' else 6
+        ref = self.settled_ref[side]
+        return (ref is not None and
+                max(abs(a-b) for a, b in zip(measured[offset:offset+6], ref))
+                <= math.radians(SETTLED_REUSE_DEG))
+
     def _wait_arm_stable(self, handle, side, timeout=30.0):
         """Fresh samples with this arm settled; the other arm may be moving."""
         offset = 0 if side == 'left' else 6
@@ -1153,7 +1187,9 @@ class ExecutionGate(Node):
                 if not self._combined_valid(measured):
                     raise RuntimeError('Measured arms entered a MoveIt collision state')
                 own = measured[offset:offset+6]
-                if previous is not None and max(abs(a-b) for a, b in zip(own, previous)) <= math.radians(0.5):
+                if self._settled_reusable(side, measured):
+                    return measured
+                if previous is not None and max(abs(a-b) for a, b in zip(own, previous)) <= math.radians(STATIONARY_DEG):
                     settled += 1
                 else:
                     settled = 0
@@ -1237,6 +1273,7 @@ class ExecutionGate(Node):
                 raise RuntimeError('Canceled before dispatch; no motion sent')
             command = list(measured)
             command[offset:offset+6] = own_target
+            self.settled_ref[side] = None
             pending = self.drag_hybrid_clients[side].send_goal_async(
                 self._section_goal(side, [measured, tuple(command)]))
             with self.guard:
@@ -1285,6 +1322,7 @@ class ExecutionGate(Node):
             reached = self._wait_combined_update(completed_stamp)
             if max(abs(a-b) for a, b in zip(reached[offset:offset+6], own_target)) > math.radians(5.0):
                 raise RuntimeError(f'Measured {side} arm is outside the Pi goal tolerance')
+            self.settled_ref[side] = tuple(reached[offset:offset+6])
             handle.succeed()
             result.error_code = FollowJointTrajectory.Result.SUCCESSFUL
             result.error_string = f'{side} joint goal completed'
@@ -1314,6 +1352,7 @@ class ExecutionGate(Node):
                     f'contacts={contacts or "not supplied by MoveIt"}')
             if may_move:
                 self.faulted = True
+                self.settled_ref = {'left': None, 'right': None}
             result.error_code = FollowJointTrajectory.Result.PATH_TOLERANCE_VIOLATED
             result.error_string = str(exc)
             if may_move:
@@ -1438,6 +1477,8 @@ class ExecutionGate(Node):
                 remote_goal.trajectory.points = [
                     copy.deepcopy(handle.request.trajectory.points[0]),
                     copy.deepcopy(handle.request.trajectory.points[-1])]
+            if kind == 'arm':
+                self.settled_ref[side] = None
             st.pending = client.send_goal_async(
                 remote_goal, feedback_callback=lambda msg: handle.publish_feedback(msg.feedback))
             sent = True
@@ -1512,6 +1553,7 @@ class ExecutionGate(Node):
                         handle.succeed()
                     else:
                         self.faulted = True
+                        self.settled_ref = {'left': None, 'right': None}
                         handle.abort()
                     return result
                 time.sleep(.03)
@@ -1520,6 +1562,7 @@ class ExecutionGate(Node):
             st.stop = True
             if sent:
                 self.faulted = True
+                self.settled_ref = {'left': None, 'right': None}
             if st.remote is not None and st.remote.accepted:
                 st.remote.cancel_goal_async()
             elif st.pending is not None and st.pending.done():
