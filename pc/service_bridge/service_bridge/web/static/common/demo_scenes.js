@@ -134,7 +134,7 @@ function manyAdmin() {
   d.trips = [
     trip(tripNo(orderNo(1), 1), orderNo(1), "FILLING_PAUSE", "pode1", [[1, 4, 2]]),
     trip(tripNo(orderNo(1), 2), orderNo(1), "RECEIVED", null, [[1, 1, 0], [2, 3, 0]]),
-    trip(tripNo(orderNo(2), 1), orderNo(2), "HELD", null, [[2, 2, 0]]),
+    { ...trip(tripNo(orderNo(2), 1), orderNo(2), "HELD", null, [[2, 2, 0]]), hold_reason: "ARM_FAULT" },
     trip(tripNo(orderNo(3), 1), orderNo(3), "TRANSPORTING", "pode2", [[1, 2, 2]]),
     trip(tripNo(orderNo(4), 1), orderNo(4), "SHIPPED", "pode2", [[2, 1, 1]]),
   ];
@@ -161,6 +161,7 @@ function heldAdmin() {
     robot("pode1", "IDLE", "NONE", 86, 1.2, 0.8, ""), robot("pode2", "IDLE", "NONE", 92, 2.4, 0.8, ""),
     robot("arm_left", "ERROR", "ERROR", 100, 0, 0, ""),
   ];
+  d.alerts = [{ alert_id: 1, level: "ERROR", code: "NEGATIVE_STOCK", message: "미니멘토스 재고가 모자란 채 출고됐습니다", order_id: o1, trip_id: tripNo(o1, 1), robot_id: "pode1", product_id: 1, detail: null, created_at: at("09:35") }];
   m.nextNo = 3;
   return m;
 }
@@ -184,7 +185,10 @@ function heldPost(ctx, command, body, key) {
     }
   } else {
     cmds[key] = { ...accepted, result: "SENT" };
-    ctx.after(2000, () => result("UNCONFIRMED"));
+    ctx.after(2000, () => {
+      result("UNCONFIRMED");
+      ctx.emit("alert_raised", { alert_id: 2, level: "WARN", code: "COMMAND_UNCONFIRMED", message: `관리 명령 ${command} 결과를 모릅니다 (${target})`, order_id: null, trip_id: null, robot_id: body.robot_id || null, product_id: null, detail: null, created_at: new Date().toISOString() });
+    });
   }
   return reply(202, { ...accepted, result: "SENT" });
 }

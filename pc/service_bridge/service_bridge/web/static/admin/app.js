@@ -3,7 +3,7 @@ import { readParams, openSource, makeUuid } from "../common/source.js";
 import { modeText, CONFIRM_TEXT, COMMAND_LABEL } from "../common/words.js";
 import { initialState, applyMessage, columns, robotCards, stockLine, centralBadge,
   startCommand, applyCommandReply, applyCommandCheck, commandView, commandRetry, commandsToCheck, COMMAND_WAIT_MS,
-  runModeButton, runModeBadge, runModeRequest, applyRunModeReply } from "./state.js";
+  runModeButton, runModeBadge, runModeRequest, applyRunModeReply, alertItems } from "./state.js";
 
 const $ = (id) => document.getElementById(id);
 function h(tag, cls, text) {
@@ -162,7 +162,9 @@ function render() {
       const status = c.statusText;
       const card = h("div", "tcard");
       card.dataset.status = status;
-      card.append(h("div", "t-title", status));
+      const title = h("div", "t-title", status);
+      if (c.holdText) title.append(h("span", "t-hold", ` · ${c.holdText}`));
+      card.append(title);
       card.append(h("div", "t-no", c.tripId || c.orderId));
       const sub = [c.robotId, c.itemsText].filter(Boolean).join(" · ");
       if (sub) card.append(h("div", "t-sub", sub));
@@ -173,6 +175,16 @@ function render() {
       col.append(card);
     }
     box.append(col);
+  }
+
+  const al = $("alerts");
+  al.replaceChildren();
+  const items = alertItems(s);
+  if (!items.length) al.append(h("p", "none", "열린 알림 없음"));
+  for (const a of items) {
+    const e = h("div", "alert " + a.tone);
+    e.append(h("div", "a-title", a.title), h("div", "a-text", a.text), h("div", "a-at", a.at));
+    al.append(e);
   }
 
   $("stock").textContent = s.products.length ? `재고: ${stockLine(s)}` : "";

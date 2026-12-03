@@ -4,6 +4,7 @@ import {
   PROGRESS_STEPS, progressIndex, adminColumn, adminStatusText,
   robotWord, productName, rejectMessage, modeText, centralText, commandRejectText, commandText,
   noticeText, SERVICE_PAUSED_TEXT, RUN_MODE_BUTTON, PAUSE_CONFIRM_TEXT,
+  holdReasonText, alertCodeText,
 } from "../common/words.js";
 
 test("words: 진행 칸", () => { eq(progressIndex("준비 중"), 2); eq(progressIndex("일부 출고"), null); });
@@ -54,4 +55,19 @@ test("words: 주문 503 SERVICE_PAUSED", () => {
   eq(noticeText({ kind: "SERVICE_PAUSED", message: "아무 말" }), SERVICE_PAUSED_TEXT);
   eq(RUN_MODE_BUTTON, { RUN: "서비스 정지", PAUSE: "작업 시작" });
   ok(PAUSE_CONFIRM_TEXT.includes("운영 준비 중입니다."));
+});
+
+test("words: 보류 사유 말", () => {
+  eq(holdReasonText("ARM_FAULT"), "보류 · 팔 장애");
+  eq(holdReasonText("ROBOT_FAULT"), "보류 · Pode 장애");
+  eq(holdReasonText("FLEET_RESTART"), "보류 · 관제 재시작");
+  eq(holdReasonText(null), "보류");
+  eq(holdReasonText("X"), "보류");
+});
+
+test("words: 알림 코드 말", () => {
+  eq(alertCodeText("NEGATIVE_STOCK"), "재고 부족 출고");
+  eq(alertCodeText("COMMAND_UNCONFIRMED"), "관리 명령 결과 모름");
+  eq(alertCodeText("LOW_STOCK"), "재고 부족 주문 거절");
+  eq(alertCodeText("WHATEVER"), "WHATEVER");
 });

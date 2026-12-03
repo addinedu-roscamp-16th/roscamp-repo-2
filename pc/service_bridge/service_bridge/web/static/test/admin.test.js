@@ -2,7 +2,7 @@
 import { test, eq, ok } from "./harness.js";
 import { initialState, applyMessage, columns, robotCards, stockLine, centralBadge,
   startCommand, applyCommandReply, applyCommandCheck, commandView, commandRetry, commandsToCheck,
-  runModeButton, runModeBadge, runModeRequest, applyRunModeReply } from "../admin/state.js";
+  runModeButton, runModeBadge, runModeRequest, applyRunModeReply, alertItems } from "../admin/state.js";
 import { SCENES } from "../common/demo_scenes.js";
 
 const P = [
@@ -288,4 +288,72 @@ test("admin: 작업 모드 보내기 실패는 사람 말", () => {
     const s = applyRunModeReply(wsOf("RUN"), st, b);
     eq(s.runMode, "RUN"); ok(s.runModeError.length > 0, String(st));
   }
+});
+
+// ---- 열린 알림 · 보류 사유 (S10) ----
+const al = (alert_id, code, created_at, level = "WARN") =>
+  ({ alert_id, level, code, message: `m${alert_id}`, order_id: null, trip_id: null, robot_id: null, product_id: null, detail: null, created_at });
+
+test("admin: 스냅샷 알림 최근 순", () => {
+  const s = applyMessage(initialState(), snap({ alerts: [
+    al(1, "LATE_REPORT", "2026-12-02T09:00:00+09:00", "INFO"),
+    al(3, "NEGATIVE_STOCK", "2026-12-02T11:00:00+09:00", "ERROR"),
+    al(2, "LOW_STOCK", "2026-12-02T10:00:00+09:00"),
+    al(4, "LATE_REPORT", "2026-12-02T11:00:00+09:00", "INFO"),
+  ] }));
+  const a = alertItems(s);
+  eq(a.map(x => x.alertId), [4, 3, 2, 1]);
+  eq(a[1].title, "재고 부족 출고");
+  eq(a.map(x => x.tone), ["ok", "bad", "warn", "ok"]);
+  eq(a[1].text, "m3");
+  eq(alertItems(applyMessage(initialState(), snap({}))), []);
+});
+
+test("admin: alert_raised 위에 더함 · 같은 번호 무시", () => {
+  let s = applyMessage(initialState(), snap({ alerts: [al(1, "LOW_STOCK", "2026-12-02T09:00:00+09:00")] }));
+  s = applyMessage(s, { type: "alert_raised", data: al(2, "NEGATIVE_STOCK", "2026-12-02T10:00:00+09:00", "ERROR") });
+  eq(alertItems(s).map(x => x.alertId), [2, 1]);
+  s = applyMessage(s, { type: "alert_raised", data: al(2, "NEGATIVE_STOCK", "2026-12-02T10:00:00+09:00", "ERROR") });
+  eq(alertItems(s).length, 2);
+});
+
+test("admin: alert_resolved로 뺌", () => {
+  let s = applyMessage(initialState(), snap({ alerts: [al(1, "LOW_STOCK", "2026-12-02T09:00:00+09:00"), al(2, "LATE_REPORT", "2026-12-02T10:00:00+09:00")] }));
+  s = applyMessage(s, { type: "alert_resolved", data: { alert_id: 2, code: "LATE_REPORT", resolved_at: "2026-12-02T11:00:00+09:00" } });
+  eq(alertItems(s).map(x => x.alertId), [1]);
+  s = applyMessage(s, { type: "alert_resolved", data: { alert_id: 99, code: "X", resolved_at: "" } });
+  eq(alertItems(s).length, 1);
+});
+
+test("admin: 보류 사유 말", () => {
+  const hold = (status, hold_reason) => applyMessage(initialState(), snap({
+    orders: [{ order_id: "O-1", status, created_at: "2026-12-02T09:00:00+09:00" }],
+    trips: [{ ...trip("T-1", "O-1", status), hold_reason }],
+  }));
+  const card = (s) => [].concat(...Object.values(columns(s))).find(c => c.tripId === "T-1");
+  eq(card(hold("HELD", "ARM_FAULT")).holdText, "보류 · 팔 장애");
+  eq(card(hold("HELD", "X")).holdText, "보류");
+  eq(card(hold("HELD", null)).holdText, "보류");
+  eq(card(hold("FILLING", "ARM_FAULT")).holdText, null);
+});
+
+test("admin: 결과 모름은 카드와 알림 목록 둘 다, 거절은 카드만", () => {
+  let s = applyMessage(initialState(), snap({ trips: [trip("T-1", "O-1", "HELD"), trip("T-2", "O-2", "HELD")] }));
+  s = applyCommandReply(startCommand(s, "T-1", "force_partial", "R-1"), "T-1", 202, {});
+  s = applyCommandReply(startCommand(s, "T-2", "force_partial", "R-2"), "T-2", 202, {});
+  s = applyMessage(s, { type: "command_result", data: { request_id: "R-1", command: "force_partial", target: "T-1", result: "UNCONFIRMED", reason: "", detail: "" } });
+  s = applyMessage(s, { type: "alert_raised", data: al(5, "COMMAND_UNCONFIRMED", "2026-12-02T10:00:00+09:00") });
+  eq(commandView(s, "T-1", "trip", "HELD").text, "결과 모름 (확인 필요)");
+  eq(alertItems(s).length, 1);
+  eq(alertItems(s)[0].title, "관리 명령 결과 모름");
+  s = applyMessage(s, { type: "command_result", data: { request_id: "R-2", command: "force_partial", target: "T-2", result: "REJECTED", reason: "ORDER_STATE", detail: "" } });
+  ok(commandView(s, "T-2", "trip", "HELD").text.startsWith("거절: "));
+  eq(alertItems(s).length, 1);
+});
+
+test("demo: 장면 held 스냅샷에 알림 하나, many의 HELD에 hold_reason", () => {
+  const h = applyMessage(initialState(), { type: "snapshot", data: SCENES.held.init("admin").data });
+  eq(alertItems(h).map(x => x.title), ["재고 부족 출고"]);
+  const m = SCENES.many.init("admin").data.trips.find(t => t.status === "HELD");
+  eq(m.hold_reason, "ARM_FAULT");
 });

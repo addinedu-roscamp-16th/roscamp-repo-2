@@ -1,5 +1,5 @@
 // ---- 관리자 화면 상태 계산 (순수 함수: 받은 상태를 고치지 않음) ----
-import { adminStatusText, adminColumn, robotWord, productName, centralText, CENTRAL_TEXT, commandText, COMMAND_LABEL, RUN_MODE_BUTTON, PAUSE_CONFIRM_TEXT } from "../common/words.js";
+import { adminStatusText, adminColumn, robotWord, productName, centralText, CENTRAL_TEXT, commandText, COMMAND_LABEL, RUN_MODE_BUTTON, PAUSE_CONFIRM_TEXT, holdReasonText, alertCodeText } from "../common/words.js";
 
 // ---- 처음 상태 ----
 export const COMMAND_WAIT_MS = 30000;               // 이 시간 뒤에도 waiting이면 GET으로 한 번 확인
@@ -9,7 +9,7 @@ const COMMAND_OF = { trip: "force_partial", robot: "fault_resolved" };
 export function initialState() {
   // commands: key(trip_id · robot_id) → {requestId, command, phase, reason}
   // phase: sending · waiting · accepted · done · rejected · unknown · error
-  return { orders: {}, trips: {}, robots: [], mode: null, central: null, products: [], commands: {},
+  return { orders: {}, trips: {}, robots: [], mode: null, central: null, products: [], commands: {}, alerts: [],
     runMode: null, runModeApplied: false, runModeError: "" };
 }
 
@@ -35,7 +35,7 @@ export function applyMessage(s, msg) {
         orders: byId(d.orders, "order_id"), trips: byId(d.trips, "trip_id"),
         robots: d.robots || [], mode: d.work_state ? d.work_state.system_mode : null,
         central: (d.work_state && d.work_state.central) || null,
-        products: (d.stock && d.stock.items) || [],
+        products: (d.stock && d.stock.items) || [], alerts: d.alerts || [],
         ...runModeOf(s, d.work_state),
       };
     case "work_state":  // central 상태가 바뀔 때 브리지가 다시 보냄
@@ -50,6 +50,10 @@ export function applyMessage(s, msg) {
       return { ...s, robots: d.robots || [] };
     case "stock":
       return { ...s, products: d.items || [] };
+    case "alert_raised":   // 같은 번호가 이미 있으면 무시
+      return s.alerts.some(a => a.alert_id === d.alert_id) ? s : { ...s, alerts: [...s.alerts, d] };
+    case "alert_resolved":
+      return { ...s, alerts: s.alerts.filter(a => a.alert_id !== d.alert_id) };
     case "command_result":
       return applyCommandResult(s, d);
     default:
@@ -124,6 +128,15 @@ export function commandView(s, key, kind, status) {
   };
 }
 
+// ---- 열린 알림 (보기만): 최근 순, 같은 시각이면 번호 큰 것이 위 ----
+const ALERT_TONE = { ERROR: "bad", WARN: "warn", INFO: "ok" };
+export function alertItems(s) {
+  return [...s.alerts]
+    .sort((a, b) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : b.alert_id - a.alert_id))
+    .map(a => ({ alertId: a.alert_id, title: alertCodeText(a.code), text: a.message,
+      tone: Object.hasOwn(ALERT_TONE, a.level) ? ALERT_TONE[a.level] : "warn", at: a.created_at }));
+}
+
 // ---- central 표시 (모드 표시 옆). 값이 없으면 null = 숨김 ----
 export function centralBadge(s) {
   if (!s.central) return null;
@@ -190,14 +203,15 @@ export function columns(s) {
     rows.push({
       at: (o && o.created_at) || "", key: t.trip_id,
       status: t.status,
-      card: { tripId: t.trip_id, status: t.status, orderId: t.order_id, statusText: adminStatusText(t.status), robotId: t.robot_id || null, itemsText: itemsText(s, t.items, "qty_ordered") },
+      card: { tripId: t.trip_id, status: t.status, orderId: t.order_id, statusText: adminStatusText(t.status), robotId: t.robot_id || null, itemsText: itemsText(s, t.items, "qty_ordered"),
+        holdText: t.status === "HELD" ? holdReasonText(t.hold_reason) : null },
     });
   }
   for (const o of Object.values(s.orders)) {
     if (withTrip.has(o.order_id)) continue;
     rows.push({
       at: o.created_at || "", key: o.order_id, status: o.status,
-      card: { tripId: null, status: o.status, orderId: o.order_id, statusText: adminStatusText(o.status), robotId: null, itemsText: itemsText(s, o.items, "qty") },
+      card: { tripId: null, status: o.status, orderId: o.order_id, statusText: adminStatusText(o.status), robotId: null, itemsText: itemsText(s, o.items, "qty"), holdText: null },
     });
   }
   rows.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.key < b.key ? -1 : a.key > b.key ? 1 : 0));

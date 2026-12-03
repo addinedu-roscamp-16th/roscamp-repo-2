@@ -165,3 +165,22 @@ export const CONFIRM_TEXT = {
     check: "팔 주변이 비었고 장애 원인을 치웠음을 확인했습니다",
   },
 };
+
+// ---- 보류 사유 · 열린 알림 (S10) ----
+export const HOLD_REASON_TEXT = { ARM_FAULT: "팔 장애", ROBOT_FAULT: "Pode 장애", FLEET_RESTART: "관제 재시작" };
+
+// 사유가 없거나 표에 없으면 "보류"만
+export function holdReasonText(reason) {
+  return Object.hasOwn(HOLD_REASON_TEXT, reason) ? `보류 · ${HOLD_REASON_TEXT[reason]}` : "보류";
+}
+
+export const ALERT_CODE_TEXT = {
+  COMMAND_UNCONFIRMED: "관리 명령 결과 모름", NEGATIVE_STOCK: "재고 부족 출고",
+  STOCK_SHIP_FAILED: "출고 재고 빼기 실패", LATE_REPORT: "늦은 보고", LATE_COMMAND_RESULT: "늦은 명령 결과",
+  DISPATCH_STALLED: "운반 건 넘기기 멈춤", LOW_STOCK: "재고 부족 주문 거절",
+};
+
+// 표에 없으면 코드 그대로
+export function alertCodeText(code) {
+  return Object.hasOwn(ALERT_CODE_TEXT, code) ? ALERT_CODE_TEXT[code] : code;
+}
