@@ -58,7 +58,7 @@ ros2 launch jetcobot_dual_app pick.launch.py first_arm:=left
 | `/{arm}/set_mode` (`SetMode`) | 관제 → Phody | 운영 모드(`NORMAL` · `TEST`). 받기 전에는 담기를 거절 |
 | `/{arm}/set_lock` (`SetLock`) | 관제 → Phody | 락 해제 = 두 팔 see_center + 그리퍼 열기(힘 유지) |
 | `/{arm}/fault_resolved` (`RobotCommand`) | 관제 → Phody | 장애 처리 완료 = PC 실행 게이트 고장 잠금 해제 |
-| `/{arm}/resume_arm` (`RobotCommand`, **임시**) | 관제 → Phody | [복구] = see_center 복귀 → 다시 캡처 → 남은 상품. contract 1.0의 `/{arm}/set_pause`(`SetPause`)로 바뀔 예정 |
+| `/{arm}/set_pause` (`SetPause`, contract 1.3, 12-02) | 관제 → Phody | `paused=false` = [복구] = see_center 복귀 → 다시 캡처 → 남은 상품. `paused=true` = P(멈춤). fake_fleet `resume`은 `paused=false` |
 | `/fleet/heartbeat` | 관제 → Phody | 30초 끊기면 `detail`에 `HEARTBEAT_LOST`, 앱 화면에 표시, 작업은 계속 |
 
 자세한 규칙과 결정: `docs/worklog/2026-11-26_fleet연결_작업지시.md`, `docs/worklog/2026-11-27_작업정리.md`, `docs/Phody_관제_확인목록_2026-11-27.md`.
@@ -70,8 +70,9 @@ ros2 launch jetcobot_dual_app pick.launch.py first_arm:=left
 ```bash
 # 앱 (관제 연결 켬)
 source ~/iponic_net/phody_net.sh dev && source ~/phody_fleet_ws/install/setup.bash && source ~/pinky_ws/install/setup.bash &&
-ros2 launch jetcobot_dual_app pick.launch.py first_arm:=left concurrent_pick_place:=true fine_moveit_planning:=false fleet:=true
+ros2 launch jetcobot_dual_app pick_mult.launch.py first_arm:=left concurrent_pick_place:=true fine_moveit_planning:=false fleet:=true
 ```
+2026-12-03부터 관제 시험도 `pick_mult.launch.py`(개발용)를 쓴다. `pick.launch.py`는 남아 있지만 시험에 쓰지 않는다.
 
 ```bash
 # 가짜 관제 (새 터미널, 개발 때만. 실물 망에서는 진짜 관제가 붙으므로 띄우지 않음)

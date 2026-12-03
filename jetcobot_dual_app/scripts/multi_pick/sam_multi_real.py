@@ -72,9 +72,11 @@ from stereo_self_correct import correct_right_rotation  # noqa: E402
 
 MAX_ROIS = 12
 TABLE_MARKERS_PATH = HERE.parent / 'moveit_pick' / 'calibration' / 'table_markers.json'
-# v2 (bar_mantos.v2i dataset) is used once its best.pt is copied in; else v1.
+# Newest model folder that has a best.pt: v5 (11-30, bar_mantos.v5i: scan poses +
+# close-up frames) -> v2 (bar_mantos.v2i) -> v1.
 _YOLO_RELS = [Path('models') / name / 'best.pt'
-              for name in ('bar_mentos_yolo26s_seg_v2', 'bar_mentos_yolo26s_seg')]
+              for name in ('bar_mentos_yolo26s_seg_v7', 'bar_mentos_yolo26s_seg_v6', 'bar_mentos_yolo26s_seg_v5', 'bar_mentos_yolo26s_seg_v2',
+                           'bar_mentos_yolo26s_seg')]
 DEFAULT_YOLO_WEIGHTS = next(
     (root / rel for rel in _YOLO_RELS
      for root in (HERE.parents[2], Path('~/pinky_ws/src/jetcobot_dual').expanduser())
@@ -154,8 +156,30 @@ PERCEPTION_SETTINGS = types.SimpleNamespace(
     # Chocobar 90 x 35 x 15 mm (pick_objects.yaml); generous for sparse features.
     max_spread_m=0.14, length_range_m=(0.05, 0.12), width_range_m=(0.015, 0.05))
 
+# Enter = developer force abort (12-01 user decision; P stays pause). 12-02: moved here from
+# sam_multi_lane.py so pick.launch.py (sam_multi_real / sam_multi_scan) has it too, and it is
+# taken also while an arm is at the basket (B / C) (12-02 user request).
+ABORT_KEYS = (13, 10)          # Enter (OpenCV gives 13 or 10)
+OPERATOR_ABORT = 'OPERATOR_ABORT'   # contract 1.3 FillBasket.Result.REASON_OPERATOR_ABORT (copy is 0.9)
+
+
+def install_abort_key():
+    """Enter hook without touching the shared key loop (sam_dual_yaw_moveit.main): this
+    process only. Enter is not bound there, so it is taken here and hidden from the loop."""
+    wait_key = sam.cv2.waitKey
+
+    def wait_key_with_abort(*args):
+        key = wait_key(*args)
+        if key != -1 and (key & 255) in ABORT_KEYS and MultiApp.instance is not None:
+            MultiApp.instance.operator_abort()
+            return -1
+        return key
+    sam.cv2.waitKey = wait_key_with_abort
+
 
 class MultiApp(sam.SAMYawApp):
+    instance = None           # for the Enter key hook (install_abort_key)
+    abort_returning = False   # Enter force abort: see_center return running
     # Team fleet link defaults (class level so every instance has them; set only with --fleet).
     fleet = None
     fleet_placed = 0          # STAGE3_PLACE successes (gripper opened above the basket)
@@ -181,6 +205,7 @@ class MultiApp(sam.SAMYawApp):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        MultiApp.instance = self
         self.multi_rois = [[], []]
         self.multi_drag = None
         self.queue = []
@@ -1076,12 +1101,16 @@ class MultiApp(sam.SAMYawApp):
         pending = self.place_log_reader.read()
         if pending:
             print(pending, end='', flush=True)
+            self._on_place_output(stage, pending)
         if child.poll() is None:
             return
         try:
             self._finish_custom(child, stage)
         except Exception as exc:
             self.pause_motion(f'{stage} handoff failed: {exc}', stage=stage)
+
+    def _on_place_output(self, stage, text):
+        """Placement worker output hook (12-02; used by sam_multi_lane.py only)."""
 
     def _start_place(self, job):
         side = job['arm']
@@ -1747,7 +1776,11 @@ class MultiApp(sam.SAMYawApp):
                                     pass
                             self.status = 'OBSERVATION REACHED - DRAW NEW ROIS'
                             print(f'STATE: {self.status}', flush=True)
+                            if self.abort_returning:
+                                self._finish_operator_abort(True)
                             return
+                    if self.abort_returning and stage in ('MISS_RETURN', 'RESET_RETURN'):
+                        self._finish_operator_abort(code == 0)
                     self.status = 'PAUSED - CHECK ROBOT AND GATE'
                     self._write_recovery()
                     print(f'STATE: paused worker exited ({code}); verify robot and gate.',
@@ -1893,9 +1926,78 @@ class MultiApp(sam.SAMYawApp):
         except (RuntimeError, OSError) as exc:
             print(f'STATE: cannot start observation return ({exc}).', flush=True)
 
+    # ---------------------------------------------- Enter = developer force abort
+    def operator_abort(self):
+        if not self.operator_paused:
+            print('ABORT: press P first; Enter force abort works only while PAUSED.', flush=True)
+            return
+        if self.abort_returning:
+            print('ABORT: already returning to see_center.', flush=True)
+            return
+        if (self.motion_child is not None or self.place_child is not None or
+                (self.bg and self.bg['child'] is not None)):
+            print('ABORT: wait for the running worker to stop, then press Enter again.', flush=True)
+            return
+        # 12-02 user decision: P during a motion (e.g. B) latches the gate; clear it first, like
+        # the self-recovery U. Blocking (the app window freezes until the gate answers; OK'd).
+        if self.fleet_gate_latched and not self._abort_reset_gate():
+            return
+        # 12-02 user decision: the held item is dropped at see_center (grippers open).
+        print('ABORT: developer force abort -> both arms see_center, open grippers '
+              '(held item is dropped).', flush=True)
+        self.start_miss_return()
+        if self.motion_child is None:
+            print('ABORT: could not start the see_center return; check the robot.', flush=True)
+            return
+        self.abort_returning = True
+
+    def _abort_reset_gate(self):
+        """Clear the gate fault latch before the abort return. True when cleared."""
+        from std_srvs.srv import SetBool
+        client = getattr(self, '_gate_reset_client', None)
+        if client is None:
+            client = self._gate_reset_client = self.live_poses.node.create_client(
+                SetBool, GATE_RESET_SERVICE)
+        if not client.service_is_ready():
+            print(f'ABORT: gate fault latched and {GATE_RESET_SERVICE} not found; '
+                  'clear it (fault) and press Enter again.', flush=True)
+            return False
+        print('ABORT: gate fault latched -> clearing it first (app waits).', flush=True)
+        future = client.call_async(SetBool.Request(data=True))
+        deadline = time.monotonic() + GATE_RESET_WAIT_SEC
+        while not future.done() and time.monotonic() < deadline:
+            self.live_poses.poll()          # spins the app node that owns the client
+            time.sleep(0.05)
+        if not future.done():
+            print('ABORT: gate reset did not answer; clear it (fault) and press Enter again.',
+                  flush=True)
+            return False
+        reply = future.result()
+        print(f'ABORT: gate reset {"OK" if reply.success else "FAILED"}: {reply.message}', flush=True)
+        if not reply.success:
+            return False
+        self.fleet_gate_latched = False
+        return True
+
+    def _finish_operator_abort(self, returned):
+        """The abort's last return (MISS_RETURN) ended. Dropped items are in goal['dropped']
+        and go to FillBasket.uncertain (_fleet_end)."""
+        self.abort_returning = False
+        goal = self.fleet_goal
+        if returned and goal is not None:
+            self._fleet_end(False, self.fleet_placed - goal['placed_start'], OPERATOR_ABORT)
+        elif goal is not None:
+            print('ABORT: see_center return failed; goal kept open. Check the robot.', flush=True)
+        else:
+            print('ABORT: done (no fleet goal).', flush=True)
+
     def start_miss_return(self):
         script = HERE.parent / 'moveit_pick' / 'return_see_center.py'
         folder = self.preview_file.parent if self.preview_file is not None else self.multi_folder
+        if folder is None:
+            # 12-01: no capture yet (after a reset) -> same folder kind as the C return.
+            folder = (self.args.out_dir / 'see_center_returns' /
+                      datetime.now().strftime('%Y%m%d_%H%M%S_%f'))
         print('STATE: MISSED GRASP RECOVERY - both arms to see_center, then open grippers. '
               'If the item is actually held it will be dropped there.', flush=True)
         try:
@@ -1942,7 +2044,8 @@ class MultiApp(sam.SAMYawApp):
                                                       (self.motion_child, self.motion_stage))
                    if child is not None and child.poll() is None and run_stage != 'PLAN']
         latched_now = bool(running) or any(
-            word in worker_error for word in ('latched', 'physical stop'))
+            word in worker_error for word in ('latched', 'physical stop',
+                                       'Gripper close failed'))  # 12-01: SDK gripper failure latches the gate
         if latched_now:
             self.fleet_gate_latched = True   # fleet shows it until fault_resolved
         first_pause = not self.operator_paused
@@ -2208,6 +2311,7 @@ if __name__ == '__main__':
         if flag not in sys.argv and not any(a in sys.argv for a in alternatives):
             sys.argv.insert(1, flag)
     sam.SAMYawApp = MultiApp
+    install_abort_key()
     sam.SKIP_SAM = MULTI.seg == 'yolo'
     sam.TOP_WINDOW = 'Top view | objects, case, pick order'
     sam.main(max_state_change_deg=3.0, pause_key=True)

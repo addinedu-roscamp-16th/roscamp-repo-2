@@ -1,0 +1,83 @@
+{
+  "frame": "right_base_link",
+  "method": "one-time same-capture ChArUco relative camera pose; LEFT world pose anchor",
+  "source_capture": "/home/ane/pinky_ws/src/jetcobot_dual/jetcobot_dual_app/scripts/sam_yaw_output/board_capture_20261123_210221_819609",
+  "right_world_pose_left_multiply": [
+    [
+      0.9983013906951715,
+      0.05017865145626877,
+      0.02960466642466583,
+      -0.020642725905505588
+    ],
+    [
+      -0.05215350868358848,
+      0.9961679070520474,
+      0.0702104870481234,
+      -0.022002120879715897
+    ],
+    [
+      -0.025968151033069046,
+      -0.07163521408898185,
+      0.9970927997104131,
+      0.010143875221343246
+    ],
+    [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "reference_joint_positions_rad": [
+    [
+      -1.9065976748786055,
+      0.8143706289805541,
+      -1.1718140597889928,
+      -0.8389797714336742,
+      -0.11187560505283653,
+      -0.035255650890285456
+    ],
+    [
+      2.8056167725808847,
+      0.8297295263981043,
+      -1.2070697106792783,
+      -0.8651597102135892,
+      -0.09808750396208132,
+      -0.044331363000655974
+    ]
+  ],
+  "max_joint_difference_deg": 2.0,
+  "board_detection": {
+    "left": {
+      "marker_ids": [
+        14,
+        10,
+        11,
+        15,
+        7,
+        3,
+        8,
+        4,
+        12
+      ],
+      "pnp_rmse_px": 1.8352869258838558
+    },
+    "right": {
+      "marker_ids": [
+        11,
+        3,
+        0,
+        7,
+        4,
+        10,
+        1,
+        14
+      ],
+      "pnp_rmse_px": 1.9092669891981864
+    },
+    "method": "same captured board, left world camera pose as anchor"
+  },
+  "scope": "fixed stereo correction near recorded joint pose",
+  "created_by": "moveit_pick/make_stereo_correction.py",
+  "created_unix": 1795435364.6184797
+}

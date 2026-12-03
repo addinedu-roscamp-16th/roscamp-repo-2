@@ -176,8 +176,8 @@
 | `.../moveit_target.json` | JSON | 상품 1개 목표: `center_xyz_mm`(`right_base_link`), 접근 관절, `multi_object`(`assumed_start_rad`, `peer_holding`) |
 | `.../auto_fine_paused_{side}_<시각>.jpg` | JPEG | 미세조정이 멈춘 순간의 카메라 원본(11-27) |
 | `scripts/moveit_pick/calibration/table_markers.json` | JSON | 작업판 ArUco 마커 위치(카메라 자세 계산, 11-24) |
-| `models/bar_mentos_yolo26s_seg_v2/best.pt` (없으면 `bar_mentos_yolo26s_seg`) | YOLO-seg 가중치 | 기본 인식(`--seg yolo`, 11-24) |
-| `jetcobot_dual_app/config/fleet_names_pending.yaml` | YAML | 팀 contract에 아직 없는 이름(상품 코드 표, 임시 이어서 하기 서비스) |
+| `models/bar_mentos_yolo26s_seg_v7/best.pt` (없으면 v6 → v5 → v2 → `bar_mentos_yolo26s_seg`) | YOLO-seg 가중치 | 기본 인식(`--seg yolo`, 11-24). v7 = v5 + 근접 near2(초코바 · 멘토스), 12-02 |
+| `jetcobot_dual_app/config/fleet_names_pending.yaml` | YAML | 팀 contract에 없는 Phody 설정(상품 코드 표). 임시 이어서 하기 이름은 12-02 contract 1.3 `set_pause`로 바뀌어 지움 |
 | `scripts/sam_yaw_output/board_capture_<시각>/` | 폴더 | 보정 보드 캡처. `compare_board_captures.py`, `make_stereo_correction.py`의 입력 |
 | `jetcobot_dual_control/config/tin_case.yaml` | YAML | 케이스 위치와 크기 |
 | `jetcobot_dual_control/config/pick_objects.yaml` | YAML | 물체 종류별 크기(쥔 물체 충돌 모델) |
@@ -206,7 +206,7 @@
 
 ## 6. 팀 관제(fleet) 인터페이스 (Phody)
 
-팀 프로젝트에서 이 양팔은 **Phody**(작업대 `WORK`)다. 앱을 `fleet:=true`로 띄우면 `jetcobot_dual_app/scripts/multi_pick/fleet_link.py`가 앱 안에서 자기 노드 · 스레드로 돌며 아래를 주고받는다. 이름 · 타입 · QoS의 원본은 팀 `interfaces/fleet_interfaces/contract.yaml`(지금 0.9, Phody 복사본 `~/phody_fleet_ws/src/fleet_interfaces`)이다.
+팀 프로젝트에서 이 양팔은 **Phody**(작업대 `WORK`)다. 앱을 `fleet:=true`로 띄우면 `jetcobot_dual_app/scripts/multi_pick/fleet_link.py`가 앱 안에서 자기 노드 · 스레드로 돌며 아래를 주고받는다. 이름 · 타입 · QoS의 원본은 팀 `interfaces/fleet_interfaces/contract.yaml`(지금 1.3, 팀 `dev` `3ab5834`, Phody 복사본 `~/phody_fleet_ws/src/fleet_interfaces`, 12-02)이다.
 
 - 관제는 둘이다: **Pode 관제**(팀 저장소 `pc/fleet_manager` · `pc/fleet_core`) = Phody에 명령을 보냄, **중앙 관제(UI)**(`pc/central` · `pc/service_bridge`) = 관리자 화면 · 주문.
 - 시험용 가짜 관제: `jetcobot_dual_app/scripts/multi_pick/fake_fleet.py`. 실행 · 명령은 [jetcobot_dual_app/README.md](jetcobot_dual_app/README.md).
@@ -217,7 +217,7 @@
 | --- | --- | --- |
 | `/arm_left/state`, `/arm_right/state` | `fleet_interfaces/ArmState`, QoS STATE, 5 Hz | 아래 표 |
 | `/workcell/fill_basket` (액션 서버) | `fleet_interfaces/FillBasket` | 담기 명령을 받아 결과 · 진행을 돌려줌 |
-| `/{arm}/set_mode` · `/{arm}/set_lock` · `/{arm}/fault_resolved` · `/{arm}/resume_arm` (서비스 서버) | `SetMode` · `SetLock` · `RobotCommand` · `RobotCommand` | 관리 명령. 같은 `request_id`는 같은 답(최근 32건, 60초) |
+| `/{arm}/set_mode` · `/{arm}/set_lock` · `/{arm}/fault_resolved` · `/{arm}/set_pause` (서비스 서버) | `SetMode` · `SetLock` · `RobotCommand` · `SetPause` | 관리 명령. 같은 `request_id`는 같은 답(최근 32건, 60초) |
 
 **`ArmState` 칸**
 
@@ -240,9 +240,10 @@
 | goal | `station_id`는 `WORK`, `items[].kind`는 팀 상품 코드(`choco_bar` → Phody 클래스 `chocolate_bar`). 모르는 작업대 · 상품이면 `UNKNOWN_TARGET` |
 | feedback | `arm_id`(캡처 중에는 빈 값), `phase` = `CAPTURING` · `PICKING` · `TO_BASKET` · `PLACING` · `RETURNING`, `placed_total`. 0.5초마다, 움직이는 팔마다 |
 | result | `success`(다 처리했는지), `placed` = `placed_confirmed`(바구니 위에서 그리퍼를 연 수), `missing`, `uncertain`(끝날 때 쥐고 있었거나 떨어뜨린 상품), `reason` |
-| reason | `''`(성공), `RECOGNITION_ERROR`(요청보다 적게 보임 · 캡처 실패, success=false), `CANCELED`(관제 취소, Pi 브리지 재시작), `NOT_READY`(다른 일 중), `MODE_MISMATCH`, `LOCK_RELEASED`, `UNKNOWN_TARGET`. `PICK_FAILED` · `ARM_FAULT`는 당분간 보내지 않음(Pode 관제와 합의) |
+| reason | `''`(성공), `RECOGNITION_ERROR`(요청보다 적게 보임 · 캡처 실패, success=false), `CANCELED`(관제 취소, Pi 브리지 재시작), `NOT_READY`(다른 일 중), `MODE_MISMATCH`, `LOCK_RELEASED`, `UNKNOWN_TARGET`, `OPERATOR_ABORT`(개발자 강제 종료, 아래). `PICK_FAILED` · `ARM_FAULT`는 당분간 보내지 않음(Pode 관제와 합의) |
 
 - 멈춰도(사람 P, 스스로 멈춤, 락 해제) **목표는 끝내지 않고** `PAUSED`로 [복구]를 기다린다.
+- **예외: 개발자 강제 종료(엔터, 12-02, 로드맵 #8 · D-05 ~ D-09).** 앱 콘솔에서 P로 멈춘 뒤 엔터를 누르면(팔이 B · C에 있어도) 두 팔 see_center → 그리퍼 열기(쥔 상품은 떨어뜨림) → 목표를 `success=false`, `reason=OPERATOR_ABORT`로 끝낸다. `placed`는 그때까지 바구니 위에서 그리퍼를 연 수, 떨어뜨린 상품은 `uncertain`. 끝나면 첫 화면으로 자동 리셋(IDLE). see_center 복귀가 실패하면 목표를 끝내지 않음(관제 스크립트 D-05f로 끝냄). `pick.launch.py` · `pick_mult.launch.py` 둘 다.
 
 **관리 명령**
 
@@ -251,7 +252,7 @@
 | `set_mode` | `NORMAL` · `TEST` 저장 | 그 밖의 값 `MODE_MISMATCH` |
 | `set_lock` | 해제(`locked=false`) = 멈춤 → 두 팔 see_center + 그리퍼 열기(힘 유지), 목표는 PAUSED. 잠금은 값만 | 없음 |
 | `fault_resolved` | PC 게이트 `/jetcobot_dual/reset_execution_fault`(data=true) 호출. 받았다고 먼저 답하고 결과는 `detail`의 잠금 문구가 사라지는 것으로 보임 | 게이트 서비스 없음 `NOT_READY` |
-| `resume_arm` (**임시**, contract 1.0에서 `/{arm}/set_pause`(`SetPause`)로 바뀜) | [복구] = C로 see_center(C가 안 되면 두 팔 see_center + 그리퍼 열기) → 다시 캡처 → 남은 상품만 담기. 두 팔에 2초 안에 오면 한 번만 | 앱이 안 멈춤 `NOT_STOPPED`, 락 풀림 `LOCK_RELEASED`, 게이트 잠금 `NOT_READY` |
+| `set_pause` (12-02, 임시 `resume_arm` 대신) | `paused=true` = P(멈춤). `paused=false` = [복구] = C로 see_center(C가 안 되면 두 팔 see_center + 그리퍼 열기) → 다시 캡처 → 남은 상품만 담기. 두 팔에 2초 안에 오면 한 번만 | (`false`만) 앱이 안 멈춤 `NOT_STOPPED`, 락 풀림 `LOCK_RELEASED`, 게이트 잠금 `NOT_READY` |
 
 ### Phody가 받는 것
 

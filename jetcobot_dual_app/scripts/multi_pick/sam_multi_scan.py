@@ -1,0 +1,381 @@
+#!/usr/bin/env python3
+"""Three-zone scan pick UI (copy for testing; pick_mult.launch.py).
+
+2026-11-28 user decisions (docs/설계안_작업공간_전체_보기.md 9). sam_multi_real.py
+and pick.launch.py are NOT changed; this subclasses MultiApp.
+
+  1. Capture (fill or M): see_center capture + recognition (as before), then both
+     arms to see_left -> capture, see_right -> capture, back to see_center.
+     Every fill and every [복구] recapture does the three zones.
+  2. Merge: same class and centre within 30 mm = the same bar; the centre view wins.
+     Each object gets zone = center | left | right. Saved in multi_capture_*/scan.json.
+  3. Order: each arm's turn takes a centre bar first; when the centre has none left,
+     its own zone (left zone -> left arm, right zone -> right arm), then the other
+     zone (helping). Plan failures / spares use the same order.
+  4. A zone that cannot be captured (move failed, no camera pose) is skipped and logged.
+  5. Pick (A) is still one arm at a time (A concurrency is a later step).
+
+Camera pose per zone: table markers first (as before), else the zone's fixed stereo
+correction (calibration/stereo_see_{left,right}_correction_20261128.json).
+Plan-only mode (no --enable-execute) captures the centre only.
+"""
+import json
+import time
+from datetime import datetime
+
+import numpy as np
+
+import sam_multi_real as base
+from sam_multi_real import MULTI, sam
+from scan_zones import SAME_BAR_MM, ZONES, merge_zone_objects, order_by_zone
+
+SCAN_POSE = {'left': 'see_left', 'right': 'see_right'}
+CALIBRATION = base.HERE.parent / 'moveit_pick' / 'calibration'
+ZONE_CORRECTION = {
+    'center': sam.DEFAULT_STEREO_CORRECTION,
+    'left': CALIBRATION / 'stereo_see_left_correction_20261128.json',
+    'right': CALIBRATION / 'stereo_see_right_correction_20261128.json',
+}
+SCAN_STAGE = 'SCAN_MOVE'
+
+
+class ScanApp(base.MultiApp):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.scan = None
+
+    # ------------------------------------------------------------- reset
+    def reset(self, *, observation_returned=False):
+        result = super().reset(observation_returned=observation_returned)
+        if result is not False and not getattr(self, '_keep_queue', False):
+            self.scan = None
+        return result
+
+    def _scanning(self):
+        return self.scan is not None and self.scan['active']
+
+    # ------------------------------------------------------- scan start
+    def run(self):
+        if self.yolo is None:          # --seg sam: old single capture
+            return super().run()
+        if self.queue_started or self.capture_consumed or self._scanning():
+            print('Objects already recognised or scan running; R resets.', flush=True)
+            return
+        if self.frozen is None and not self._freeze():
+            return
+        stamp = datetime.now().strftime('%Y%m%d_%H%M%S_%f')
+        folder = self.args.out_dir / f'multi_capture_{stamp}'
+        folder.mkdir(parents=True, exist_ok=True)
+        self.multi_folder = folder     # MISS_RETURN ([복구]) writes here during a scan
+        self.capture_consumed = True
+        self.scan = {'active': True, 'folder': folder, 'objects': {}, 'overlays': {},
+                     'failed': {}, 'capture_time': float(self.capture_time_unix),
+                     'started': time.monotonic(), 'moving_to': None,
+                     'steps': ['left', 'right'] if self.args.enable_execute else []}
+        print(f'SCAN: three-zone capture -> {folder}', flush=True)
+        self._scan_capture('center', fresh=False)
+
+    def _scan_capture(self, zone, fresh=True):
+        """Capture + recognise the current pose as `zone`; failures skip the zone."""
+        self.status = f'SCAN {zone.upper()}: RECOGNISING'
+        started = time.monotonic()
+        try:
+            if fresh and not self._fresh_frames():
+                raise RuntimeError('no new camera frame after the arms stopped (3 s)')
+            if fresh and not self._freeze():
+                raise RuntimeError('cameras not LIVE or no measured poses')
+            if zone == 'center':
+                self.scan['capture_time'] = float(self.capture_time_unix)
+            if self._yolo_detect():
+                objects, overlay = self._perceive(zone)
+            else:
+                objects, overlay = [], None   # nothing in at least one image: zone has none
+            self.scan['objects'][zone] = objects
+            if overlay is not None:
+                self.scan['overlays'][zone] = overlay
+            print(f'SCAN {zone}: {len(objects)} object(s) in {time.monotonic()-started:.1f} s',
+                  flush=True)
+        except Exception as exc:
+            self.scan['failed'][zone] = f'{type(exc).__name__}: {exc}'
+            print(f'SCAN {zone}: skipped ({type(exc).__name__}: {exc})', flush=True)
+        self._scan_show(zone)
+        self._scan_next()
+
+    def _fresh_frames(self, timeout=3.0):
+        """11-28 fix: _wait_arms_still() does not read the UDP cameras, so after a move
+        they were not LIVE (> 1 s old) and both side zones were skipped. Read the
+        cameras until each has a frame received after the arms stopped."""
+        since = time.monotonic()
+        deadline = since + timeout
+        while time.monotonic() < deadline:
+            self.live_poses.poll()
+            for cam in self.cameras:
+                cam.poll()
+            if all(cam.received is not None and cam.received > since for cam in self.cameras):
+                return True
+            time.sleep(0.02)
+        return False
+
+    def _scan_show(self, zone):
+        """11-28 user request: every zone updates the ROI view, the 3D result and the top
+        view (they stayed on the centre). The ROI view is also saved per zone."""
+        self.scan['shown'] = zone
+        overlay = self.scan['overlays'].get(zone)
+        if overlay is not None:
+            self.result = overlay.copy()
+            base.cv2.putText(self.result, f'SCAN ZONE: {zone.upper()}', (10, 30),
+                             base.cv2.FONT_HERSHEY_SIMPLEX, .8, (0, 255, 255), 2)
+        seen = [obj for name in ZONES for obj in self.scan['objects'].get(name, ())]
+        try:
+            self.topview = self.topdown_map(seen)
+        except Exception as exc:   # display only
+            print(f'SCAN {zone}: top view not drawn ({exc})', flush=True)
+        folder = self.scan['folder'] / zone
+        folder.mkdir(parents=True, exist_ok=True)
+        base.cv2.imwrite(str(folder / 'roi_view.png'), self.view())
+
+    def view(self):
+        out = super().view()
+        scan = getattr(self, 'scan', None)
+        if scan is not None and scan.get('shown') and not self.queue_started and self.frozen is not None:
+            zone = scan['shown']
+            pose = 'see_center' if zone == 'center' else SCAN_POSE[zone]
+            text = f'SCAN ZONE: {zone.upper()} ({pose})'
+            if zone in scan['failed']:
+                text += ' - SKIPPED'
+            base.cv2.putText(out, text, (10, 134), base.cv2.FONT_HERSHEY_SIMPLEX, .7, (0, 255, 255), 2)
+        return out
+
+    def _perceive(self, zone):
+        """Camera poses + perception for the frozen pair (copy of MultiApp._run_multi's
+        first half; only the fixed stereo correction file depends on the zone)."""
+        folder = self.scan['folder'] / zone
+        folder.mkdir(parents=True, exist_ok=True)
+        marker_info = None
+        if not MULTI.no_table_markers and base.TABLE_MARKERS_PATH.is_file():
+            try:
+                from table_markers import TableMarkers
+                poses, marker_info = TableMarkers(base.TABLE_MARKERS_PATH).camera_poses(
+                    self.frozen, sam.K, sam.DIST)
+                fk_shift = [float(np.linalg.norm(a[:3, 3] - b[:3, 3]) * 1000)
+                            for a, b in zip(poses, self.T_wc_measured)]
+                self.T_wc = poses
+                print(f'SCAN {zone} TABLE MARKERS: '
+                      f'L{marker_info["left"]["markers"]} {marker_info["left"]["rmse_px"]:.2f} px, '
+                      f'R{marker_info["right"]["markers"]} {marker_info["right"]["rmse_px"]:.2f} px; '
+                      f'differs from joint FK by {fk_shift[0]:.0f} / {fk_shift[1]:.0f} mm', flush=True)
+            except Exception as exc:
+                marker_info = None
+                print(f'SCAN {zone}: table markers unavailable ({exc}); fixed stereo correction.',
+                      flush=True)
+        fixed = None
+        if marker_info is None and self.args.stereo_fixed_see_center:
+            self.T_wc, fixed = sam.fixed_see_center_camera_poses(
+                self.T_wc_measured, self.frozen_joints, ZONE_CORRECTION[zone])
+            print(f'SCAN {zone}: fixed stereo correction {ZONE_CORRECTION[zone].name}, '
+                  f'max joint difference {fixed["max_joint_difference_deg"]:.2f} deg', flush=True)
+        self_fix = {'applied': False, 'reason': 'disabled'}
+        if marker_info is not None:
+            self_fix = {'applied': False, 'reason': 'table markers'}
+        elif not MULTI.no_self_correct:
+            self.T_wc, self_fix = base.correct_right_rotation(self.T_wc, self.frozen, sam.K, sam.DIST)
+            print(f'SCAN {zone}: stereo self-correction '
+                  f'{"applied" if self_fix["applied"] else "not applied"}', flush=True)
+        metadata = {'capture_time_unix': float(self.capture_time_unix),
+                    'joint_positions_rad': self._joint_dict(self.frozen_joints),
+                    'stereo_fixed_see_center': bool(self.args.stereo_fixed_see_center),
+                    'stereo_fixed_file': str(ZONE_CORRECTION[zone]) if fixed else None,
+                    'stereo_self_correction': self_fix,
+                    'table_markers': marker_info, 'zone': zone,
+                    'segmentation': MULTI.seg}
+        report, overlay = self.perception.run(self.frozen, self.multi_rois, self.T_wc, folder,
+                                              metadata, progress=print,
+                                              masks_in=self.yolo_masks, classes=self.yolo_classes)
+        objects = []
+        for obj in report['objects']:
+            obj = dict(obj, zone=zone)
+            if zone != 'center':
+                obj['id'] = f'{zone}_{obj["id"]}'
+            objects.append(obj)
+        return objects, overlay
+
+    # ------------------------------------------------------- scan moves
+    def _scan_next(self):
+        scan = self.scan
+        if scan['steps']:
+            zone = scan['steps'].pop(0)
+            self._scan_move(zone)
+        elif scan['moving_to'] not in (None, 'center'):
+            self._scan_move('center')        # back to see_center before picking
+        else:
+            self._scan_finish()
+
+    def _scan_move(self, target):
+        scan = self.scan
+        scan['moving_to'] = target
+        workers = base.HERE.parent / 'right_place_trial'
+        if target == 'center':
+            # Same target as C (start_reset_return).
+            fixed_only = MULTI.no_table_markers and self.args.stereo_fixed_see_center
+            script, args = workers / 'trial_see_center.py', [
+                '--execute', *([] if fixed_only else ['--named-see-center'])]
+        else:
+            script, args = workers / 'trial_scan_pose.py', ['--execute', '--pose', SCAN_POSE[target]]
+        self.status = f'SCAN: MOVING TO {"see_center" if target == "center" else SCAN_POSE[target]}'
+        try:
+            self._launch_worker(SCAN_STAGE, script, args, scan['folder'])
+        except (RuntimeError, OSError) as exc:
+            self._scan_move_failed(target, f'worker did not start ({exc})')
+
+    def _scan_move_failed(self, target, reason):
+        if target == 'center':
+            # Picking needs see_center; stop like any worker failure.
+            self.scan['active'] = False
+            self.pause_motion(f'scan return to see_center failed: {reason}', stage='SCAN')
+            return
+        self.scan['failed'][target] = f'move: {reason}'
+        print(f'SCAN {target}: skipped (move {reason})', flush=True)
+        self._scan_next()
+
+    def poll_motion(self):
+        if (self.motion_stage == SCAN_STAGE and self.motion_child is not None and
+                not self.operator_paused):
+            if self.fleet is not None:
+                self._fleet_tick()
+            pending = self.motion_log_reader.read()
+            if pending:
+                print(pending, end='', flush=True)
+            child = self.motion_child
+            if child.poll() is None:
+                return
+            rest = self.motion_log_reader.read()
+            if rest:
+                print(rest, end='', flush=True)
+            self.motion_log_reader.close()
+            self.motion_log_writer.close()
+            self.motion_log_reader = self.motion_log_writer = self.motion_child = None
+            self.motion_stage = None
+            target = self.scan['moving_to']
+            print(f'STATE {SCAN_STAGE} ({target}) worker exit={child.returncode}', flush=True)
+            if child.returncode != 0:
+                self._scan_move_failed(target, f'exit={child.returncode}')
+                return
+            self._wait_arms_still()
+            if target == 'center':
+                self._scan_finish()
+            else:
+                self._scan_capture(target)
+            return
+        super().poll_motion()
+
+    # ------------------------------------------------------- scan finish
+    def _scan_finish(self):
+        scan = self.scan
+        scan['active'] = False
+        objects, dropped = merge_zone_objects(scan['objects'])
+        for gone, kept in dropped:
+            print(f'SCAN merge: {gone} = {kept} (within {SAME_BAR_MM:.0f} mm)', flush=True)
+        counts = {zone: sum(obj['zone'] == zone for obj in objects) for zone in ZONES}
+        print(f'SCAN done in {time.monotonic()-scan["started"]:.1f} s: {len(objects)} object(s) '
+              f'{counts}; skipped zones {scan["failed"] or "none"}', flush=True)
+        (scan['folder'] / 'scan.json').write_text(json.dumps({
+            'zones': {zone: scan['objects'].get(zone) for zone in ZONES},
+            'failed': scan['failed'], 'merged_duplicates': dropped,
+            'same_bar_mm': SAME_BAR_MM, 'objects': objects}, indent=2, ensure_ascii=False,
+            default=lambda value: np.asarray(value).tolist()))
+        # The 3D result window keeps the last zone shown (_scan_show); the top view shows all.
+        self.topview = self.topdown_map(objects)
+        base.cv2.imwrite(str(scan['folder'] / 'topdown_map.png'), self.topview)
+        self.multi_folder = scan['folder']
+        self.multi_capture_time = scan['capture_time']
+        if self.fleet_goal is not None:
+            self.fleet_goal['captured'] = True
+        self._queue_objects(objects)
+
+    def _queue_objects(self, objects):
+        """Second half of MultiApp._run_multi (queue), unchanged except the input list."""
+        folder = self.multi_folder
+        if not objects:
+            self.status = 'NO CONFIRMED OBJECT - R RECAPTURE'
+            print('No object passed the stereo association in any zone. R to recapture.', flush=True)
+            return
+        for obj in objects:
+            xyz = obj['center_xyz_mm']
+            print(f'  {obj["id"]} [{obj["zone"]}] {obj.get("class_name") or ""}: '
+                  f'XYZ {np.round(xyz, 1).tolist()} mm, long yaw {obj["object_long_yaw_deg"]:+.1f} deg, '
+                  f'{obj["valid_points"]} points', flush=True)
+        if MULTI.order_ids:
+            by_id = {obj['id']: obj for obj in objects}
+            missing = sorted(set(MULTI.order_ids) - by_id.keys())
+            if missing or len(set(MULTI.order_ids)) != len(MULTI.order_ids):
+                self.status = 'ORDER IDS INVALID - R RECAPTURE'
+                print(f'{self.status}: missing={missing}, repeated IDs are not allowed', flush=True)
+                return
+            objects = [by_id[object_id] for object_id in MULTI.order_ids]
+        if self.fleet_goal is not None:
+            objects = self._fleet_candidates(objects)
+        assignments = base.alternating_assignments(len(objects), MULTI.first_arm)
+        if self.fleet_goal is not None:
+            assignments = assignments[:self.fleet_goal.get('need', self.fleet_goal['requested'])]
+        self.queue = self._order_by_side(objects, assignments)
+        self.work = base.WorkState()
+        self.see_center_z = self._load_see_center_z()
+        self.queue_total = len(objects)
+        if self.fleet_goal is not None:
+            self.queue_total = len(self.queue)
+            queued = {obj['id'] for obj in self.queue}
+            self.fleet_spares = [obj for obj in objects if obj['id'] not in queued]
+            print(f'FLEET: {len(self.queue)} of {len(objects)} recognised '
+                  f'{sorted(self.fleet_goal["classes"])} queued, {len(self.fleet_spares)} spare.',
+                  flush=True)
+        self.queue_started = True
+        (folder / 'queue.json').write_text(json.dumps(self.queue, indent=2, ensure_ascii=False,
+                                                      default=lambda value: np.asarray(value).tolist()))
+        print(f'STATE QUEUE: {len(objects)} object(s); '
+              f'assignment={[(item["id"], item["zone"], item["assigned_arm"]) for item in self.queue]}.',
+              flush=True)
+        self.start_next_object()
+
+    # ------------------------------------------------------- ordering
+    def _order_by_side(self, objects, assignments):
+        if not any('zone' in obj for obj in objects):
+            return super()._order_by_side(objects, assignments)
+        try:
+            bases = {'right': np.zeros(2),
+                     'left': np.asarray(self.live_poses.T_right_left[:2, 3]) * 1000.0}
+        except Exception as exc:
+            print(f'STATE: left base unknown ({exc}); zone order only.', flush=True)
+            bases = {'right': np.zeros(2), 'left': np.zeros(2)}
+        return order_by_zone(objects, assignments, bases)
+
+    # ------------------------------------------------------- fleet
+    def _hold_capture(self):
+        # Base marks the goal captured right after run(); the scan is still moving.
+        if self.fleet_goal is not None and self._scanning():
+            self.fleet_goal['captured'] = False
+
+    def _fleet_start_fill(self, command):
+        super()._fleet_start_fill(command)
+        self._hold_capture()
+
+    def _fleet_recapture(self):
+        super()._fleet_recapture()
+        self._hold_capture()
+
+
+if __name__ == '__main__':
+    mode = 'CONCURRENT PICK + PLACE' if MULTI.concurrent_pick_place else 'SEQUENTIAL PICK + PLACE'
+    print(f'PICK MODE: {mode}; THREE-ZONE SCAN (sam_multi_scan.py)', flush=True)
+    defaults = [('--fine-roi', ()), ('--match-rotation', ('--no-match-rotation',)),
+                ('--enable-execute', ('--plan-only',))]
+    if '--plan-only' not in base.sys.argv:
+        defaults.append(('--auto-fine', ('--no-auto-fine', '--auto-left-fine',
+                                        '--no-auto-left-fine')))
+    for flag, alternatives in defaults:
+        if flag not in base.sys.argv and not any(a in base.sys.argv for a in alternatives):
+            base.sys.argv.insert(1, flag)
+    sam.SAMYawApp = ScanApp
+    base.install_abort_key()     # 12-02: Enter force abort (sam_multi_real.py)
+    sam.SKIP_SAM = MULTI.seg == 'yolo'
+    sam.TOP_WINDOW = 'Top view | objects, case, pick order'
+    sam.main(max_state_change_deg=3.0, pause_key=True)

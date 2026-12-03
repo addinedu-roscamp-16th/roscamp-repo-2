@@ -818,6 +818,12 @@ def main():
         if not args.execute:
             print('COORDINATED PLAN ONLY COMPLETE; no arm or gripper command sent.', flush=True)
             return 0
+        if args.transport_stage == 'enter':
+            # 12-02 (pick_mult): the app plans the other arm's pick from this endpoint while
+            # this arm moves to pre_place. Apps that do not read it ignore the line.
+            print('PRE_PLACE_ENDPOINT ' + json.dumps({
+                name: float(phases[-1]['end'][name]) for name in ALL_JOINTS
+            }), flush=True)
         execute_phases(coord, phases)
         if args.transport_stage == 'enter':
             from rclpy.serialization import serialize_message

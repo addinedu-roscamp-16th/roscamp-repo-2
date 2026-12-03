@@ -420,9 +420,9 @@ class FleetLink:
             modes = set(self.mode.values())
         return len(modes) == 1 and modes <= set(MODES)
 
-    # ---- 11-27: 관리 명령 (set_lock · fault_resolved · resume_arm) ----
+    # ---- 11-27: 관리 명령 (set_lock · fault_resolved · set_pause) ----
     def _make_admin_servers(self):
-        from fleet_interfaces.srv import RobotCommand, SetLock
+        from fleet_interfaces.srv import RobotCommand, SetLock, SetPause
         from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
         from std_srvs.srv import SetBool
 
@@ -430,8 +430,6 @@ class FleetLink:
 
         contract = _load_yaml(contract_path())
         services = {item['key']: item['name'] for item in contract['services']}
-        # TODO(Q-05): 이어서 하기 이름은 팀이 아직 정하지 않음 -> pending yaml (사용자 결정 11-27)
-        resume_name = _load_yaml(PENDING_NAMES)['arm_resume']['name']
         group = MutuallyExclusiveCallbackGroup()
         for arm in ARMS:
             self._node.create_service(
@@ -444,10 +442,12 @@ class FleetLink:
                 lambda rq, rs, arm=arm: self._answer(rs, rq.request_id, self.fault_resolved(
                     arm, rq.request_id)),
                 callback_group=group)
+            # 12-02: contract 1.3 /{arm}/set_pause (SetPause). 임시 /{arm}/resume_arm 대신.
+            # 사용자 결정(가): paused=true = P, paused=false = [복구](U).
             self._node.create_service(
-                RobotCommand, resume_name.replace('{arm}', arm),
-                lambda rq, rs, arm=arm: self._answer(rs, rq.request_id, self.resume_arm(
-                    arm, rq.request_id)),
+                SetPause, services['arm_set_pause'].replace('{arm}', arm),
+                lambda rq, rs, arm=arm: self._answer(rs, rq.request_id, self.set_pause(
+                    arm, rq.request_id, rq.paused)),
                 callback_group=group)
 
     @staticmethod
@@ -515,8 +515,7 @@ class FleetLink:
     def set_pause(self, arm, request_id, paused):
         """11-27 Pode fleet: set_pause(true) = P, set_pause(false) = [복구].
 
-        TODO(Q-05): contract 0.10의 /{arm}/set_pause(SetPause)가 들어오면 서버를 이것에 연결한다.
-        지금 임시 서버 /{arm}/resume_arm은 false만 보낸다.
+        12-02: contract 1.3 /{arm}/set_pause(SetPause) 서버가 이것을 부른다(_make_admin_servers).
         """
         if paused:
             return self._admin('set_pause_true', arm, request_id, lambda: (

@@ -16,7 +16,7 @@ DEFAULT_STEREO_REFERENCE = (Path(__file__).resolve().parents[1] /
 
 TRIAL_JOINTS_DEG = {
     'left': (-109.16, 46.86, -66.81, -48.35, -6.70, -1.95),
-    'right': (161.00, 47.86, -68.13, -48.39, -6.25, -1.91),
+    'right': (71.00, 47.86, -68.13, -48.39, -6.25, -1.91),  # 2026-12-03: right base rotated +90 deg -> right J1 = old - 90 (same pose in space)
 }
 
 

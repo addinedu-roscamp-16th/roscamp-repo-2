@@ -85,7 +85,7 @@ class FakeFleet:
         import rclpy
         from fleet_interfaces.action import FillBasket
         from fleet_interfaces.msg import ArmState
-        from fleet_interfaces.srv import RobotCommand, SetLock, SetMode
+        from fleet_interfaces.srv import RobotCommand, SetLock, SetMode, SetPause
         from rclpy.action import ActionClient
         from rclpy.executors import MultiThreadedExecutor
 
@@ -94,7 +94,6 @@ class FakeFleet:
         mode_name = next(s for s in contract['services'] if s['key'] == 'robot_set_mode')['name']
         fill_name = next(a for a in contract['actions'] if a['key'] == 'fill_basket')['name']
         services = {s['key']: s['name'] for s in contract['services']}
-        resume_name = _load_yaml(PENDING_NAMES)['arm_resume']['name']  # TODO(Q-05)
         qos = qos_from_contract(contract, state_entry['qos'])
 
         self._context = rclpy.Context()
@@ -109,8 +108,8 @@ class FakeFleet:
                 SetLock, services['robot_set_lock'].replace('{robot}', arm))
             self._admin_clients[('fault', arm)] = self._node.create_client(
                 RobotCommand, services['arm_fault_resolved'].replace('{arm}', arm))
-            self._admin_clients[('resume', arm)] = self._node.create_client(
-                RobotCommand, resume_name.replace('{arm}', arm))
+            self._admin_clients[('resume', arm)] = self._node.create_client(   # 12-02: contract 1.3
+                SetPause, services['arm_set_pause'].replace('{arm}', arm))
         for arm in ARMS:
             self._node.create_subscription(ArmState, state_entry['name'].replace('{arm}', arm),
                                            self._on_state, qos)
@@ -159,7 +158,7 @@ class FakeFleet:
         self.out(f'[MODE ] {arm} {text}')
 
     def send_admin(self, name, arm, locked=None):
-        from fleet_interfaces.srv import RobotCommand, SetLock
+        from fleet_interfaces.srv import RobotCommand, SetLock, SetPause
 
         client = self._admin_clients[(name, arm)]
         if not client.service_is_ready():
@@ -170,6 +169,9 @@ class FakeFleet:
             # 가짜 관제라 관리자 확인(confirm_drop)은 늘 한 것으로 보낸다.
             request = SetLock.Request(request_id=rid, robot_id=arm, locked=locked, confirm_drop=True)
             label = 'lock ' + ('on' if locked else 'off')
+        elif name == 'resume':
+            request = SetPause.Request(request_id=rid, paused=False)   # [복구] (12-02, contract 1.3)
+            label = name
         else:
             request = RobotCommand.Request(request_id=rid, robot_id=arm)
             label = name

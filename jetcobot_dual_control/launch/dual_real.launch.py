@@ -167,6 +167,7 @@ def setup(context):
                 'endpoint_as_drag': LaunchConfiguration('endpoint_as_drag').perform(context).lower() == 'true',
                 'state_gap_grace_s': float(LaunchConfiguration('state_gap_grace_s').perform(context)),
                 'coordinated_check_step_deg': float(LaunchConfiguration('coordinated_check_step_deg').perform(context)),
+                'lane_path_goals': LaunchConfiguration('lane_path_goals').perform(context).lower() == 'true',
             })
         nodes.append(Node(package='jetcobot_dual_control', executable='execution_gate', namespace='jetcobot_dual',
                           parameters=[gate_parameters], output='screen'))
@@ -210,5 +211,7 @@ def generate_launch_description():
                               description='Send coordinated endpoint routes of 5 deg or more as tracked drag goals'),
         DeclareLaunchArgument('merge_endpoint_routes', default_value='false',
                               description='Join several combined endpoint routes into one checked continuous drag (no stop between them)'),
+        DeclareLaunchArgument('lane_path_goals', default_value='false',
+                              description='2026-11-30: one-arm stored stage-2 paths run per arm while the other arm moves (pick_mult)'),
         OpaqueFunction(function=setup),
     ])

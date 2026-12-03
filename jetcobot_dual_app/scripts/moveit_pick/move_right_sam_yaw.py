@@ -287,6 +287,14 @@ def main():
     # (see serve_worker) so each fine/grasp step skips ROS start-up and discovery.
     node, joint_current, peer_current = _ros_context(args.arm, peer)
 
+    def stamp_fresh(msg, max_age_s=1.0):
+        # 12-01: a late (Wi-Fi) sample gets a new receive time; its Pi stamp shows its age.
+        # Pi and PC clocks agree (state_aggregator source_age ~ receive_age). No stamp -> as before.
+        stamp = msg.header.stamp
+        if not (stamp.sec or stamp.nanosec):
+            return True
+        return time.time() - (stamp.sec + stamp.nanosec * 1e-9) <= max_age_s
+
     def fresh_state(timeout=None, *, received_after=0.):
         if timeout is None:
             timeout = PICK_FEEDBACK_WAIT_S if args.phase in ('align', 'descend', 'grasp') else 4.0
@@ -295,7 +303,8 @@ def main():
             rclpy.spin_once(node, timeout_sec=.10)
             msg = joint_current['msg']
             received = joint_current['at']
-            if msg is not None and received > received_after and time.monotonic() - received <= 1.0:
+            if (msg is not None and received > received_after and time.monotonic() - received <= 1.0
+                    and stamp_fresh(msg)):
                 q = dict(zip(msg.name, msg.position))
                 out = {}
                 for i in range(1, 7):
@@ -313,7 +322,7 @@ def main():
         while rclpy.ok() and time.monotonic() < end:
             rclpy.spin_once(node, timeout_sec=.10)
             msg = peer_current['msg']
-            if msg is None or time.monotonic()-peer_current['at'] > 1.0:
+            if msg is None or time.monotonic()-peer_current['at'] > 1.0 or not stamp_fresh(msg):
                 continue
             raw = dict(zip(msg.name,msg.position))
             values = {}
@@ -521,6 +530,33 @@ def main():
         if goal is None:
             raise RuntimeError(f'No direct IK solution for {args.arm} TCP goal')
         return goal
+
+    # 2026-12-03 (user decision): the G descent may tilt the TCP a little (fine stays
+    # vertical). 10:29 the right descent next to its base needed J3 -150.7 (limit -150)
+    # with the exact current orientation; 2.5-5 deg of tilt gives J3 about -144.
+    DESCENT_TILT_DEG = (2.5, 5.0)
+
+    def descent_ik_goal(position, orientation, state):
+        from joint_goal import pose_joint_goal
+        goal = pose_joint_goal(node, await_future, state, args.arm, position, orientation)
+        if goal is not None:
+            return goal
+        x, y, z, w = map(float, orientation)
+        for tilt in DESCENT_TILT_DEG:
+            half = math.radians(tilt) / 2.0
+            for name, (ax, ay) in (('+x', (1, 0)), ('-x', (-1, 0)), ('+y', (0, 1)), ('-y', (0, -1))):
+                # World-frame rotation about a horizontal axis, applied before the current one.
+                s, c = math.sin(half), math.cos(half)
+                rx, ry, rz, rw = ax * s, ay * s, 0.0, c
+                tilted = (rw*x + rx*w + ry*z - rz*y, rw*y - rx*z + ry*w + rz*x,
+                          rw*z + rx*y - ry*x + rz*w, rw*w - rx*x - ry*y - rz*z)
+                goal = pose_joint_goal(node, await_future, state, args.arm, position, tilted)
+                if goal is not None:
+                    print(f'G descent: tilted {tilt:g} deg about world {name} '
+                          '(exact orientation had no IK).', flush=True)
+                    return goal
+        raise RuntimeError(f'No direct IK solution for {args.arm} TCP goal '
+                           f'(also tilted up to {DESCENT_TILT_DEG[-1]:g} deg)')
 
     def run_joint_goal(goal, label):
         from joint_goal import JOINT_GOAL_ACTION, endpoint_request
@@ -973,7 +1009,7 @@ def main():
                 descent_plan_tolerance_mm = min(args.pos_tolerance_mm, 2.0)
                 if args.joint_goal_pick:
                     from joint_goal import joint_goal_result
-                    descent_goal = (ik_goal(descend_pos, quat, current)
+                    descent_goal = (descent_ik_goal(descend_pos, quat, current)
                                     if abs(down_mm) >= 5.0 else {n: current[n] for n in expected})
                     direct = joint_goal_result(current, descent_goal)
                     result = SimpleNamespace(planned_trajectory=direct.trajectory,

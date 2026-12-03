@@ -95,7 +95,7 @@ def build_model(gazebo_share, layout_path, package_resolver):
     # Right: fixed stereo reference from the 2026-11-23 21:02 board capture.
     see_center_deg = {
         'left': (-103.53, 54.31, -72.86, -44.12, -10.37, -11.07),
-        'right': (160.75, 47.54, -69.16, -49.57, -5.62, -2.54),
+        'right': (70.75, 47.54, -69.16, -49.57, -5.62, -2.54),  # 2026-12-03: right base rotated +90 deg -> right J1 = old - 90 (same pose in space)
     }
     see_center_rad = {side: tuple(map(math.radians, angles))
                       for side, angles in see_center_deg.items()}
@@ -105,7 +105,25 @@ def build_model(gazebo_share, layout_path, package_resolver):
     # Not yet checked against the real case / peer arm.
     pre_place_deg = {
         'left': (-20.2, -30.7, -45.6, -13.6, 0.0, 69.8),
-        'right': (53.4, -32.6, -51.6, -5.8, 0.0, -36.5),
+        'right': (-36.6, -32.6, -51.6, -5.8, 0.0, -36.5),  # 2026-12-03: right base rotated +90 deg -> right J1 = old - 90 (same pose in space)
+    }
+    # 2026-11-27 offline FK candidates for the side scan poses
+    # (docs/설계안_작업공간_전체_보기.md 4.2). Not yet checked in MoveIt / real.
+    # 2026-11-28: see_left recomputed inside the SDK limits - 5 deg, J6 free,
+    # image not rotated more than 90 deg vs see_center. Left: H250 (camera
+    # 250 mm instead of 282 so J3 bends like see_center). Right: R1.
+    scan_deg = {
+        'see_left': {
+            'left': (-156.1, 57.3, -81.9, -42.6, -3.4, -70.1),
+            'right': (48.6, 48.8, -95.2, -12.9, -9.2, -18.0),  # 2026-12-03: right base rotated +90 deg -> right J1 = old - 90 (same pose in space)
+        },
+        'see_right': {
+            'left': (-124.4, 14.8, -79.1, 3.1, 15.7, -8.1),
+            # 2026-11-28: 11-27 value had the right finger touching right_1_Link
+            # in MoveIt; recomputed with the MoveIt state validity check, aim
+            # moved to y -28 cm (left base) so less of the image is outside.
+            'right': (65.0, 61.9, -50.0, -77.5, 14.5, -16.3),  # 2026-12-03: right base rotated +90 deg -> right J1 = old - 90 (same pose in space)
+        },
     }
     for side in SIDES:
         home = ET.SubElement(semantic, 'group_state', name='home', group=f'arm_{side}')
@@ -119,6 +137,11 @@ def build_model(gazebo_share, layout_path, package_resolver):
         for index, degrees in enumerate(pre_place_deg[side], 1):
             ET.SubElement(pre_place, 'joint', name=f'{side}_{index}_Joint',
                            value=str(math.radians(degrees)))
+        for name, poses in scan_deg.items():
+            scan = ET.SubElement(semantic, 'group_state', name=name, group=f'arm_{side}')
+            for index, degrees in enumerate(poses[side], 1):
+                ET.SubElement(scan, 'joint', name=f'{side}_{index}_Joint',
+                               value=str(math.radians(degrees)))
     for mesh in robot.iter('mesh'):
         uri = mesh.get('filename', '')
         if uri.startswith('package://'):

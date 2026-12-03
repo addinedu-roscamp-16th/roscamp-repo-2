@@ -1,5 +1,9 @@
 """Pick UI: ros2 launch jetcobot_dual_app pick.launch.py first_arm:=left
 
+2026-11-30: default script multi_pick/sam_multi_scan (three-zone scan, subclass of
+sam_multi_real; docs/설계안_작업공간_전체_보기.md 9). Centre only as before:
+script:=multi_pick/sam_multi_real
+
 Runs scripts/<script>.py with the perception venv (`python`, default
 ~/camera_code/.venv/bin/python: torch, SAM2, LightGlue). The UI is an
 OpenCV window; keys are read from that window.
@@ -14,6 +18,9 @@ from launch.actions import DeclareLaunchArgument, ExecuteProcess, OpaqueFunction
 from launch.substitutions import LaunchConfiguration
 
 
+APPS = ('multi_pick/sam_multi_real', 'multi_pick/sam_multi_scan')
+
+
 def _app(context):
     get = lambda name: LaunchConfiguration(name).perform(context)
     share = get_package_share_directory('jetcobot_dual_app')
@@ -22,17 +29,17 @@ def _app(context):
     if not os.path.isfile(script):
         raise RuntimeError(f'Not found: {script}')
     cmd = [python, script] + shlex.split(get('args'))
-    if get('script').startswith('multi_pick/sam_multi_real'):
+    if get('script').startswith(APPS):
         cmd += ['--first-arm', get('first_arm')]
     if get('concurrent_pick_place').lower() == 'true':
-        if get('script') != 'multi_pick/sam_multi_real':
-            raise ValueError('concurrent_pick_place requires multi_pick/sam_multi_real')
+        if get('script') not in APPS:
+            raise ValueError('concurrent_pick_place requires sam_multi_real or sam_multi_scan')
         cmd.append('--concurrent-pick-place')
-    if get('script') == 'multi_pick/sam_multi_real':
+    if get('script') in APPS:
         cmd += ['--fine-moveit-planning', get('fine_moveit_planning')]
     if get('fleet').lower() == 'true':
-        if get('script') != 'multi_pick/sam_multi_real':
-            raise ValueError('fleet requires multi_pick/sam_multi_real')
+        if get('script') not in APPS:
+            raise ValueError('fleet requires sam_multi_real or sam_multi_scan')
         cmd.append('--fleet')
     # realpath: with --symlink-install the script resolves to the source tree,
     # so captures land in scripts/sam_yaw_output (git-ignored).
@@ -44,7 +51,7 @@ def _app(context):
 def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('python', default_value='~/camera_code/.venv/bin/python'),
-        DeclareLaunchArgument('script', default_value='multi_pick/sam_multi_real'),
+        DeclareLaunchArgument('script', default_value='multi_pick/sam_multi_scan'),
         DeclareLaunchArgument('first_arm', default_value='left', description='left or right'),
         DeclareLaunchArgument('concurrent_pick_place', default_value='false',
                               choices=['true', 'false'], description='pair pick and place stages'),

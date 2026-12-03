@@ -1,0 +1,8 @@
+# 2026-12-02 merge: v5 (~/camera_code/bar_mantos.v5i.yolo26, prefix v5_) + close-range near2 (~/camera_code/bar_mantos2.v2i.yolo26, prefix near2_, chocolate_bar + mentos; includes all near1 originals)
+path: /home/ane/camera_code/bar_mantos_v7_merged
+train: train/images
+val: valid/images
+test: test/images
+
+nc: 2
+names: ['chocolate_bar', 'mentos']

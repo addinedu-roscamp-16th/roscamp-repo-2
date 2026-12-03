@@ -163,6 +163,10 @@ class ExecutionGate(Node):
                 raise ValueError('coordinated_check_step_deg must be 0.5..2.0')
             from . import coordinated_route as _route
             _route.CHECK_STEP = math.radians(step)
+            # 2026-11-30 (docs/설계안_B_동시진행.md): one-arm multi-point path goals
+            # (stored stage-2 paths) run in that arm's lane while the other lane moves.
+            self.declare_parameter('lane_path_goals', False)
+            self.lane_path_goals = bool(self.get_parameter('lane_path_goals').value)
             self.declare_parameter('state_gap_grace_s', 2.5)
             self.state_gap_grace_s = float(self.get_parameter('state_gap_grace_s').value)
             if not 1.0 <= self.state_gap_grace_s <= 5.0:
@@ -186,6 +190,7 @@ class ExecutionGate(Node):
             finally:
                 if sys.path and sys.path[0] == str(bridge_dir):
                     sys.path.pop(0)
+        self.lane_path_goals = getattr(self, 'lane_path_goals', False)
         self.selected_route = None
         self.guard = threading.Lock()
         # 2026-11-25 per-arm execution: `active` = exclusive both-arm execution
@@ -502,7 +507,9 @@ class ExecutionGate(Node):
                     measured = None
                     self.get_logger().warning(
                         'Goal accepted during a joint-state gap; waits for fresh feedback before motion')
-                if measured is not None and endpoint_only:
+                if measured is not None and endpoint_only and self._is_lane_path(request):
+                    ordered_points(request.trajectory, measured)
+                elif measured is not None and endpoint_only:
                     ordered_endpoint(request.trajectory, measured)
                 elif measured is not None:
                     ordered_points(request.trajectory, measured)
@@ -1101,11 +1108,26 @@ class ExecutionGate(Node):
             self.combined_endpoint_only = False
             self._release()
 
+    def _is_lane_path(self, request):
+        """lane_path_goals on + one complete arm + more than one point."""
+        return (self.lane_path_goals and self._goal_side(request) is not None
+                and len(request.trajectory.points) > 1)
+
     def execute_joint_goal(self, handle):
         side = self._goal_side(handle.request)
         if side is None:
             return self.execute_combined(handle, endpoint_only=True)
         return self.execute_arm_goal(handle, side)
+
+    def _arm_goal_target(self, trajectory, measured, side):
+        """Direct joint goal target. A lane path goal (stored stage-2 path) moves like
+        the combined gate's first choice did before: its end as one straight endpoint
+        (the straight path is checked like any direct joint goal; no drag)."""
+        if not (self.lane_path_goals and len(trajectory.points) > 1):
+            return ordered_endpoint(trajectory, measured)
+        points = ordered_points(trajectory, measured)
+        self.get_logger().info(f'{side} stored path: its end as one straight endpoint')
+        return points[-1]
 
     def _wait_arm_stable(self, handle, side, timeout=30.0):
         """Fresh samples with this arm settled; the other arm may be moving."""
@@ -1182,7 +1204,7 @@ class ExecutionGate(Node):
             return result
         try:
             measured = self._wait_arm_stable(handle, side)
-            target = ordered_endpoint(handle.request.trajectory, measured)
+            target = self._arm_goal_target(handle.request.trajectory, measured, side)
             own_target = tuple(target[offset:offset+6])
             if max(abs(a-b) for a, b in zip(measured[offset:offset+6], own_target)) <= 1e-4:
                 handle.succeed()
@@ -1282,6 +1304,14 @@ class ExecutionGate(Node):
                     except Exception as late_exc:
                         self.get_logger().error(f'{side} late Pi cancel failed: {late_exc}')
                 pending.add_done_callback(cancel_late)
+            # 2026-12-03: log the contacts here too (before, only the combined path did).
+            if ('Measured arms entered a MoveIt collision state' in str(exc) and
+                    self.last_invalid_combined is not None):
+                joints, contacts = self.last_invalid_combined
+                self.get_logger().error(
+                    f'{side} joint goal: collision-triggering measured joints_deg='
+                    f'{[round(math.degrees(q), 2) for q in joints]}; '
+                    f'contacts={contacts or "not supplied by MoveIt"}')
             if may_move:
                 self.faulted = True
             result.error_code = FollowJointTrajectory.Result.PATH_TOLERANCE_VIOLATED
