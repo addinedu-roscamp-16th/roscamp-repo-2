@@ -187,7 +187,7 @@ function heldPost(ctx, command, body, key) {
     cmds[key] = { ...accepted, result: "SENT" };
     ctx.after(2000, () => {
       result("UNCONFIRMED");
-      ctx.emit("alert_raised", { alert_id: 2, level: "WARN", code: "COMMAND_UNCONFIRMED", message: `관리 명령 ${command} 결과를 모릅니다 (${target})`, order_id: null, trip_id: null, robot_id: body.robot_id || null, product_id: null, detail: null, created_at: new Date().toISOString() });
+      ctx.emit("alert_raised", { alert_id: 2, level: "WARN", code: "COMMAND_UNCONFIRMED", message: `관리 명령 ${command} 결과를 모릅니다 (${target})`, order_id: null, trip_id: null, robot_id: body.robot_id || null, product_id: null, detail: null, created_at: at("09:50") });
     });
   }
   return reply(202, { ...accepted, result: "SENT" });

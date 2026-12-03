@@ -163,7 +163,9 @@ function render() {
       const card = h("div", "tcard");
       card.dataset.status = status;
       const title = h("div", "t-title", status);
-      if (c.holdText) title.append(h("span", "t-hold", ` · ${c.holdText}`));
+      // 상태 글이 이미 "보류"이므로 사유만 덧붙임 (holdText "보류 · 팔 장애" → "팔 장애")
+      const holdWhy = c.holdText ? c.holdText.replace(/^보류( · )?/, "") : "";
+      if (holdWhy) title.append(h("span", "t-hold", ` · ${holdWhy}`));
       card.append(title);
       card.append(h("div", "t-no", c.tripId || c.orderId));
       const sub = [c.robotId, c.itemsText].filter(Boolean).join(" · ");
