@@ -188,7 +188,6 @@ def create_app(pool: ConnectionPool, dsn: str, mode: str,
         event_type, data = row
         outgoings = route(event_type, seq, data, _now())
         if not outgoings:
-            # TODO(Q-07): alert 사건은 이번 주 WS로 보내지 않는다(설계 7.5). 칸이 정해지면 route에서 나눈다
             log.debug("보내지 않는 사건 %s seq %d", event_type, seq)
             return
         await hub.deliver(outgoings)

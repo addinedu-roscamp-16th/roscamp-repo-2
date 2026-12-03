@@ -390,7 +390,8 @@ END $$;
 -- == Task 6: NOTIFY · 처음 설정 값 ==
 
 -- 화면 전달 (OMS-05, 통신 규칙 #32 · #37): 사건은 ws_event에 넣고 같은 트랜잭션에서 NOTIFY한다.
--- 채널 ifp_events. ws_event 한 줄마다 {"seq": 순번, "t": type, "id": order_changed면 order_id, trip_changed면 trip_id, 그 밖엔 data의 id, "status": data의 status}.
+-- 채널 ifp_events. ws_event 한 줄마다 {"seq": 순번, "t": type, "id": order_changed면 order_id, trip_changed면 trip_id,
+-- alert_raised · alert_resolved면 alert_id, 그 밖엔 data의 id, "status": data의 status}.
 -- 웹 서비스가 직접 넣는 사건(관리 명령 결과 등)도 같은 INSERT 트리거로 알린다.
 CREATE FUNCTION fn_ws_event_notify() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -400,6 +401,8 @@ BEGIN
     'id', CASE NEW.type
       WHEN 'order_changed' THEN NEW.data ->> 'order_id'
       WHEN 'trip_changed' THEN NEW.data ->> 'trip_id'
+      WHEN 'alert_raised' THEN NEW.data ->> 'alert_id'
+      WHEN 'alert_resolved' THEN NEW.data ->> 'alert_id'
       ELSE NEW.data ->> 'id' END,
     'status', NEW.data ->> 'status'))::text);
   RETURN NULL;
@@ -408,7 +411,8 @@ END $$;
 CREATE TRIGGER tg_ws_event_notify AFTER INSERT ON ws_event
   FOR EACH ROW EXECUTE FUNCTION fn_ws_event_notify();
 
--- 주문 · 운반 건 · 알림은 새로 생기거나 상태가 바뀔 때 ws_event 한 줄(사건), 마감은 바뀔 때마다 NOTIFY만(상태, 순번 없음).
+-- 주문 · 운반 건은 새로 생기거나 상태가 바뀔 때 ws_event 한 줄(사건), 알림은 새로 생기면 alert_raised,
+-- 상태가 RESOLVED로 바뀌면 alert_resolved(다른 갱신은 사건 없음, 화면 알림 목록 · 설계 4.10), 마감은 바뀔 때마다 NOTIFY만(상태, 순번 없음).
 -- 주문 · 운반 건 · 알림 트리거는 커밋 때 돈다(DEFERRED). 그 트랜잭션의 마지막 값을 싣도록 표를 다시 읽어 data를 만든다.
 -- 상태가 바뀌었는지는 그 문장의 OLD · NEW로 비교한다. 같은 줄은 한 트랜잭션에서 한 번만 바뀐다고 보고 중복 제거는 없다
 -- (접수 API 설계 8.2). 트리거 인자 = 키 칼럼 이름.
@@ -438,12 +442,22 @@ BEGIN
              'items', COALESCE((SELECT jsonb_agg(jsonb_build_object(
                 'product_id', ti.product_id, 'qty_ordered', ti.qty_ordered,
                 'qty_placed', ti.qty_placed, 'qty_missing', ti.qty_missing) ORDER BY ti.product_id)
-              FROM trip_item ti WHERE ti.trip_id = t.trip_id), '[]'::jsonb))
+              FROM trip_item ti WHERE ti.trip_id = t.trip_id), '[]'::jsonb),
+             'hold_reason', CASE WHEN t.status = 'HELD' THEN
+               (SELECT h.reason FROM status_history h WHERE h.trip_id = t.trip_id ORDER BY h.history_id DESC LIMIT 1) END)
       INTO ev_data FROM trip t WHERE t.trip_id = NEW.trip_id;
   ELSE
-    ev_type := TG_TABLE_NAME;
-    SELECT jsonb_build_object('id', a.alert_id::text, 'status', a.status)
-      INTO ev_data FROM alert a WHERE a.alert_id = NEW.alert_id;
+    IF TG_OP = 'INSERT' THEN
+      ev_type := 'alert_raised';
+      SELECT jsonb_build_object('alert_id', a.alert_id, 'level', a.level, 'code', a.code, 'message', a.message,
+               'order_id', a.order_id, 'trip_id', a.trip_id, 'robot_id', a.robot_id, 'product_id', a.product_id,
+               'detail', a.detail, 'created_at', a.created_at)
+        INTO ev_data FROM alert a WHERE a.alert_id = NEW.alert_id;
+    ELSIF NEW.status = 'RESOLVED' THEN
+      ev_type := 'alert_resolved';
+      SELECT jsonb_build_object('alert_id', a.alert_id, 'code', a.code, 'resolved_at', a.resolved_at)
+        INTO ev_data FROM alert a WHERE a.alert_id = NEW.alert_id;
+    END IF;
   END IF;
 
   -- 같은 트랜잭션에서 지워진 줄이면 다시 읽을 수 없으므로 사건을 남기지 않는다.

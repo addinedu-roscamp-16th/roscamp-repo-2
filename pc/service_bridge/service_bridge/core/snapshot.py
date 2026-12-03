@@ -16,7 +16,16 @@ TRIP_JSON_SQL = """jsonb_build_object('trip_id', t.trip_id, 'order_id', t.order_
   'items', COALESCE((SELECT jsonb_agg(jsonb_build_object(
       'product_id', ti.product_id, 'qty_ordered', ti.qty_ordered,
       'qty_placed', ti.qty_placed, 'qty_missing', ti.qty_missing) ORDER BY ti.product_id)
-    FROM trip_item ti WHERE ti.trip_id = t.trip_id), '[]'::jsonb))"""
+    FROM trip_item ti WHERE ti.trip_id = t.trip_id), '[]'::jsonb),
+  'hold_reason', CASE WHEN t.status = 'HELD' THEN
+    (SELECT h.reason FROM status_history h WHERE h.trip_id = t.trip_id ORDER BY h.history_id DESC LIMIT 1) END)"""
+
+# ---- alert_raised 사건 data와 같은 모양 (fn_notify_change의 alert 가지와 같은 식, 시각 글 모양을 맞춤) ----
+ALERT_JSON_SQL = """jsonb_build_object('alert_id', a.alert_id, 'level', a.level, 'code', a.code,
+  'message', a.message, 'order_id', a.order_id, 'trip_id', a.trip_id, 'robot_id', a.robot_id,
+  'product_id', a.product_id, 'detail', a.detail, 'created_at', a.created_at)"""
+# 관리자 스냅샷에 싣는 열린 알림 수 한도 (최근 순)
+ALERT_LIMIT = 100
 
 
 # ---- 주문 품목 [{product_id, qty}] (order_item의 주문 수량, 상품 번호 순, N-06) ----
@@ -75,6 +84,14 @@ def customer_snapshot(conn: psycopg.Connection, account_id: int, mode: str,
     }
 
 
+def alerts(conn: psycopg.Connection) -> list[dict]:
+    """열린 알림, 최근 것부터 ALERT_LIMIT개. 모양은 alert_raised 사건 data와 같다 (설계 4.10)."""
+    rows = conn.execute(
+        f"SELECT {ALERT_JSON_SQL} FROM alert a WHERE a.status = 'OPEN' "
+        f"ORDER BY a.created_at DESC, a.alert_id DESC LIMIT %s", (ALERT_LIMIT,)).fetchall()
+    return [r[0] for r in rows]
+
+
 # ---- 관리자 작업 상태: 스냅샷 안과 WS work_state가 같은 모양 ----
 def work_state(mode: str, central: str, run_mode: RunModeView) -> dict:
     """run_mode: 브리지가 DB에서 읽은 값과 central 반영 여부 (로드맵 #9)."""
@@ -97,4 +114,5 @@ def admin_snapshot(conn: psycopg.Connection, mode: str, robots: list[dict], cent
         "robots": robots,
         "work_state": work_state(mode, central, run_mode),
         "stock": stock(conn),
+        "alerts": alerts(conn),
     }

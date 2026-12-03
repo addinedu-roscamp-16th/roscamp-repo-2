@@ -207,7 +207,7 @@ Table run_state {
 
 Table ws_event {
   seq bigint [pk, increment, note: '화면 WS 사건 순번. 다시 연결하면 since_seq 뒤만 보냄']
-  type text [not null, note: '사건 종류 (order_changed · trip_changed · alert 상태 변화, 관리 명령 결과 등)']
+  type text [not null, note: '사건 종류 (order_changed · trip_changed · alert_raised · alert_resolved, 관리 명령 결과 등)']
   data jsonb [not null, note: '사건 내용']
   created_at timestamptz [not null, default: `now()`]
   Note: '화면 WS 사건 (OMS-05, 통신 규칙 #32 · #37). 같은 트랜잭션에서 INSERT 후 NOTIFY (INSERT 트리거). 주문 · 운반 건 · 알림 상태 변화는 트리거가 넣음'

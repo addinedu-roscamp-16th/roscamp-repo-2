@@ -53,20 +53,69 @@ def test_no_notify_when_status_unchanged(conn, conn_factory):
     assert _drain(lc) == []
 
 
-def test_alert_and_close_notify(conn, conn_factory):
-    acc = make_account(conn)
+ALERT_KEYS = {"alert_id", "level", "code", "message", "order_id", "trip_id", "robot_id", "product_id",
+              "detail", "created_at"}
+
+
+def test_alert_insert_is_alert_raised(conn, conn_factory):
+    pid = make_product(conn, "cider")
+    _, (tid,) = make_order(conn, make_account(conn), [{pid: 1}])
     lc = _listen(conn_factory)
+    aid = conn.execute(
+        "insert into alert (level, code, source, message, trip_id, detail) "
+        "values ('WARN', 'X', 'web', 'm', %s, '{\"k\": 1}') returning alert_id", (tid,)).fetchone()[0]
+    got = _drain(lc)
+    assert _no_seq(got) == [{"t": "alert_raised", "id": str(aid)}]
+    typ, data = conn.execute("select type, data from ws_event where seq = %s", (got[0]["seq"],)).fetchone()
+    assert typ == "alert_raised" and set(data) == ALERT_KEYS
+    assert data["alert_id"] == aid and isinstance(data["alert_id"], int)
+    assert (data["level"], data["code"], data["message"], data["trip_id"]) == ("WARN", "X", "m", tid)
+    assert data["detail"] == {"k": 1} and data["created_at"] and data["robot_id"] is None
+
+
+def test_alert_resolved_only_when_status_becomes_resolved(conn, conn_factory):
     aid = conn.execute("insert into alert (level, code, source, message) values ('WARN', 'X', 'web', 'm') "
                        "returning alert_id").fetchone()[0]
+    lc = _listen(conn_factory)
+    conn.execute("update alert set detail = '{\"a\": 2}' where alert_id = %s", (aid,))
+    assert _drain(lc) == []
+    conn.execute("update alert set status = 'RESOLVED', resolved_at = now() where alert_id = %s", (aid,))
+    got = _drain(lc)
+    assert _no_seq(got) == [{"t": "alert_resolved", "id": str(aid)}]
+    typ, data = conn.execute("select type, data from ws_event where seq = %s", (got[0]["seq"],)).fetchone()
+    assert typ == "alert_resolved" and set(data) == {"alert_id", "code", "resolved_at"}
+    assert (data["alert_id"], data["code"]) == (aid, "X") and data["resolved_at"] is not None
+
+
+def test_close_notifies_without_seq(conn, conn_factory):
+    acc = make_account(conn)
+    lc = _listen(conn_factory)
     cid = start_close(conn, acc)
     got = _drain(lc)
-    assert _no_seq(got) == [{"t": "alert", "id": str(aid), "status": "OPEN"},
-                            {"t": "stock_close", "id": str(cid), "status": "IN_PROGRESS"}]
-    # 알림은 사건(순번 있음), 마감은 상태(순번 없음, ws_event에 안 남음)
-    assert "seq" in got[0] and "seq" not in got[1]
-    assert conn.execute("select type, data from ws_event where type = 'alert'").fetchone() == (
-        "alert", {"id": str(aid), "status": "OPEN"})
+    assert got == [{"t": "stock_close", "id": str(cid), "status": "IN_PROGRESS"}]
     assert conn.execute("select count(*) from ws_event where type = 'stock_close'").fetchone()[0] == 0
+
+
+def test_trip_changed_carries_hold_reason_only_while_held(conn):
+    acc = make_account(conn)
+    pid = make_product(conn, "cider")
+    order_id, (tid,) = make_order(conn, acc, [{pid: 1}])
+
+    def last():
+        return conn.execute("select data from ws_event where type = 'trip_changed' and data ->> 'trip_id' = %s "
+                            "order by seq desc limit 1", (tid,)).fetchone()[0]
+
+    assert last()["hold_reason"] is None  # RECEIVED로 만든 처음 사건
+    with conn.transaction():
+        conn.execute("update trip set status = 'HELD' where trip_id = %s", (tid,))
+        conn.execute("insert into status_history (order_id, trip_id, from_status, to_status, reason, actor) "
+                     "values (%s, %s, 'RECEIVED', 'HELD', 'ARM_FAULT', 'SYSTEM')", (order_id, tid))
+    assert last()["hold_reason"] == "ARM_FAULT" and last()["status"] == "HELD"
+    with conn.transaction():
+        conn.execute("update trip set status = 'ASSIGNED' where trip_id = %s", (tid,))
+        conn.execute("insert into status_history (order_id, trip_id, from_status, to_status, actor) "
+                     "values (%s, %s, 'HELD', 'ASSIGNED', 'SYSTEM')", (order_id, tid))
+    assert last()["hold_reason"] is None and last()["status"] == "ASSIGNED"
 
 
 def test_insert_in_one_tx_carries_items(conn_factory):
@@ -96,13 +145,6 @@ def test_rollback_writes_no_event(conn_factory):
     c.rollback()
     assert _drain(lc) == []
     assert c.execute("select count(*) from ws_event").fetchone()[0] == before
-
-
-def test_alert_event_shape_unchanged(conn):
-    aid = conn.execute("insert into alert (level, code, source, message) values ('WARN', 'X', 'web', 'm') "
-                       "returning alert_id").fetchone()[0]
-    assert conn.execute("select type, data from ws_event where type = 'alert'").fetchall() == [
-        ("alert", {"id": str(aid), "status": "OPEN"})]
 
 
 def test_ws_event_seq_increases_and_web_insert_notifies(conn, conn_factory):

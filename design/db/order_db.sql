@@ -379,7 +379,7 @@ COMMENT ON TABLE "ws_event" IS '화면 WS 사건 (OMS-05, 통신 규칙 #32 · #
 
 COMMENT ON COLUMN "ws_event"."seq" IS '화면 WS 사건 순번. 다시 연결하면 since_seq 뒤만 보냄';
 
-COMMENT ON COLUMN "ws_event"."type" IS '사건 종류 (order_changed · trip_changed · alert 상태 변화, 관리 명령 결과 등)';
+COMMENT ON COLUMN "ws_event"."type" IS '사건 종류 (order_changed · trip_changed · alert_raised · alert_resolved, 관리 명령 결과 등)';
 
 COMMENT ON COLUMN "ws_event"."data" IS '사건 내용';
 

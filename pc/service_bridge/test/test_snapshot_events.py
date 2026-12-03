@@ -1,5 +1,6 @@
 """고객 말 · 스냅샷 · 사건 나누기 시험."""
 import datetime
+import json
 
 from service_bridge.core.customer import STATUS_TEXT, status_text
 from service_bridge.core.events import Outgoing, envelope, read_event, route
@@ -44,7 +45,18 @@ def test_route_trip_changed_admin_only():
 
 
 def test_route_alert_dropped():
+    # 옛 사건 이름 alert는 더는 만들지 않는다. 알려 주지 않는 사건은 빈 목록
     assert route("alert", 1, {"id": "5", "status": "OPEN"}, "T") == []
+
+
+def test_route_alert_events_admin_only():
+    raised = {"alert_id": 5, "level": "WARN", "code": "X", "message": "m", "order_id": None, "trip_id": None,
+              "robot_id": None, "product_id": None, "detail": None, "created_at": "2026-12-03T00:00:00+00:00"}
+    assert route("alert_raised", 4, raised, "T") == [
+        Outgoing("admin", None, {"type": "alert_raised", "seq": 4, "ts": "T", "data": raised})]
+    resolved = {"alert_id": 5, "code": "X", "resolved_at": "2026-12-03T00:01:00+00:00"}
+    assert route("alert_resolved", 5, resolved, "T") == [
+        Outgoing("admin", None, {"type": "alert_resolved", "seq": 5, "ts": "T", "data": resolved})]
 
 
 def test_envelope_omits_seq_when_none():
@@ -117,7 +129,7 @@ def test_admin_snapshot_shape(conn, seeded):
     _place(conn, seeded, "tester2", "k2")
     robots = [{"robot_id": "pode1"}]
     snap = admin_snapshot(conn, "NORMAL", robots, "SYNCING", RunModeView("RUN", True))
-    assert set(snap) == {"orders", "trips", "robots", "work_state", "stock"}
+    assert set(snap) == {"orders", "trips", "robots", "work_state", "stock", "alerts"}
     assert [o["status"] for o in snap["orders"]] == ["RECEIVED", "RECEIVED"]
     # N-06: 관리자 주문 줄에도 품목 · 접수 시각
     first = snap["orders"][0]
@@ -162,3 +174,56 @@ def test_route_command_result_admin_only():
          "result": "ACCEPTED", "reason": "", "detail": ""}
     assert route("command_result", 3, d, "T") == [
         Outgoing("admin", None, {"type": "command_result", "seq": 3, "ts": "T", "data": d})]
+
+
+def _alert(conn, code, **cols):
+    keys = ["level", "code", "source", "message", *cols]
+    vals = ["WARN", code, "web", f"m-{code}", *cols.values()]
+    return conn.execute(
+        f"INSERT INTO alert ({', '.join(keys)}) VALUES ({', '.join(['%s'] * len(vals))}) RETURNING alert_id",
+        vals).fetchone()[0]
+
+
+def test_admin_snapshot_alerts_open_recent_first(conn, seeded):
+    a1, a2, a3 = (_alert(conn, c) for c in ("A", "B", "C"))
+    conn.execute("UPDATE alert SET status='RESOLVED', resolved_at=now() WHERE alert_id=%s", (a2,))
+    snap = admin_snapshot(conn, "NORMAL", [], "RUNNING", RunModeView("RUN", True))
+    assert [a["alert_id"] for a in snap["alerts"]] == [a3, a1]
+    for a in snap["alerts"]:  # 사건 data와 같은 모양
+        _, ev = conn.execute("SELECT type, data FROM ws_event WHERE type='alert_raised' "
+                             "AND (data->>'alert_id')::bigint=%s", (a["alert_id"],)).fetchone()
+        assert ev == a
+
+
+def test_admin_snapshot_alerts_limited(conn, seeded):
+    from service_bridge.core.snapshot import ALERT_LIMIT
+    ids = [_alert(conn, "N") for _ in range(ALERT_LIMIT + 2)]
+    snap = admin_snapshot(conn, "NORMAL", [], "RUNNING", RunModeView("RUN", True))
+    assert [a["alert_id"] for a in snap["alerts"]] == ids[::-1][:ALERT_LIMIT]
+
+
+def test_admin_snapshot_trip_hold_reason(conn, seeded):
+    res = _place(conn, seeded, "tester", "k1")
+    tid = res.trip_ids[0]
+    with conn.transaction():
+        conn.execute("UPDATE trip SET status='HELD' WHERE trip_id=%s", (tid,))
+        conn.execute("INSERT INTO status_history (order_id, trip_id, from_status, to_status, reason, actor) "
+                     "VALUES (%s, %s, 'RECEIVED', 'HELD', 'FLEET_RESTART', 'SYSTEM')", (res.order_id, tid))
+    snap = admin_snapshot(conn, "NORMAL", [], "RUNNING", RunModeView("RUN", True))
+    trip, = [t for t in snap["trips"] if t["trip_id"] == tid]
+    _, ev = conn.execute("SELECT type, data FROM ws_event WHERE type='trip_changed' AND data->>'trip_id'=%s "
+                         "ORDER BY seq DESC LIMIT 1", (tid,)).fetchone()
+    assert trip["hold_reason"] == "FLEET_RESTART" == ev["hold_reason"]
+    assert trip == ev
+
+
+def test_customer_snapshot_has_no_alerts_or_hold_reason(conn, seeded):
+    res = _place(conn, seeded, "tester", "k1")
+    _alert(conn, "A")
+    with conn.transaction():
+        conn.execute("UPDATE trip SET status='HELD' WHERE trip_id=%s", (res.trip_ids[0],))
+        conn.execute("INSERT INTO status_history (order_id, trip_id, to_status, reason, actor) "
+                     "VALUES (%s, %s, 'HELD', 'ARM_FAULT', 'SYSTEM')", (res.order_id, res.trip_ids[0]))
+    snap = customer_snapshot(conn, seeded["accounts"]["tester"], "NORMAL", "RUN")
+    assert set(snap) == {"orders", "stock", "limits", "notice"}
+    assert "hold_reason" not in json.dumps(snap)

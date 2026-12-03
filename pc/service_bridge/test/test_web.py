@@ -239,7 +239,7 @@ def test_ws_first_message_is_snapshot(client, seeded):
     with client.websocket_connect("/ws/admin") as ws:
         m = recv(ws)
         assert m["type"] == "snapshot" and "seq" not in m and m["ts"]
-        assert set(m["data"]) == {"orders", "trips", "robots", "work_state", "stock"}
+        assert set(m["data"]) == {"orders", "trips", "robots", "work_state", "stock", "alerts"}
     acc = seeded["accounts"]["tester"]
     with client.websocket_connect(f"/ws/customer?account_id={acc}") as ws:
         m = recv(ws)
@@ -791,3 +791,47 @@ def test_static_mount_does_not_shadow_api(client, seeded):
     assert (r.status_code, r.json()["code"]) == (400, "BAD_REQUEST")
     r = _post(client, _body(seeded))
     assert r.status_code == 202
+
+
+# ---- 알림 사건 · 보류 사유 (설계 4.10) ----
+def test_admin_gets_alert_events_customer_does_not(client, conn, seeded):
+    acc = seeded["accounts"]["tester"]
+    with client.websocket_connect("/ws/admin") as wa, \
+            client.websocket_connect(f"/ws/customer?account_id={acc}") as wc:
+        recv(wa), recv(wc)
+        oid = _post(client, _body(seeded)).json()["order_id"]
+        trip = f"{oid}-1"
+        recv_until(wc, "order_changed")
+        aid = conn.execute("INSERT INTO alert (level, code, source, message, trip_id) "
+                           "VALUES ('WARN', 'X', 'web', 'm', %s) RETURNING alert_id", (trip,)).fetchone()[0]
+        raised = recv_until(wa, "alert_raised")
+        assert raised["data"]["code"] == "X" and raised["data"]["alert_id"] == aid
+        conn.execute("UPDATE alert SET status='RESOLVED', resolved_at=now() WHERE alert_id=%s", (aid,))
+        assert recv_until(wa, "alert_resolved")["data"]["alert_id"] == aid
+        with conn.transaction():
+            conn.execute("UPDATE trip SET status='HELD' WHERE trip_id=%s", (trip,))
+            conn.execute("INSERT INTO status_history (order_id, trip_id, to_status, reason, actor) "
+                         "VALUES (%s, %s, 'HELD', 'ARM_FAULT', 'SYSTEM')", (oid, trip))
+        held = recv_until(wa, "trip_changed")
+        while held["data"]["status"] != "HELD":
+            held = recv_until(wa, "trip_changed")
+        assert held["data"]["hold_reason"] == "ARM_FAULT"
+        got = drain(wc, 0.7)
+        assert not {"alert_raised", "alert_resolved", "trip_changed"} & {m["type"] for m in got}
+        for m in got:
+            if m["type"] == "order_changed":
+                assert set(m["data"]) == {"order_id", "status_text"}
+        assert "hold_reason" not in json.dumps(got)
+
+
+def test_unconfirmed_command_alert_reaches_admin_ws(client, conn, seeded):
+    from service_bridge.core.admin_commands import DETAIL_NO_ANSWER, record_unconfirmed
+    trip = _held(client, conn, seeded)
+    key = str(uuid.uuid4())
+    assert _cmd(client, seeded, key=key, trip_id=trip).status_code == 202
+    with client.websocket_connect("/ws/admin") as wa:
+        recv(wa)
+        assert record_unconfirmed(conn, key, DETAIL_NO_ANSWER) is True
+        got = {m["type"]: m for m in drain(wa, 0.7)}
+        assert got["command_result"]["data"]["result"] == "UNCONFIRMED"
+        assert got["alert_raised"]["data"]["code"] == "COMMAND_UNCONFIRMED"
