@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from multi_pick.fleet_link import (APP_TO_ARM_STATE, ARMS, FleetLink, MODE_UNKNOWN, RequestMemory,
                                    SnapshotBox, app_idle, arm_state_fields, fill_feedbacks,
-                                   split_placed)
+                                   kind_results, placed_kinds, split_placed)
 
 # 실물 도메인 83과 섞이지 않게, 그리고 앞 테스트의 노드가 발견 정보에 남아 목표를 잃지 않게
 # ROS 테스트마다 다른 도메인을 쓴다(84~99를 돌아가며).
@@ -340,6 +340,32 @@ class FillGoalCheckTests(unittest.TestCase):
         self.assertEqual(split_placed([('choco_bar', 2)], 0), ([], [('choco_bar', 2)]))
 
 
+class KindCountTests(unittest.TestCase):
+    """12-04 관제 안내 K-V (종류별 담은 수, contract 1.5)."""
+
+    def test_kind_results_mixed_order(self):
+        # K-V4: {mentos 2, choco_bar 1}, 초코바 안 보임 -> 멘토스 2 담음, missing choco_bar 1
+        items = [('mentos', 2), ('choco_bar', 1)]
+        self.assertEqual(kind_results(items, {'mentos': 2}, {}),
+                         ([('mentos', 2)], [], [('choco_bar', 1)]))
+        # K-V5: 멘토스 쥔 채 끝 -> uncertain, missing에서 빠짐
+        self.assertEqual(kind_results(items, {'choco_bar': 1}, {'mentos': 1}),
+                         ([('choco_bar', 1)], [('mentos', 1)], [('mentos', 1)]))
+
+    def test_placed_kinds_from_snapshot(self):
+        # K-V1: 초코바를 먼저 담음
+        snap = dict(IDLE_SNAPSHOT, fleet_goal={'captured': True, 'placed': 1,
+                                               'placed_kinds': {'choco_bar': 1, 'mentos': 0}})
+        self.assertEqual(placed_kinds(snap), [('choco_bar', 1)])
+        self.assertEqual(placed_kinds(IDLE_SNAPSHOT), [])
+
+    def test_fake_fleet_multi_kind_command(self):
+        from multi_pick.fake_fleet import parse_command
+        self.assertEqual(parse_command('fill 2 mentos 1 choco_bar'),
+                         ('fill_items', [('mentos', 2), ('choco_bar', 1)]))
+        self.assertEqual(parse_command('fill 2 mentos x choco_bar')[0], 'error')
+
+
 class FillFeedbackTests(unittest.TestCase):
     def test_capturing(self):
         snap = dict(IDLE_SNAPSHOT, fleet_goal={'captured': False, 'placed': 0})
@@ -396,37 +422,161 @@ class AppFillTests(unittest.TestCase):
         return app
 
     def _goal(self, app, **change):
-        app.fleet_goal = dict({'goal': 7, 'order_id': 'O-1', 'classes': {'chocolate_bar'},
-                               'requested': 2, 'found': 2, 'placed_start': 0, 'captured': True,
-                               'canceled': False, 'error': False}, **change)
+        goal = dict({'goal': 7, 'order_id': 'O-1', 'classes': {'chocolate_bar'},
+                     'requested': 2, 'found': 2, 'placed_start': 0, 'captured': True,
+                     'canceled': False, 'error': False}, **change)
+        # 12-04: per-class counts (one kind unless the test gives them)
+        cls = 'chocolate_bar'
+        goal.setdefault('requested_by', {cls: goal['requested']})
+        goal.setdefault('need_by', dict(goal['requested_by']))
+        goal.setdefault('found_by', {} if goal['found'] is None else {cls: goal['found']})
+        goal.setdefault('placed_by', {})
+        goal.setdefault('dropped_by', {cls: goal['dropped']} if goal.get('dropped') else {})
+        goal.setdefault('class_kind', {cls: 'choco_bar'})
+        app.fleet_goal = goal
 
     def test_end_cases(self):
+        two, one = {'choco_bar': 2}, {'choco_bar': 1}   # 12-04: per kind
+        held = {'arm': 'left', 'class_name': 'chocolate_bar'}
         cases = [
-            ({}, {}, (True, 2, '')),
-            ({'found': 1}, {}, (False, 2, 'RECOGNITION_ERROR')),   # 11-27 contract: success=false
-            ({'error': True}, {}, (False, 2, 'RECOGNITION_ERROR')),
+            ({}, {}, (True, two, '')),
+            ({'found': 1}, {}, (False, two, 'RECOGNITION_ERROR')),   # 11-27 contract: success=false
+            ({'error': True}, {}, (False, two, 'RECOGNITION_ERROR')),
             ({'canceled': True}, {'operator_paused': True,
                                   'fleet_last_pause': ('fleet canceled', None, False)},
-             (False, 2, 'CANCELED')),
+             (False, two, 'CANCELED')),
             # 11-27 fleet note: a dropped item counts as uncertain at the end
-            ({'canceled': True, 'dropped': 1}, {'operator_paused': True}, (False, 2, 'CANCELED', 1)),
+            ({'canceled': True, 'dropped': 1}, {'operator_paused': True}, (False, two, 'CANCELED', one)),
             # PH-09: an item still held at the end -> uncertain
-            ({'canceled': True}, {'operator_paused': True, 'held_jobs': [{'arm': 'left'}]},
-             (False, 2, 'CANCELED', 1)),
+            ({'canceled': True}, {'operator_paused': True, 'held_jobs': [held]},
+             (False, two, 'CANCELED', one)),
             # 11-27: placed already (B return) -> not uncertain
             ({'canceled': True}, {'operator_paused': True,
-                                  'held_jobs': [{'arm': 'left', 'fleet_released': True}]},
-             (False, 2, 'CANCELED')),
+                                  'held_jobs': [dict(held, fleet_released=True)]},
+             (False, two, 'CANCELED')),
         ]
         for goal_change, app_change, expected in cases:
             app = self._app()
-            self._goal(app, **goal_change)
+            self._goal(app, placed_by={'chocolate_bar': 2}, **goal_change)
             app.fleet_placed = 2
             for key, value in app_change.items():
                 setattr(app, key, value)
             app._fleet_check_goal_end()
             self.assertEqual(app.fleet.finished, [(7,) + expected], (goal_change, app_change))
             self.assertIsNone(app.fleet_goal)
+
+    def _two_kinds(self, app, **change):
+        self._goal(app, **dict({'classes': {'mentos', 'chocolate_bar'}, 'requested': 3,
+                                'requested_by': {'mentos': 2, 'chocolate_bar': 1},
+                                'found_by': {'mentos': 2, 'chocolate_bar': 1}, 'found': 3,
+                                'class_kind': {'mentos': 'mentos', 'chocolate_bar': 'choco_bar'}},
+                               **change))
+
+    def test_short_when_one_kind_missing(self):
+        # K-V4: 멘토스 3개 보여도 초코바가 없으면 실패
+        app = self._app()
+        self._two_kinds(app, found_by={'mentos': 3}, placed_by={'mentos': 2})
+        app._fleet_check_goal_end()
+        self.assertEqual(app.fleet.finished, [(7, False, {'mentos': 2}, 'RECOGNITION_ERROR')])
+
+    def test_item_held_in_a_is_uncertain(self):
+        # K-V5 (12-04 사용자 결정): 하강을 시작한 A 물건도 uncertain
+        import tempfile
+        app = self._app()
+        self._two_kinds(app, canceled=True, placed_by={'chocolate_bar': 1})
+        app.operator_paused = True
+        with tempfile.TemporaryDirectory() as folder:
+            app.preview_file = Path(folder) / 'preview.json'
+            app.active_arm = 'left'
+            app.active_object = {'id': 'o1', 'class_name': 'mentos'}
+            app._fleet_check_goal_end()  # no descend_attempt.json yet -> not held
+            self.assertEqual(app.fleet.finished, [(7, False, {'choco_bar': 1}, 'CANCELED')])
+            app.fleet.finished.clear()
+            self._two_kinds(app, canceled=True, placed_by={'chocolate_bar': 1})
+            (Path(folder) / 'descend_attempt.json').write_text('{}')
+            app._fleet_check_goal_end()
+        self.assertEqual(app.fleet.finished,
+                         [(7, False, {'choco_bar': 1}, 'CANCELED', {'mentos': 1})])
+
+    def test_recapture_need_by_kind(self):
+        app = self._app()
+        self._two_kinds(app, placed_by={'chocolate_bar': 1}, dropped_by={'mentos': 1})
+        with patch.object(type(app), '_freeze', return_value=False), \
+                patch.object(type(app), '_fleet_write_snapshot'):
+            app._fleet_recapture()
+        self.assertEqual(app.fleet_goal['need_by'], {'mentos': 1, 'chocolate_bar': 0})
+        self.assertEqual(app.fleet_goal['need'], 1)
+
+    def test_lane_queue_keeps_kind_counts(self):
+        # K-V3: 멘토스 3 · 초코바 1 보임, 요청 {mentos 2, choco_bar 1} -> 2 + 1만 큐
+        import sys
+        import numpy as np
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts' / 'multi_pick'))
+        import sam_multi_lane
+        app = sam_multi_lane.LaneApp.__new__(sam_multi_lane.LaneApp)
+        T = np.eye(4)
+        T[0, 3] = 0.4
+        app.live_poses = SimpleNamespace(T_right_left=T)
+        self._two_kinds(app, need_by={'mentos': 2, 'chocolate_bar': 1})
+        objects = [{'id': f'm{i}', 'class_name': 'mentos', 'center_xyz_mm': [100 * i, 100, 20]}
+                   for i in range(3)] + [{'id': 'c', 'class_name': 'chocolate_bar',
+                                          'center_xyz_mm': [390, 100, 20]}]
+        with patch.object(sam_multi_lane, 'reach_of', return_value={'left': True, 'right': True}):
+            queue = app._order_by_side(objects, ['left', 'right', 'left'])
+        self.assertEqual(sorted(o['class_name'] for o in queue),
+                         ['chocolate_bar', 'mentos', 'mentos'])
+
+    def test_lane_spare_same_kind_only(self):
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts' / 'multi_pick'))
+        import sam_multi_lane
+        app = sam_multi_lane.LaneApp.__new__(sam_multi_lane.LaneApp)
+        self._two_kinds(app)
+        app.active_arm = 'left'
+        app.active_object = {'id': 'bad', 'class_name': 'mentos'}
+        app.held_jobs, app.place_child = [], None
+        app.fleet_spares = [{'id': 'c', 'class_name': 'chocolate_bar'}]
+        with patch.object(sam_multi_lane, 'reach_of', return_value={'left': True, 'right': True}), \
+                patch.object(sam_multi_lane.ScanApp, '_fleet_replan_with_spare') as spare, \
+                patch.object(type(app), '_postpone_failed_plan', return_value=True) as postpone:
+            app._fleet_replan_with_spare(1)
+        spare.assert_not_called()       # no mentos spare -> handled as without spares
+        postpone.assert_called_once()
+        app.fleet_spares.append({'id': 'm', 'class_name': 'mentos'})
+        with patch.object(sam_multi_lane, 'reach_of', return_value={'left': True, 'right': True}), \
+                patch.object(sam_multi_lane.ScanApp, '_fleet_replan_with_spare',
+                             side_effect=lambda code: self.assertEqual(
+                                 [o['id'] for o in app.fleet_spares], ['m'])) as spare:
+            app._fleet_replan_with_spare(1)
+        spare.assert_called_once()
+        self.assertEqual(sorted(o['id'] for o in app.fleet_spares), ['c', 'm'])
+
+    def test_lane_u_restarts_c_then_peer_fine(self):
+        # 12-04 (나)(ㄱ): C failed before motion while the other arm was in fine
+        import sys
+        import tempfile
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts' / 'multi_pick'))
+        import sam_multi_lane
+        app = sam_multi_lane.LaneApp.__new__(sam_multi_lane.LaneApp)
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / 'placement_checkpoint.json').write_text('{"stage": "at_pre_place"}')
+            app.held_jobs = [{'arm': 'left', 'folder': Path(folder), 'stage': 'STAGE3_PLACE',
+                              'stage_ok': False}]
+            app.operator_paused = True
+            app.preview_file = None
+            app.recovery = {'arm': 'right', 'phase': 'fine_y', 'object': 'object_3'}
+            calls = []
+            with patch.object(type(app), '_recover_place',
+                              side_effect=lambda: (calls.append('C'),
+                                                   setattr(app, 'place_child', object()))), \
+                    patch.object(type(app), 'recover_fine',
+                                 side_effect=lambda r, **kw: (calls.append(('fine', kw)),
+                                                              setattr(app, 'recovery', None))):
+                app.recover_work()
+            self.assertEqual(calls, ['C', ('fine', {'peer_placing': True})])
+            # C already lowered (checkpoint moved on) -> not this path
+            (Path(folder) / 'placement_checkpoint.json').write_text('{"stage": "gripper_released"}')
+            self.assertFalse(app._c_not_started(app.held_jobs[0]))
 
     def test_pause_keeps_goal_open(self):
         # 11-27 user decision (나): P, worker failure and fine failure all wait for resume / reset
@@ -458,7 +608,7 @@ class AppFillTests(unittest.TestCase):
 
     def test_resume_after_return_recaptures_remaining(self):
         app = self._app()
-        self._goal(app, returned=True, requested=3, dropped=1)
+        self._goal(app, returned=True, requested=3, dropped=1, placed_by={'chocolate_bar': 1})
         app.fleet = FleetLink()
         app.fleet_placed = 1
         app.fleet.push_command({'type': 'resume', 'arm': 'left'})
@@ -636,9 +786,9 @@ class AppFillTests(unittest.TestCase):
 
     def test_bridge_restart_stops_and_drops_goal(self):
         app = self._app()
-        self._goal(app)
+        self._goal(app, placed_by={'chocolate_bar': 1})
         app.queue_started = True
-        app.held_jobs = [{'arm': 'left'}]
+        app.held_jobs = [{'arm': 'left', 'class_name': 'chocolate_bar'}]
         app.fleet_placed = 1
         app.fleet = FleetLink()
         calls = []
@@ -649,7 +799,8 @@ class AppFillTests(unittest.TestCase):
             app._fleet_tick()
         self.assertEqual(calls, ['fleet: left bridge restarted'])
         self.assertIsNone(app.fleet_goal)
-        finish.assert_called_once_with(7, False, 1, 'CANCELED', uncertain=1)
+        finish.assert_called_once_with(7, False, {'choco_bar': 1}, 'CANCELED',
+                                        uncertain={'choco_bar': 1})
 
     def test_heartbeat_flag(self):
         app = self._app()
@@ -904,7 +1055,7 @@ class FakeFleetLiveTests(TestDomain, unittest.TestCase):
         self.assertIn('[GOAL ] O-TEST-0001 sent: choco_bar x2', text)
         self.assertIn('[LEFT ] PLACING    placed 1/2', text)
         self.assertIn('[RIGHT] PICKING    placed 1/2', text)
-        self.assertIn('[RESULT] success=True placed=choco_bar x2 missing=- reason=-', text)
+        self.assertIn('[RESULT] success=True placed=choco_bar x2 missing=- uncertain=- reason=-', text)
         self.assertIn('[STATE] LEFT=PLACING', text)
         self.assertEqual(text.count('[LEFT ] PLACING'), 1)  # 같은 피드백은 한 번만 출력
 
@@ -922,7 +1073,7 @@ class FakeFleetLiveTests(TestDomain, unittest.TestCase):
             lambda: self.fleet._goal_handle is not None and self.fleet._goal_handle is not SENDING))
         self.fleet.cancel()
         self.assertTrue(wait_until(lambda: self.fleet.results))
-        self.assertIn('[RESULT] success=False placed=- missing=choco_bar x1 reason=CANCELED',
+        self.assertIn('[RESULT] success=False placed=- missing=choco_bar x1 uncertain=- reason=CANCELED',
                       '\n'.join(self.lines))
 
     def test_bad_mode_is_rejected(self):

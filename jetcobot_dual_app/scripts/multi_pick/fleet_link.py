@@ -125,6 +125,26 @@ def fill_feedbacks(snapshot):
     return out
 
 
+def placed_kinds(snapshot):
+    """[(kind, n)]: 이 목표에서 두 팔이 담은 종류별 누적 (12-04 contract 1.5 feedback placed, 0은 뺌)."""
+    goal = snapshot.get('fleet_goal') or {}
+    return [(kind, int(n)) for kind, n in (goal.get('placed_kinds') or {}).items() if n]
+
+
+def kind_results(items, placed, uncertain):
+    """12-04 종류별 결과. items 요청 [(kind, count)], placed · uncertain {kind: n}
+    -> (placed [(kind, n)], uncertain [(kind, n)], missing [(kind, n)]). missing = 요청 - placed - uncertain."""
+    wanted = {}
+    for kind, count in items:
+        wanted[kind] = wanted.get(kind, 0) + count
+    done = [(kind, int(n)) for kind, n in placed.items() if n]
+    held = [(kind, int(n)) for kind, n in uncertain.items() if n]
+    missing = [(kind, count - placed.get(kind, 0) - uncertain.get(kind, 0))
+               for kind, count in wanted.items()
+               if count - placed.get(kind, 0) - uncertain.get(kind, 0) > 0]
+    return done, held, missing
+
+
 def split_placed(items, placed):
     """요청 [(kind, count)]와 담은 수 -> (placed [(kind, n)], missing [(kind, n)]). 요청 순서대로 채운다."""
     done, missing = [], []
@@ -239,6 +259,7 @@ class FleetLink:
         self._goal_lock = threading.Lock()
         self._goal = None          # 진행 중인 담기 목표 {'id', 'done', 'result'}
         self._goal_count = 0
+        self._last_feedback = ('', '')  # 12-04: 마지막으로 보낸 feedback (arm_id, phase)
         self._stopping = threading.Event()
 
     # ---- 앱 ↔ fleet 연결 ----
@@ -603,21 +624,32 @@ class FleetLink:
         """앱 메인 스레드가 부른다: 목표 결과를 넘기고 끝낸다(기다리지 않음).
 
         uncertain = 끝날 때 쥐고 있던 상품 수(PH-09).
+        12-04: placed · uncertain은 종류별 {kind: n}으로도 받는다(앱은 이쪽). 숫자면 예전처럼
+        요청 순서대로 나눈다(시작 전 거절 등 0일 때).
         """
         with self._goal_lock:
             slot = self._goal
         if slot is None or slot['id'] != goal_id:
             return
-        slot['result'] = (bool(success), int(placed), str(reason), int(uncertain))
+        if isinstance(placed, dict):
+            placed, uncertain = dict(placed), dict(uncertain or {})
+        else:
+            placed, uncertain = int(placed), int(uncertain)
+        slot['result'] = (bool(success), placed, str(reason), uncertain)
         slot['done'].set()
 
     def _fill_result(self, goal, success, placed, reason, uncertain=0):
         from fleet_interfaces.action import FillBasket
         from fleet_interfaces.msg import OrderItem
 
-        done, rest = split_placed([(item.kind, int(item.count)) for item in goal.items], placed)
-        # PH-09: 쥐고 있던 상품은 못 담은 것(missing)에서 빼서 uncertain으로 싣는다(겹쳐 세지 않음).
-        held, missing = split_placed(rest, uncertain)
+        items = [(item.kind, int(item.count)) for item in goal.items]
+        if isinstance(placed, dict):
+            # 12-04 관제 K-I6: 종류별 실제 값 (종류를 섞어 담으므로 요청 순서로 나누지 않는다)
+            done, held, missing = kind_results(items, placed, uncertain)
+        else:
+            done, rest = split_placed(items, placed)
+            # PH-09: 쥐고 있던 상품은 못 담은 것(missing)에서 빼서 uncertain으로 싣는다(겹쳐 세지 않음).
+            held, missing = split_placed(rest, uncertain)
         result = FillBasket.Result()
         result.success = success
         result.placed = [OrderItem(kind=kind, count=n) for kind, n in done]
@@ -627,12 +659,22 @@ class FleetLink:
         result.reason = reason
         return result
 
-    def _publish_fill_feedback(self, handle):
-        from fleet_interfaces.action import FillBasket
+    def _publish_fill_feedback(self, handle, snapshot=None):
+        snapshot = self.read_snapshot() if snapshot is None else snapshot
+        kinds = placed_kinds(snapshot)
+        for arm_id, phase, placed in fill_feedbacks(snapshot):
+            self._send_feedback(handle, arm_id, phase, placed, kinds)
 
-        for arm_id, phase, placed in fill_feedbacks(self.read_snapshot()):
-            handle.publish_feedback(FillBasket.Feedback(arm_id=arm_id, phase=phase,
-                                                        placed_total=placed))
+    def _send_feedback(self, handle, arm_id, phase, placed_total, kinds):
+        from fleet_interfaces.action import FillBasket
+        from fleet_interfaces.msg import OrderItem
+
+        feedback = FillBasket.Feedback(arm_id=arm_id, phase=phase, placed_total=int(placed_total))
+        # 12-04 contract 1.5(관제 K-I1 · K-I5): 종류별 누적 담은 수. 1.5 전 빌드에는 칸이 없어 건너뛴다.
+        if hasattr(feedback, 'placed'):
+            feedback.placed = [OrderItem(kind=kind, count=n) for kind, n in kinds]
+        handle.publish_feedback(feedback)
+        self._last_feedback = (arm_id, phase)
 
     def _execute_fill(self, handle):
         goal = handle.request
@@ -650,6 +692,8 @@ class FleetLink:
             'items': [(item.kind, self.kinds[item.kind], int(item.count)) for item in goal.items]})
         cancel_sent = False
         next_feedback = 0.0
+        last_kinds = []
+        self._last_feedback = ('', '')
         # 팀 server_ros.py와 같은 실행 루프: 결과를 기다리며 취소 전달과 피드백만 한다.
         while not slot['done'].wait(0.02):
             if self._stopping.is_set():
@@ -658,15 +702,25 @@ class FleetLink:
                 self.push_command({'type': 'cancel', 'goal': slot['id']})
                 cancel_sent = True
             now = time.monotonic()
-            if now >= next_feedback:
+            snapshot = self.read_snapshot()
+            kinds = placed_kinds(snapshot)
+            # 12-04 관제 K-S3: 담은 수가 바뀌면 0.5초를 기다리지 않고 바로 보낸다.
+            if now >= next_feedback or kinds != last_kinds:
                 next_feedback = now + FEEDBACK_PERIOD_SEC
-                self._publish_fill_feedback(handle)
+                last_kinds = kinds
+                self._publish_fill_feedback(handle, snapshot)
         with self._goal_lock:
             self._goal = None
         if slot['result'] is None:  # 노드를 끄는 중
             handle.abort()
             return self._fill_result(goal, False, 0, NOT_READY)
         success, placed, reason, uncertain = slot['result']
+        if isinstance(placed, dict):
+            # 12-04 관제 K-I5-7: 결과 직전에 한 번 더 — 마지막 feedback placed = 결과 placed.
+            # 팔은 마지막으로 보낸 feedback의 팔 · phase(움직이는 팔이 없으면 빈 값).
+            arm_id, phase = self._last_feedback
+            kinds = [(kind, int(n)) for kind, n in placed.items() if n]
+            self._send_feedback(handle, arm_id, phase, sum(n for _, n in kinds), kinds)
         if success:
             handle.succeed()
         elif handle.is_cancel_requested:

@@ -583,18 +583,20 @@ def main():
                 continue
             margin, joint = limit_margin_deg(goal)
             if best is None or margin > best[0]:
-                best = (margin, joint, label, goal)
+                best = (margin, joint, label, goal, quat)
             if margin >= DESCENT_LIMIT_MARGIN_DEG:
                 break
         if best is None:
             raise RuntimeError(f'No direct IK solution for {args.arm} TCP goal '
                                f'(also tilted up to {DESCENT_TILT_DEG[-1]:g} deg)')
-        margin, joint, label, goal = best
+        margin, joint, label, goal, quat = best
         room = ('' if margin >= DESCENT_LIMIT_MARGIN_DEG else
                 f'; no candidate had {DESCENT_LIMIT_MARGIN_DEG:g} deg, using the farthest')
         print(f'G descent: IK {label}, closest joint to its limit {joint} '
               f'{margin:.1f} deg{room}.', flush=True)
-        return goal
+        # 12-04 user decision (가): also return the orientation actually sent, so the endpoint
+        # check compares against it (a chosen tilt is intended, not an error).
+        return goal, np.asarray(quat, dtype=float)
 
     def run_joint_goal(goal, label):
         from joint_goal import JOINT_GOAL_ACTION, endpoint_request
@@ -1050,10 +1052,14 @@ def main():
                 if descend_pos[2] < args.min_z_m or np.linalg.norm(descend_pos) > args.max_radius_m:
                     raise RuntimeError(f'Descent target outside configured workspace: {descend_pos.tolist()}')
                 descent_plan_tolerance_mm = min(args.pos_tolerance_mm, 2.0)
+                # 12-04 user decision (가): orientation the descent was sent with (tilted when the
+                # IK chose a tilt); the endpoint check below measures against this one.
+                descent_quat = quat
                 if args.joint_goal_pick:
                     from joint_goal import joint_goal_result
-                    descent_goal = (descent_ik_goal(descend_pos, quat, current)
-                                    if abs(down_mm) >= 5.0 else {n: current[n] for n in expected})
+                    descent_goal, descent_quat = (descent_ik_goal(descend_pos, quat, current)
+                                                  if abs(down_mm) >= 5.0 else
+                                                  ({n: current[n] for n in expected}, quat))
                     direct = joint_goal_result(current, descent_goal)
                     result = SimpleNamespace(planned_trajectory=direct.trajectory,
                                              trajectory_start=direct.trajectory_start)
@@ -1142,7 +1148,9 @@ def main():
                     before_xyz = np.array([pose.position.x, pose.position.y, pose.position.z])
                     after_quat = np.array([after_pose.orientation.x, after_pose.orientation.y,
                                            after_pose.orientation.z, after_pose.orientation.w])
-                    angle_deg = math.degrees(2 * math.acos(min(1., abs(float(np.dot(quat, after_quat))))))
+                    # 12-04 (가): vs the sent orientation (tilted target if a tilt was chosen);
+                    # the 7 deg limit below is unchanged.
+                    angle_deg = math.degrees(2 * math.acos(min(1., abs(float(np.dot(descent_quat, after_quat))))))
                     delta = after_xyz - before_xyz
                     backend = ('IK joint goal' if args.joint_goal_pick else
                                'MoveIt' if args.arm == 'left' else 'SDK MoveL')

@@ -42,9 +42,26 @@ def send_joint_goal(coord, goal, label):
     wait_action(coord, action, endpoint_request(goal), label, timeout=150.0)
 
 
+# 12-04 user decision (가): a ROS reply that does not come before the first motion (11:18 four
+# workers started at once) checks the same step again, up to this many times; nothing has moved.
+BEFORE_MOTION_RETRIES = 2
+
+
+def before_motion(label, step):
+    for attempt in range(BEFORE_MOTION_RETRIES + 1):
+        try:
+            return step()
+        except RuntimeError as exc:
+            if 'timed out' not in str(exc) or attempt == BEFORE_MOTION_RETRIES:
+                print(f'STAGE3 {label}: {exc}', flush=True)
+                raise
+            print(f'STAGE3 {label}: {exc}; nothing moved yet, checking again '
+                  f'({attempt + 1}/{BEFORE_MOTION_RETRIES}).', flush=True)
+
+
 def place(coord, arm, checkpoint, case_xy, rim_z_mm):
     wait = lambda future, timeout: coord.wait(future, timeout)
-    kind = held_object.held_type(coord.node, wait, arm)
+    kind = before_motion('held object', lambda: held_object.held_type(coord.node, wait, arm))
     if not kind:
         raise RuntimeError('Placement arm has no modeled object')
     record = json.loads(checkpoint.read_text())
@@ -53,9 +70,9 @@ def place(coord, arm, checkpoint, case_xy, rim_z_mm):
         record['stage'] = stage
         write_json_atomic(checkpoint, record)
 
-    state = coord.state()
     target = np.asarray(case_arrival_pose(case_xy, rim_z_mm, arm)[0], float)
-    send_joint_goal(coord, place_down(coord, state, arm, target), 'PLACE DESCENT JOINT GOAL')
+    goal = before_motion('descent IK', lambda: place_down(coord, coord.state(), arm, target))
+    send_joint_goal(coord, goal, 'PLACE DESCENT JOINT GOAL')
 
     use_arm(arm)
     place_steps.open_slightly(coord, {'mentos_pair': 37.0}.get(kind, 40.0))
@@ -74,9 +91,10 @@ def main():
     case_xy, rim_z_mm = case_center_and_rim(CASE_CONFIG)
     coord = DualArmCoordinator(URDF, velocity=.10, acceleration=.10, plan_time=8.0)
     try:
-        coord.ready()
-        require_coordinated_gate(coord)
-        check_case_scene(coord, case_xy, CASE_CONFIG, allow_absent=True)
+        before_motion('services', coord.ready)
+        before_motion('gate parameters', lambda: require_coordinated_gate(coord))
+        before_motion('case scene',
+                      lambda: check_case_scene(coord, case_xy, CASE_CONFIG, allow_absent=True))
         place(coord, args.placing, args.checkpoint, case_xy, rim_z_mm)
     finally:
         coord.close()

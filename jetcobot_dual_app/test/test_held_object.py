@@ -39,3 +39,17 @@ class HeldObjectTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class OneStepRemoveTests(unittest.TestCase):
+    def test_release_detaches_and_deletes_in_one_request(self):
+        # 12-04 (가): no moment where the released object sits in the world between the fingers
+        left = held_object.held_id('left')
+        right = held_object.held_id('right')
+        scene = held_object.scene_request(
+            set(), {left: 'left_TCP', right: 'right_TCP'},
+            arm='right', remove=True, remove_detached_world=True).scene
+        self.assertEqual([item.object.id for item in
+                          scene.robot_state.attached_collision_objects], [right])
+        self.assertEqual([(item.id, item.operation) for item in scene.world.collision_objects],
+                         [(right, scene.world.collision_objects[0].REMOVE)])

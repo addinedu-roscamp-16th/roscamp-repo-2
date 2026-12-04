@@ -138,6 +138,14 @@ class DualArmCoordinator:
         req.group_name=group_name
         return self.wait(self.validity.call_async(req),timeout=5).valid
 
+    def contacts(self,values,group_name=''):
+        """12-04 (user (나)): colliding body pairs of this state, for the log only."""
+        from moveit_msgs.srv import GetStateValidity
+        req=GetStateValidity.Request();req.robot_state=self.robot_state(values)
+        req.group_name=group_name
+        reply=self.wait(self.validity.call_async(req),timeout=5)
+        return sorted({f'{c.contact_body_1}-{c.contact_body_2}' for c in reply.contacts})
+
     def valid_many(self,states,group_name="",chunk=8):
         """Same check as valid(), sent in batches; False at first invalid chunk."""
         from moveit_msgs.srv import GetStateValidity

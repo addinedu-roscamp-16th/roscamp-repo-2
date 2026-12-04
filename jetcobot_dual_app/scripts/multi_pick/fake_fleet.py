@@ -8,6 +8,7 @@
 명령:
     mode NORMAL | mode TEST      두 팔에 set_mode
     fill N [kind]                kind(기본 choco_bar) N개 담기 목표
+    fill N kind N kind ...       여러 종류를 목표 하나로 (12-04, 예: fill 2 mentos 1 choco_bar)
     cancel                       진행 중 목표 취소 (Phody: 멈춘 뒤 C = 초기화)
     resume [left|right]          이어서 하기 (Phody: U와 같음, 기본 left)
     lock off|on [left|right]     락 해제 / 잠금 (해제 = 두 팔 see_center + 그리퍼 열기, 기본 left)
@@ -24,7 +25,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fleet_link import ARMS, PENDING_NAMES, _load_yaml, contract_path, qos_from_contract  # noqa: E402
 
-HELP = ('commands: mode NORMAL|TEST, fill N [kind], cancel, resume [arm], lock off|on [arm], '
+HELP = ('commands: mode NORMAL|TEST, fill N [kind] [N kind ...], cancel, resume [arm], lock off|on [arm], '
         'fault [arm], hb off|on, state, quit')
 SIDES = ('left', 'right')
 DEFAULT_KIND = 'choco_bar'  # 팀 상품 코드 (PH-01)
@@ -45,6 +46,15 @@ def parse_command(line):
         except ValueError:
             return ('error', f'count must be a number: {args[0]!r}')
         return ('fill', count, args[1] if len(args) == 2 else DEFAULT_KIND)
+    if cmd == 'fill' and len(args) >= 4 and len(args) % 2 == 0:
+        # 12-04: 여러 종류 = 목표 하나에 OrderItem 여러 개 (팀 central과 같은 모양)
+        items = []
+        for count, kind in zip(args[::2], args[1::2]):
+            try:
+                items.append((kind, int(count)))
+            except ValueError:
+                return ('error', f'count must be a number: {count!r}')
+        return ('fill_items', items)
     if cmd in ('resume', 'fault') and len(args) <= 1 and (not args or args[0].lower() in SIDES):
         return (cmd, f'arm_{args[0].lower() if args else "left"}')
     if (cmd == 'lock' and len(args) in (1, 2) and args[0].lower() in ('off', 'on') and
@@ -184,6 +194,10 @@ class FakeFleet:
         self.out(f'[ADMIN] {arm} {label} {text}')
 
     def send_fill(self, count, kind=DEFAULT_KIND):
+        self.send_fill_items([(kind, count)])
+
+    def send_fill_items(self, items):
+        """items [(kind, count)] -> FillBasket 목표 하나 (12-04 여러 종류)."""
         from fleet_interfaces.action import FillBasket
         from fleet_interfaces.msg import OrderItem
 
@@ -196,13 +210,13 @@ class FakeFleet:
                 return
             self.order_number += 1
             order_id = f'O-TEST-{self.order_number:04d}'
-            self._requested = count
+            self._requested = sum(count for _, count in items)
             self._last_feedback = {}
             self._goal_handle = SENDING
         # robot_id: 바구니를 실은 Pode. 가짜 관제라 비워 둔다.
         goal = FillBasket.Goal(order_id=order_id, robot_id='', station_id='WORK',
-                               items=[OrderItem(kind=kind, count=count)])
-        self.out(f'[GOAL ] {order_id} sent: {kind} x{count}')
+                               items=[OrderItem(kind=kind, count=count) for kind, count in items])
+        self.out(f'[GOAL ] {order_id} sent: {", ".join(f"{kind} x{count}" for kind, count in items)}')
         future = self._fill.send_goal_async(goal, feedback_callback=self._on_feedback)
         future.add_done_callback(self._on_goal_response)
 
@@ -219,13 +233,16 @@ class FakeFleet:
 
     def _on_feedback(self, message):
         fb = message.feedback
-        key = (fb.phase, fb.placed_total)
+        # 12-04 contract 1.5: feedback placed(종류별 누적). 1.5 전 빌드에는 칸이 없다.
+        kinds = tuple((item.kind, item.count) for item in getattr(fb, 'placed', ()))
+        key = (fb.phase, fb.placed_total, kinds)
         with self._lock:
             if self._last_feedback.get(fb.arm_id) == key:
                 return
             self._last_feedback[fb.arm_id] = key
             requested = self._requested
-        self.out(f'[{arm_label(fb.arm_id)}] {fb.phase:<10} placed {fb.placed_total}/{requested}')
+        detail = f' ({", ".join(f"{kind} x{n}" for kind, n in kinds)})' if kinds else ''
+        self.out(f'[{arm_label(fb.arm_id)}] {fb.phase:<10} placed {fb.placed_total}/{requested}{detail}')
 
     def _on_result(self, future):
         reply = future.result()
@@ -234,7 +251,8 @@ class FakeFleet:
             self._goal_handle = None
             self.results.append(result)
         self.out(f'[RESULT] success={result.success} placed={items_text(result.placed)} '
-                 f'missing={items_text(result.missing)} reason={result.reason or "-"}')
+                 f'missing={items_text(result.missing)} uncertain={items_text(result.uncertain)} '
+                 f'reason={result.reason or "-"}')
 
     def cancel(self):
         with self._lock:
@@ -292,6 +310,8 @@ def main():
                 fleet.send_mode(command[1])
             elif name == 'fill':
                 fleet.send_fill(command[1], command[2])
+            elif name == 'fill_items':
+                fleet.send_fill_items(command[1])
             elif name == 'cancel':
                 fleet.cancel()
             elif name in ('resume', 'fault'):

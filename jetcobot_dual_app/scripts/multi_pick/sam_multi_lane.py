@@ -135,15 +135,22 @@ class LaneApp(ScanApp):
             return super()._order_by_side(mine or objects, assignments)
         # Queue: each turn's arm takes the best bar it reaches; if it reaches none, the turn
         # goes to the other arm (zone / side order unchanged inside one arm's choice).
+        # 12-04 (관제 K-S1, 사용자 결정 (가)): fleet 목표면 클래스별 남은 수까지만 고른다. 종류는 섞어,
+        # 차례마다 개수가 남은 종류 중 가장 알맞은 바(지금 고르는 방식 그대로).
+        goal = self.fleet_goal
+        quota = dict(goal['need_by']) if goal is not None else None
         remaining, queue = list(objects), []
         for arm in assignments:
             other = 'right' if arm == 'left' else 'left'
             for side in (arm, other):
-                mine = [obj for obj in remaining if reach_of(obj)[side]]
+                mine = [obj for obj in remaining if reach_of(obj)[side] and
+                        (quota is None or quota.get(obj.get('class_name'), 0) > 0)]
                 if mine:
                     best = super()._order_by_side(mine, [side])[0]
                     remaining = [obj for obj in remaining if obj['id'] != best['id']]
                     queue.append(best)
+                    if quota is not None:
+                        quota[best.get('class_name')] -= 1
                     break
         return queue
 
@@ -151,14 +158,18 @@ class LaneApp(ScanApp):
         # User decision (나): a plan failure takes a spare bar this arm reaches (11-26 flow).
         # No such spare: same as without spares (the failed bar goes to the other arm).
         arm = self.active_arm
-        mine = [obj for obj in self.fleet_spares if reach_of(obj)[arm]]
+        # 12-04 (관제 K-S1): spare of the failed bar's class only (per-kind counts stay right).
+        cls = (self.active_object or {}).get('class_name')
+        mine = [obj for obj in self.fleet_spares
+                if reach_of(obj)[arm] and obj.get('class_name') == cls]
         if mine:
-            others = [obj for obj in self.fleet_spares if not reach_of(obj)[arm]]
+            ids = {obj['id'] for obj in mine}
+            others = [obj for obj in self.fleet_spares if obj['id'] not in ids]
             self.fleet_spares = mine
             result = super()._fleet_replan_with_spare(code)
             self.fleet_spares = list(self.fleet_spares) + others
             return result
-        print(f'FLEET: no spare bar {arm} reaches; plan failure handled as without spares.',
+        print(f'FLEET: no spare {cls} bar {arm} reaches; plan failure handled as without spares.',
               flush=True)
         if self._postpone_failed_plan(code):
             return None
@@ -173,6 +184,24 @@ class LaneApp(ScanApp):
     # ---------------------------------------------- U after a failed B entry (12-01)
     def recover_work(self):
         job = self.held_jobs[0] if self.held_jobs else None
+        # 12-04 user decision (나)(ㄱ): C failed before any motion (checkpoint still
+        # at_pre_place, 11:18 a ROS reply timed out) while the other arm was picking:
+        # U restarts C holding the item, then the other arm's fine again from live video.
+        recovery = self.recovery
+        if (self.operator_paused and job is not None and job.get('stage') == 'STAGE3_PLACE'
+                and not job.get('stage_ok') and recovery is not None
+                and recovery.get('arm') != job['arm'] and self._c_not_started(job)
+                and self._fine_resumable(recovery)):
+            print(f'STATE: C failed before any motion; U restarts {job["arm"]} C holding the item, '
+                  f'then {recovery["arm"]} fine again from live video.', flush=True)
+            self._recover_place()
+            if self.place_child is None:
+                return       # C did not start; _recover_place said why
+            self.recover_fine(recovery, peer_placing=True)
+            if self.recovery is not None:
+                print(f'STATE: {recovery["arm"]} fine could not resume; its pick stays paused '
+                      '(P, then U after checking the robot).', flush=True)
+            return
         if (self.operator_paused and job is not None and job.get('stage') == 'STAGE2_ENTER'
                 and not job.get('stage_ok') and self.active_object is None):
             print('STATE: B entry failed; U retries the B entry holding the item.', flush=True)
@@ -352,7 +381,21 @@ class LaneApp(ScanApp):
         return super().maybe_auto_fine()
 
     # ---------------------------------------------- fine recovery gap
-    def recover_fine(self, recovery):
+    @staticmethod
+    def _c_not_started(job):
+        try:
+            record = base.json.loads((job['folder'] / 'placement_checkpoint.json').read_text())
+        except (OSError, ValueError):
+            return False
+        return record.get('stage') == 'at_pre_place'
+
+    def _fine_resumable(self, recovery):
+        phase = recovery.get('phase')
+        return phase in ('fine_x', 'fine_y', 'fine_done') or (
+            phase == 'approach' and self.preview_file is not None and
+            (self.preview_file.parent / 'approach_complete.json').exists())
+
+    def recover_fine(self, recovery, **kwargs):
         """Paused while waiting for a stable bar (no fine move sent yet): there is no
         fine request pose, so check the drift against the approach arrival pose."""
         start = self.fine_watch_start
@@ -362,7 +405,7 @@ class LaneApp(ScanApp):
                   flush=True)
             self.last_fine_observation = {'start_joints_rad': start[1],
                                           'capture_id': self.capture_id}
-        return super().recover_fine(recovery)
+        return super().recover_fine(recovery, **kwargs)
 
     # ---------------------------------------------- scan frames
     def _scan_capture(self, zone, fresh=True):

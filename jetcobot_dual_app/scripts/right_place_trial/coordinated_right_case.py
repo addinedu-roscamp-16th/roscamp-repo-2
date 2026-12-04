@@ -134,6 +134,12 @@ def require_coordinated_gate(coord):
 def plan_phase(coord, state, side, goal, label, *, pose_goal=None):
     """Plan one moving arm and validate it with the peer held in the scene."""
     if not coord.valid(state, group_name='both_arms'):
+        # 12-04 user decision (나): say what collides (log only).
+        try:
+            pairs = ', '.join(coord.contacts(state, group_name='both_arms')) or 'none reported'
+        except Exception as exc:
+            pairs = f'unknown ({exc})'
+        print(f'{label}: start state collides: {pairs}.', flush=True)
         raise RuntimeError(f'{label}: measured combined state collides in MoveIt scene')
     if goal is not None and not coord.valid(dict(state, **goal), group_name='both_arms'):
         print(f'{label}: target collides with held arm or case.', flush=True)
@@ -808,13 +814,27 @@ def main():
                 mark('stored pre_place path (execution padding)')
             if phases is None:
                 mark('before planning margin')  # 12-03 timing log
-                with PlanningMargin(coord, args.planning_extra_mm/1000.0):
-                    mark('planning margin on')
-                    phases = preplace_route(coord, state, arm, own_held_type,
-                                            use_cache=not args.no_preplace_cache,
-                                            from_center=args.transport_stage == 'enter')
-                    mark('pre_place route (cache or plan)')
-                mark('planning margin off')
+                try:
+                    with PlanningMargin(coord, args.planning_extra_mm/1000.0):
+                        mark('planning margin on')
+                        phases = preplace_route(coord, state, arm, own_held_type,
+                                                use_cache=not args.no_preplace_cache,
+                                                from_center=args.transport_stage == 'enter')
+                        mark('pre_place route (cache or plan)')
+                    mark('planning margin off')
+                except RuntimeError as exc:
+                    # 12-04 user decision (가), same as the B return: the start pose is inside
+                    # the enlarged planning margin (10:57 right arm holding a chocobar at
+                    # see_center) -> plan with the execution padding only. Both arms, any item.
+                    if 'measured combined state collides' not in str(exc):
+                        raise
+                    print('PRE_PLACE: start pose is inside the enlarged planning margin; '
+                          'replanning with execution padding only.', flush=True)
+                    with PlanningMargin(coord, 0.0):
+                        phases = preplace_route(coord, state, arm, own_held_type,
+                                                use_cache=not args.no_preplace_cache,
+                                                from_center=args.transport_stage == 'enter')
+                    mark('pre_place route (execution padding only)')
             if phases is None:
                 if args.transport_stage == 'enter':
                     raise RuntimeError('No checked stage 2 route from see_center to pre_place')

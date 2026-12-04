@@ -151,7 +151,7 @@ def _current(node, wait):
 
 def scene_request(world, attached, object_type=None, arm=None, remove=False,
                   inflate_mm=0.0, inflate_long_mm=None,
-                  remove_legacy_world=False):
+                  remove_legacy_world=False, remove_detached_world=False):
     """Attach or remove the held object. MoveIt rejects the whole diff if it
     is asked to remove something that does not exist, so only existing
     entries are removed."""
@@ -184,6 +184,16 @@ def scene_request(world, attached, object_type=None, arm=None, remove=False,
             detach.object.id = object_name
             detach.object.operation = CollisionObject.REMOVE
             request.scene.robot_state.attached_collision_objects.append(detach)
+            if remove and remove_detached_world and object_name not in world_ids:
+                # 12-04 user decision (가): MoveIt turns the detached object into a world
+                # object at its pose; delete it in this same diff so no state exists where it
+                # sits between the open fingers (11:04 the gate saw that moment as a collision
+                # while the other arm moved). The robot_state part is applied before the world.
+                world_remove = CollisionObject()
+                world_remove.id = object_name
+                world_remove.header.frame_id = 'right_base_link'
+                world_remove.operation = CollisionObject.REMOVE
+                request.scene.world.collision_objects.append(world_remove)
     if not remove:
         request.scene.robot_state.attached_collision_objects.append(
             attached_object(object_type, arm, inflate_mm, inflate_long_mm))
@@ -203,8 +213,20 @@ def apply(node, wait, object_type=None, arm=None, remove=False, inflate_mm=0.0,
     client = cached_client(node, ApplyPlanningScene, '/jetcobot_dual/apply_planning_scene')
     if not client.wait_for_service(timeout_sec=6.0):
         raise RuntimeError('MoveIt apply_planning_scene unavailable')
-    reply = wait(client.call_async(scene_request(world, attached, object_type, arm, remove,
-                                                   inflate_mm, inflate_long_mm)), 8.0)
+    reply = None
+    if remove:
+        # 12-04 (가): detach + delete in one request. If MoveIt refuses it (part of the diff
+        # may already be applied), read the scene again and remove what is left as before.
+        reply = wait(client.call_async(scene_request(world, attached, object_type, arm, remove,
+                                                       inflate_mm, inflate_long_mm,
+                                                       remove_detached_world=True)), 8.0)
+        if not reply.success:
+            print('HELD OBJECT: one-step remove refused; removing in two steps.', flush=True)
+            reply = None
+            world, attached = _current(node, wait)
+    if reply is None:
+        reply = wait(client.call_async(scene_request(world, attached, object_type, arm, remove,
+                                                       inflate_mm, inflate_long_mm)), 8.0)
     if not reply.success:
         raise RuntimeError('MoveIt rejected held-object scene change; see move_group log')
     if remove:

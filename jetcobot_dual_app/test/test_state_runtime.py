@@ -41,6 +41,7 @@ class RuntimeHandoffTests(unittest.TestCase):
         app.work = WorkState()
         app.held_jobs = []
         app.active_arm = 'left'
+        app.active_object = None  # 12-04: job keeps the held item's class
         app.preview_file = Path('/tmp/test_pick/target.json')
         events = []
         app._watch_pick_height = lambda: events.append('watch')

@@ -411,8 +411,24 @@ class LivePoses:
             return chain(joint.find('parent').get('link'), visited | {link}) @ T
         return chain(f'{side}_6_Link', set())
 
+    # 12-04 user decision: a joint stream gap (11:15 right arm idle, > 1.5 s) waits this long
+    # in total for a new message before it is an error (Wi-Fi 2 Hz bridge).
+    STALE_WAIT_S = 6.0
+
     def snapshot(self):
         self.poll()
+        stale = [side for side in ('left', 'right')
+                 if side in self.samples and time.monotonic() - self.samples[side][0] > 1.5]
+        if stale:
+            print(f'JOINTS: {"+".join(stale)} joints older than 1.5 s; waiting up to '
+                  f'{self.STALE_WAIT_S:g} s for a new message.', flush=True)
+            deadlines = {side: self.samples[side][0] + self.STALE_WAIT_S for side in stale}
+            while True:
+                waiting = [side for side in stale
+                           if time.monotonic() - self.samples[side][0] > 1.5]
+                if not waiting or any(time.monotonic() > deadlines[side] for side in waiting):
+                    break
+                self.ros.spin_once(self.node, timeout_sec=0.1)
         if all(side in self.samples and time.monotonic() - self.samples[side][0] <= 1.5
                for side in ('left', 'right')):
             deadline = time.monotonic() + 1.0
@@ -1973,6 +1989,17 @@ class SAMYawApp(AutoFineMixin):
                           'fine worker failed or stopped; check log')
                 self.pause_auto_fine(reason)
             if code == 0:
+                # 12-04 user decision: the fine move finished, so a later U (fine again from live
+                # video) compares the arm with where this fine ended, not where it started
+                # (11:15 U refused: "left changed 4.0 deg since the fine request").
+                try:
+                    aligned = json.loads((self.preview_file.parent / 'align_complete.json').read_text())
+                    side = aligned['arm']
+                    if self.last_fine_observation is not None:
+                        self.last_fine_observation['start_joints_rad'] = [
+                            float(aligned['endpoint_rad'][f'{side}_{i}_Joint']) for i in range(1, 7)]
+                except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                    pass   # no record: keep the fine start pose as before
                 axis = self.execute_phase[-1]
                 self.execute_phase = 'fine_done'
                 self.fine_request = None

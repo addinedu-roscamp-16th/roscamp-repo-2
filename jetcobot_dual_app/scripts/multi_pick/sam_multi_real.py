@@ -1260,6 +1260,9 @@ class MultiApp(sam.SAMYawApp):
             self.held_jobs[0]['stage_ok'] = True  # 11-27: for U (_recover_place)
         if self.fleet is not None and stage == 'STAGE3_PLACE':
             self.fleet_placed += 1
+            if self.fleet_goal is not None and self.held_jobs:
+                # 12-04 (관제 K-S2): 담은 수를 클래스별로도 센다(feedback · 결과 placed).
+                self._fleet_count(self.fleet_goal['placed_by'], [self.held_jobs[0].get('class_name')])
             # 11-27: the item is in the basket; B return no longer counts as holding.
             if self.held_jobs:
                 self.held_jobs[0]['fleet_released'] = True
@@ -1451,9 +1454,18 @@ class MultiApp(sam.SAMYawApp):
             self.fleet.finish_fill(command['goal'], False, 0, 'NOT_READY')
             return
         items = command['items']
+        # 12-04 (관제 K-S1): 종류별 요청 수. need_by = 클래스별 남은 수(큐 한도), class_kind = 결과에 쓸
+        # 팀 상품 코드. 종류는 섞어 가까운 순으로 담는다(12-04 사용자 결정 (가)).
+        need_by, class_kind = {}, {}
+        for kind, cls, count in items:
+            need_by[cls] = need_by.get(cls, 0) + int(count)
+            class_kind.setdefault(cls, kind)
         self.fleet_goal = {'goal': command['goal'], 'order_id': command['order_id'],
-                           'classes': {cls for _, cls, _ in items},
-                           'requested': sum(count for _, _, count in items),
+                           'classes': set(need_by),
+                           'requested': sum(need_by.values()),
+                           'requested_by': dict(need_by), 'need_by': dict(need_by),
+                           'class_kind': class_kind, 'placed_by': {}, 'dropped_by': {},
+                           'found_by': {},
                            'found': None, 'placed_start': self.fleet_placed,
                            'captured': False, 'canceled': False, 'error': False}
         self.fleet_spares = []
@@ -1473,7 +1485,41 @@ class MultiApp(sam.SAMYawApp):
         """Requested classes only (fleet goal)."""
         found = [obj for obj in objects if obj.get('class_name') in self.fleet_goal['classes']]
         self.fleet_goal['found'] = len(found)
+        self.fleet_goal['found_by'] = {}
+        self._fleet_count(self.fleet_goal['found_by'], [obj.get('class_name') for obj in found])
         return found
+
+    @staticmethod
+    def _fleet_count(counts, classes):
+        for cls in classes:
+            counts[cls] = counts.get(cls, 0) + 1
+
+    def _fleet_held_classes(self):
+        """Classes of the items still held (FillBasket.uncertain), PH-09."""
+        held = [job.get('class_name') for job in self.held_jobs if not job.get('fleet_released')]
+        # 12-04 사용자 결정(관제 K-S2 · K-V5 질문 4): 집기 단계(A)에서 이미 쥔 물건도 uncertain에 넣는다.
+        # 앱은 그리퍼가 실제로 닫혔는지 모르므로 하강을 시작한 물건(descend_attempt.json, U 복구와 같은
+        # 기준)을 쥔 것으로 센다. 그래서 잡기에 실패한 물건도 uncertain에 들어갈 수 있다.
+        # 들어 올려 held_jobs에 넘어간 물건은 위에서 이미 셌으므로 뺀다.
+        obj = self.active_object
+        if (obj is not None and not obj.get('fleet_dropped') and self.preview_file is not None and
+                (self.preview_file.parent / 'descend_attempt.json').exists() and
+                not any(job['arm'] == self.active_arm for job in self.held_jobs)):
+            held.append(obj.get('class_name'))
+        return held
+
+    def _fleet_kinds(self, goal, by_class):
+        """{class: n} -> {team kind: n} for the fleet (0 left out)."""
+        out = {}
+        for cls, n in by_class.items():
+            if not n:
+                continue
+            kind = goal['class_kind'].get(cls)
+            if kind is None:
+                print(f'FLEET: {n} item(s) of unknown class {cls!r} not reported by kind.', flush=True)
+                continue
+            out[kind] = out.get(kind, 0) + n
+        return out
 
     def _fleet_check_goal_end(self):
         goal = self.fleet_goal
@@ -1495,7 +1541,9 @@ class MultiApp(sam.SAMYawApp):
             return
         elif (not self.queue_started and not self.held_jobs and
               self.motion_child is None and self.place_child is None):
-            short = (goal['found'] or 0) < goal.get('need', goal['requested'])
+            # 12-04 (관제 K-S1): 한 종류라도 모자라면 short.
+            found_by = goal.get('found_by') or {}
+            short = any(found_by.get(cls, 0) < n for cls, n in goal['need_by'].items())
             # 11-27 fleet note: out of stock or not recognised is unknown -> RECOGNITION_ERROR.
             # 11-27 arm-fleet contract 2nd ed.: success = every item of the goal was handled.
             self._fleet_end(not short, placed, 'RECOGNITION_ERROR' if short else '')
@@ -1509,16 +1557,20 @@ class MultiApp(sam.SAMYawApp):
         # done only once both arms are idle (see _poll_auto_reset).
         self.auto_reset_pending = True
         # PH-09: items still held (or dropped by a see_center return) go to FillBasket.uncertain.
-        held = [job for job in self.held_jobs if not job.get('fleet_released')]
-        self.fleet.finish_fill(goal['goal'], success, placed, reason,
-                               uncertain=len(held) + goal.get('dropped', 0))
+        # 12-04 (관제 K-S4 · K-I6): 담은 수 · 쥔 수를 팀 상품 코드별로 넘긴다.
+        uncertain_by = dict(goal['dropped_by'])
+        self._fleet_count(uncertain_by, self._fleet_held_classes())
+        self.fleet.finish_fill(goal['goal'], success, self._fleet_kinds(goal, goal['placed_by']),
+                               reason, uncertain=self._fleet_kinds(goal, uncertain_by))
 
     def _fleet_recapture(self):
         """11-27: [재개] after a see_center return -> capture again for the remaining items."""
         goal = self.fleet_goal
-        placed = self.fleet_placed - goal['placed_start']
-        goal['need'] = max(0, goal['requested'] - placed - goal.get('dropped', 0))
-        goal.update(returned=False, captured=False, found=None, error=False)
+        # 12-04 (관제 K-S1): 남은 수를 클래스별로.
+        goal['need_by'] = {cls: max(0, n - goal['placed_by'].get(cls, 0) - goal['dropped_by'].get(cls, 0))
+                           for cls, n in goal['requested_by'].items()}
+        goal['need'] = sum(goal['need_by'].values())
+        goal.update(returned=False, captured=False, found=None, found_by={}, error=False)
         self.fleet_spares = []
         self.fleet_last_error = ''
         print(f'FLEET GOAL {goal["order_id"]}: recapture for {goal["need"]} remaining', flush=True)
@@ -1809,7 +1861,9 @@ class MultiApp(sam.SAMYawApp):
             'fleet_goal': None if goal is None else {
                 'order_id': goal['order_id'],
                 'captured': goal['captured'], 'requested': goal['requested'],
-                'found': goal['found'], 'placed': self.fleet_placed - goal['placed_start']},
+                'found': goal['found'], 'placed': self.fleet_placed - goal['placed_start'],
+                # 12-04 contract 1.5 feedback placed (fleet_link.placed_kinds)
+                'placed_kinds': self._fleet_kinds(goal, goal['placed_by'])},
         })
 
     def poll_motion(self):
@@ -1855,8 +1909,12 @@ class MultiApp(sam.SAMYawApp):
                             self._write_recovery()
                         if self.fleet_goal is not None:
                             # 11-27: grippers opened at see_center -> held items are uncertain.
-                            self.fleet_goal['dropped'] = self.fleet_goal.get('dropped', 0) + len(
-                                [job for job in self.held_jobs if not job.get('fleet_released')])
+                            # 12-04: by class too, incl. an item held in A (_fleet_held_classes).
+                            dropped = self._fleet_held_classes()
+                            self.fleet_goal['dropped'] = self.fleet_goal.get('dropped', 0) + len(dropped)
+                            self._fleet_count(self.fleet_goal['dropped_by'], dropped)
+                            if self.active_object is not None:
+                                self.active_object['fleet_dropped'] = True  # counted once
                         self.held_jobs.clear()
                         self.work = WorkState()
                         self.bg = None
@@ -1992,7 +2050,9 @@ class MultiApp(sam.SAMYawApp):
         side = self.active_arm
         if side is None or any(job['arm'] == side for job in self.held_jobs):
             raise RuntimeError('No unique assigned arm for the held object')
-        job = {'arm': side, 'folder': self.preview_file.parent}
+        # 12-04 (관제 K-S2): class of the held item, for per-kind placed / uncertain.
+        job = {'arm': side, 'folder': self.preview_file.parent,
+               'class_name': (self.active_object or {}).get('class_name')}
         self.held_jobs.append(job)
         self._watch_pick_height()
         try:
@@ -2207,12 +2267,18 @@ class MultiApp(sam.SAMYawApp):
         except OSError as exc:
             print(f'STATE: could not write recovery record: {exc}', flush=True)
 
-    def recover_fine(self, recovery):
+    def recover_fine(self, recovery, *, peer_placing=False):
         side = recovery['arm']
+        # 12-04 user decision (ㄱ): peer_placing = the other arm's C was just restarted by U;
+        # only then may the other arm hold the basket / an item while this arm's fine resumes.
+        peer_ok = peer_placing and all(job['arm'] != side for job in self.held_jobs)
         if (not self.args.auto_fine or not self.args.enable_execute or self.work.stopped or
                 side != self.active_arm or self.work.arms.get(side) != 'paused' or
-                self.work.pick_owner != side or self.work.basket_owner is not None or
-                self.active_object is None or self.held_jobs or self.preview_file is None):
+                self.work.pick_owner != side or
+                (self.work.basket_owner is not None and not
+                 (peer_ok and self.work.basket_owner != side)) or
+                self.active_object is None or (self.held_jobs and not peer_ok) or
+                self.preview_file is None):
             print('STATE: current work no longer matches the interrupted fine step.', flush=True)
             return
         if time.time() - self.multi_capture_time > self.args.max_capture_age:
