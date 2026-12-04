@@ -35,6 +35,7 @@ from fleet_interfaces.msg import (  # noqa: E402
     ArmState,
     Assignment,
     FleetEvent,
+    MovePlan,
     Order,
     OrderBoard,
     OrderItem,
@@ -141,6 +142,14 @@ def test_move_goals_carry_the_yield_priority_and_an_empty_one_is_minus_one():
     assert adapters.move_goal(MoveCmd("pode1", 7, "N", 1.0, 2.0, 0.0)).priority == -1
     assert MoveTo.Goal().priority == -1
     assert adapters.move_order_goal(replace(_order_cmd(), priority=2)).priority == 2
+
+
+def test_a_move_plan_gives_order_seq_and_points_and_an_empty_one_no_points():
+    from geometry_msgs.msg import Point32
+    msg = MovePlan(robot_id="pode1", order_id="O-7", seq_id=3,
+                   points=[Point32(x=0.5, y=1.25), Point32(x=1.0, y=1.25)])
+    assert adapters.move_plan(msg) == ("O-7", 3, [(0.5, 1.25), (1.0, 1.25)])
+    assert adapters.move_plan(MovePlan(order_id="O-7", seq_id=3)) == ("O-7", 3, [])
 
 
 def test_the_robot_state_step_is_read_and_the_status_shows_the_priority():
