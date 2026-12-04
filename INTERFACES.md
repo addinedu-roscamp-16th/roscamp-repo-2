@@ -238,8 +238,8 @@
 | 부분 | 값 |
 | --- | --- |
 | goal | `station_id`는 `WORK`, `items[].kind`는 팀 상품 코드(`choco_bar` → Phody 클래스 `chocolate_bar`). 모르는 작업대 · 상품이면 `UNKNOWN_TARGET` |
-| feedback | `arm_id`(캡처 중에는 빈 값), `phase` = `CAPTURING` · `PICKING` · `TO_BASKET` · `PLACING` · `RETURNING`, `placed_total`. 0.5초마다, 움직이는 팔마다 |
-| result | `success`(다 처리했는지), `placed` = `placed_confirmed`(바구니 위에서 그리퍼를 연 수), `missing`, `uncertain`(끝날 때 쥐고 있었거나 떨어뜨린 상품), `reason` |
+| feedback | `arm_id`(캡처 중에는 빈 값), `phase` = `CAPTURING` · `PICKING` · `TO_BASKET` · `PLACING` · `RETURNING`, `placed_total`, `placed`(1.5: 종류별 담은 수, 팀 상품 코드, 두 팔 합 누적, 0인 종류는 빼고 매번 전체 목록, 합 = `placed_total`). 0.5초마다, 움직이는 팔마다, 담은 수가 바뀌면 바로 한 번, 결과 직전에 한 번 더 |
+| result | `success`(다 처리했는지), `placed` = `placed_confirmed`(바구니 위에서 그리퍼를 연 수), `missing`, `uncertain`(끝날 때 쥐고 있었거나 떨어뜨린 상품, 집는 중(하강 시작) 물건 포함), `reason`. 모두 종류별(12-04), `missing` = 요청 − placed − uncertain |
 | reason | `''`(성공), `RECOGNITION_ERROR`(요청보다 적게 보임 · 캡처 실패, success=false), `CANCELED`(관제 취소, Pi 브리지 재시작), `NOT_READY`(다른 일 중), `MODE_MISMATCH`, `LOCK_RELEASED`, `UNKNOWN_TARGET`, `OPERATOR_ABORT`(개발자 강제 종료, 아래). `PICK_FAILED` · `ARM_FAULT`는 당분간 보내지 않음(Pode 관제와 합의) |
 
 - 멈춰도(사람 P, 스스로 멈춤, 락 해제) **목표는 끝내지 않고** `PAUSED`로 [복구]를 기다린다.
