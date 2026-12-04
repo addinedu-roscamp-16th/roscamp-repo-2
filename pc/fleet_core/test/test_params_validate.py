@@ -37,7 +37,8 @@ def test_the_shipped_file_loads():
 def test_the_only_intended_omission_is_zone_clear_m():
     """zone_clear_m은 0이면 footprint_radius_m + release_margin_m로 놓는다(test_zone_release)."""
     assert OPTIONAL == frozenset({"zone_clear_m", "clean_edge_every", "clean_max_laps",
-                                  "clean_wait_run_mode"})
+                                  "clean_wait_run_mode", "clean_band_from_plan",
+                                  "clean_plan_max_age_s", "clean_plan_off_m"})
     assert set(FIELDS) - set(SHIPPED) == {"zone_clear_m"}
 
 
@@ -60,6 +61,15 @@ def test_the_shipped_file_has_no_lap_limit():
 
 def test_an_old_file_without_clean_max_laps_has_no_lap_limit(tmp_path):
     assert load_params(write(tmp_path, without("clean_max_laps"))).clean_max_laps == 0
+
+
+def test_an_old_file_without_the_move_plan_keys_still_loads(tmp_path):
+    """move_plan 키가 생기기 전에 만든 파일로도 관제가 뜬다(코드 기본값을 쓴다)."""
+    gone = {"clean_band_from_plan", "clean_plan_max_age_s", "clean_plan_off_m"}
+    old = {k: v for k, v in SHIPPED.items() if k not in gone}
+    params = load_params(write(tmp_path, old))
+    assert params.clean_band_from_plan is True
+    assert (params.clean_plan_max_age_s, params.clean_plan_off_m) == (60.0, 0.15)
 
 
 def test_clean_edge_every_may_be_turned_on(tmp_path):

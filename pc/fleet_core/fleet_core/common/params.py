@@ -13,7 +13,8 @@ COMM_LOSS_POLICIES = ("stop", "base_end")
 CLEAN_CHECK_MODES = ("all", "ahead", "off")
 # yaml에 없어도 되는 키(zone_clear_m 0이면 footprint_radius_m + release_margin_m)
 OPTIONAL = frozenset({"zone_clear_m", "clean_edge_every", "clean_max_laps",
-                       "clean_wait_run_mode"})
+                       "clean_wait_run_mode", "clean_band_from_plan", "clean_plan_max_age_s",
+                       "clean_plan_off_m"})
 # 0이 '끔'인 키. 다른 시간·거리 키는 0보다 커야 한다
 ZERO_MEANS_OFF = frozenset({"zone_clear_m", "idle_watch_s", "silent_limit_s", "start_limit_s",
                             "battery_low_pct", "nav_pass_m", "nav_turn_rps"})
