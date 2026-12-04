@@ -111,9 +111,20 @@ def test_order_report_keeps_the_team_0_6_text():
 
 
 # ---- 계약 0.9: 인터페이스 명세 v0.2 ----
-def test_the_contract_is_version_1_4():
+def test_the_contract_is_version_1_6():
     import yaml
-    assert yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))["version"] == 1.4
+    assert yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))["version"] == 1.6
+
+
+# ---- 계약 1.6: nav_goal 구간에서 로봇이 따라가는 길 ----
+def test_contract_1_6_has_the_move_plan_topic(contract):
+    assert contract.name("move_plan", pode="pode2") == "/pode2/move_plan"
+    assert contract.type("move_plan") == "fleet_interfaces/msg/MovePlan"
+    qos = contract.qos("move_plan")
+    assert (qos.reliability, qos.durability) == ("reliable", "volatile")
+    fake = {e.name for e in contract.expanded(include_real_only=False)}
+    real = {e.name for e in contract.expanded(include_real_only=True)}
+    assert "/pode1/move_plan" in real and "/pode1/move_plan" not in fake
 
 
 def test_report_order_answer_has_a_reason():
