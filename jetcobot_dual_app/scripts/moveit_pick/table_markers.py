@@ -25,7 +25,7 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 LAYOUT_PATH = HERE / 'calibration' / 'table_markers.json'
-DICTIONARY = cv2.aruco.DICT_6X6_50
+DICTIONARY = cv2.aruco.DICT_6X6_250  # 12-04: table sheet ids 70+ (6X6_250); ids 0-34 are the same codes
 MARKER_SIZE_M = 0.017
 
 
@@ -173,7 +173,7 @@ def build_layout(captures, floor_z_m, size_m=MARKER_SIZE_M):
     print(f'layout: {len(layout)} markers {sorted(layout)}, plane flatness {flatness:.2f} mm, '
           f'left-FK plane tilt {tilt:.1f} deg, left-FK plane z {T_world_F_left[2, 3]*1000:.1f} mm '
           f'(forced to {floor_z_m*1000:.1f} mm)')
-    return {'dictionary': 'DICT_6X6_50', 'marker_size_m': size_m,
+    return {'dictionary': 'DICT_6X6_250', 'marker_size_m': size_m,
             'corners_F_m': {str(m): c.tolist() for m, c in sorted(layout.items())},
             'T_world_F': T_world_F.tolist(), 'floor_z_m': floor_z_m,
             'source_captures': [str(c) for c in captures], 'created_unix': time.time()}
