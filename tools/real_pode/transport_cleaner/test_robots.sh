@@ -136,7 +136,8 @@ check "CLEANER=pode3 시작 자리" "$([ "$(args robot-a)" = "pode1 0.38 0.10 1.
 setup
 for bad in "" "pode1=pinky@robot-a pode2=pinky@robot-b" "pode1=pinky@robot-a pode1=pinky@robot-b pode3=pinky@robot-c" \
     "pode1=robot-a pode2=pinky@robot-b pode3=pinky@robot-c" \
-    "pode1=pinky@robot-a pode2=pinky@robot-a pode3=pinky@robot-c"; do
+    "pode1=pinky@robot-a pode2=pinky@robot-a pode3=pinky@robot-c" \
+    "pode1=pinky@robot-a pode2=other@robot-a pode3=pinky@robot-c"; do
   FAKE_HOSTS=$bad run start t12 > "$root/out" 2>&1; rc=$?
   check "틀린 HOSTS를 거절한다(rc $rc: ${bad:-빈 값})" "$([ $rc = 2 ] && none_started && echo 0 || echo 1)"
 done
@@ -168,7 +169,7 @@ setup
 CLEANER=pode4 run stop > "$root/out" 2>&1; rc=$?
 check "CLEANER가 틀려도 정지한다(rc $rc, stop.sh $(called)대)" "$([ $rc = 0 ] && [ "$(called)" = 3 ] && echo 0 || echo 1)"
 CLEANER=pode4 run status > "$root/out" 2>&1; rc=$?
-check "CLEANER가 틀려도 status를 본다(rc $rc)" "$([ $rc = 0 ] && echo 0 || echo 1)"
+check "CLEANER가 틀려도 status를 본다(rc $rc)" "$([ $rc = 0 ] && [ "$(grep -c 'launch 없음' "$root/out")" = 3 ] && echo 0 || echo 1)"
 
 # 16. 한 대의 시작이 실패하면 무엇을 할지 알린다
 setup; touch "$k2/fail_start"
@@ -176,7 +177,21 @@ run start t16 > "$root/out" 2>&1
 check "시작 실패 뒤 stop을 안내한다" "$(grep -q 'robots.sh stop' "$root/out" && echo 0 || echo 1)"
 run stop > /dev/null 2>&1
 
-# 17~18. md5_check.sh: 커밋과 같으면 통과, 일반 파일을 같은 내용의 바깥 파일 링크로 바꾸면 다름
+# 17. 정지 표시가 이 시작보다 옛것일 때만 지우고 출발한다. 시각이 같거나 새것이면 출발하지 않고 표시를 남긴다
+setup
+for h in "${H[@]}"; do touch -d '1 hour ago' "$root/$h/nav2fleet_real/logs/estop.flag"; done
+run start t17a > /dev/null 2>&1; rc=$?
+check "옛 정지 표시는 지우고 출발한다(rc $rc)" "$([ $rc = 0 ] && ! none_started && echo 0 || echo 1)"
+run stop > /dev/null 2>&1
+setup
+for h in "${H[@]}"; do touch -d '1 hour' "$root/$h/nav2fleet_real/logs/estop.flag"; done
+run start t17b > "$root/out" 2>&1; rc=$?
+left=$(ls "$root"/robot-*/nav2fleet_real/logs/estop.flag 2>/dev/null | wc -l)
+junk=$(ls "$root"/robot-*/nav2fleet_real/logs/ 2>/dev/null | grep -c 'start_req')
+check "옛것이 아닌 정지 표시면 출발하지 않고 표시를 남긴다(rc $rc, 표시 $left대, 남은 요청 파일 $junk)" \
+  "$([ $rc != 0 ] && none_started && [ "$left" = 3 ] && [ "$junk" = 0 ] && echo 0 || echo 1)"
+
+# 18~19. md5_check.sh: 커밋과 같으면 통과, 일반 파일을 같은 내용의 바깥 파일 링크로 바꾸면 다름
 md5=$here/md5_check.sh
 repo=$(git -C "$here" rev-parse --show-toplevel)
 rev=$(git -C "$repo" rev-parse HEAD)

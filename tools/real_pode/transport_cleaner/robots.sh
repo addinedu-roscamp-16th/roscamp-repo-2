@@ -13,9 +13,9 @@ NAMES=()
 [ -n "${HOSTS:-}" ] || { echo "HOSTS가 필요하다: pode1=pinky@<주소> pode2=... pode3=..."; exit 2; }
 for pair in $HOSTS; do
   ns=${pair%%=*}; h=${pair#*=}
-  [[ $pair == *=* && $ns =~ ^pode[0-9]+$ && $h =~ ^[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+$ && -z ${HOST[$ns]:-} && -z ${SEEN[$h]:-} ]] \
+  [[ $pair == *=* && $ns =~ ^pode[0-9]+$ && $h =~ ^[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+$ && -z ${HOST[$ns]:-} && -z ${SEEN[${h#*@}]:-} ]] \
     || { echo "bad HOSTS entry (이름 · 주소는 겹치지 않아야 한다): $pair"; exit 2; }
-  HOST[$ns]=$h; SEEN[$h]=1; NAMES+=("$ns")
+  HOST[$ns]=$h; SEEN[${h#*@}]=1; NAMES+=("$ns")
 done
 [ ${#NAMES[@]} = 3 ] || { echo "HOSTS는 로봇 셋이어야 한다"; exit 2; }
 CLEANER=${CLEANER:-pode2}
@@ -45,14 +45,17 @@ each() {
 # 시작은 로봇의 시작 잠금(logs/start.gate)을 쥔 채 한다. 정지는 정지 표시(logs/estop.flag)를 먼저 남기고 이 잠금을 기다린 뒤 내린다.
 # 시작은 bag 뒤 · start.sh 뒤에 표시를 보고 스스로 그만둔다. 그래서 stop이 돌아오면 그때 로봇에 닿아 있던 시작은 모두 내려가 있다.
 # stop보다 늦게 로봇에 닿은 start는 새 시작으로 본다(표시를 지우고 출발한다).
-# 잠금을 기다리는 사이에 남은 정지 표시(닿은 때를 적은 logs/start_req.*보다 새것)를 보면 출발하지 않는다
+# 잠금을 잡으면 정지 표시를 옮겨 놓고 본다(mv라 그 사이의 정지와 엇갈리지 않는다). 닿은 때를 적은 logs/start_req.*가
+# 표시보다 새것일 때만 지우고 출발하고, 표시가 같거나 새것이면(기다리는 사이의 비상 정지) 되돌려 놓고 출발하지 않는다
 start_one() {
   local ns=$1
   "${SSH[@]}" "${HOST[$ns]}" "cd ~/nav2fleet_real && mkdir -p logs || exit 1
     req=\$(mktemp logs/start_req.XXXXXX) || exit 1
     exec 8> logs/start.gate && flock 8 || { rm -f \$req; exit 1; }
-    if [ logs/estop.flag -nt \$req ]; then rm -f \$req; echo '정지 표시가 있어 출발하지 않음'; exit 3; fi
-    rm -f \$req logs/estop.flag
+    if mv logs/estop.flag \$req.flag 2> /dev/null && ! [ \$req -nt \$req.flag ]; then
+      mv \$req.flag logs/estop.flag; rm -f \$req; echo '정지 표시가 있어 출발하지 않음'; exit 3
+    fi
+    rm -f \$req \$req.flag
     ./bag_record.sh start $ns $TAG 8>&- || exit 1
     if [ -e logs/estop.flag ]; then echo '정지 표시가 있어 출발하지 않음'; ./bag_record.sh stop 8>&-; exit 3; fi
     DOCK_STUB=1 PEER_ROBOTS=$PEERS ./start.sh $ns ${POSE[$ns]} 8>&- || exit 1
@@ -68,7 +71,8 @@ start_one() {
 stop_one() {
   "${SSH[@]}" "${HOST[$1]}" 'cd ~/nav2fleet_real || exit 1
     bad=0
-    { mkdir -p logs && touch logs/estop.flag; } || { echo "정지 표시를 못 만듦"; bad=1; }
+    # 표시는 새 파일을 만들어 옮긴다(시작이 표시를 옮기는 것과 엇갈려도 새 표시가 남는다)
+    { mkdir -p logs && f=$(mktemp logs/estop.XXXXXX) && mv "$f" logs/estop.flag; } || { echo "정지 표시를 못 만듦"; bad=1; }
     # 먼저 바로 내린다(시작이 잠금을 쥐고 오래 걸려도 정지가 늦지 않게)
     ./stop.sh || echo "첫 내리기 실패(잠금 뒤에 다시 내린다)"
     # 도는 시작이 있으면 끝나기를 기다린다(시작은 표시를 보고 스스로 그만둔다). 못 잡아도 내리기는 한다
