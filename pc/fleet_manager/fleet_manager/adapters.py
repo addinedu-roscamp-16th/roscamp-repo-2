@@ -165,6 +165,14 @@ def move_feedback(feedback) -> tuple[int, bool, str, float]:
             feedback.horizon_warning, float(feedback.distance_remaining))
 
 
+def fill_feedback(feedback) -> tuple[str, str, int, dict[str, int]]:
+    # FillBasket feedback → FleetManager.on_fill_feedback의 (arm, phase, placed_total, placed)
+    # placed는 이 목표에서 두 팔이 담은 종류별 누적 (contract 1.5). Phody가 아직 채우지 않아
+    # 빈 목록이면 None이 아니라 {}를 넘긴다: 코어가 그것을 보고 FILL_PLACED_KINDS_MISSING을 낸다
+    return (feedback.arm_id, feedback.phase, int(feedback.placed_total),
+            from_order_items(feedback.placed))
+
+
 def retreat_result(result) -> tuple[bool, str]:
     return result.success, result.reason
 

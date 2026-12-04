@@ -361,7 +361,9 @@ class ArmFillPaused:
 @dataclass(frozen=True)
 class ArmFillProgress:
     robot: str
-    placed: dict[str, int]  # 이번 목표에서 담은 것 (goal items 순서대로 placed_total만큼)
+    # 이번 목표에서 담은 것: 마지막 feedback의 종류별 값을 목표로 자름
+    # (종류별 값이 비면 goal items 순서대로 placed_total만큼)
+    placed: dict[str, int]
 
 
 @dataclass(frozen=True)

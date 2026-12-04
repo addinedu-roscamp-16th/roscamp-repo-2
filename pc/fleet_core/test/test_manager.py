@@ -1,4 +1,5 @@
 """FleetManager는 두 코어를 잇는다: 내부 호출은 안에 머물고 옛 출력은 그대로 나온다. 로봇 흉내 drive()는 받은 이동, 물러나기, 도킹을 곧바로 성공시킨다."""
+import json
 from core_helpers import cmds
 from fleet_core.common.commands import (
     CancelDispatchCmd,
@@ -275,6 +276,18 @@ def test_an_arm_state_input_is_recorded():
     core.on_arm_state("arm_left", "ERROR", "X", True)
     # 입력 줄 뒤에 작업대 막힘 같은 내부 줄이 이어질 수 있다
     assert any('"in": "on_arm_state"' in line for line in lines[1:])
+
+
+def test_a_fill_feedback_input_records_the_kinds_and_still_takes_four_arguments():
+    """담기 feedback의 종류별 담은 수가 입력 기록에 실리고, 네 인자만 넘겨도 되는지 지킨다(contract 1.5)."""
+    lines = []
+    core = FleetManager(SITE, load_params(), ["r1"], lambda: 0.0)
+    core.record_to(lines.append)
+    core.on_fill_feedback(5, "arm_left", "PLACING", 1, {"B": 1})
+    core.on_fill_feedback(5, "arm_left", "PLACING", 1)
+    feedback = [json.loads(line) for line in lines[1:] if '"in": "on_fill_feedback"' in line]
+    assert [f["args"] for f in feedback] == [[5, "arm_left", "PLACING", 1, {"B": 1}],
+                                             [5, "arm_left", "PLACING", 1, None]]
 
 
 def call(core, goal_id, station="", robot=""):

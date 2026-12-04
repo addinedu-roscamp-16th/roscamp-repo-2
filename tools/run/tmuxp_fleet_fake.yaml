@@ -1,0 +1,30 @@
+# 실물 로봇 · 팔을 붙이기 전에, fleet(관제)을 가짜 Pode 세 대 · 가짜 팔(arm_left · arm_right · arm_ship)로 띄운다.
+# 주문 · DB · central은 진짜(iponic-real 세션의 브리지 · central)를 쓴다. 주문은 order 창이나 고객 화면에서 넣는다.
+#   cd "$IPONIC_REPO" && tmuxp load -d tools/run/tmuxp_fleet_fake.yaml
+#   tmux attach -t iponic-fake
+#   tools/run/stop_1cha.sh iponic-fake       가짜 fleet만 끔 (브리지 · central은 그대로)
+# 순서: 디스커버리 서버 → iponic-real(브리지 · central) → 이 세션. fleet이 브리지에 Hello를 보내고 central이 RUNNING이면 주문을 넣는다.
+# 주의: 실물 망(도메인 6, pane_env.sh ros real)에 가짜 fleet · pode1~3 · 팔이 뜬다. 같은 서버에 실물 fleet PC나
+#   실물 Pode · Phody · Phony가 붙어 있으면 이름이 겹쳐 서로 꼬이므로, 이 세션은 실물 장치가 없을 때만 쓰고
+#   실물을 붙이기 전에 끈다. 붙어 있는지는 iponic-real의 check 창에서 ros2 node list로 본다.
+# 시나리오 real_three_orders: 지도 v7, pode1~3은 P-1~P-3, 두 팔 재고는 seed.py와 같은 실제 상품 코드.
+#   시나리오의 자체 주문(orders:)은 fake_central이 넣는데 여기서는 끄므로(fake_central:=false) 쓰이지 않는다.
+#   monitor는 시뮬 시험 감시라 끈다(monitor:=false). 벽시계로 돈다(use_sim_clock:=false).
+# 가짜 작업대는 contract 1.5라 담기 feedback에 종류별 담은 수(placed)가 실린다.
+# 필요: IPONIC_WS(빌드된 작업 공간: fleet_manager · fake_robots · iponic_bringup)
+# 설명: bringup/iponic_bringup/launch/pc.launch.py 머리말, docs/1차_연동_실행_안내.html "원격 PC에서 tmux로 띄우기"
+session_name: iponic-fake
+start_directory: ../..   # 저장소 뿌리 (tmuxp는 설정 파일 위치를 기준으로 봄)
+windows:
+  - window_name: fleet
+    panes:
+      - shell_command:
+          - source tools/run/pane_env.sh ros real
+          - >-
+            ros2 launch iponic_bringup pc.launch.py use_fake:=true use_sim_clock:=false
+            scenario:=real_three_orders fake_central:=false monitor:=false
+  - window_name: check
+    panes:
+      - shell_command:
+          - source tools/run/pane_env.sh super real
+          - 'echo "확인 예: ros2 topic echo --once --no-daemon /pode1/state --qos-reliability best_effort · 담기 feedback: ros2 topic echo /workcell/fill_basket/_action/feedback"'

@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>연동 시험 실행 안내 — contract 1.5 · 로그 기록 (2026-12-04)</title>
+<style>
+:root {
+  --bg: #fbfaf7;
+  --panel: #ffffff;
+  --ink: #1f2328;
+  --muted: #5d6670;
+  --line: #d9dde2;
+  --accent: #1f6f5c;
+  --accent-soft: #e3f1ec;
+  --warn: #8a5a00;
+  --warn-soft: #fff4dc;
+  --code-bg: #f1f3f5;
+  --code-ink: #1f2328;
+  --pc: #e8f0fb;
+  --robot: #f5ece1;
+  --ds: #efe9f7;
+  --arrow: #4a5562;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #15181c;
+    --panel: #1d2126;
+    --ink: #e6e8eb;
+    --muted: #a0a8b2;
+    --line: #353b43;
+    --accent: #6cc4a9;
+    --accent-soft: #1d3330;
+    --warn: #f0c26b;
+    --warn-soft: #372c17;
+    --code-bg: #0f1215;
+    --code-ink: #dde1e5;
+    --pc: #1c2a3b;
+    --robot: #33291d;
+    --ds: #2a2337;
+    --arrow: #aab3bd;
+  }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font-family: system-ui, -apple-system, "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  line-height: 1.65; font-size: 16px;
+}
+main { max-width: 880px; margin: 0 auto; padding: 24px 16px 64px; }
+h1 { font-size: 1.6rem; line-height: 1.3; margin: 0 0 12px; }
+h2 { font-size: 1.25rem; margin: 48px 0 12px; padding-top: 8px; border-top: 1px solid var(--line); }
+h3 { font-size: 1.05rem; margin: 24px 0 8px; }
+p, li { overflow-wrap: anywhere; }
+a { color: var(--accent); }
+code { font-family: ui-monospace, "SFMono-Regular", "D2Coding", Menlo, Consolas, monospace; font-size: .9em;
+  background: var(--code-bg); color: var(--code-ink); padding: 1px 4px; border-radius: 4px; overflow-wrap: anywhere; }
+.meta { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; font-size: .92rem; color: var(--muted); }
+.meta p { margin: 4px 0; }
+nav.toc { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin-top: 16px; }
+nav.toc ol { margin: 4px 0 0; padding-left: 1.4em; }
+.cmd { position: relative; margin: 10px 0 16px; }
+.cmd pre { margin: 0; background: var(--code-bg); color: var(--code-ink); border: 1px solid var(--line); border-radius: 8px;
+  padding: 12px 14px; padding-right: 64px; overflow-x: auto; font-size: .85rem; line-height: 1.5; }
+.cmd pre code { background: none; padding: 0; font-size: inherit; overflow-wrap: normal; }
+.copy { position: absolute; top: 6px; right: 6px; font: inherit; font-size: .78rem; padding: 3px 8px; border-radius: 6px;
+  border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; }
+.copy:focus-visible { outline: 2px solid var(--accent); }
+.note { background: var(--accent-soft); border-left: 4px solid var(--accent); padding: 10px 12px; border-radius: 0 6px 6px 0; margin: 12px 0; }
+.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); padding: 10px 12px; border-radius: 0 6px 6px 0; margin: 12px 0; }
+.tbl { overflow-x: auto; margin: 10px 0 16px; border: 1px solid var(--line); border-radius: 8px; }
+table { border-collapse: collapse; width: 100%; font-size: .9rem; background: var(--panel); }
+th, td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+th { background: var(--code-bg); white-space: nowrap; }
+tr:last-child td { border-bottom: none; }
+td code { overflow-wrap: normal; white-space: nowrap; }
+figure { margin: 12px 0; }
+.fig { overflow-x: auto; }
+figure svg { width: 100%; min-width: 640px; height: auto; display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+figcaption { font-size: .85rem; color: var(--muted); margin-top: 6px; }
+svg .box-pc { fill: var(--pc); stroke: var(--line); }
+svg .box-robot { fill: var(--robot); stroke: var(--line); }
+svg .box-ds { fill: var(--ds); stroke: var(--line); }
+svg .box-node { fill: var(--panel); stroke: var(--arrow); }
+svg .t { fill: var(--ink); font-size: 13px; font-family: inherit; }
+svg .ts { fill: var(--muted); font-size: 11px; font-family: inherit; }
+svg .tb { fill: var(--ink); font-size: 14px; font-weight: 600; font-family: inherit; }
+svg .ln { stroke: var(--arrow); stroke-width: 1.4; fill: none; }
+svg .dash { stroke: var(--arrow); stroke-width: 1.1; fill: none; stroke-dasharray: 4 4; }
+svg .ah { fill: var(--arrow); }
+.steps li { margin-bottom: 6px; }
+</style>
+</head>
+<body>
+<main>
+
+<h1>연동 시험 실행 안내 — contract 1.5(담기 종류별 담은 수) · 로그 기록 · 2026-12-04 오후</h1>
+<div class="meta">
+  <p><strong>받는 사람:</strong> 오늘 오후 연동 시험 참가자 — 주문·운영 관제(브리지 · central · 로그 기록), fleet(Pode(AMR) 주행 관제) 박정욱 님, Phody(양팔) 신초희 님, Phony 담당</p>
+  <p><strong>기준:</strong> 브랜치 <code>feat/sprint5-fill-placed-kinds</code> (<code>dev</code> <code>59e063b</code>에서 만듦, contract <strong>1.5</strong>) · Phody는 <code>phody-fleet</code>에서 종류별 담은 수(K-S3)가 들어간 커밋 · 로그 기록 노드는 아직 병합 전이라 주문·운영 관제 담당 PC에서만 띄움</p>
+  <p>이 안내는 <strong>지난 안내와 달라진 것만</strong> 적습니다. 통신 설정 · 로봇 · 관제 실행의 원본은 <a href="../../docs/관제_통합_시험_실행_안내.html">관제 통합 시험 실행 안내</a>, 브리지 · central은 <a href="../../docs/1차_연동_실행_안내.html">1차 연동 실행 안내</a>입니다. 바뀐 내용의 설명은 <a href="개발안내_fleet_종류별_담은수_2026-12-04_사람용.md">fleet 변경 안내</a> · <a href="개발안내_Phody_종류별_담은수_2026-12-04_사람용.md">Phody 안내</a>에 있습니다.</p>
+</div>
+
+<nav class="toc" aria-label="목차">
+  <strong>목차</strong>
+  <ol>
+    <li><a href="#s1">무엇이 달라졌나</a></li>
+    <li><a href="#s2">시험 전: 브랜치 받기 · 빌드 · 버전 확인</a></li>
+    <li><a href="#s3">켜기</a></li>
+    <li><a href="#s4">로그 기록 노드</a></li>
+    <li><a href="#s5">시험할 것</a></li>
+    <li><a href="#s6">끄기 · 기록 보기</a></li>
+    <li><a href="#s7">주의 사항</a></li>
+  </ol>
+</nav>
+
+<!-- ================= 1 ================= -->
+<h2 id="s1">1. 무엇이 달라졌나</h2>
+<div class="tbl"><table>
+<thead><tr><th>무엇</th><th>바뀐 점</th><th>누가 챙김</th></tr></thead>
+<tbody>
+<tr><td>contract 1.4 → 1.5</td><td><code>FillBasket</code> 담기 feedback에 종류별 담은 수 <code>placed</code>가 생김. 액션 정의가 바뀌므로 <strong>fleet PC와 Phody PC가 둘 다 1.5</strong>여야 담기 feedback이 이어짐</td><td>fleet · Phody · 브리지 PC</td></tr>
+<tr><td>fleet</td><td>담기 진행 보고와 팔 재시작 기록에 Phody가 보낸 종류별 값을 그대로 씀. 비어 오면 옛 방식(목표 앞 종류부터)으로 채우고 경고 <code>FILL_PLACED_KINDS_MISSING</code>, 목표 밖 값은 잘라 쓰고 경고 <code>FILL_PLACED_ADJUSTED</code></td><td>fleet</td></tr>
+<tr><td>Phody</td><td>종류별로 세고 feedback <code>placed</code>를 채움(담은 수가 바뀌면 바로, 결과 직전 한 번 더). 브랜치 <code>phody-fleet</code>. <strong>시험 전에 이 변경(K-S3)이 들어간 커밋 해시를 알려 주세요</strong></td><td>Phody</td></tr>
+<tr><td>브리지 창(tmux)</td><td>브리지를 띄우기 전에 <code>check_db</code>가 시험 DB에 붙어 봄. DB가 없으면 <code>setup_db</code> 안내만 남기고 브리지를 띄우지 않음</td><td>브리지 PC</td></tr>
+<tr><td>로그 기록</td><td>로그 DB(TimescaleDB)에 상태 · 사건 토픽과 <code>/rosout</code> WARN 이상을 기록하는 노드를 처음 같이 띄움</td><td>브리지 PC</td></tr>
+</tbody></table></div>
+
+<!-- ================= 2 ================= -->
+<h2 id="s2">2. 시험 전: 브랜치 받기 · 빌드 · 버전 확인</h2>
+<h3>fleet PC · 브리지 PC</h3>
+<p>저장소 폴더에서 브랜치를 받고, 작업 공간 폴더(<code>src/</code> 위)에서 빌드합니다.</p>
+<div class="cmd"><pre><code>git -C src/roscamp-repo-2 fetch origin
+git -C src/roscamp-repo-2 switch feat/sprint5-fill-placed-kinds</code></pre></div>
+<div class="cmd"><pre><code>source /opt/ros/jazzy/setup.bash &amp;&amp; colcon build</code></pre></div>
+<p>작업 폴더에 고친 파일이 있어 <code>switch</code>가 멈추면 그 파일을 먼저 정리합니다(<code>tools/net/net_ds.sh</code>의 임시 주소처럼 커밋하지 않을 값은 따로 적어 두고 되돌림).</p>
+
+<h3>Phody PC</h3>
+<p>Phody 담당 안내대로 <code>phody-fleet</code>의 최신 코드와, 작업 공간의 <code>fleet_interfaces</code>를 이 브랜치의 1.5로 바꿔 다시 빌드합니다(Phody 안내 K-S7).</p>
+
+<h3>버전 확인 — 시험 시작 전에 세 PC 모두</h3>
+<p>각 PC에서 <strong>노드를 띄우는 작업 공간</strong>의 <code>install/setup.bash</code>를 source한 터미널에서 돌립니다.</p>
+<div class="cmd"><pre><code>python3 -c "from fleet_interfaces.action import FillBasket; print(FillBasket.Feedback().placed)"</code></pre></div>
+<p><code>[]</code>가 나오면 1.5로 빌드된 것입니다. 1.4이면 <code>AttributeError</code>가 납니다. 판단은 이 줄로만 합니다. <code>contract.yaml</code>의 <code>version</code>은 소스만 보여 주므로, 브랜치만 바꾸고 다시 빌드하지 않아도 1.5로 나옵니다.</p>
+<div class="warn"><strong>하나라도 1.4이면 시험하지 않습니다.</strong> 한쪽만 1.5이면 담기 feedback이 사라질 수 있습니다(시험해 보지 않음). 그러면 fleet은 담은 수를 0으로 알고 있다가, 팔이 재시작하면 [복구] 때 목표 전체를 다시 보내 <strong>같은 물건을 두 번 담을</strong> 수 있습니다. 1.5로 맞추지 못하면 지난 구성(1.4)으로 하고 <strong>한 종류 주문만</strong> 넣습니다. 이때 fleet PC는 <code>dev</code>로 되돌려 다시 빌드해야 합니다.</div>
+<p>Phony(<code>arm_ship</code>)는 다시 빌드하지 않아도 됩니다. contract 기준으로 Phony는 <code>swap_basket</code> · <code>stand_box</code>만 쓰고 <code>FillBasket</code>은 쓰지 않습니다.</p>
+
+<!-- ================= 3 ================= -->
+<h2 id="s3">3. 켜기</h2>
+<p>순서와 명령은 지난 안내와 같습니다: 디스커버리 서버 → 로봇 → 관제(<a href="../../docs/관제_통합_시험_실행_안내.html#s3">관제 통합 시험 실행 안내 3 ~ 5절</a>), 팔 · central · 브리지는 서버가 켜진 뒤 아무 때나. 모든 터미널은 <code>iponic_real</code>(도메인 6, 서버)로 합니다.</p>
+<h3>디스커버리 서버 (맨 먼저)</h3>
+<p>fleet PC(<code>192.168.0.252</code>)에서 서버가 켜져 있는지 봅니다. 한 줄이 나오면 켜져 있어 평소대로 합니다.</p>
+<div class="cmd"><pre><code>ss -uln | grep ':11811'</code></pre></div>
+<p><strong>fleet PC 서버를 켤 수 없으면</strong> 브리지 PC에서 대신 띄웁니다(임시 대체). 브리지 · central 세션과 따로라 그 세션을 꺼도 서버는 계속 돕니다.</p>
+<div class="cmd"><pre><code>cd "$IPONIC_REPO" &amp;&amp; tmuxp load -d tools/run/tmuxp_ds.yaml
+tmux attach -t iponic-ds        # server 창: Server ID 0 · 11811, check 창: 다른 장치에 알려 줄 주소. 떼기 Ctrl+b d</code></pre></div>
+<div class="warn"><strong>대체 서버를 쓰면 모든 장치를 그 주소로 바꿉니다.</strong> 장치들은 <code>.252</code>만 알고 있어, 한 장치라도 <code>.252</code>에 남으면 서로 못 찾습니다. fleet · Phody · Phony PC는 노드를 띄우는 터미널마다 <code>FLEET_DS=&lt;브리지 PC 주소&gt;:11811 source "$IPONIC_REPO/tools/net/net_ds.sh"</code>, <code>net_ds.sh</code>를 쓰지 않는 장치(Pode 등)는 그 장치의 서버 설정을 같은 주소로 바꿉니다. 브리지 PC의 tmux는 아래 <code>tmuxp load</code> 앞에 <code>tmux set-environment -g FLEET_DS &lt;브리지 PC 주소&gt;:11811</code>을 한 번 합니다(시험 뒤 <code>tmux set-environment -gu FLEET_DS</code>).</div>
+<p>서버가 꺼진 채 띄운 노드는 서로 못 찾습니다(central이 "브리지를 찾는 중"에 머묾). 같은 서버를 켜면 다시 띄우지 않아도 찾지만, 서버 <strong>주소</strong>를 바꾼 장치는 노드를 다시 띄워야 합니다.</p>
+
+<h3>브리지 · central (브리지 PC, tmux)</h3>
+<div class="cmd"><pre><code>cd "$IPONIC_REPO" &amp;&amp; tmuxp load -d tools/run/tmuxp_1cha_real.yaml
+tmux attach -t iponic-real</code></pre></div>
+<ul>
+  <li><code>bridge</code> 창에서 브리지 로그 앞에 <code>시험 DB 확인: 연결됨</code>이 나오고 브리지가 뜨면 됩니다.</li>
+  <li><code>시험 DB 없음: python -m service_bridge.tools.setup_db …</code>가 나오면 브리지는 뜨지 않은 것입니다. DB 컨테이너는 tmpfs라 PC나 컨테이너를 다시 켜면 비어 있습니다. 그 창에서 <code>python -m service_bridge.tools.setup_db</code>(시험 DB를 <strong>지우고</strong> 다시 만듦)를 돌린 뒤, 위 화살표를 <strong>두 번</strong> 눌러 나오는 브리지 줄을 다시 실행합니다.</li>
+  <li><code>DB 서버에 붙지 못함</code>이면 DB 컨테이너가 떠 있는지 봅니다(<code>docker compose -f design/db/compose.yaml up -d</code>).</li>
+</ul>
+<p>tmux를 쓰지 않으면 <a href="../../docs/1차_연동_실행_안내.html#s5">1차 연동 실행 안내 5절</a>의 터미널 1 · 2를 <code>iponic_real</code>로 띄웁니다.</p>
+<h3>fleet: 목업 로봇 연동과 실 로봇 연동 — 파라미터 주의</h3>
+<p>fleet은 같은 실행 파일(<code>pc.launch.py</code>)로 띄우지만, 목업(가짜) 로봇으로 할 때와 실 로봇으로 할 때 인자가 다릅니다. 두 구성의 인자를 섞으면 실행이 거부되거나, fleet이 로봇 일부를 맡지 않거나, 이름이 겹쳐 꼬입니다.</p>
+<div class="tbl"><table>
+<thead><tr><th>인자</th><th>목업 로봇 연동</th><th>실 로봇 연동 (Pode 두 대)</th><th>주의</th></tr></thead>
+<tbody>
+<tr><td><code>use_fake</code></td><td><code>true</code></td><td><code>true</code></td><td>실물에서도 <code>true</code>: PC 도킹 대역(<code>dock_wait_robots</code>)이 이 묶음에서 뜸</td></tr>
+<tr><td><code>fake_robots</code></td><td><code>pode1 pode2 pode3</code> (기본)</td><td><code>none</code></td><td>실물과 같은 이름을 가짜로 띄우면 같은 서버에서 겹침</td></tr>
+<tr><td><code>robots</code></td><td>기본(<code>pode1 pode2 pode3</code>) 그대로</td><td><code>"pode1 pode2"</code></td><td>fleet이 맡을 로봇. 목업에서 가짜 목록보다 적게 주면 남는 가짜 로봇은 떠 있어도 일을 받지 않음</td></tr>
+<tr><td><code>dock_wait_robots</code></td><td><strong>주지 않음</strong></td><td><code>"pode1 pode2"</code></td><td>실 로봇의 도킹을 PC가 대신 받는 설정(로봇은 <code>DOCK_STUB=1</code>). 가짜 로봇과 겹치면 실행이 거부됨: <code>dock_wait_robots refused: ['pode1', 'pode2'] are fake robots, which serve their own dock</code></td></tr>
+<tr><td><code>scenario</code></td><td><code>real_three_orders</code></td><td><code>real_two_orders</code></td><td>시나리오의 로봇 수가 가짜 로봇 수와 맞아야 함(<code>real_two_orders</code>는 pode1 · pode2뿐). 실물에서는 도킹 대기 시간만 쓰임</td></tr>
+<tr><td><code>fake_arms</code></td><td><code>arm_left arm_right arm_ship</code> (기본)</td><td><code>none</code></td><td>실물 팔이 있는 쪽은 빼고 적음(Phody만 실물이면 <code>arm_ship</code>). <code>arm_left</code> · <code>arm_right</code>는 함께 적음. 실물 팔과 같은 이름을 가짜로 띄우지 않음</td></tr>
+<tr><td><code>fake_central</code></td><td><code>false</code></td><td><code>false</code></td><td>진짜 central을 씀. <code>true</code>면 가짜 central이 시나리오 주문을 넣어 진짜 central과 겹침</td></tr>
+<tr><td><code>monitor</code> · <code>use_sim_clock</code></td><td><code>false</code> · <code>false</code></td><td><code>false</code> · <code>false</code></td><td>시뮬 감시 끔, 벽시계 사용</td></tr>
+<tr><td><code>map_file</code></td><td>(시나리오에서 v7)</td><td><code>v7</code></td><td></td></tr>
+</tbody></table></div>
+
+<p><strong>실 로봇 연동</strong>: fleet PC에서 <a href="../../docs/관제_통합_시험_실행_안내.html#s5">관제 통합 시험 실행 안내 5절</a>의 명령 그대로입니다. 1.5로 빌드한 작업 공간의 <code>install/setup.bash</code>를 source했는지 확인합니다.</p>
+<div class="cmd"><pre><code>source src/roscamp-repo-2/tools/net/net_ds.sh &amp;&amp; source install/setup.bash &amp;&amp; ros2 launch iponic_bringup pc.launch.py use_fake:=true use_sim_clock:=false fake_robots:=none fake_arms:=none fake_central:=false monitor:=false robots:="pode1 pode2" map_file:=v7 scenario:=real_two_orders dock_wait_robots:="pode1 pode2"</code></pre></div>
+
+<p><strong>목업 로봇 연동</strong> (실물을 붙이기 전, 브리지 PC에서): 가짜 Pode 세 대 · 가짜 팔 셋으로 fleet을 띄우고, 주문 · central은 진짜를 씁니다. <code>iponic-real</code>(브리지 · central)을 띄운 뒤에 따로 세션으로 띄웁니다.</p>
+<div class="cmd"><pre><code>cd "$IPONIC_REPO" &amp;&amp; tmuxp load -d tools/run/tmuxp_fleet_fake.yaml
+tmux attach -t iponic-fake          # fleet 창: fleet_manager · fake_pode ×3 · fake_workcell · fake_arm</code></pre></div>
+<div class="warn">
+<strong>목업과 실물을 한 서버에 섞지 않습니다.</strong>
+<ul>
+  <li>목업 세션은 실물 망(도메인 6)에 가짜 <code>fleet_manager</code> · <code>pode1</code>~<code>pode3</code> · 팔을 띄웁니다. 실물 fleet PC나 실 로봇 · 팔이 같은 디스커버리 서버에 붙어 있으면 이름이 겹쳐 서로 꼬입니다.</li>
+  <li>실물을 붙이기 전에 목업을 끕니다: <code>tools/run/stop_1cha.sh iponic-fake</code>(브리지 · central은 그대로).</li>
+  <li><strong>끈 뒤 남은 프로세스를 봅니다.</strong> launch가 도중에 실패하면(위 거부처럼) 먼저 뜬 <code>fleet_manager_node</code>가 부모 없이 남아 계속 돌 수 있습니다(2026-12-04 실제로 있었음). <code>pgrep -a -f 'fleet_manager_node|fake_pode_node|fake_workcell_node|fake_arm_node'</code>로 아무것도 안 나오는지 보고, 나오면 <code>kill -INT &lt;PID&gt;</code>로 끕니다.</li>
+  <li>iponic-real의 <code>check</code> 창에서 <code>ros2 daemon stop; ros2 daemon start; ros2 node list</code>로 <code>/fleet_manager</code>가 하나뿐인지 봅니다.</li>
+</ul>
+</div>
+
+<!-- ================= 4 ================= -->
+<h2 id="s4">4. 로그 기록 노드 (주문·운영 관제 담당 PC 전용)</h2>
+<p class="note">이 절과 6절의 기록 보기는 주문·운영 관제 담당이 자기 PC에서 합니다. <strong>다른 참가자는 할 일이 없습니다.</strong> 경로는 그 PC에만 있습니다.</p>
+<p>로그 DB는 이 PC의 <code>127.0.0.1:55433</code>에만 열려 있어 기록 노드도 이 PC에서 띄웁니다. 로그 DB 컨테이너와 계정은 준비되어 있습니다. 새 터미널(또는 tmux 창)에서, tmux 브리지 창과 같은 환경(ROS → <code>$IPONIC_WS</code> → 가상환경 → 실물 망)을 만듭니다:</p>
+<div class="cmd"><pre><code>cd "$IPONIC_REPO" &amp;&amp; source tools/run/pane_env.sh bridge real</code></pre></div>
+<p>기록 노드는 PyPI 패키지가 아니라 저장소 소스(로그 기록 작업 폴더)에서 띄웁니다. <code>pip install</code>로 설치하지 않습니다(같은 이름의 다른 패키지가 깔릴 수 있음). <code>No module named 'log_recorder'</code>가 나오면 저장소 폴더(<code>$IPONIC_REPO</code>)에서 실행했는지 봅니다.</p>
+<p><strong>처음에는 <code>/rosout</code>을 뺀 설정으로</strong> 띄웁니다. 기록 노드가 <code>/rosout</code>을 구독하면 도메인 6의 모든 노드가 Wi-Fi로 <code>/rosout</code>을 보내기 시작하기 때문입니다(WARN 이상만 받도록 걸러 두었지만, 디스커버리 서버를 거칠 때 로봇 쪽에서 걸러지는지는 확인하지 못함).</p>
+<div class="cmd"><pre><code>PYTHONPATH=.claude/worktrees/log-recorder-15d995/pc/log_recorder:$PYTHONPATH IPONIC_LOGDB_DSN=service=ifp_log python -m log_recorder.main --config 참고사항/스프린트_5회차/logrec_topics_no_rosout.yaml</code></pre></div>
+<p>주행 · 담기가 한 바퀴 문제없이 돈 뒤, Ctrl+C로 끄고 기본 설정(<code>/rosout</code> 포함)으로 다시 띄웁니다.</p>
+<div class="cmd"><pre><code>PYTHONPATH=.claude/worktrees/log-recorder-15d995/pc/log_recorder:$PYTHONPATH IPONIC_LOGDB_DSN=service=ifp_log python -m log_recorder.main</code></pre></div>
+<ul>
+  <li>기본 설정으로 띄운 뒤 기록 노드 로그에 <strong>내용 거르기(<code>level &gt;= 30</code>)가 켜지지 않았다는 WARN</strong>이 있으면, 로봇 쪽에서 INFO가 걸러지지 않고 망을 탑니다. 바로 <code>/rosout</code>을 뺀 설정으로 되돌립니다. WARN이 없어도 로봇 응답이 늦어지거나 주행이 끊기면 되돌립니다.</li>
+  <li><code>기록을 시작합니다: 토픽 14개</code>(<code>/rosout</code> 뺀 설정) 또는 <code>15개</code>가 나오고, <strong><code>로그 DB에 붙지 못했습니다</code> WARN이 없으면</strong> 됩니다. 시작 줄은 DB에 붙지 못해도 나옵니다.</li>
+  <li>로그 DB에 붙지 못해도 멈추지 않고 다시 시도하며 60초마다 WARN 한 줄을 남깁니다. 운영(주문 · 주행)에는 영향이 없습니다.</li>
+  <li>끌 때는 Ctrl+C 한 번. 남은 줄을 쓰고 STOP 줄을 남깁니다.</li>
+</ul>
+
+<!-- ================= 5 ================= -->
+<h2 id="s5">5. 시험할 것</h2>
+<p>담기 feedback은 super client 터미널(<code>iponic_super</code>)에서 볼 수 있습니다. 숨은 토픽이라 <code>ros2 topic list</code>에는 <code>--include-hidden-topics</code>를 붙여야 보입니다. (이 명령은 실물 망에서 돌려 보지 않았습니다.)</p>
+<div class="cmd"><pre><code>ros2 topic echo /workcell/fill_basket/_action/feedback</code></pre></div>
+<div class="tbl"><table>
+<thead><tr><th>순서</th><th>주문</th><th>볼 것</th><th>기대</th></tr></thead>
+<tbody>
+<tr><td>A</td><td>한 종류: 초코바 2</td><td>지난 시험과 같은지, feedback <code>placed</code>, fleet 로그</td><td>출고 완료. feedback <code>placed</code>에 <code>choco_bar</code> 하나만. fleet 로그에 <code>FILL_PLACED_KINDS_MISSING</code> 없음</td></tr>
+<tr><td>B</td><td>두 종류: 멘토스 2 · 초코바 1</td><td>feedback <code>placed</code>, 관리자 화면의 담는 중 품목, fleet 로그</td><td><code>placed</code>가 담을 때마다 종류별로 늘고 합이 <code>placed_total</code>과 같음. 담는 순서는 팔에 가까운 것부터라 목표 순서와 다를 수 있음. fleet 로그에 <code>FILL_PLACED_KINDS_MISSING</code> · <code>FILL_PLACED_ADJUSTED</code> 없음. 출고 완료</td></tr>
+<tr><td>C (선택)</td><td>두 종류, 첫 물건을 담은 뒤 Phody 앱을 껐다 켬(새 <code>boot_id</code>) → 관리자 [복구]</td><td>[복구] 뒤 새 담기 목표</td><td>담지 않은 것만 다시 감. 예: 초코바 1을 먼저 담았으면 새 목표는 멘토스 2</td></tr>
+</tbody></table></div>
+<div class="warn"><strong>B · C는 A에서 feedback <code>placed</code>에 <code>choco_bar</code>가 보이고 fleet 로그에 <code>FILL_PLACED_KINDS_MISSING</code>이 없을 때만 합니다.</strong> 1.5로 빌드했어도 Phody가 <code>placed</code>를 비워 보내면 fleet은 옛 방식(목표 앞 종류부터)으로 채웁니다. 그 상태에서 C를 하면, 초코바를 먼저 담았을 때 {멘토스 1, 초코바 1}을 다시 보내 두 번 담습니다.</div>
+<ul>
+  <li>fleet 로그에 <code>FILL_PLACED_KINDS_MISSING</code>이 보이면 Phody가 아직 <code>placed</code>를 채우지 않는 것입니다(Phody 빌드 확인). <code>FILL_PLACED_ADJUSTED</code>면 Phody가 보낸 값이 목표와 맞지 않는 것입니다. 둘 다 담기는 멈추지 않고, 목표마다 한 번만 남습니다. 이 경고는 <code>/central/events</code>에도 나가므로 로그 DB에서도 볼 수 있습니다(6절).</li>
+  <li>C는 재시작하는 팔이나 <strong>같은 작업대의 다른 팔</strong>이 물건을 쥐고 있으면 보류(사유 <code>ARM_FAULT</code>, 사건 <code>ARM_RESTARTED</code>)가 됩니다. 물건을 바구니에 놓고 <strong>두 팔 모두 빈 손일 때</strong>(관리자 화면에 쥔 물건 표시 없음) 끕니다.</li>
+  <li>집는 중에 담기 목표가 끝나면(취소 · 시간 초과 · 강제 종료) Phody는 하강을 시작한 물건을 쥔 것으로 세어 <code>uncertain</code>에 넣으므로, 잡기에 실패한 물건이어도 보류가 생길 수 있습니다. 정상으로 끝난 담기에는 해당하지 않습니다. 보류가 나면 관리자 화면의 보류 사유와 바구니를 함께 봅니다.</li>
+</ul>
+
+<!-- ================= 6 ================= -->
+<h2 id="s6">6. 끄기 · 기록 보기</h2>
+<p>저장소 폴더에서:</p>
+<div class="cmd"><pre><code>tools/run/stop_1cha.sh iponic-real</code></pre></div>
+<p>대체 서버를 띄웠다면, 모든 장치를 끈 뒤 맨 마지막에 브리지 PC에서 <code>tools/run/stop_1cha.sh iponic-ds</code>와 <code>tmux set-environment -gu FLEET_DS</code>.</p>
+<p>로그 기록 노드는 그 터미널에서 Ctrl+C. 기록은 주문·운영 관제 담당 PC에서, 로그 기록 작업 폴더로 가서 봅니다(호스트에 <code>psql</code>이 없어 컨테이너 안에서 질의). 시각은 시험 시작보다 넉넉히 앞에서부터, 시간대를 붙여 적습니다(<code>from</code> · <code>to</code>를 빼면 최근 1시간만 봄):</p>
+<div class="cmd"><pre><code>cd "$IPONIC_REPO/.claude/worktrees/log-recorder-15d995"
+docker compose -f design/logdb/compose.yaml exec -T db psql -U log_reader -d ifp_log -v ON_ERROR_STOP=1 \
+  -v from='2026-12-04 13:00+09' -v to='2026-12-04 19:00+09' -f - &lt; tools/logdb/queries/03_events_and_warnings.sql</code></pre></div>
+<p>질의 모음은 그 폴더의 <code>tools/logdb/queries/</code>에 있습니다: <code>01</code> 토픽별 수, <code>03</code> 사건 · 경고(fleet의 <code>FILL_PLACED_*</code> · <code>ARM_RESTARTED</code>도 <code>/central/events</code>로 나가 여기서 보임), <code>04</code> 기록 노드 START · STOP · 끊긴 구간. 파일 이름만 바꿔 같은 명령으로 돌립니다. 늦게 받은 상태 값은 처음 발행된 시각으로 기록되므로 구간을 넉넉히 잡습니다.</p>
+
+<!-- ================= 7 ================= -->
+<h2 id="s7">7. 주의 사항</h2>
+<ul>
+  <li><strong>이 브랜치는 아직 <code>dev</code>에 병합하지 않았습니다.</strong> 오늘 시험 결과를 보고 PR로 병합합니다. 시험이 끝나도 다른 시험은 이 브랜치나 1.5 빌드로 합니다(1.4 빌드와 섞지 않음).</li>
+  <li>멘토스는 12-01부터 Phody에서 켜져 있어 여러 종류 주문이 실제로 들어갑니다. <strong>1.5로 맞추고 A에서 <code>placed</code>가 보인 뒤에만</strong> 두 종류 주문(B · C)을 넣습니다.</li>
+  <li><code>fake_fleet</code> · <code>board_trips_stub</code>은 도메인 6에서 띄우지 않습니다(지난 안내 7절과 같음).</li>
+  <li>모든 터미널이 <code>iponic_real</code>인지 띄우기 전에 봅니다: <code>echo $ROS_DOMAIN_ID $RMW_IMPLEMENTATION $ROS_DISCOVERY_SERVER</code>.</li>
+</ul>
+
+</main>
+<script>
+// 명령 블록마다 복사 단추를 붙인다. 스크립트가 없어도 명령은 다 보인다.
+(function () {
+  function copyText(text, btn) {
+    function done(ok) { btn.textContent = ok ? "복사됨" : "복사 실패"; setTimeout(function () { btn.textContent = "복사"; }, 1500); }
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(fallback(text)); });
+    } else { done(fallback(text)); }
+  }
+  function fallback(text) {
+    var ta = document.createElement("textarea");
+    ta.value = text; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta); ta.select();
+    var ok = false;
+    try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+    document.body.removeChild(ta);
+    return ok;
+  }
+  document.querySelectorAll(".cmd").forEach(function (box) {
+    var code = box.querySelector("pre");
+    var btn = document.createElement("button");
+    btn.type = "button"; btn.className = "copy"; btn.textContent = "복사";
+    btn.setAttribute("aria-label", "명령 복사");
+    btn.addEventListener("click", function () { copyText(code.innerText.replace(/\n$/, ""), btn); });
+    box.appendChild(btn);
+  });
+})();
+</script>
+</body>
+</html>

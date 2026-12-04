@@ -999,8 +999,8 @@ class FleetManagerNode(Node):
         self.core.on_move_feedback(key[0], key[1], *adapters.move_feedback(msg.feedback))
 
     def _on_fill_feedback(self, key, msg) -> None:
-        fb = msg.feedback
-        self.core.on_fill_feedback(key[1], fb.arm_id, fb.phase, int(fb.placed_total))
+        # key[1] = goal_id. 메시지 → 값 바꾸기는 adapters.fill_feedback 한 곳에 둔다(종류별 placed 포함)
+        self.core.on_fill_feedback(key[1], *adapters.fill_feedback(msg.feedback))
 
     def _send(self, client, goal, key, on_result, on_rejected, feedback=None) -> None:
         if not client.server_is_ready():

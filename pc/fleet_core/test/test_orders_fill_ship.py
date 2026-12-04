@@ -2,6 +2,7 @@ import pytest
 from fleet_core.common.commands import (
     CANCELED,
     HELD,
+    RESUME_REFILL,
     RESUME_SET_PAUSE_OFF,
     TRIP_TRANSPORTING,
     TRIP_ASSIGNED,
@@ -558,6 +559,26 @@ def test_one_resume_after_an_arm_restarts_paused_lifts_the_pause_and_asks_the_re
     core.on_arm_state("arm_left", "IDLE", "", False, "b2", True)
     [again] = fills()
     assert again.items == {"B": 1}
+
+
+def test_a_restart_after_kind_feedback_asks_for_the_right_rest():
+    """담기 feedback의 종류별 담은 수가 재시작 · [복구] 뒤 남은 목표까지 그대로 이어지는지 지킨다
+    (앞에서부터 채우면 {"B": 1}을 다시 묻는다, 개발안내 K-F2 V2)."""
+    core = OrdersAndArm(STATIONS, load_params(), ["r1", "r2"], lambda: 0.0)
+    for a in ("arm_left", "arm_right"):
+        core.on_arm_state(a, "IDLE", "", False, "b1", True)
+    core.on_order_board("RUN", [OrderRecord("T-3", {"A": 1, "B": 1})])
+    core.on_dispatch_result(core._open_calls[0], True, "r1")
+    core.take_output()
+    core.step("r1")
+    fill = next(c for c in core.take_output() if type(c).__name__ == "FillCmd")
+    core.on_fill_feedback(fill.goal_id, "arm_left", "PLACING", 1, {"B": 1})
+    core.on_arm_state("arm_left", "IDLE", "", False, "b2", True)  # 재시작(boot_id b1 → b2)
+    core.take_output()
+    assert core.on_resume_arm("arm_left") == (RESUME_REFILL, "")
+    core.step("r1")
+    [again] = [c for c in core.take_output() if type(c).__name__ == "FillCmd"]
+    assert again.items == {"A": 1}
 
 
 # ---- 서비스 정지(설계 4.8, 팔 관제 합의 ⑦, 회의 정리 8번) ----
