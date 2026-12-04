@@ -21,13 +21,14 @@ laps=${CLEAN_MAX_LAPS:-1}
 [[ $names =~ ^pode[0-9]+\ pode[0-9]+\ pode[0-9]+$ ]] || die "로봇 셋이 필요하다(HOSTS 또는 ROBOTS): '$names'"
 [[ " $names " == *" $cleaner "* ]] || die "CLEANER($cleaner)가 로봇 셋($names)에 없다"
 [[ $laps =~ ^[0-9]+$ ]] || die "bad CLEAN_MAX_LAPS: $laps"
-[ ! -e "$runs/fleet_$TAG.jsonl" ] || die "$runs/fleet_$TAG.jsonl이 이미 있다. TAG를 바꾼다"
 src="$REPO/pc/fleet_core/fleet_core/data/fleet_params.yaml"
 params="$runs/fleet_params_$TAG.yaml"
+source "$REPO/tools/real_pode/pc_env.sh" || die "pc_env.sh"
+# 같은 TAG로 동시에 띄워도 앞 판의 기록 · 파라미터를 덮지 않게, 기록 파일을 먼저 이 실행만 만든다(set -C)
+( set -C; : > "$runs/fleet_$TAG.jsonl" ) 2>/dev/null || die "$runs/fleet_$TAG.jsonl이 이미 있다. TAG를 바꾼다"
 # 기본 파일에서 한 줄만 바꾼다: 청소 바퀴 수
 sed -E -e "s/^clean_max_laps: [0-9]+( |\$)/clean_max_laps: $laps\\1/" "$src" > "$params"
 grep -q "^clean_max_laps: $laps\( \|\$\)" "$params" || die "params 만들기 실패: $params"
-source "$REPO/tools/real_pode/pc_env.sh" || die "pc_env.sh"
 python3 - "$params" "$laps" <<'PY' || die "params 확인 실패: $params"
 import sys
 from dataclasses import asdict
@@ -37,8 +38,6 @@ diff = {k for k in base if base[k] != mine[k]}
 assert diff <= {"clean_max_laps"}, diff
 assert mine["clean_max_laps"] == int(sys.argv[2]), mine["clean_max_laps"]
 PY
-# 같은 TAG로 동시에 띄워도 앞 기록을 덮지 않게 기록 파일을 여기서 하나만 만든다(set -C)
-( set -C; : > "$runs/fleet_$TAG.jsonl" ) 2>/dev/null || die "$runs/fleet_$TAG.jsonl이 이미 있다. TAG를 바꾼다"
 say "== $TAG 관제 시작 (commit $(git -C "$REPO" rev-parse --short HEAD), 로봇 $names, 청소 $cleaner, params $params, domain $ROS_DOMAIN_ID)"
 exec ros2 launch iponic_bringup pc.launch.py use_fake:=true use_sim_clock:=false fake_robots:=none \
   robots:="$names" cleaners:="$cleaner" map_file:=v7 scenario:=real_three_orders monitor:=false \

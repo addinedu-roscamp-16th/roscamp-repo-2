@@ -30,8 +30,8 @@ setup() {  # 로봇 셋의 가짜 실행 묶음을 새로 만든다
   for h in "${H[@]}"; do
     k="$root/$h/nav2fleet_real"
     rm -rf "${k:?}"; mkdir -p "$k/logs"
-    printf '#!/usr/bin/env bash\ncd "$(dirname "$0")"; [ -e fail_stop ] && exit 1; rm -f logs/started; echo stopped\n' > "$k/stop.sh"
-    printf '#!/usr/bin/env bash\ncd "$(dirname "$0")"; [ -e fail_start ] && exit 1; sleep "${FAKE_START_DELAY:-0}"; touch logs/started logs/start_ran; echo "$* ${PEER_ROBOTS:-} ${DOCK_STUB:-}" > logs/start_args; echo started\n' > "$k/start.sh"
+    printf '#!/usr/bin/env bash\ncd "$(dirname "$0")"; date +%%s.%%N >> logs/stop_called; [ -e fail_stop ] && exit 1; rm -f logs/started; echo stopped\n' > "$k/stop.sh"
+    printf '#!/usr/bin/env bash\ncd "$(dirname "$0")"; [ -e fail_start ] && exit 1; sleep "${FAKE_START_DELAY:-0}"; echo x >> logs/start_count; touch logs/started logs/start_ran; echo "$* ${PEER_ROBOTS:-} ${DOCK_STUB:-}" > logs/start_args; echo started\n' > "$k/start.sh"
     printf '#!/usr/bin/env bash\ncd "$(dirname "$0")"; [ "$1" = start ] && { touch logs/bag_waiting; sleep "${FAKE_BAG_DELAY:-0}"; }; exit 0\n' > "$k/bag_record.sh"
     # 실물에서 본 것처럼 SIGINT를 무시하는 로거
     printf 'import signal, time\nsignal.signal(signal.SIGINT, signal.SIG_IGN)\nwhile True:\n    time.sleep(0.2)\n' > "$k/cpu_log.py"
@@ -135,14 +135,48 @@ check "CLEANER=pode3 시작 자리" "$([ "$(args robot-a)" = "pode1 0.38 0.10 1.
 # 12. HOSTS가 없거나 틀리면 아무 로봇에도 닿지 않고 2로 끝난다
 setup
 for bad in "" "pode1=pinky@robot-a pode2=pinky@robot-b" "pode1=pinky@robot-a pode1=pinky@robot-b pode3=pinky@robot-c" \
-    "pode1=robot-a pode2=pinky@robot-b pode3=pinky@robot-c"; do
+    "pode1=robot-a pode2=pinky@robot-b pode3=pinky@robot-c" \
+    "pode1=pinky@robot-a pode2=pinky@robot-a pode3=pinky@robot-c"; do
   FAKE_HOSTS=$bad run start t12 > "$root/out" 2>&1; rc=$?
   check "틀린 HOSTS를 거절한다(rc $rc: ${bad:-빈 값})" "$([ $rc = 2 ] && none_started && echo 0 || echo 1)"
 done
 CLEANER=pode4 run start t12 > "$root/out" 2>&1; rc=$?
 check "HOSTS에 없는 CLEANER를 거절한다(rc $rc)" "$([ $rc = 2 ] && none_started && echo 0 || echo 1)"
 
-# 13~14. md5_check.sh: 커밋과 같으면 통과, 일반 파일을 같은 내용의 바깥 파일 링크로 바꾸면 다름
+# 13. 시작이 잠금을 쥐고 오래 걸려도 정지는 바로 로봇에 닿는다(stop.sh가 시작이 끝나기 전에 돈다)
+called() { ls "$root"/robot-*/nav2fleet_real/logs/stop_called 2>/dev/null | wc -l; }
+setup
+FAKE_START_DELAY=4 run start t13 > /dev/null 2>&1 & sp=$!
+sleep 0.7; run stop > /dev/null 2>&1 & tp=$!
+sleep 1.3; c=$(called); ran=$(ls "$root"/robot-*/nav2fleet_real/logs/start_ran 2>/dev/null | wc -l)
+wait $sp; wait $tp; src=$?
+check "시작 중 정지가 바로 닿는다(stop.sh $c대, 그때 끝난 start.sh $ran대, stop rc $src)" \
+  "$([ "$c" = 3 ] && [ "$ran" = 0 ] && [ $src = 0 ] && none_started && echo 0 || echo 1)"
+
+# 14. 잠금을 기다리던 다른 시작은 그 사이의 정지 뒤에 출발하지 않는다
+setup
+FAKE_START_DELAY=2 run start t14a > /dev/null 2>&1 & sa=$!
+sleep 0.5; run start t14b > "$root/out14" 2>&1 & sb=$!
+sleep 0.5; run stop > /dev/null 2>&1; src=$?
+wait $sa; wait $sb; rcb=$?
+n=$(cat "$root"/robot-*/nav2fleet_real/logs/start_count 2>/dev/null | wc -l)
+check "기다리던 시작이 정지 뒤 출발 안 함(start.sh $n번, 둘째 start rc $rcb, stop rc $src)" \
+  "$([ "$n" = 3 ] && [ $rcb != 0 ] && [ $src = 0 ] && none_started && [ "$(grep -c '출발하지 않음' "$root/out14")" = 3 ] && echo 0 || echo 1)"
+
+# 15. CLEANER가 틀려도 stop · status는 세 대에 모두 닿는다(자리 배정은 start만 쓴다)
+setup
+CLEANER=pode4 run stop > "$root/out" 2>&1; rc=$?
+check "CLEANER가 틀려도 정지한다(rc $rc, stop.sh $(called)대)" "$([ $rc = 0 ] && [ "$(called)" = 3 ] && echo 0 || echo 1)"
+CLEANER=pode4 run status > "$root/out" 2>&1; rc=$?
+check "CLEANER가 틀려도 status를 본다(rc $rc)" "$([ $rc = 0 ] && echo 0 || echo 1)"
+
+# 16. 한 대의 시작이 실패하면 무엇을 할지 알린다
+setup; touch "$k2/fail_start"
+run start t16 > "$root/out" 2>&1
+check "시작 실패 뒤 stop을 안내한다" "$(grep -q 'robots.sh stop' "$root/out" && echo 0 || echo 1)"
+run stop > /dev/null 2>&1
+
+# 17~18. md5_check.sh: 커밋과 같으면 통과, 일반 파일을 같은 내용의 바깥 파일 링크로 바꾸면 다름
 md5=$here/md5_check.sh
 repo=$(git -C "$here" rev-parse --show-toplevel)
 rev=$(git -C "$repo" rev-parse HEAD)

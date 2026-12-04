@@ -31,7 +31,7 @@ TAG=1204_tc_1 ./fleet.sh         # 관제. 주문 4건이 20 s부터 20 s 간격
 ./robots.sh status               # 세 대 모두 "없음"인지 확인
 ```
 
-- 관제를 띄우기 전에 세 대가 모두 IDLE이고 위치 추정이 섰는지 봅니다(RViz: `tools/real_pode/rviz_pc.sh`). 자리가 어긋났으면 `/<로봇>/initialpose`로 다시 맞춥니다.
+- 관제를 띄우기 전에 세 대가 모두 IDLE이고 위치 추정이 섰는지 봅니다(RViz: `../rviz_pc.sh`). 자리가 어긋났으면 `/<로봇>/initialpose`로 다시 맞춥니다.
 - 로봇은 세 대 모두 `DOCK_STUB=1`로 뜨고, 관제는 `dock_wait_robots`에 세 대를 모두 넣습니다. 청소 로봇을 빼면 관제가 그 로봇의 보고를 버립니다(`ROBOT_NOT_REPORTING`).
 - 청소 로봇은 운반 로봇과 같은 `start.sh`로 뜹니다(RPP, FollowWall 꺼짐). 청소 여부는 관제의 `cleaners` 인자로만 정해집니다.
 - 관제를 내리면 로봇은 `HEARTBEAT_LOST`로 섭니다(정해진 동작).
@@ -52,7 +52,10 @@ TAG=1204_tc_1 ./fleet.sh         # 관제. 주문 4건이 20 s부터 20 s 간격
 
 ## 5. 알아 둘 것
 
-- `robots.sh stop` 뒤에는 반드시 `robots.sh status`로 세 대가 모두 내려갔는지 확인합니다. `stop`이 끝난 뒤에 로봇에 닿은 `start`는 새 시작으로 보고 출발하고, 잠금 대기(120 s)를 넘겨 `stop`이 실패하면 진행 중이던 시작이 잠시 남을 수 있습니다.
+- `robots.sh stop`은 로봇마다 먼저 바로 내리고, 진행 중인 시작이 끝나기를 기다린 뒤(최대 120 s) 한 번 더 내립니다. 그 사이에 기다리던 시작은 출발하지 않습니다.
+- `robots.sh stop` 뒤에는 반드시 `robots.sh status`로 세 대가 모두 내려갔는지 확인합니다. `stop`이 끝난 뒤에 로봇에 닿은 `start`는 새 시작으로 보고 출발하고, 잠금 대기를 넘겨 `stop`이 실패하면 진행 중이던 시작이 잠시 남을 수 있습니다.
+- `robots.sh start`가 실패하면 먼저 뜬 로봇과 bag이 남아 있을 수 있습니다. 바로 `robots.sh stop`으로 세 대를 내리고 `status`로 확인한 뒤 다시 시작합니다.
+- `fleet.sh`가 파라미터 확인에서 멈추면 빈 `fleet_<TAG>.jsonl`이 남습니다. `TAG`를 바꿔 다시 띄웁니다.
 - `cpu_log.py` 실행이나 `logs/cpu.pid` 기록이 실패해도 `start`는 성공으로 끝납니다. `status`에서 cpu_log가 "없음"이면 그 판의 CPU 기록이 없습니다.
 - `stop.sh` 뒤에 `joint_state_publisher`가 남는 일이 있었습니다. 남았으면 PID를 확인해 그 PID만 끕니다.
 - 같은 `TAG`의 관제 기록이 있으면 `fleet.sh`가 시작하지 않습니다. 판마다 `TAG`를 바꿉니다.
