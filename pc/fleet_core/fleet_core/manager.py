@@ -223,9 +223,14 @@ class FleetManager(ManagerRoute, ManagerViews, ManagerRecord):
         self._pump()
 
     # ---- 담기 진행: 담은 수가 바뀌면 운반 건 진행 보고 ----
-    def on_fill_feedback(self, goal_id, arm, phase, placed_total) -> None:
-        self._input("on_fill_feedback", goal_id, arm, phase, placed_total)
-        self.arm.on_fill_feedback(goal_id, text(arm), text(phase), int(placed_total))
+    #   placed: 종류별 담은 수 (contract 1.5). None이면 옛 기록 · 옛 호출: 앞에서부터 채움
+    #   None과 {}는 다르다: {}는 1.5 노드가 받은 빈 목록이라 코어가 경고를 낸다 (ArmJobs.on_fill_feedback)
+    def on_fill_feedback(self, goal_id, arm, phase, placed_total, placed=None) -> None:
+        # 입력 기록에 placed도 싣는다(JSON dict 또는 null). 1.4 때의 기록은 4인자라 None으로 재생된다
+        self._input("on_fill_feedback", goal_id, arm, phase, placed_total, placed)
+        if placed is not None:
+            placed = {text(k): int(v) for k, v in placed.items()}
+        self.arm.on_fill_feedback(goal_id, text(arm), text(phase), int(placed_total), placed)
         self._pump()
 
     # ---- 관리자 [복구]: (RESUME_SET_PAUSE_OFF | RESUME_REFILL, "") 또는 ("", 거절 사유) ----

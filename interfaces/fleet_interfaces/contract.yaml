@@ -9,6 +9,7 @@ version: 1.6
 # ---- 변경 이력 (IR-02: 바꾼 구역) ----
 # 1.6 (2026-12-04): fleet ↔ Pode 내부 MovePlan 추가(H4 경로 기반 비키기). /{pode}/move_plan 토픽: nav_goal 구간에서 로봇이 따라가는 길(줄인 점),
 #   구간 시작 · 길이 바뀔 때만, 구간이 끝나면 빈 점. 기존 타입 변경 없음 — fleet · Pode만 다시 빌드
+# 1.5 (2026-12-04): 로봇 ↔ fleet(E) — FillBasket feedback에 placed(OrderItem[], 종류별 담은 수 누적). result 칸 · 사유는 그대로 — fleet · 가짜 작업대 · Phody 다시 빌드
 # 1.4 (2026-12-03): 사유 코드 표 request_rejected에 INVALID_REQUEST(요청 값이 틀림: SubmitTrip 품목, SetRunMode의 STOP · 모르는 값. central이 쓰던 값, 로드맵 #9) — 타입 변경 없음, fleet_interfaces만 다시 빌드
 # 1.3 (2026-12-01): ReportOrder 응답 reason(NOT_READY · ORDER_STATE, D-01), FillBasket 사유 OPERATOR_ABORT(D-05 · D-05c) — central · fleet · Phody 다시 빌드
 # 1.2 (2026-12-01): 로봇 ↔ fleet — /arm_ship/stand_box(StandBox) 추가.

@@ -1,0 +1,27 @@
+# fleet PC(192.168.0.252)의 디스커버리 서버가 꺼져 있는 날, 이 PC에서 대신 서버를 띄운다 (임시 대체, 2026-12-04 결정).
+#   cd "$IPONIC_REPO" && tmuxp load -d tools/run/tmuxp_ds.yaml
+#   tmux attach -t iponic-ds              server 창: Server ID 0 · 11811 / check 창: 다른 장치에 알려 줄 이 PC 주소
+#   tools/run/stop_1cha.sh iponic-ds      끄기 (모든 장치를 끈 뒤 맨 마지막)
+# 장치들은 .252만 알고 있으므로, 이 서버를 쓰는 동안은 **모든 장치**가 노드를 띄울 때 이 PC 주소를 써야 한다(도메인 6 그대로):
+#   FLEET_DS=<이 PC 주소>:11811 source "$IPONIC_REPO/tools/net/net_ds.sh"
+#   이 PC의 1차 연동 tmux: tmux set-environment -g FLEET_DS <이 PC 주소>:11811 뒤 tmuxp load
+#                          (다 쓰면 tmux set-environment -gu FLEET_DS. 남아 있으면 다음 세션도 이 서버에 붙음)
+# 한 장치라도 .252에 남으면 서로 못 찾는다(공통 서버가 없음, 디스커버리 서버 안내 C6). fleet PC 서버가 켜진 날은 쓰지 않는다.
+# 서버 목록이 주소 하나라 서버 번호는 0. 이 PC를 정식 1번 서버로 net_ds.sh에 넣는 일은 Q-20(열림)에서 정한다.
+# 1차 연동 세션(iponic-real)과 따로 둔다: stop_1cha.sh iponic-real로 브리지 · central을 꺼도 서버는 계속 돈다.
+# 이미 이 PC에서 서버가 돌면 discovery_server.sh가 "포트 11811 이미 사용 중"을 남기고 끝난다.
+# 설명: docs/설계/디스커버리_서버_안내.md 6절, docs/1차_연동_실행_안내.html "원격 PC에서 tmux로 띄우기"
+session_name: iponic-ds
+start_directory: ../..   # 저장소 뿌리 (tmuxp는 설정 파일 위치를 기준으로 봄)
+windows:
+  - window_name: server
+    panes:
+      - shell_command:
+          - tools/net/discovery_server.sh 0
+  - window_name: check
+    panes:
+      - shell_command:
+          # 이 PC의 192.168.0.x 주소 (유선 · Wi-Fi 어느 쪽이든 서버는 모든 망에서 들음)
+          - DS_HERE=$(ip -4 -o addr show | awk '$4 ~ /^192[.]168[.]0[.]/ {sub(/[/].*/, "", $4); print $4}' | head -1)
+          - source /opt/ros/jazzy/setup.bash && SUPER=1 FLEET_DS=$DS_HERE:11811 source tools/net/net_ds.sh
+          - 'echo "다른 장치에 알려 줄 주소: $DS_HERE:11811  (확인: ros2 daemon stop; ros2 daemon start; ros2 node list)"'

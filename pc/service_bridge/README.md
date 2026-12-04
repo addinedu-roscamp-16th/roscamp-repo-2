@@ -8,7 +8,7 @@
 - `service_bridge/web/static/`: 고객 · 관리자 화면 파일. 웹이 `/`에 내줍니다(고객 `/customer/`, 관리자 `/admin/`, 주소에 `?account=<id>`). 화면 시험은 `web/static/test/run_headless.sh`.
 - `service_bridge/main.py`: `bridge` 진입점. 웹(uvicorn)은 메인 스레드, 노드 실행기는 뒷 스레드에서 돕니다.
 - `service_bridge/ros/command_sender.py`: 관리 명령을 fleet(`/fleet/force_partial` · `/fleet/fault_resolved`)으로 보내는 타이머(아래 "관리 명령").
-- `service_bridge/tools/`: 시험 도구(`setup_db`, `submit_trip`, `fake_fleet`, `order`, `ws_watch`).
+- `service_bridge/tools/`: 시험 도구(`setup_db`, `check_db`, `submit_trip`, `fake_fleet`, `order`, `ws_watch`).
 
 central 쪽 `SubmitTrip` 처리는 `pc/central`에 있습니다.
 
@@ -25,6 +25,7 @@ central 쪽 `SubmitTrip` 처리는 `pc/central`에 있습니다.
 | 브리지(웹 포함) | `python -m service_bridge.main --ros-args -p mode:=NORMAL` (`TEST`면 주문 503 `MAINTENANCE`) |
 | central | `ros2 run central central` (브리지와 함께, 또는 `board_trips_stub`(DB 없는 브리지 대역: 목록 · `Hello` · `ReportTrip` · `ReportCommand`에 답하고, 새 central `boot_id`마다 `SetRunMode`를 한 번 보냄. 기본 `RUN`, `--run-mode PAUSE`로 바꿈. `/system/mode`는 `--mode TEST|NORMAL`로 정하고 기본은 TEST를 냄)과 함께. 목록 서비스와 `/system/mode`가 보여야 실행 중이 됨. 주의: `board_trips_stub`은 진짜 브리지와 같은 도메인에서 띄우지 말 것) |
 | 시험 DB 만들기 (이름이 `_test`로 끝날 때만) | `python -m service_bridge.tools.setup_db` |
+| 시험 DB 확인 (tmux 브리지 창이 브리지 앞에 부름) | `python -m service_bridge.tools.check_db [--wait 15]` (붙으면 0, 아니면 1과 할 일: DB가 없으면 `setup_db`, 서버가 없으면 `docker compose`. 서버가 켜지는 중이면 `--wait`초까지 다시 해 봄) |
 | 주문 보내기 | `python -m service_bridge.tools.order --account 1 --items 3:2,5:1 [--key <UUID>] [--url http://localhost:8000]` (202면 0으로 끝남) |
 | WS 보기 | `python -m service_bridge.tools.ws_watch --account 1` 또는 `--admin` (한 줄에 메시지 하나, JSON) |
 | 운반 건 직접 넘기기 | `python -m service_bridge.tools.submit_trip --items mentos:1,mygummy:1` (central만 손으로 볼 때는 `board_trips_stub`과 함께: `python -m service_bridge.tools.board_trips_stub [--trips FILE.json]`. 2단계부터는 브리지가 직접 넘기므로 브리지와 같이 쓰면 같은 건을 두고 겹칠 수 있음) |

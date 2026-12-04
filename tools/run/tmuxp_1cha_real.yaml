@@ -5,6 +5,8 @@
 # fleet(관제)은 관제 담당이 자기 PC에서 띄운다(docs/관제_통합_시험_실행_안내.html). fake_fleet · board_trips_stub은 이 망에서 띄우지 않는다.
 # 필요: IPONIC_WS export, DB 컨테이너, 디스커버리 서버(0번)가 켜져 있을 것.
 # DB 준비: bash tools/db/setup_db_secrets.sh 를 한 번 돌리고 ~/.bashrc에 export IPONIC_DB_DSN=service=ifp_test (design/db/DB_접속_안내.md).
+# DB 확인: 브리지 창은 check_db로 시험 DB에 붙어 본 뒤에 브리지를 띄운다. 없으면 할 일만 보여 주고 띄우지 않는다.
+#   DB 컨테이너는 tmpfs라 PC나 컨테이너를 다시 켜면 비므로 setup_db를 다시 돌리고(데이터를 지움) 위 화살표로 브리지를 다시 띄운다.
 # 설명: docs/1차_연동_실행_안내.html "원격 PC에서 tmux로 띄우기"
 session_name: iponic-real
 start_directory: ../..   # 저장소 뿌리 (tmuxp는 설정 파일 위치를 기준으로 봄)
@@ -14,7 +16,7 @@ windows:
       - shell_command:
           - source tools/run/pane_env.sh bridge real
           - docker compose -f design/db/compose.yaml up -d
-          - python -m service_bridge.main --ros-args -p mode:=NORMAL
+          - python -m service_bridge.tools.check_db && python -m service_bridge.main --ros-args -p mode:=NORMAL
   - window_name: central
     panes:
       - shell_command:

@@ -12,7 +12,7 @@ pytest.importorskip("fleet_interfaces")
 from fleet_core.common.commands import FillCmd  # noqa: E402
 from fleet_core.fleet_map import FILL  # noqa: E402
 from fleet_interfaces.action import FillBasket  # noqa: E402
-from fleet_interfaces.msg import ArmState, RobotStatus  # noqa: E402
+from fleet_interfaces.msg import ArmState, OrderItem, RobotStatus  # noqa: E402
 from fleet_manager import adapters  # noqa: E402
 from fleet_manager.fleet_manager_node import FleetManagerNode  # noqa: E402
 from fleet_manager.robot_calls import CallParams  # noqa: E402
@@ -135,8 +135,21 @@ def test_every_fill_feedback_reaches_the_core(node):
     assert node.core.args("on_fill_feedback") == [], "the callback only queues"
     node._drain()
     assert node.core.args("on_fill_feedback") == [
-        (7, "arm_left", "PICKING", 0), (7, "arm_left", "PLACING", 1),
-        (7, "arm_left", "PLACING", 1)]
+        (7, "arm_left", "PICKING", 0, {}), (7, "arm_left", "PLACING", 1, {}),
+        (7, "arm_left", "PLACING", 1, {})]
+
+
+def test_fill_feedback_kinds_reach_the_core(node):
+    station = next(s for s in node.site.stations.values() if s.action == FILL)
+    client = MagicMock()
+    node._fill[station.id] = client
+    node._send_fill(FillCmd(7, "pode1", station.id, "O-1", {"apple": 2}))
+    callback = client.send_goal_async.call_args.kwargs["feedback_callback"]
+    callback(SimpleNamespace(feedback=FillBasket.Feedback(
+        arm_id="arm_left", phase="PLACING", placed_total=1,
+        placed=[OrderItem(kind="apple", count=1)])))
+    node._drain()
+    assert node.core.args("on_fill_feedback") == [(7, "arm_left", "PLACING", 1, {"apple": 1})]
 
 
 # ---- 상태판 팔 줄: fsm_state는 팔 상태, task_type · order_id는 코어의 진행 ----

@@ -35,7 +35,8 @@ OrderItem[] uncertain        # 쥐고 있던 상품 (비어 있지 않으면 반
 # ---- feedback: 진행 상황 ----
 string arm_id
 string phase
-int32 placed_total           # 이 목표에서 두 팔이 담은 합(누적). 관제는 마지막 값을 쓰고, 재시작 뒤 [복구]는 goal items 순서대로 이만큼 뺀 나머지로 새 목표
+int32 placed_total           # 이 목표에서 두 팔이 담은 합(누적). placed의 count 합과 같다
+OrderItem[] placed           # 이 목표에서 두 팔이 담은 종류별 수(누적, 1.5). 관제는 마지막 값을 쓰고, 재시작 뒤 [복구]는 goal items에서 이것을 뺀 나머지로 새 목표
 # ---- feedback: phase 값 (팔 관제 합의 ③) ----
 string PHASE_CAPTURING="CAPTURING"
 string PHASE_PICKING="PICKING"

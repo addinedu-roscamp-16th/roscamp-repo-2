@@ -49,8 +49,8 @@ class OrdersAndArm:
         self.arm.on_arm_mode_blocked(*args)
         self._settle()
 
-    def on_fill_feedback(self, *args) -> None:
-        self.arm.on_fill_feedback(*args)
+    def on_fill_feedback(self, *args, **kwargs) -> None:
+        self.arm.on_fill_feedback(*args, **kwargs)
         self._settle()
 
     def on_resume_arm(self, target) -> tuple[str, str]:

@@ -326,6 +326,14 @@ def test_a_restart_while_holding_holds_without_resume():
     assert jobs.on_resume_arm("arm_left") == ("", "ORDER_STATE")
 
 
+def test_a_restart_counts_the_last_kinds():
+    jobs, _, goal = filling()
+    jobs.on_fill_feedback(goal.goal_id, "arm_left", "PLACING", 1, {"B": 1})
+    jobs.take_output()
+    jobs.on_arm_state("arm_left", "IDLE", "", False, "b2", True)
+    assert ArmFillPlaced("r1", {"B": 1}) in jobs.take_output()
+
+
 def test_resume_on_a_live_goal_unpauses_both_arms():
     jobs, _, _ = filling()
     assert jobs.on_resume_arm("arm_left") == (RESUME_SET_PAUSE_OFF, "")
@@ -373,6 +381,52 @@ def test_feedback_reports_the_placed_items_in_goal_order_and_the_last_count_wins
     assert jobs.arm_task("arm_right") == ("RETURNING", "O-004")
     jobs.on_fill_feedback(goal.goal_id + 9, "arm_left", "PLACING", 4)
     assert not jobs.take_output()
+
+
+def test_feedback_with_kinds_reports_them_as_is():
+    jobs, _, goal = filling()
+    jobs.on_fill_feedback(goal.goal_id, "arm_left", "PLACING", 1, {"B": 1})
+    assert jobs.take_output() == [ArmFillProgress("r1", {"B": 1})]
+    jobs.on_fill_feedback(goal.goal_id, "arm_right", "PLACING", 2, {"A": 1, "B": 1})
+    assert jobs.take_output() == [ArmFillProgress("r1", {"A": 1, "B": 1})]
+
+
+def test_same_kinds_with_a_new_phase_report_nothing():
+    jobs, _, goal = filling()
+    jobs.on_fill_feedback(goal.goal_id, "arm_left", "PLACING", 1, {"B": 1})
+    jobs.take_output()
+    jobs.on_fill_feedback(goal.goal_id, "arm_left", "RETURNING", 1, {"B": 1})
+    assert jobs.take_output() == []
+
+
+#   종류별 값이 비면 goal items 순서대로 채우고 목표마다 한 번 경고 (K-F3)
+def test_kinds_missing_falls_back_to_goal_order_once():
+    jobs, _, goal = filling()
+    jobs.on_fill_feedback(goal.goal_id, "arm_left", "PLACING", 3, {})
+    out = jobs.take_output()
+    assert ArmFillProgress("r1", {"A": 2, "B": 1}) in out
+    assert codes(out).count("FILL_PLACED_KINDS_MISSING") == 1
+    jobs.on_fill_feedback(goal.goal_id, "arm_left", "PLACING", 4, {})
+    assert "FILL_PLACED_KINDS_MISSING" not in codes(jobs.take_output())
+
+
+#   목표에 없는 종류 · 요청 수 초과는 목표로 자르고 경고 (사용자 결정 D1, 2026-12-04)
+def test_kinds_outside_the_goal_are_clipped_with_a_warning():
+    jobs, _, goal = filling()
+    jobs.on_fill_feedback(goal.goal_id, "arm_left", "PLACING", 4, {"A": 3, "Z": 1})
+    out = jobs.take_output()
+    assert ArmFillProgress("r1", {"A": 2}) in out
+    assert "FILL_PLACED_ADJUSTED" in codes(out)
+
+
+def test_a_total_that_disagrees_with_the_kinds_warns_once_per_goal():
+    jobs, _, goal = filling()
+    jobs.on_fill_feedback(goal.goal_id, "arm_left", "PLACING", 2, {"A": 1})
+    out = jobs.take_output()
+    assert ArmFillProgress("r1", {"A": 1}) in out
+    assert codes(out).count("FILL_PLACED_ADJUSTED") == 1
+    jobs.on_fill_feedback(goal.goal_id, "arm_left", "PLACING", 3, {"A": 1, "B": 0})
+    assert "FILL_PLACED_ADJUSTED" not in codes(jobs.take_output())
 
 
 # ---- PAUSED 동안 담기 시간 초과를 세지 않고, 벗어나면 남은 시간부터 ----

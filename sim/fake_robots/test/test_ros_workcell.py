@@ -63,6 +63,8 @@ def test_items_from_both_arms_are_placed(harness, tmp_path):
     assert result.success is True and counts(result.placed) == {"A": 2, "C": 1}
     assert result.missing == [] and result.reason == ""
     assert fb and fb[-1].feedback.placed_total == 3
+    assert counts(fb[-1].feedback.placed) == {"A": 2, "C": 1}  # 종류별 담은 수(누적 전체)
+    assert all(sum(counts(f.feedback.placed).values()) == f.feedback.placed_total for f in fb)
     assert {f.feedback.arm_id for f in fb} == {"arm_left", "arm_right"}
 
 
