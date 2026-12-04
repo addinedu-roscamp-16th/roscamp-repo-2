@@ -1,0 +1,123 @@
+# 관제 정책 값. 모두 제안값이고 실측 전이다.
+basket_capacity: 4            # 바구니 하나에 담는 최대 수량(추정)
+robot_radius_m: 0.08          # Pode 몸체 반경(추정)
+release_margin_extra_m: 0.05  # 시나리오 판정 전용: 반경 + 이 값 = 코스 이탈
+release_distance_m: 0.2       # 구역 교통은 읽지 않는다(footprint_radius_m + release_margin_m로 놓음). Pode FSM은 같은 이름의 자기 파라미터를 쓴다
+release_confirm_samples: 3    # 해제 전에 그 거리를 지난 연속 보고 수
+lane_error_warn_m: 0.15       # 가짜 로봇: path 첫 점이 이보다 멀면 따라가지 않는다
+move_retry_limit: 2           # 첫 실패 뒤 재시도 수
+move_retry_wait_s: 2.0        # 재시도 대기
+stall_s: 12.0                 # 목표가 열린 채 이만큼 제자리면 멈춤. Pode blocked_after_s보다 2 s 길어야 한다
+stall_move_m: 0.05            # 보고 위치가 이보다 덜 움직이면 제자리
+dock_stall_s: 15.0            # 도킹은 천천히 맞추므로 더 길게 본다
+blocked_mark_s: 10.0          # BLOCKED가 이만큼 이어지면 그 연결을 막힘으로 표시
+blocked_timeout_s: 60.0       # BLOCKED가 이만큼이면 ERROR(BLOCKED)
+blocked_reset_m: 0.30         # 같은 goal의 막힘 일화가 끝나려면 시작점에서 넘어야 할 거리
+blocked_reset_s: 20.0         # BLOCKED도 RECOVERING도 아닌 보고가 이만큼 이어져야 일화가 끝난다
+arrival_tolerance_m: 0.15     # 목표 지점에 이만큼 가까워야 이동 성공
+arrival_settle_s: 1.0         # 성공 뒤 보고가 늦어서 기다리는 시간
+startup_wait_s: 10.0          # 이때까지 보고 없는 로봇은 알린다
+comm_timeout_s: 3.0           # 통신 끊김 판정
+heartbeat_period_s: 0.5       # /fleet/heartbeat 주기(실제 시계 기준)
+heartbeat_timeout_s: 1.5      # 이만큼 못 받으면 로봇이 멈춘다
+recover_check_s: 1.0
+arm_cancel_wait_s: 5.0
+robot_timeout_settle_s: 30.0  # 시간 초과·결과 잃음(결과 모름)을 정하는 시간. 넘기면 고장(IR-62)
+arm_retry_wait_s: 2.0
+fill_timeout_s: 1200.0        # 팔 두 대가 바구니 하나를 채우는 제한 시간 (Phody 실측 뒤 다시 맞춤)
+swap_timeout_s: 60.0          # arm_ship이 바구니를 바꾸는 제한 시간
+cancel_retry_s: 1.0           # 취소한 goal 결과가 없으면 이 주기로 다시 요청
+cancel_warn_after: 38         # 결과 없이 이만큼 주기가 지나면 CANCEL_UNCONFIRMED
+                              # 지터 하한(×0.8)을 곱해도 arm_cancel_wait_s·robot_timeout_settle_s 이상
+report_retry_s: 1.0           # 주문 보고를 처음 다시 보내는 간격. 답이 없으면 이만큼 뒤부터 두 배씩(±20%),
+                              # report_retry_max_s에서 멈춤 (IR-40)
+report_retry_max_s: 10.0      # 다시 보내는 간격의 상한(IR-40)
+report_max_in_flight: 4       # 답을 기다리는 주문 보고 요청 수 상한(IR-41)
+zone_wait_warn_s: 60.0        # 한 구역을 이만큼 기다리면 경고
+deadlock_grace_s: 5.0         # 교착 두 번째 단계 전 대기
+score_same_call: -4.0         # 이미 불린 로봇은 다른 로봇이 확실히 가깝지 않으면 호출을 유지
+score_distance_weight: 0.91   # 레인 거리 1 m당
+priority_at_station: 200
+priority_has_cargo: 100
+input_pose_margin_m: 1.0      # 웨이포인트 범위 밖으로 이보다 먼 보고 위치는 버린다
+idle_watch_s: 10.0            # 주행 단계인데 goal도 구역 대기표도 없이 이만큼 서면 ROBOT_IDLE을 남긴다
+battery_low_pct: 0.0          # 이 값 이하면 새 일을 받지 않고 충전 자리로 간다. 0이면 끈다
+battery_charged_pct: 80.0     # 이 값 이상이 되면 다시 일을 받는다
+dispatch_retry_wait_s: 2.0    # 출고 호출이 실패하면 이만큼 뒤 다시 보낸다
+dispatch_retry_limit: 3       # 출고 호출 실패가 이 수를 넘으면 ERROR(DISPATCH_FAILED)
+self_recovery_limit_s: 45.0   # RECOVERING이 이만큼 넘게 이어지면 BLOCKED로 본다
+traffic_mode: zones           # 교통 층: zones(구역 허락)만 있다
+# ---- 구역 교통 층(traffic/zone) ----
+nav_speed_mps: 0.12           # 넓은 구역(Nav2 goal)의 ETA와 길 비용 속도
+nav_eta_speed_ratio: 1.0      # 넓은 구역 ETA 순항 속도 = nav_speed_mps x 이 비율(0 초과 1 이하, 길 비용에는 안 씀)
+follow_speed_mps: 0.12        # 고정 경로(FollowPath) 속도
+retreat_speed_mps: 0.05       # 후진(Retreat) 속도
+nav_pass_m: 0.12              # 넓은 구역 ETA: 끝 노드 이만큼 앞에서 다음 조각으로 넘어간다(pode_fsm pass_m와 같게). 0이면 끔
+nav_turn_rps: 1.0             # 넓은 구역 ETA: 끝에서 끝 방향으로 도는 각속도. 0이면 끔
+nav_goal_tolerance_m: 0.05    # 넓은 구역 ETA: 끝 노드에서 이만큼 안이면 이미 닿은 것으로 본다
+footprint_radius_m: 0.085     # Nav2 발자국의 반 대각선
+release_margin_m: 0.05        # 보고 중심이 뒤 구역에서 footprint_radius_m + 이 값 넘게 벗어나면 구역을 놓는다
+node_clear_m: 0.20            # 뒤 지점에서 이만큼 멀어지면 그 지점을 놓는다
+lane_follow_gap_s: 4.0        # 앞 로봇이 한 줄 구역에 들어간 뒤 이만큼 지나야 뒤따른다
+lane_hysteresis_s: 5.0        # 반대쪽이 이만큼 더 빨리 닿을 때만 방향을 바꾼다
+lane_handover_s: 30.0         # 이만큼 기다린 쪽에 방향을 넘긴다
+dock_wait_estimate_s: 30.0    # 찬 도크를 기다리는 예상 시간(길 비용)
+blocked_retry_s: 60.0         # 막힘 표시한 연결을 이만큼 뒤 다시 써 본다
+near_m: 0.30                  # 넓은 구역에서 두 로봇이 이만큼 가까이
+near_stuck_s: 5.0             # 이만큼 못 나아가면 우선순위 낮은 쪽이 비킨다
+outside_zone_m: 0.05          # 쥔 구역 밖으로 이만큼 벗어난 보고가
+outside_zone_samples: 5       # 이만큼 이어지면 OUTSIDE_ZONE(기록만)
+pose_jump_window_s: 2.0       # 위치 추정 감시: 이 시간 안의 두 보고 위치를 견준다
+pose_jump_m: 0.15             # 갈 수 있는 거리보다 이만큼 넘게 옮겨지면 LOCALIZATION_SUSPECT(기록만)
+pose_jump_quiet_s: 5.0        # 한 번 낸 뒤 이만큼은 다시 내지 않는다
+redock_wait_s: 10.0           # 도킹 실패 로봇이 물러날 길이 비기를 기다리는 시간. 넘으면 그 자리에서 다시 도킹
+# TODO(pode_dock): 진짜 도킹이 들어오면 lost_dock_reach_m을 3 cm 근처로 조인다
+lost_dock_reach_m: 0.15       # 도킹 결과를 잃었을 때 보고 위치가 도크 지점에서 이만큼 안이면 도킹 완료(IR-62)
+lost_dock_yaw_deg: 15.0       # 그때 보고 방향도 도크 방향에서 이만큼 안이어야 한다
+retreat_clear_m: 0.20         # 물러나기 길이 다른 로봇에 이만큼 안으로 다가가면 내지 않는다
+use_order_model: true         # order 모델(base/horizon, 이어 붙이기). 끄면 조각 하나씩 보낸다
+lookahead_s: 2.0              # order 모델: base 끝까지 이만큼 남으면 다음 구역을 잡아 본다
+standby_lookahead_s: 0.5      # order 모델: 주차 길 첫 고정 경로 끝까지 이만큼 남으면 주차 조각을 붙인다
+comm_base_hold_extra_s: 3.0   # order 모델: 끊긴 로봇의 base 구역을 base 끝 ETA + 이만큼 쥔다
+comm_loss_policy: stop        # order 모델: 끊긴 로봇 동작 stop(바로 선다) / base_end(base 끝까지)
+                              # 실물은 로봇의 pode_fsm 파라미터가 정하고, 이 값은 머리 없는 세계의 로봇만 따른다
+silent_limit_s: 60.0          # 갈 곳 있는 로봇이 나아가지 않고 관제 사건도 없이 이만큼이면 SILENT_STALL. 0이면 끔
+start_limit_s: 5.0            # goal을 보낸 뒤 이만큼 안에 2 cm 넘게 안 움직이면 NO_START. 0이면 끔
+blocked_by_position: true     # BLOCKED의 장애물 위치로 그 점이 든 연결만 막힘으로 표시. 끄면 가던 연결 전체
+obstacle_look_m: 0.30         # 가던 길 앞 이만큼 안의 가장 가까운 장애물 칸을 BLOCKED와 함께 보고
+check_range_m: 0.6            # 막힘 표시 점에서 이만큼 안의 로봇에게 CheckClear를 묻는다
+check_radius_m: 0.10          # CheckClear의 r(보고한 칸 둘레 두 칸과 위치 오차를 덮는다)
+check_interval_s: 5.0         # 한 표시에 이만큼마다 한 번을 넘게 묻지 않는다
+clear_confirm: 2              # clear 답이 이만큼 이어지면 표시를 지운다(BLOCK_CLEARED)
+blocked_retry_max_s: 300.0    # 다시 막히면 다음 지우기까지 시간을 두 배로, 이 값까지
+plan_split: false             # 해결안 B: 켜면 지도 splits의 출발 자리에서 가는 Nav2 goal을 중간 지점을 거쳐 둘로 나눈다. 기본 끔
+# 청소 로봇(cleaners). 모두 제안값이다
+clean_reach_m: 0.18           # 청소 경로에서 이 안의 지도 지점을 다리에 넣어 쥐고 구역 검사를 하며, 몸이 이 밖으로 나간 지점은 놓는다(몸 지름 + 여유). 다른 로봇 검사는 clean_conflict_reach_m
+clean_blocked_s: 2.0          # 청소 로봇이 줄에서 BLOCKED로 이만큼 서 있으면 우회하거나 미룬다
+clean_retry_s: 5.0            # 미룬 줄은 마지막으로 미룬 뒤 이만큼 지나 다시 본다
+clean_defer_limit: 3          # 한 바퀴에서 이만큼 넘게 미뤄진 줄은 그 바퀴에서 포기한다
+clean_detour_margin_m: 0.20   # 우회 여유: 복귀점은 장애물 자리에서 몸 반지름 + 이만큼 앞, 점유 띠 폭은 몸 지름 + 이만큼
+clean_block_look_m: 0.5       # 장애물 좌표가 없을 때 진행점에서 이만큼 앞을 장애물 자리로 본다(Pode block_lookahead_m)
+clean_conflict_reach_m: 0.18  # 청소 경로가 다른 로봇의 지금 자리나 쥔 base에서 이 안을 지나면 겹친다. 지도 지점 고르기는 clean_reach_m
+clean_hold_check: all         # 남이 쥔 지점 보기: all(전부) / ahead(그 로봇에서 clean_conflict_ahead_m 안만) / off. 안 보는 지점은 쥐지 않는다
+clean_base_check: all         # 남의 쥔 base 보기: all(전부) / ahead(지금 위치부터 base를 따라 clean_conflict_ahead_m까지) / off
+clean_conflict_ahead_m: 1.0   # ahead일 때 보는 앞 거리. 비킬 길은 운반 로봇 길의 첫 구간과 이 거리 안을 가로지르지 않는다
+clean_yield_band_m: 0.30      # 만남 띠 폭(몸 지름 + 여유): 선 청소 로봇이 운반 로봇 띠 중심선에서 반폭 + 몸 반지름 안이면 만나고, 비킬 점은 그 밖에서 고른다. 달리는 다리는 clean_conflict_reach_m으로 본다
+clean_yield_margin_m: 0.05    # 비킬 점은 띠에서 반폭 + 몸 반지름보다 이만큼 더 떨어진 곳(Nav2 xy_goal_tolerance와 같게): 덜 가서 멈춰도 띠 밖
+clean_band_from_plan: true    # 켜면 운반 로봇이 nav_goal 조각에서 보고한 실제 Nav2 경로(move_plan)로 띠의 첫 구간을 그린다. 끄거나 쓸 경로가 없으면 곧은 선
+clean_plan_max_age_s: 60.0    # 받은 지 이보다 오래된 경로는 쓰지 않는다(로봇은 조각을 시작할 때와 경로가 바뀔 때만 보낸다)
+clean_plan_off_m: 0.15        # 로봇이 경로에서, 또는 경로 끝이 조각 끝 지점에서 이보다 멀면 그 경로를 쓰지 않는다
+clean_yield_near_m: 0.30      # 청소 로봇이 움직이는 중 운반 로봇과 거리가 이 안에서 줄어들면 만난다(near_m과 같게)
+clean_yield_wait_s: 10.0      # 같은 운반 로봇과 처음 만난 뒤 이만큼 지나도 아직 만나면 집 자리로 간다(운반 로봇 막힘 표시 blocked_mark_s와 같게)
+clean_stuck_s: 5.0            # 집 자리로 가는 다리를 이만큼 못 보내면 CLEAN_STUCK 경고를 낸다(미룬 줄 다시 보기 clean_retry_s와 같게)
+clean_wait_max_s: 20.0       # 다음 줄이 운반 로봇과 겹치면 다른 줄로 건너뛰지 않고 이만큼까지 기다린 뒤 미룬다
+clean_wait_check_s: 1.0      # 기다리는 동안 다음 줄을 이 간격으로 다시 본다
+clean_backup_max_m: 0.30     # 운반 로봇 길을 막으면 먼저 몸 방향 그대로 이만큼 안에서 후진해 띠 밖으로 빠진다. 안 되면 비킬 점으로 간다
+clean_tuck_rows: 3            # 좁은 통로에서 운반 로봇 길을 막으면 좌표가 큰 쪽 면으로 붙어 선다: 옆에 운반 로봇 Nav2 계획이 지날 칸(2.5 cm)이 이만큼 남을 때만. 0이면 붙지 않는다
+clean_tuck_clear_m: 0.03      # 붙어 설 때 몸 옆면과 벽·진열대 면 사이 틈
+clean_tuck_wait_s: 30.0       # 붙어 선 뒤에도 같은 운반 로봇과 처음 만난 때부터 이만큼 지나도록 만나면 집 자리로 간다
+clean_tuck_lane_m: 0.30       # 선 청소 로봇에서 운반 로봇 쪽으로 costmap에 늘여 찍히는 띠 길이(gz.launch peer_lane_m과 같게). 띠가 운반 로봇이 갈 지점을 덮는 자리에는 붙지 않는다
+clean_edge_every: 0           # 이 바퀴 수마다 줄을 다 쓴 뒤 벽을 따라 가장자리 한 바퀴를 돈다(FollowWall, 계획 6-1). 0이면 돌지 않는다(기본, 실물 줄자 확인 전)
+clean_max_laps: 1             # 12-05 통합 시험: 한 바퀴 뒤 P-1에 선다
+clean_wait_run_mode: false     # true면 첫 운영 상태(/central/orders run_mode)를 받기 전에는 바퀴를 시작하지 않는다. false면 받기 전에도 RUN으로 본다
+clean_wait_first_order: true   # 12-05 통합 시험: 주문판에 첫 주문이 보일 때까지 P-1에서 기다린다
