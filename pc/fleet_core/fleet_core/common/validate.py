@@ -58,6 +58,23 @@ def obstacle_of(x, y, kind, bounds, margin, kinds) -> tuple | None:
 
 
 # ---- 로봇, 실행 모드, 구역 입력 검사 ----
+def plan_problem(order_id, seq_id, points, bounds, margin, limit) -> str:
+    """로봇이 보고한 경로(move_plan)의 문제. 없으면 빈 문자열."""
+    if not isinstance(order_id, str):
+        return f"order_id {shown(order_id)} is not a string"
+    if isinstance(seq_id, bool) or not isinstance(seq_id, int) or seq_id < 0:
+        return f"seq_id {shown(seq_id)} is not a count"
+    if not isinstance(points, (list, tuple)) or len(points) > limit or len(points) == 1:
+        return f"points is not empty or a list of 2 to {limit} points"
+    for point in points:
+        if (not isinstance(point, (list, tuple)) or len(point) != 2
+                or not all(_number(v) and math.isfinite(v) for v in point)):
+            return f"point {shown(point)} is not a pair of finite numbers"
+        if not _on_map(*point, bounds, margin):
+            return f"point ({point[0]:.2f}, {point[1]:.2f}) is more than {margin} m outside the map"
+    return ""
+
+
 def robot_problem(robot, robots) -> str:
     if not isinstance(robot, str) or robot not in robots:
         return f"no such robot {shown(robot)}"

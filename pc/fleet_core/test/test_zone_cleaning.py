@@ -534,3 +534,85 @@ def test_a_stop_just_inside_reach_still_joins_the_next_lines():
         leg = w.t._line_leg(m, job, k)
         assert leg is not None, k
         assert math.dist(leg.points[0], here) < 1e-9
+
+
+# ---- 바퀴 수 끝(clean_max_laps): 0이면 지금처럼 다음 바퀴, 1 이상이면 그만큼 마친 뒤 집에 선다 ----
+def _first_lap_done_at_home(max_laps):
+    from dataclasses import replace
+    w = World(params=replace(load_params(), clean_max_laps=max_laps))
+    w.step()
+    assert len(w.events("CLEAN_LAP_START")) == 1
+    out = w.moves()[-1]
+    w.pos[CLEANER_NAME] = (out.x, out.y)
+    w.report()
+    w.finish(out.goal_id)
+    assert w.t._robots[CLEANER_NAME].goal is None
+    w.t._clean_lap_done(w.t._robots[CLEANER_NAME], w.job)
+    w.pos[CLEANER_NAME] = w.site.node_pose("P-1")
+    return w
+
+
+@pytest.mark.parametrize("max_laps", [0, 2])
+def test_the_next_lap_starts_at_home_unless_the_laps_are_done(max_laps):
+    w = _first_lap_done_at_home(max_laps)
+    w.step()
+    assert len(w.events("CLEAN_LAP_START")) == 2 and w.job.lap == 2
+    assert not w.events("CLEAN_LAPS_END")
+
+
+def test_after_clean_max_laps_the_cleaner_stays_home_and_says_so_once():
+    w = _first_lap_done_at_home(1)
+    n = len(w.moves())
+    for _ in range(20):
+        w.step()
+    assert len(w.events("CLEAN_LAP_START")) == 1 and w.job.lap == 1
+    assert len(w.moves()) == n
+    ends = w.events("CLEAN_LAPS_END")
+    assert len(ends) == 1 and "P-1" in ends[0].detail
+
+
+def test_a_negative_clean_max_laps_is_refused():
+    from dataclasses import replace
+    with pytest.raises(ValueError, match="clean_max_laps"):
+        replace(load_params(), clean_max_laps=-1)
+
+
+@pytest.mark.parametrize("max_laps", [0, 1])
+def test_a_lap_with_skipped_lines_goes_home_when_the_laps_are_done(max_laps):
+    """포기한 줄이 남으면 집에 가지 않고 다음 바퀴를 잇는다. 정한 바퀴 수를 마쳤으면 집으로."""
+    from dataclasses import replace
+    from fleet_core.traffic.zone.cleaning import BACK
+    w = World(params=replace(load_params(), clean_max_laps=max_laps))
+    w.to_line()
+    job, m = w.job, w.t._robots[CLEANER_NAME]
+    job.queue, job.waiting, job.skipped = [], [], [1]
+    job.lap_since = w.now - 1.0
+    w.t._clean_line(m, job, w.now)
+    w.out += w.t.take_output()
+    if max_laps == 0:
+        assert job.lap == 2 and len(w.events("CLEAN_LAP_START")) == 2
+    else:
+        assert job.stage == BACK and job.lap == 1 and len(w.events("CLEAN_LAP_START")) == 1
+
+
+# ---- clean_wait_run_mode: 켜면 첫 운영 상태(주문 보드)를 받기 전에는 바퀴를 시작하지 않는다 ----
+@pytest.mark.parametrize("first", ["STOP", "RUN"])
+def test_with_clean_wait_run_mode_the_lap_waits_for_the_first_run_mode(first):
+    from dataclasses import replace
+    w = World(params=replace(load_params(), clean_wait_run_mode=True))
+    for _ in range(5):
+        w.step()
+    assert not w.events("CLEAN_LAP_START") and not w.moves()
+    w.t.on_run_mode(first)
+    w.step()
+    assert bool(w.events("CLEAN_LAP_START")) == (first == "RUN")
+    w.t.on_run_mode("RUN")
+    w.step()
+    assert len(w.events("CLEAN_LAP_START")) == 1 and w.moves()
+
+
+def test_without_clean_wait_run_mode_the_lap_starts_before_any_run_mode():
+    w = World()
+    assert w.params.clean_wait_run_mode is False
+    w.step()
+    assert len(w.events("CLEAN_LAP_START")) == 1
