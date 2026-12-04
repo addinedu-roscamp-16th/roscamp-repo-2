@@ -22,6 +22,7 @@ from fleet_interfaces.msg import (  # noqa: E402
     ArmState,
     AssignmentArray,
     FleetEvent,
+    MovePlan,
     Order,
     OrderBoard,
     OrderItem,
@@ -383,6 +384,29 @@ def test_reinstate_takes_a_cleared_robot_back_and_refuses_a_bad_call_with_a_reas
     rejected = [e for e in graph.events if e.code == "INPUT_REJECTED"]
     assert len(rejected) == 2 and all(e.level == "WARN" for e in rejected)
     assert wait_for(lambda: fms.core.traffic.robot_view("pode1")["on_map"]), "not back on"
+
+
+def test_a_move_plan_of_a_robot_reaches_the_core(graph, monkeypatch):
+    """/{pode}/move_plan은 받은 편지함을 거쳐 core.on_move_plan(robot, order_id, seq_id, points)로."""
+    from geometry_msgs.msg import Point32
+    fms = graph.fms
+    got = []
+    monkeypatch.setattr(fms.core, "on_move_plan", lambda *a: got.append(a), raising=False)
+    pub = graph.create_publisher(MovePlan, fms.contract.name("move_plan", pode="pode1"),
+                                 to_ros_qos(fms.contract.qos("move_plan")))
+    assert wait_for(lambda: fms.core.traffic.robot_view("pode1")["on_map"]), "never on the map"
+    msg = MovePlan(robot_id="pode1", order_id="O-7", seq_id=3,
+                   points=[Point32(x=0.5, y=1.25), Point32(x=1.0, y=1.25)])
+    assert wait_for(lambda: pub.publish(msg) or got, 10.0)
+    assert got[0] == ("pode1", "O-7", 3, [(0.5, 1.25), (1.0, 1.25)])
+
+
+def test_a_move_plan_with_a_core_that_has_no_handler_yet_is_dropped():
+    """on_move_plan이 없는 코어여도 노드는 죽지 않는다."""
+    node = SimpleNamespace(core=SimpleNamespace(), silent=lambda: False,
+                           _reachable=lambda _r: True,
+                           get_logger=lambda: SimpleNamespace(warning=lambda *a, **k: None))
+    FleetManagerNode._on_move_plan(node, "pode1", MovePlan(order_id="O-7", seq_id=3))
 
 
 @pytest.mark.parametrize("answer", [(True, ""), (False, "NOT_READY"), (False, "ORDER_STATE")])

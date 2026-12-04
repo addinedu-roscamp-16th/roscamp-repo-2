@@ -233,11 +233,14 @@ class ZoneWorld(Commands, Link):
                 result = run.step(self, r)
             if result is not None:
                 r.run = None
+                if isinstance(run, OrderRun):
+                    self._plan_report(name, run, ended=True)
                 view = self.traffic.robot_view(name) if self.traffic is not None else {}
                 self.order_metrics.run_ended(self.t, name, run, result, r, view)
                 self._finished(name, result)
             elif isinstance(run, OrderRun):
                 self._feedback(name, run)
+                self._plan_report(name, run)
 
     def clear_to(self, r, new) -> bool:
         """r이 지금 자리에서 new까지 곧게 가는 동안 다른 로봇 몸에 닿지 않는다

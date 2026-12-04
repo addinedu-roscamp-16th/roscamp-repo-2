@@ -15,6 +15,7 @@ fake_arms: arm_left와 arm_right는 함께 적는다(fill_basket 서버 하나�
 none은 가짜 팔 없음(셋 모두 실물)이다.
 monitor는 시뮬 전용 자세(/sim/truth)를 읽으므로 실물 시험에서는 false로 둔다.
 dock_wait_robots: 실물 로봇의 도킹을 PC가 대신 받는다(fake_robots real_dock_wait_node).
+cleaners: 청소 로봇 이름. 비면(기본) 모두 운반 로봇이다. 실물 운반 2 + 청소 1은 tools/real_pode/transport_cleaner.
 """
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction
@@ -68,6 +69,7 @@ def _setup(context):
                 "map_file": map_file,
                 "params_file": get("params_file"),
                 "contract_file": get("contract_file"),
+                "cleaners": LaunchConfiguration("cleaners", default="").perform(context),
                 **_order_params(lambda name: LaunchConfiguration(name, default="").perform(
                     context)),
             }],
@@ -113,6 +115,7 @@ def generate_launch_description():
         "lookahead_s": "",  # 초
         "monitor": "true",  # 시나리오 감시 노드
         "dock_wait_robots": "",  # 도킹을 PC가 받을 실물 로봇
+        "cleaners": "",  # 청소 로봇 이름(띄어 씀). 비면 모두 운반
     }
     declared = [DeclareLaunchArgument(k, default_value=v) for k, v in defaults.items()]
     return LaunchDescription([*declared, OpaqueFunction(function=_setup)])

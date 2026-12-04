@@ -37,6 +37,7 @@ from fleet_interfaces.msg import (
     ArmState,
     AssignmentArray,
     FleetEvent,
+    MovePlan,
     OrderBoard,
     RobotState,
     RobotStatusArray,
@@ -249,6 +250,10 @@ class FleetManagerNode(Node):
                 RobotState, name("robot_state", pode=robot),
                 partial(self._post, self._on_robot_state, robot), self._qos("robot_state"),
                 callback_group=inbox)
+            self.create_subscription(
+                MovePlan, name("move_plan", pode=robot),
+                partial(self._post, self._on_move_plan, robot), self._qos("move_plan"),
+                callback_group=inbox)
             self._move[robot] = ActionClient(self, MoveTo, name("move_to", pode=robot),
                                              callback_group=inbox)
             self._dock[robot] = ActionClient(self, Dock, name("dock", pode=robot),
@@ -383,6 +388,16 @@ class FleetManagerNode(Node):
                                      adapters.robot_report_id(msg),
                                      *adapters.robot_obstacle(msg),
                                      adapters.robot_local_yield(msg))
+
+    def _on_move_plan(self, robot, msg: MovePlan) -> None:
+        if self.silent() or not self._reachable(robot):
+            return
+        handler = getattr(self.core, "on_move_plan", None)
+        if handler is None:
+            self.get_logger().warning("the core has no on_move_plan; move plans dropped",
+                                      once=True)
+            return
+        handler(robot, *adapters.move_plan(msg))
 
     def _post_arm_state(self, arm, msg: ArmState) -> None:
         # 끊김은 도착 시각으로 센다(코어가 늦게 꺼내도)

@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from fleet_core.common.commands import CancelCmd, RetreatCmd
 from fleet_core.common.params import load_params
 from fleet_core.traffic.mission import RUN, STOP
-from fleet_core.traffic.zone.cleaning import BACK, BAY_IN, HOME, LINE, YIELD, _path_gap
+from fleet_core.traffic.zone.cleaning import BACK, BAY_IN, HOME, LINE, LINES, YIELD, _path_gap
 from fleet_core.traffic.zone.robots import Dispatch, Goal
 from fleet_core.traffic.zone.routes import Route
 from test_zone_cleaning import CLEANER_NAME, World, _blocked
@@ -127,6 +127,109 @@ def test_too_late_to_yield_goes_home_and_a_blocked_home_way_is_clean_stuck():
     assert w.t.clean_view(CLEANER_NAME)["stuck"] == 1
 
 
+def test_stuck_on_the_way_home_still_yields_to_a_transport_waiting_for_its_node():
+    """집으로 가는 길이 막혀 선 청소 로봇이 쥔 지점을 경로 없는 운반 로봇이 기다리면 그 로봇에게 비킨다.
+    안 비키면 세 대가 서로 기다린다(d2 seed 5 · 9: 청소 N_W, pode1은 N_W를, pode2는 W를 기다림)."""
+    w = World({"pode1": "M_E", "pode2": "E-2", CLEANER_NAME: "P-1"})
+    t, job, site = w.t, w.job, w.site
+    w.pos[CLEANER_NAME] = (0.59, 0.5875)
+    for name in w.starts:
+        w.report(name)
+    assert t.grants.node_holder("O_IN") == CLEANER_NAME
+    assert t.grants.node_holder("E-2") == "pode2"
+    job.lap, job.stage, job.queue, job.waiting = 1, BACK, [], []
+    job.segs = list(t._clean_plan.lines)
+    job.homing, job.escape_from = True, "pode2"
+    job.entered.add("O_IN")
+    c = t._robots[CLEANER_NAME]
+    c.phase = "CLEANING"
+    # 두 운반 로봇은 goal을 받은 채 서 있다. pode1은 다음 구간을 못 받아 경로가 없다
+    for i, (name, node) in enumerate((("pode1", "M_E"), ("pode2", "E-2"))):
+        m = t._robots[name]
+        m.goal = Goal("move", 900 + i, 0, node, "nav_goal")
+        m.phase, m.dest, m.dispatch = "TO_WORK", t._work, Dispatch(77 + i, t._work)
+    t.grants.note_waiting("pode1", ("O_IN",))
+    # 집으로 가는 다리는 pode2가 쥔 E-2에 막히고, pode1에게 비킬 자리는 있다
+    assert t._clean_ready(c, t._back_leg(c, job, "pode2"), "pode2") is None
+    assert t._clean_yield_leg(c, t._robots["pode1"]) is not None
+    sent = len(w.moves())
+    w.step()
+    t.grants.note_waiting("pode1", ("O_IN",))
+    w.step()
+    yields = [e for e in w.events("CLEAN_YIELD") if "pode1" in e.detail]
+    assert yields and "on the way home" in yields[-1].detail
+    assert len(w.moves()) == sent + 1 and job.leg.kind == YIELD
+
+
+def test_stuck_on_the_way_home_tries_every_transport_waiting_for_its_nodes(monkeypatch):
+    """쥔 지점을 기다리는 경로 없는 로봇이 둘이면, 앞 로봇에게 비킬 자리가 없어도 뒤 로봇에게 비킨다."""
+    w = World({"pode1": "M_E", "pode2": "GAP_S", CLEANER_NAME: "P-1"})
+    t, job = w.t, w.job
+    w.pos[CLEANER_NAME] = (0.59, 0.5875)
+    for name in w.starts:
+        w.report(name)
+    job.lap, job.stage, job.queue, job.waiting = 1, BACK, [], []
+    job.segs = list(t._clean_plan.lines)
+    job.homing, job.escape_from = True, "pode1"
+    c = t._robots[CLEANER_NAME]
+    c.phase = "CLEANING"
+    for i, (name, node) in enumerate((("pode1", "M_E"), ("pode2", "GAP_S"))):
+        m = t._robots[name]
+        m.goal = Goal("move", 900 + i, 0, node, "nav_goal")
+        m.phase, m.dest, m.dispatch = "TO_WORK", t._work, Dispatch(77 + i, t._work)
+    real = t._clean_yield_leg
+    asked = []
+
+    def leg_for(m, other):
+        asked.append(other.name)
+        return None if other.name == "pode1" else real(m, other)
+
+    monkeypatch.setattr(t, "_clean_yield_leg", leg_for)
+    monkeypatch.setattr(t, "_clean_ready", lambda *args: None)
+    for _ in range(8):
+        t.grants.note_waiting("pode1", ("O_IN",))
+        t.grants.note_waiting("pode2", ("O_IN",))
+        w.step()
+        if asked:
+            break
+    # 같은 걸음, 같은 시도 안에서 둘 다 본다
+    assert asked == ["pode1", "pode2"]
+    yields = [e for e in w.events("CLEAN_YIELD") if "on the way home" in e.detail]
+    assert yields and "pode2" in yields[-1].detail and job.leg.kind == YIELD
+
+
+def test_a_failed_try_for_waiting_transports_waits_clean_retry_s(monkeypatch):
+    """기다리는 로봇 모두에게 비킬 자리가 없으면 clean_retry_s 뒤에 다시 모두 본다. 띠로 보는 시도의 간격은 건드리지 않는다."""
+    w = World({"pode1": "M_E", "pode2": "GAP_S", CLEANER_NAME: "P-1"})
+    t, job = w.t, w.job
+    w.pos[CLEANER_NAME] = (0.59, 0.5875)
+    for name in w.starts:
+        w.report(name)
+    job.lap, job.stage, job.queue, job.waiting = 1, BACK, [], []
+    job.segs = list(t._clean_plan.lines)
+    job.homing, job.escape_from = True, "pode1"
+    t._robots[CLEANER_NAME].phase = "CLEANING"
+    for i, (name, node) in enumerate((("pode1", "M_E"), ("pode2", "GAP_S"))):
+        m = t._robots[name]
+        m.goal = Goal("move", 900 + i, 0, node, "nav_goal")
+        m.phase, m.dest, m.dispatch = "TO_WORK", t._work, Dispatch(77 + i, t._work)
+    asked = []
+    monkeypatch.setattr(t, "_clean_yield_leg", lambda m, other: asked.append((w.now, other.name)))
+    monkeypatch.setattr(t, "_clean_ready", lambda *args: None)
+    band_try = job.yield_try_at = w.now + 100.0
+    start = w.now
+    while w.now < start + t.params.clean_retry_s + 1.0:
+        t.grants.note_waiting("pode1", ("O_IN",))
+        t.grants.note_waiting("pode2", ("O_IN",))
+        w.step()
+    first = asked[0][0]
+    assert [name for at, name in asked if at == first] == ["pode1", "pode2"]
+    later = sorted({at for at, _ in asked if at > first})
+    assert later and abs(later[0] - first - t.params.clean_retry_s) <= 0.1 + 1e-6  # 걸음 0.1 s
+    assert [name for at, name in asked if at == later[0]] == ["pode1", "pode2"]
+    assert job.yield_try_at == band_try
+
+
 def test_yield_saves_progress_and_resumes_from_it(monkeypatch):
     w = World({"pode1": "P-2", CLEANER_NAME: "P-1"})
     k, a, b, line = w.to_line()
@@ -216,6 +319,46 @@ def test_the_yield_path_keeps_off_other_robots_and_their_nodes():
                                            < math.dist(site.node_pose(n), AT_Q1) - 1e-6]
     finally:
         del t._robots["pode2"]
+
+
+def _after_line_2_with_a_transport_coming_to_o_in():
+    """청소 로봇이 줄 2를 끝낸 자리에 서 있고, pode2가 W -> M_E -> O_IN으로 가운데 통로를 온다."""
+    w = World({"pode2": "W", CLEANER_NAME: "P-1"})
+    t, job, site = w.t, w.job, w.site
+    job.segs = list(t._clean_plan.lines)
+    w.pos[CLEANER_NAME] = job.segs[2][1]
+    w.report("pode2")
+    w.report(CLEANER_NAME)
+    job.lap, job.stage, job.queue, job.waiting = 1, LINES, [3], []
+    t._robots[CLEANER_NAME].phase = "CLEANING"
+    m = t._robots["pode2"]
+    m.route = Route("O", [site.edge("W", "M_E"), site.edge("M_E", "O_IN")], granted=2, sent=2)
+    m.goal = Goal("move", 900, 2, "O_IN", "nav_goal")
+    assert t.grants.force("pode2", [], ["M_E", "O_IN"])
+    return w
+
+
+def _nodes_passed_without_holding(w, spot) -> list:
+    """자리에서 쥐지는 못하는데(clean_reach_m 밖) 그 지점을 지나는 로봇의 띠에는 드는 공유 구역 지점."""
+    site, p = w.site, w.params
+    reach = p.clean_yield_band_m / 2 + p.footprint_radius_m
+    return [n for n, node in site.nodes.items()
+            if node.zone is not None and site.zones[node.zone].kind == "shared"
+            and p.clean_reach_m < math.dist(site.node_pose(n), spot) <= reach]
+
+
+def test_the_yield_point_is_not_beside_a_node_it_cannot_hold():
+    """비킬 자리를 지점을 쥐지 못하는 거리이면서 그 지점을 지나는 띠 안에 두면, 다음 운반 로봇이 그 지점을
+    쥐고 지나가 청소 로봇이 비킬 곳도 집으로 갈 길도 없이 선다(v7 (0.59, 0.31), E-2에서 0.22 m)."""
+    w = _after_line_2_with_a_transport_coming_to_o_in()
+    t = w.t
+    leg = t._clean_yield_leg(t._robots[CLEANER_NAME], t._robots["pode2"])
+    assert leg is not None
+    assert _nodes_passed_without_holding(w, leg.points[-1]) == []
+    # 쥘 수 있는 거리의 지점은 그대로 쥔다
+    assert all(math.dist(w.site.node_pose(n), leg.points[-1]) <= w.params.clean_reach_m
+               or _path_gap(w.site.node_pose(n), leg.points) <= w.params.clean_reach_m
+               for n in leg.nodes)
 
 
 def test_the_meeting_clock_stays_while_on_the_rest_of_the_route():

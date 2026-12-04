@@ -17,6 +17,7 @@ _FLOAT_PARAMS = (
     "retreat_stop_wait_s", "reverse_speed_mps", "nav_result_grace_s",
     "horizon_decel_mps2", "horizon_min_mps", "horizon_cap_mps", "horizon_latency_s",
     "blocked_after_s", "nav_progress_m", "nav_turn_progress_rad", "nav_turn_window_s",
+    "nav_turn_one_way_step_rad",
     "local_wait_s", "local_backup_m", "local_peer_near_m", "peers_timeout_s")
 _INT_PARAMS = ("recovery_attempts",)
 _ORDER_PARAMS = ("join_m", "pass_m")
@@ -35,11 +36,13 @@ def declare_fsm_params(node) -> tuple[FsmParams, OrderParams]:
         declare(name, int(getattr(d, name)))
     declare("comm_loss_policy", d.comm_loss_policy)
     declare("local_yield", d.local_yield)
+    declare("nav_turn_one_way", d.nav_turn_one_way)
     get = node.get_parameter
     return (
         FsmParams(**{name: float(get(name).value) for name in _FLOAT_PARAMS},
                   **{name: int(get(name).value) for name in _INT_PARAMS},
                   comm_loss_policy=str(get("comm_loss_policy").value),
-                  local_yield=bool(get("local_yield").value)),
+                  local_yield=bool(get("local_yield").value),
+                  nav_turn_one_way=bool(get("nav_turn_one_way").value)),
         OrderParams(**{name: float(get(f"order_{name}").value) for name in _ORDER_PARAMS}),
     )

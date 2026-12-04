@@ -44,3 +44,9 @@ def test_the_no_motion_argument_reaches_the_node_parameter():
     text = LAUNCH.read_text(encoding="utf-8")
     assert '"no_motion": ParameterValue(LaunchConfiguration("no_motion"), value_type=bool)' \
         in text
+
+
+def test_the_move_plan_reads_the_kept_path_by_default_and_reaches_the_node():
+    assert defaults()["move_plan_source_topic"] == "plan_kept"
+    text = LAUNCH.read_text(encoding="utf-8")
+    assert '"move_plan_source_topic": ParameterValue(' in text

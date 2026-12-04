@@ -6,10 +6,17 @@ import math
 from fleet_core.common.commands import FillCmd
 
 from .geom import heading
+from .nav_goal import NavGoalRun
 from .obstacle_view import seen_ahead
 from .runs import DOCK, HEARTBEAT_LOST, RETREAT, DockRun
 
 DOCK_ERROR = (0.4, 0.3, 0.5)  # 성공한 도킹의 오차(cm, cm, deg)
+MOVE_PLAN_POINTS = 40  # 알리는 길의 점 수 상한(Pode의 move_plan_max_points와 같게)
+
+
+def capped(way) -> list:
+    """점이 상한을 넘으면 앞쪽을 남기고 끝점은 지킨다(관제는 길 끝이 조각 끝인지 본다)."""
+    return list(way) if len(way) <= MOVE_PLAN_POINTS else [*way[:MOVE_PLAN_POINTS - 1], way[-1]]
 
 
 class _Delay:
@@ -72,6 +79,23 @@ class Link:
             return
         run.told = now
         self.manager.on_move_feedback(name, run.goal_id, run.done_seq, run.waiting, "")
+
+    def _plan_report(self, name, run, ended: bool = False) -> None:
+        """nav_goal 조각에서 따라가는 길을 알린다(로봇의 move_plan 보고 흉내).
+        길을 새로 짰을 때만 알리고, 조각이 끝나면 빈 목록으로 지운다. 끊긴 동안에는 못 알린다."""
+        r = self.robots[name]
+        if not self.params.clean_band_from_plan or not r.comm_up or r.removed:
+            return
+        sub = None if ended else run.sub
+        if isinstance(sub, NavGoalRun):
+            now = (run.current.seq_id, sub.plans)
+            if sub.way and len(sub.way) > 1 and run.plan_told != now:
+                run.plan_told = now
+                way = capped([(r.x, r.y), *sub.way[1:]])
+                self.manager.on_move_plan(name, run.order_id, now[0], way)
+        elif run.plan_told is not None:
+            seq, run.plan_told = run.plan_told[0], None
+            self.manager.on_move_plan(name, run.order_id, seq, [])
 
     def _deliver_queued(self) -> None:
         held, self._held = self._held, []

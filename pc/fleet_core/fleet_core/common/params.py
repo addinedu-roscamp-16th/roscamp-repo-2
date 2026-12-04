@@ -12,7 +12,9 @@ COMM_LOSS_POLICIES = ("stop", "base_end")
 # 청소 로봇 겹침 검사 대상: 전부, 가까운 앞쪽만, 끔
 CLEAN_CHECK_MODES = ("all", "ahead", "off")
 # yaml에 없어도 되는 키(zone_clear_m 0이면 footprint_radius_m + release_margin_m)
-OPTIONAL = frozenset({"zone_clear_m", "clean_edge_every"})
+OPTIONAL = frozenset({"zone_clear_m", "clean_edge_every", "clean_max_laps",
+                       "clean_wait_run_mode", "clean_band_from_plan", "clean_plan_max_age_s",
+                       "clean_plan_off_m"})
 # 0이 '끔'인 키. 다른 시간·거리 키는 0보다 커야 한다
 ZERO_MEANS_OFF = frozenset({"zone_clear_m", "idle_watch_s", "silent_limit_s", "start_limit_s",
                             "battery_low_pct", "nav_pass_m", "nav_turn_rps"})
@@ -131,6 +133,10 @@ class FleetParams:
     clean_conflict_ahead_m: float = 1.0
     clean_yield_band_m: float = 0.30
     clean_yield_margin_m: float = 0.05
+    # 운반 로봇이 보고한 실제 Nav2 경로로 띠를 그린다
+    clean_band_from_plan: bool = True
+    clean_plan_max_age_s: float = 60.0
+    clean_plan_off_m: float = 0.15
     clean_yield_near_m: float = 0.30
     clean_yield_wait_s: float = 10.0
     clean_stuck_s: float = 5.0
@@ -142,6 +148,10 @@ class FleetParams:
     clean_tuck_wait_s: float = 30.0
     clean_tuck_lane_m: float = 0.30
     clean_edge_every: int = 0  # 이 바퀴 수마다 줄 뒤 가장자리 한 바퀴(계획 6-1). 0이면 끔(기본, 키 없는 옛 파일도)
+    # 이만큼 바퀴를 마치면 집에 선다(0이면 끝없이)
+    clean_max_laps: int = 0
+    # 켜면 첫 운영 상태(주문 보드)를 받기 전에는 바퀴를 시작하지 않는다
+    clean_wait_run_mode: bool = False
 
     # ---- 파라미터 값 검사 ----
     def __post_init__(self):
@@ -150,6 +160,8 @@ class FleetParams:
                              f"got {self.comm_loss_policy!r}")
         if isinstance(self.clean_edge_every, int) and self.clean_edge_every < 0:
             raise ValueError(f"clean_edge_every must be 0 (off) or more, got {self.clean_edge_every}")
+        if isinstance(self.clean_max_laps, int) and self.clean_max_laps < 0:
+            raise ValueError(f"clean_max_laps must be 0 (no end) or more, got {self.clean_max_laps}")
         for name in ("clean_hold_check", "clean_base_check"):
             if getattr(self, name) not in CLEAN_CHECK_MODES:
                 raise ValueError(f"{name} must be one of {CLEAN_CHECK_MODES}, "

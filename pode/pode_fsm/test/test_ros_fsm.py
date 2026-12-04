@@ -187,7 +187,9 @@ def test_the_input_node_follows_the_namespace_and_tf_remaps_like_the_real_launch
     try:
         assert node._inputs.node.get_namespace() == "/pode9"
         assert {s.topic_name for s in node._inputs.node.subscriptions} == {
-            "/pode9/tf", "/pode9/tf_static", "/pode9/odom"}
+            "/pode9/tf", "/pode9/tf_static", "/pode9/odom", "/pode9/plan_kept"}
+        # 길 구독은 주 노드에 두지 않는다(주 실행기 wait set을 늘리지 않게)
+        assert "/pode9/plan_kept" not in {s.topic_name for s in node.subscriptions}
     finally:
         node.stop()
         node.destroy_node()

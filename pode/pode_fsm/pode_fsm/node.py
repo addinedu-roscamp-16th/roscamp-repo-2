@@ -8,12 +8,12 @@ import time
 import uuid
 
 import rclpy
-from fleet_interfaces.msg import RobotState, RobotStatusArray
+from fleet_interfaces.msg import MovePlan, RobotState, RobotStatusArray
 from fleet_interfaces.srv import CheckClear, ForceInput, RobotCommand, SetLock, SetMode
-from geometry_msgs.msg import Pose2D
+from geometry_msgs.msg import Point32, Pose2D
 from nav2_msgs.msg import SpeedLimit
 from nav2_msgs.srv import ClearEntireCostmap
-from nav_msgs.msg import OccupancyGrid, Odometry
+from nav_msgs.msg import OccupancyGrid, Odometry, Path
 from rclpy._rclpy_pybind11 import RCLError
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.clock import Clock, ClockType
@@ -53,6 +53,7 @@ from pode_fsm.obstacle_report import CLEAR, UNKNOWN, clear_answer, nearest_ahead
 from pode_fsm.order_fsm import OrderFsm
 from pode_fsm.order_ros import OrderMaps, OrderMarkers
 from pode_fsm.params_ros import declare_fsm_params
+from pode_fsm.plan_report import PlanParams, PlanReport, reduce_path
 from pode_fsm.results import RECOVERING, Finish
 from pode_fsm.server_ros import GoalServers
 
@@ -105,6 +106,14 @@ class PodeFsmNode(Node):
         declare("map_topic", "map")
         declare("keepout_mask_topic", "keepout_filter_mask")
         declare("order_markers_topic", "order_markers")
+        plan_defaults = PlanParams()
+        declare("move_plan_report", True)
+        declare("move_plan_source_topic", "plan_kept")
+        declare("move_plan_tolerance_m", plan_defaults.tolerance_m)
+        declare("move_plan_max_points", plan_defaults.max_points)
+        declare("move_plan_change_m", plan_defaults.change_m)
+        declare("move_plan_min_period_s", plan_defaults.min_period_s)
+        declare("move_plan_refresh_s", plan_defaults.refresh_s)
         fsm_params, order_params = declare_fsm_params(self)
         if no_motion:
             # 바퀴가 없으니 로봇단 교착 처리(후진 양보)는 끈다
@@ -150,6 +159,20 @@ class PodeFsmNode(Node):
         self._state_pub = self.create_publisher(
             RobotState, contract.name("robot_state", pode=self.robot_id),
             to_ros_qos(contract.qos("robot_state")))
+        # nav_goal 구간 길 보고: 길은 보조 노드(FrequentInputs)가 받는다
+        self._plan: PlanReport | None = None
+        plan_input = None
+        if get("move_plan_report").value:
+            self._plan = PlanReport(PlanParams(
+                tolerance_m=float(get("move_plan_tolerance_m").value),
+                max_points=int(get("move_plan_max_points").value),
+                change_m=float(get("move_plan_change_m").value),
+                min_period_s=float(get("move_plan_min_period_s").value),
+                refresh_s=float(get("move_plan_refresh_s").value)))
+            self._plan_pub = self.create_publisher(
+                MovePlan, contract.name("move_plan", pode=self.robot_id),
+                to_ros_qos(contract.qos("move_plan")))
+            plan_input = (get("move_plan_source_topic").value, self._on_plan)
         self.create_subscription(Header, contract.name("heartbeat"), self._on_heartbeat,
                                  to_ros_qos(contract.qos("heartbeat")), callback_group=group)
         self.create_subscription(RobotStatusArray, contract.name("robots"), self._on_fleet_robots,
@@ -198,7 +221,8 @@ class PodeFsmNode(Node):
         self.create_timer(MARKER_PERIOD_S, self._publish_markers, callback_group=group,
                           clock=steady)
         # 보조 스레드는 맨 끝에 띄운다: 앞에서 초기화가 실패하면 스레드가 남지 않는다
-        self._inputs = FrequentInputs(self, self._tf, get("odom_topic").value, self._on_odom)
+        self._inputs = FrequentInputs(self, self._tf, get("odom_topic").value, self._on_odom,
+                                      plan_input)
         if self._actions is not None:
             self._actions.start()
         mode =" (NO MOTION: goals succeed after a wait, nothing drives)" if no_motion else ""
@@ -311,6 +335,30 @@ class PodeFsmNode(Node):
     def _on_odom(self, msg: Odometry) -> None:
         t = msg.twist.twist
         self._speed = (math.hypot(t.linear.x, t.linear.y), t.angular.z)
+
+    # ---- 따라가는 길: 줄이기는 잠금 밖, 구간 확인과 보낼지 판단은 잠금 안 ----
+    def _on_plan(self, msg: Path) -> None:
+        if msg.header.frame_id and msg.header.frame_id != self._map_frame:
+            return
+        with self._lock:
+            segment = self._fsm.nav_goal_segment()
+        if segment is None:
+            return
+        p = self._plan.p
+        points = reduce_path([(s.pose.position.x, s.pose.position.y) for s in msg.poses],
+                             p.tolerance_m, p.max_points)
+        with self._lock:
+            # 줄이는 사이 구간이 바뀌었으면 앞 구간의 길이다
+            if self._fsm.nav_goal_segment() == segment:
+                self._send_plans(self._plan.on_path(segment, points, time.monotonic(),
+                                                    self._fsm.nav_goal_target()))
+
+    def _send_plans(self, sends) -> None:
+        for s in sends:
+            self._plan_pub.publish(MovePlan(
+                robot_id=self.robot_id, order_id=s.order_id, seq_id=s.seq_id,
+                points=[Point32(x=float(x), y=float(y)) for x, y in s.points],
+                stamp=self.get_clock().now().to_msg()))
 
     def _on_costmap(self, msg: OccupancyGrid) -> None:
         o = msg.info.origin
@@ -545,6 +593,10 @@ class PodeFsmNode(Node):
             if self._nm is not None:
                 # heartbeat 끊김을 먼저 본 뒤에 끝난 대역 일을 알린다
                 self._step_no_motion(now)
+            if self._plan is not None:
+                # nav_goal 구간이 끝났거나 바뀌면 빈 길을 한 번, 길이 그대로면 간격마다 다시 알린다
+                self._send_plans(self._plan.on_tick(self._fsm.nav_goal_segment(),
+                                                    time.monotonic()))
             self._log_state()
 
     # ---- 복구 상태 변화 로그 ----
@@ -629,9 +681,9 @@ class SideNode:
 
 # ---- 자주 오는 입력(TF, odom)을 받는 보조 노드 ----
 class FrequentInputs:
-    """가장 자주 오는 /tf, odom을 보조 노드가 받는다."""
+    """가장 자주 오는 /tf, odom을 보조 노드가 받는다. plan이 있으면 따라가는 길(약 1 Hz)도."""
 
-    def __init__(self, owner: Node, buffer: Buffer, odom_topic: str, on_odom):
+    def __init__(self, owner: Node, buffer: Buffer, odom_topic: str, on_odom, plan=None):
         # 주 노드가 쓰던 이름(이름공간, 다시 잇기 포함) 그대로 받는다
         tf_name = owner.resolve_topic_name("/tf")
         static_name = owner.resolve_topic_name("/tf_static")
@@ -641,6 +693,13 @@ class FrequentInputs:
         self._listener = TransformListener(buffer, self.node)
         self.node.create_subscription(Odometry, owner.resolve_topic_name(odom_topic), on_odom,
                                       qos_profile_sensor_data)
+        if plan is not None:
+            # 이미 깨어 있는 작은 노드에 둔다: 주 노드 wait set에 실체를 더하지 않는다
+            topic, on_plan = plan
+            self.node.create_subscription(
+                Path, owner.resolve_topic_name(topic), on_plan,
+                QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE),
+                event_callbacks=SubscriptionEventCallbacks(use_default_callbacks=False))
         self._side.start()
 
     def destroy(self) -> None:

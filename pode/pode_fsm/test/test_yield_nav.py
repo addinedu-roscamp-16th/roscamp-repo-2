@@ -88,8 +88,8 @@ def test_turning_in_place_to_face_the_goal_is_not_a_stand():
 
 
 def test_turning_delays_the_wait_at_most_nav_turn_window_s():
-    """제자리 회전은 마지막으로 움직인 뒤 nav_turn_window_s(4초) 동안만 센다. 대기는 5초에 시작하고 앞에 로봇이 없으면 2초 대기 뒤 BLOCKED이며, BLOCKED 시계는 회전을 세지 않는다."""
-    fsm = ready()
+    """예전 규칙(nav_turn_one_way=False): 제자리 회전은 마지막으로 움직인 뒤 nav_turn_window_s(4초) 동안만 센다. 대기는 5초에 시작하고 앞에 로봇이 없으면 2초 대기 뒤 BLOCKED이며, BLOCKED 시계는 회전을 세지 않는다. 새 규칙은 test_turn_stall.py."""
+    fsm = ready(nav_turn_one_way=False)
     facing_west(fsm)
     states = dict(turn_in_place(fsm, 0.0, 7.3, lambda t: t))
     assert states[4.8] == MOVING and states[5.2] == RECOVERING, states
@@ -97,7 +97,8 @@ def test_turning_delays_the_wait_at_most_nav_turn_window_s():
 
 
 def test_a_turn_during_the_wait_does_not_end_it():
-    fsm = ready()
+    """예전 규칙: 대기 중 회전은 대기를 끝내지 않는다. 새 규칙은 한쪽 회전이면 끝낸다(test_turn_stall.py)."""
+    fsm = ready(nav_turn_one_way=False)
     drive_and_stand(fsm, until=1.5)
     assert fsm.state() == RECOVERING
     t = 6.6
@@ -110,7 +111,8 @@ def test_a_turn_during_the_wait_does_not_end_it():
 
 
 def test_small_back_and_forth_turns_add_up():
-    fsm = ready()
+    """예전 규칙: 작은 좌우 회전도 더해서 진행으로 친다. 새 규칙은 막힘으로 잡는다(test_turn_stall.py)."""
+    fsm = ready(nav_turn_one_way=False)
     facing_west(fsm)
     states = turn_in_place(fsm, 0.0, 3.0, lambda t: 0.15 if round(t * 10) % 2 else -0.15)
     assert {s for _, s in states} == {MOVING}, states

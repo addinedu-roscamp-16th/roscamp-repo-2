@@ -53,6 +53,7 @@ class Calls:
             for m in self._robots.values():
                 self._reset_stall(m)
         self._run_mode = run_mode
+        self._run_mode_seen = True
 
     def on_dispatch(self, goal_id, station_id, robot_id="") -> None:
         if not robot_id:

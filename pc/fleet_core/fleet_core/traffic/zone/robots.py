@@ -49,6 +49,15 @@ class MoveOrder:
     left: LeftReport | None = None
 
 
+# ---- 로봇이 보고한 nav_goal 조각의 실제 경로 ----
+@dataclass
+class MovePlan:
+    order_id: str
+    seq: int
+    points: tuple
+    at: float
+
+
 # ---- 배차 기록 ----
 @dataclass
 class Dispatch:
@@ -130,6 +139,7 @@ class Robot:
     route: object = None
     goal: Goal | None = None
     move_order: MoveOrder | None = None
+    plan: MovePlan | None = None
     base_until: float = 0.0
     attempts: int = 0
     dock_tries: int = 0

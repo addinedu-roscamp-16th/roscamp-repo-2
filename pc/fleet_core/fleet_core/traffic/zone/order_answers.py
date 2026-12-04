@@ -4,9 +4,10 @@ from __future__ import annotations
 import math
 
 from fleet_core.fleet_map import NAV_GOAL, RETREAT
+from fleet_core.fleet_map.geometry import point_segment_distance
 from fleet_core.traffic.mission import MOVE
 
-from .robots import ORDER, Goal, LeftReport
+from .robots import ORDER, Goal, LeftReport, MovePlan
 from .routes import PASS, STOP, eta_speed, left_s, nav_end_s, nav_stretch, travel_s
 
 REJECTED = "ORDER_UPDATE_REJECTED"
@@ -44,6 +45,53 @@ class OrderAnswers:
         if horizon_warning and not mo.warned:
             mo.warned = True
             self._event("WARN", "HORIZON_INVALID", horizon_warning, m.name)
+
+    # ---- 로봇이 보낸 nav_goal 조각의 실제 경로 ----
+    def on_move_plan(self, robot, order_id, seq_id, points) -> None:
+        m = self._robots.get(robot)
+        if m is None:
+            return
+        pts = []
+        for x, y in points:
+            p = (float(x), float(y))
+            if not pts or math.dist(pts[-1], p) > 1e-9:
+                pts.append(p)
+        if len(pts) >= 2:
+            m.plan = MovePlan(order_id, seq_id, tuple(pts), self._clock())
+        elif not points and m.plan is not None and (m.plan.order_id, m.plan.seq) == (order_id,
+                                                                                       seq_id):
+            m.plan = None
+
+    def _nav_way(self, m):
+        """지금 달리는 nav_goal 조각의 (끝 edge 번호, 로봇 자리부터 남은 실제 경로). 쓸 경로가 없으면 None."""
+        plan = self._nav_plan(m)
+        if plan is None:
+            return None
+        end, i, pts = plan
+        return end, [(m.x, m.y), *pts[i + 1:]]
+
+    def _nav_plan(self, m):
+        """지금 달리는 nav_goal 조각의 (끝 edge 번호, 로봇이 있는 구간 번호, 보고받은 경로 전체). 없으면 None.
+
+        같은 주문 · 같은 조각의 경로이고, 오래되지 않았고, 로봇이 그 위에 있고, 끝이 조각 끝 지점일 때만 쓴다.
+        """
+        p, plan, route, mo, goal = self.params, m.plan, m.route, m.move_order, m.goal
+        if (not p.clean_band_from_plan or plan is None or route is None or mo is None
+                or goal is None or goal.mode != ORDER or self._mode(m) != NAV_GOAL):
+            return None
+        cut = next((c for c in mo.cuts[:mo.given] if c[1] <= route.done < c[2]), None)
+        if cut is None or (plan.order_id, plan.seq) != (mo.id, cut[0]):
+            return None
+        if self._clock() - plan.at > p.clean_plan_max_age_s:
+            return None
+        pts, here = plan.points, (m.x, m.y)
+        if math.dist(pts[-1], route.edges[cut[2] - 1].points[-1]) > p.clean_plan_off_m:
+            return None
+        i = min(range(len(pts) - 1),
+                key=lambda j: point_segment_distance(here, pts[j], pts[j + 1]))
+        if point_segment_distance(here, pts[i], pts[i + 1]) > p.clean_plan_off_m:
+            return None
+        return cut[2], i, pts
 
     # ---- 로봇이 보낸 지금 조각의 남은 거리 ----
     def _note_left(self, mo, done, waiting, distance) -> None:
