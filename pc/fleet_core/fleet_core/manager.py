@@ -24,6 +24,7 @@ from fleet_core.common.validate import (
     force_ship_problem,
     clear_problem,
     obstacle_of,
+    plan_problem,
     pose_problem,
     reported_id_problem,
     robot_problem,
@@ -37,6 +38,9 @@ from fleet_core.orders.orchestrator import OrderOrchestrator
 from fleet_core.orders.validate import orders_problem, reinstate_problem
 from fleet_core.traffic.mission import LOCALIZING
 from fleet_core.traffic.modes import build_traffic
+
+# 로봇이 보고하는 경로(move_plan)의 점 수 상한. 로봇은 40개까지 줄여 보낸다
+MOVE_PLAN_MAX_POINTS = 200
 
 
 # ---- FleetManager 생성: 교통, 주문, 팔 작업 코어 구성 ----
@@ -143,6 +147,18 @@ class FleetManager(ManagerRoute, ManagerViews, ManagerRecord):
         if not self._robot_refused("move feedback", robot):
             self.traffic.on_move_feedback(robot, goal_id, last_done_seq, waiting_at_base_end,
                                           horizon_warning, distance_remaining)
+            self._pump()
+
+    def on_move_plan(self, robot, order_id, seq_id, points) -> None:
+        """로봇이 nav_goal 조각에서 따라가는 실제 경로(줄인 점들). 빈 목록은 그 조각이 끝났다는 뜻이다."""
+        self._input("on_move_plan", robot, order_id, seq_id, points)
+        if self._robot_refused("move plan", robot):
+            return
+        problem = checked(plan_problem, order_id, seq_id, points, self._bounds,
+                          self.params.input_pose_margin_m, MOVE_PLAN_MAX_POINTS)
+        if not self._topic_rejected(("move_plan", text(robot)), problem, "move plan dropped",
+                                    robot):
+            self.traffic.on_move_plan(robot, order_id, seq_id, [tuple(p) for p in points])
             self._pump()
 
     def on_goal_rejected(self, robot, goal_id) -> None:

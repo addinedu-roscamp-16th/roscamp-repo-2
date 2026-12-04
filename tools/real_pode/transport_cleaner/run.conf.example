@@ -1,0 +1,13 @@
+# 운반 2 + 청소 1(RPP) 실물 판 설정 틀. ~/.config/iponic/transport_cleaner.conf로 복사해 주소를 채운다
+# (다른 자리에 두면 CONF=<파일>로 알려 준다). 이 설정을 주고 robots.sh · fleet.sh를 돌릴 때만 2 + 1이 켜진다
+
+# 로봇 이름=ssh 주소. 청소 로봇이 아닌 둘은 적은 순서대로 P-2 · P-3에 선다
+HOSTS="pode1=pinky@<pode1 주소> pode2=pinky@<pode2 주소> pode3=pinky@<pode3 주소>"
+# 청소 로봇(집 P-1에서 시작)
+CLEANER=pode2
+# 청소 바퀴 수. 1이면 한 바퀴 뒤 집에 선다(0은 끝없이)
+CLEAN_MAX_LAPS=1
+# 관제 기록 폴더
+OUT=$HOME/iponic_runs/transport_cleaner
+# PC 작업 공간(colcon build한 팀 저장소)의 setup 파일
+NAV2FLEET_WS_SETUP=$HOME/roscamp_ws/install/setup.bash

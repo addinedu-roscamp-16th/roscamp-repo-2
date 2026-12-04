@@ -41,6 +41,9 @@ def generate_launch_description():
         DeclareLaunchArgument("battery_type", default_value="BatteryState",
                               description="battery_topic의 메시지 형. BatteryState(percentage"
                                           " 0~1) 또는 Float32(퍼센트 0~100, 핑키 프로)"),
+        DeclareLaunchArgument("move_plan_source_topic", default_value="plan_kept",
+                              description="nav_goal 구간 길 보고가 읽는 길 토픽. 길 유지 노드가"
+                                          " 내는 plan_kept(기본), plan_keep:=false면 planner의 plan"),
         # TODO(no-motion): 실주행으로 돌아가면 no_motion은 기본(false) 그대로 둔다
         DeclareLaunchArgument("no_motion", default_value="false",
                               description="true면 주행하지 않고 정해진 시간 뒤 목표를 성공시키고"
@@ -70,6 +73,8 @@ def generate_launch_description():
                     LaunchConfiguration("battery_topic"), value_type=str),
                 "battery_type": ParameterValue(
                     LaunchConfiguration("battery_type"), value_type=str),
+                "move_plan_source_topic": ParameterValue(
+                    LaunchConfiguration("move_plan_source_topic"), value_type=str),
                 "no_motion": ParameterValue(LaunchConfiguration("no_motion"), value_type=bool),
                 "initial_x": ParameterValue(LaunchConfiguration("initial_x"), value_type=float),
                 "initial_y": ParameterValue(LaunchConfiguration("initial_y"), value_type=float),

@@ -661,3 +661,49 @@ def test_a_late_map_is_used_for_the_running_horizon():
     seen["map"] = True
     fsm.recheck_horizon()
     assert fsm.order_feedback()[2] == f"{HORIZON_INVALID}: seq 2: outside the map"
+
+
+# ---- 길 보고용: 지금 달리는 nav_goal 구간 ----------------------------------------------
+
+
+def test_the_running_nav_goal_segment_is_named_by_order_and_seq_id():
+    fsm = ready()
+    assert fsm.nav_goal_segment() is None
+    [first] = of(order(fsm, "g1", 1.0, [goal_seg(1, 0.8, 0.3), line(2, 0.8, 1.3)]),
+                 SendNavGoal)
+    assert fsm.nav_goal_segment() == ("o1", 1)
+    assert fsm.nav_goal_target() == pytest.approx((0.8, 0.3))
+    fsm.heartbeat(4.0)
+    fsm.tick(4.0, (0.7, 0.3, 0.0), DRIVING, no_obstacle)  # 끝 pass_m 안: 고정 선으로 넘긴다
+    assert fsm.nav_goal_segment() is None and fsm.nav_goal_target() is None
+
+
+def test_a_nav_goal_after_a_nav_goal_names_the_new_segment():
+    fsm = ready()
+    order(fsm, "g1", 1.0, [goal_seg(1, 0.8, 0.6), goal_seg(2, 1.3, 0.6)])
+    fsm.heartbeat(4.0)
+    fsm.tick(4.0, (0.7, 0.6, 0.0), DRIVING, no_obstacle)
+    assert fsm.nav_goal_segment() == ("o1", 2)
+
+
+def test_a_follow_path_segment_is_no_nav_goal_segment():
+    fsm = ready()
+    order(fsm, "g1", 1.0, [S1, goal_seg(2, 1.3, 0.6)])
+    assert fsm.nav_goal_segment() is None
+
+
+def test_the_nav_goal_segment_ends_with_its_result_and_with_cancel():
+    fsm = ready()
+    [goal] = of(order(fsm, "g1", 1.0, [goal_seg(1, 0.8, 0.3)]), SendNavGoal)
+    fsm.nav_goal_result(goal.seq, "succeeded", 3.0, (0.8, 0.3, 0.0))
+    assert fsm.nav_goal_segment() is None
+    [goal] = of(order(fsm, "g2", 4.0, [goal_seg(1, 0.8, 0.6)], oid="o2"), SendNavGoal)
+    assert fsm.nav_goal_segment() == ("o2", 1)
+    fsm.cancel("g2", 5.0)
+    assert fsm.nav_goal_segment() is None
+
+
+def test_a_plain_move_to_nav_goal_is_not_an_order_segment():
+    fsm = ready()
+    fsm.move("g1", 1.0, "P", (0.8, 0.3, 0.0), [], HERE, mode=MODE_NAV_GOAL)
+    assert fsm.nav_goal_segment() is None

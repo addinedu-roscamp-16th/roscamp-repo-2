@@ -39,6 +39,7 @@ class NavGoalRun(Run):
         self.target, self.yaw, self.speed = tuple(target), yaw, speed
         self.blocked_after_s = blocked_after_s
         self.way: list | None = None
+        self.plans = 0  # 길을 새로 짠 횟수(관제에 알릴 때 본다)
         self.no_way_at: float | None = None  # 정적 지도에 길이 없다고 본 시각
         self.planned_at = -math.inf
         self.mark = None
@@ -58,10 +59,12 @@ class NavGoalRun(Run):
             self._replan(ctx, robot)
         else:  # none, mixed: 정적 지도 위 길로 떠난다
             self.way = self.avoid.stray(ctx.rng, static)
+            self.plans += 1
 
     def _replan(self, ctx, robot) -> None:
         self.planned_at = ctx.t
         self.way = plan_around(ctx.space, ctx.radius, robot.pose, self.target, ctx.discs(robot))
+        self.plans += self.way is not None
 
     def _progress(self, ctx, robot) -> None:
         if math.dist(self.mark, robot.pose) >= PROGRESS_M:

@@ -48,6 +48,7 @@ class ZoneBase:
         self._open_calls: list[int] = []
         self._out: list = []
         self._run_mode = RUN
+        self._run_mode_seen = False  # 운영 상태를 한 번이라도 받았나
         self._started = None
         self._startup_warned = False
         self._no_robot_warned = False

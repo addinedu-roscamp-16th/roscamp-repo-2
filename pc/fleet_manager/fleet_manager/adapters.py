@@ -126,6 +126,11 @@ def robot_report(msg) -> tuple[float, float, float, str, float]:
     return msg.pose.x, msg.pose.y, msg.pose.theta, msg.state, msg.battery
 
 
+# ---- nav_goal 구간에서 로봇이 따라가는 길: 비면 구간이 끝남 ----
+def move_plan(msg) -> tuple[str, int, list[tuple[float, float]]]:
+    return msg.order_id, int(msg.seq_id), [(float(p.x), float(p.y)) for p in msg.points]
+
+
 def robot_report_id(msg) -> str:
     return msg.robot_id
 

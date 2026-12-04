@@ -42,6 +42,8 @@ PEERS = {
     f"/{NS}/battery": ("sub", "sensor_msgs.msg.BatteryState", qos_profile_sensor_data),
     f"/{NS}/state": ("pub", "fleet_interfaces.msg.RobotState",
                      to_ros_qos(C.qos("robot_state"))),
+    f"/{NS}/move_plan": ("pub", "fleet_interfaces.msg.MovePlan",
+                         to_ros_qos(C.qos("move_plan"))),
     f"/{NS}/speed_limit": ("pub", "nav2_msgs.msg.SpeedLimit", RELIABLE_10),
     f"/{NS}/order_markers": ("pub", "visualization_msgs.msg.MarkerArray", RELIABLE_10),
     "/parameter_events": ("pub", "rcl_interfaces.msg.ParameterEvent",

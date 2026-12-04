@@ -85,6 +85,19 @@ class OrderFsm(PodeFsm):
         base = [s for s in self._run if s.seq_id > done] + list(self._q.pending)
         return base, list(self._q.horizon)
 
+    # ---- 지금 달리는 주문의 nav_goal 구간: (order_id, seq_id)와 목표 ----
+    def nav_goal_segment(self) -> tuple[str, int] | None:
+        if self._q is None or self._key is None or not self._run:
+            return None
+        first = self._run[0]
+        return (self._q.order_id, first.seq_id) if first.mode == MODE_NAV_GOAL else None
+
+    def nav_goal_target(self) -> Point | None:
+        if self.nav_goal_segment() is None:
+            return None
+        x, y = self._run[0].target[:2]
+        return (float(x), float(y))
+
     # ---- 이동 요청으로 새 주문 시작과 주문 갱신 이어 붙이기 ----
     def move(self, goal_id: Hashable, now: float, target_id: str, target: Pose,
              path: Sequence[Point], pose: Sequence[float] | None,

@@ -48,6 +48,9 @@ class TrafficApi(Protocol):
     def on_move_result(self, robot, goal_id, success, reason, last_done_seq=0) -> None:
         """이동 goal 결과를 받는다."""
 
+    def on_move_plan(self, robot, order_id, seq_id, points) -> None:
+        """로봇이 nav_goal 조각에서 따라가는 실제 경로를 받는다. 빈 목록이면 그 조각의 경로를 지운다."""
+
     def on_goal_rejected(self, robot, goal_id) -> None:
         """액션 서버가 goal을 거절했음을 받는다."""
 

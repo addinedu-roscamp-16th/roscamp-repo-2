@@ -77,7 +77,8 @@ class PodeFsm(NavGoalMoves, RetreatMoves, LocalYield, NavYield, SelfRecovery, Ob
         self._active: Move | Dock | Retreat | NavGoal | None = None
         self._goals = NavGoals(params.blocked_after_s, params.nav_progress_m,
                                params.nav_result_grace_s, params.nav_turn_progress_rad,
-                               params.nav_turn_window_s, params.unblock_m)
+                               params.nav_turn_window_s, params.unblock_m,
+                               params.nav_turn_one_way, params.nav_turn_one_way_step_rad)
         self._rest = IDLE
         self._localized = False
         # Nav2 서버 준비: None은 따지지 않음, 한 번 True가 되면 그대로 둔다

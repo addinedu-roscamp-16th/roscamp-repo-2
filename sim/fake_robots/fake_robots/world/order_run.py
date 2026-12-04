@@ -46,6 +46,7 @@ class OrderRun(Run):
         self.done_seq = 0
         self.waiting = False  # base 끝에 서서 update를 기다린다
         self.told = None  # 마지막으로 관제에 알린 (done_seq, waiting, goal_id)
+        self.plan_told = None  # 관제에 알린 길의 (seq_id, 짠 횟수)
 
     @property
     def blocked(self) -> bool:

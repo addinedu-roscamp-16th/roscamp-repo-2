@@ -24,6 +24,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
       "msg/SystemMode.msg"
       "msg/CloseState.msg"
       "msg/CentralState.msg"
+      "msg/MovePlan.msg"
       "action/MoveTo.action"
       "action/Dock.action"
       "action/FillBasket.action"
