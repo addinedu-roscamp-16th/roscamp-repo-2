@@ -38,7 +38,8 @@ def test_the_only_intended_omission_is_zone_clear_m():
     """zone_clear_m은 0이면 footprint_radius_m + release_margin_m로 놓는다(test_zone_release)."""
     assert OPTIONAL == frozenset({"zone_clear_m", "clean_edge_every", "clean_max_laps",
                                   "clean_wait_run_mode", "clean_band_from_plan",
-                                  "clean_plan_max_age_s", "clean_plan_off_m"})
+                                  "clean_plan_max_age_s", "clean_plan_off_m",
+                                  "clean_wait_first_order"})
     assert set(FIELDS) - set(SHIPPED) == {"zone_clear_m"}
 
 
@@ -366,3 +367,13 @@ def test_the_shipped_file_does_not_wait_for_a_run_mode():
 
 def test_an_old_file_without_clean_wait_run_mode_does_not_wait(tmp_path):
     assert load_params(write(tmp_path, without("clean_wait_run_mode"))).clean_wait_run_mode is False
+
+
+# ---- clean_wait_first_order: 기본 끔, 키 없는 옛 파일도 끔 ----
+def test_the_shipped_file_does_not_wait_for_the_first_order():
+    assert SHIPPED["clean_wait_first_order"] is False
+
+
+def test_an_old_file_without_clean_wait_first_order_does_not_wait(tmp_path):
+    params = load_params(write(tmp_path, without("clean_wait_first_order")))
+    assert params.clean_wait_first_order is False

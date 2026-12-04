@@ -14,7 +14,7 @@ CLEAN_CHECK_MODES = ("all", "ahead", "off")
 # yaml에 없어도 되는 키(zone_clear_m 0이면 footprint_radius_m + release_margin_m)
 OPTIONAL = frozenset({"zone_clear_m", "clean_edge_every", "clean_max_laps",
                        "clean_wait_run_mode", "clean_band_from_plan", "clean_plan_max_age_s",
-                       "clean_plan_off_m"})
+                       "clean_plan_off_m", "clean_wait_first_order"})
 # 0이 '끔'인 키. 다른 시간·거리 키는 0보다 커야 한다
 ZERO_MEANS_OFF = frozenset({"zone_clear_m", "idle_watch_s", "silent_limit_s", "start_limit_s",
                             "battery_low_pct", "nav_pass_m", "nav_turn_rps"})
@@ -152,6 +152,8 @@ class FleetParams:
     clean_max_laps: int = 0
     # 켜면 첫 운영 상태(주문 보드)를 받기 전에는 바퀴를 시작하지 않는다
     clean_wait_run_mode: bool = False
+    # 켜면 주문판에 첫 주문이 보이기 전에는 바퀴를 시작하지 않는다
+    clean_wait_first_order: bool = False
 
     # ---- 파라미터 값 검사 ----
     def __post_init__(self):

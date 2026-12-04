@@ -28,6 +28,9 @@ class TrafficApi(Protocol):
     def on_run_mode(self, run_mode) -> None:
         """운행 모드를 바꾼다. STOP으로 바뀔 때 통신이 정상인 로봇의 goal을 취소한다."""
 
+    def on_work_seen(self, has_work) -> None:
+        """주문판에 일이 있는지 받는다. 한 번이라도 있으면 청소 로봇의 첫 주문 기다림을 푼다."""
+
     def on_dispatch(self, goal_id, station_id, robot_id="") -> None:
         """로봇을 스테이션으로 부르거나(실패는 DispatchResult) 채우기 스테이션의 호출을 연다."""
 

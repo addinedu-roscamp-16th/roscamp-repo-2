@@ -120,3 +120,4 @@ clean_tuck_lane_m: 0.30       # 선 청소 로봇에서 운반 로봇 쪽으로 
 clean_edge_every: 0           # 이 바퀴 수마다 줄을 다 쓴 뒤 벽을 따라 가장자리 한 바퀴를 돈다(FollowWall, 계획 6-1). 0이면 돌지 않는다(기본, 실물 줄자 확인 전)
 clean_max_laps: 0             # 이만큼 바퀴를 마치면 집에 서서 다음 바퀴를 시작하지 않는다(CLEAN_LAPS_END). 0이면 끝없이 돈다. 관제를 띄운 동안 세고, 다시 띄우거나 reinstate면 처음부터 센다
 clean_wait_run_mode: false     # true면 첫 운영 상태(/central/orders run_mode)를 받기 전에는 바퀴를 시작하지 않는다. false면 받기 전에도 RUN으로 본다
+clean_wait_first_order: false  # true면 주문판(/central/orders)에 첫 주문이 보이기 전에는 바퀴를 시작하지 않고 집에서 기다린다(CLEAN_WAIT_ORDER). 한 번 보면 주문판이 비어도 다시 기다리지 않는다

@@ -129,6 +129,7 @@ class FleetManager(ManagerRoute, ManagerViews, ManagerRecord):
                                     f"run_mode {text(run_mode)} taken, orders kept as they were"):
             self._board = list(orders)
         self.traffic.on_run_mode(run_mode)
+        self.traffic.on_work_seen(bool(self._board))
         self.arm.on_run_mode(run_mode)
         self.orchestrator.on_order_board(run_mode, self._board)
         self._pump()

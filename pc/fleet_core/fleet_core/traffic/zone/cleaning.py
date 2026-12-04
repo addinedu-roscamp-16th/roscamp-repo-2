@@ -93,6 +93,7 @@ class CleanJob:
     back_nav: bool = False
     not_home_warned: bool = False
     laps_end_noted: bool = False
+    work_wait_noted: bool = False
     # 비키기(4-6): 비켜 준 운반 로봇, 처음 만난 시각, 집 자리 피난, 막힘 경고
     yield_for: str = ""
     escape_from: str = ""  # 비킬 곳이 없어 집으로 갈 때 피하는 운반 로봇
@@ -341,6 +342,12 @@ class Cleaning:
     def _clean_start_lap(self, m, job, now: float) -> bool:
         plan = self._clean_plan
         if self.params.clean_wait_run_mode and not self._run_mode_seen:
+            return False
+        if self.params.clean_wait_first_order and not self._work_seen:
+            if not job.work_wait_noted:
+                job.work_wait_noted = True
+                self._event("INFO", "CLEAN_WAIT_ORDER", f"waits at {job.home} for the first order",
+                            m.name)
             return False
         if self._clean_laps_done(job):
             if not job.laps_end_noted:
