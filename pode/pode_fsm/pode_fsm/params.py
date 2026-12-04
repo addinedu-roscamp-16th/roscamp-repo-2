@@ -54,6 +54,8 @@ class FsmParams:
     nav_progress_m: float = 0.05
     nav_turn_progress_rad: float = 0.2
     nav_turn_window_s: float = 4.0
+    nav_turn_one_way: bool = True  # 한쪽으로 꾸준히 돈 회전만 진행(반 바퀴까지). False면 예전 규칙
+    nav_turn_one_way_step_rad: float = 0.05
     local_yield: bool = True
     local_wait_s: float = 2.0
     local_backup_m: float = 0.10

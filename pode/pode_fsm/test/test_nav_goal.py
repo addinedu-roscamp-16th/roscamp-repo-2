@@ -226,11 +226,23 @@ def test_slow_steady_driving_is_progress():
 
 
 def test_turning_in_place_is_not_progress():
-    """로봇단 교착 처리를 끄면 BLOCKED 시계는 로봇 중심만 본다(회전은 test_yield_nav.py의 대기 시작에만 센다)."""
-    fsm = ready()
-    nav(fsm, "g1", 1.0)
-    run(fsm, 1.1, 7.0, pose=lambda t: (*HERE[:2], t), speed=(0.0, 1.0))
-    assert fsm.state() == BLOCKED
+    """로봇단 교착 처리를 끄면 BLOCKED 시계는 로봇 중심만 본다(회전은 test_yield_nav.py의 대기 시작에만 센다).
+    계속 돌아도 goal을 보낸 뒤 blocked_after_s(5 s)에 BLOCKED이고, 두 규칙의 시각별 상태가 같다."""
+    timelines = []
+    for one_way in (True, False):
+        fsm = ready(nav_turn_one_way=one_way)
+        nav(fsm, "g1", 1.0)
+        states = {}
+        for k in range(1, 61):
+            t = round(1.0 + 0.1 * k, 6)
+            fsm.heartbeat(t)
+            fsm.tick(t, (*HERE[:2], t), (0.0, 1.0), no_obstacle)
+            states[t] = fsm.state()
+        blocked = min(t for t, s in states.items() if s == BLOCKED)
+        assert abs(blocked - 6.0) <= 0.1 + 1e-9, (one_way, states)
+        assert all(s == BLOCKED for t, s in states.items() if t >= blocked), (one_way, states)
+        timelines.append(states)
+    assert timelines[0] == timelines[1]
 
 
 def test_blocked_after_s_is_a_parameter():
