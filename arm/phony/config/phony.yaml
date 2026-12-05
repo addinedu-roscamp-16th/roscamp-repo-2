@@ -1,0 +1,14 @@
+# Phony 노드 설정. 실행 때 launch 인자로 바꿀 수 있다 (launch/phony.launch.py).
+phony_arm_ship:
+  ros__parameters:
+    arm_id: arm_ship
+    robot_host: jetcobot@192.168.0.80        # Pi 팀 와이파이(wlan0). 핫스팟은 192.168.6.1
+    take_full_python: /usr/bin/python3        # test_ros_pick_place.py가 쓰던 Pi python
+    put_empty_python: /home/jetcobot/venv/mycobot/bin/python   # vision_exc.py가 쓰던 Pi python
+    robot_port: /dev/ttyUSB0
+    robot_baud: 1000000
+    camera_port: 5003                         # Pi가 보내는 RTP JPEG를 받는 PC UDP 포트
+    target_side: LEFT                         # 빈 바구니 더미 우선 쪽
+    fallback_to_other_side: true              # 우선 쪽이 비면 반대쪽
+    pick_level: 2                             # 2단만 실측됨
+    vision_timeout_s: 10.0                    # 안정 판정까지 기다리는 시간, 넘으면 RECOGNITION_ERROR
