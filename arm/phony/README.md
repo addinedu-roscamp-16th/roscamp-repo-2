@@ -47,6 +47,8 @@ PC 노드가 Pi(`jetcobot@192.168.0.80`)에 ssh로 `phony/pi_scripts/*.py`를 �
 cd ~/phony_ws && source ~/phody_fleet_ws/install/setup.bash && colcon build --symlink-install
 ```
 
+다른 PC에 처음 깔 때: [docs/설치_다른PC.md](docs/설치_다른PC.md)
+
 실행 방법 전체:
 - 혼자 시험(도메인 84, LOCALHOST, 서버 없음, 손으로 목표): [docs/실행_혼자.md](docs/실행_혼자.md)
 - 관제 · 디스커버리 서버와 함께(도메인 6): [docs/실행_관제연동.md](docs/실행_관제연동.md)
