@@ -1320,7 +1320,9 @@ class ExecutionGate(Node):
                 raise RuntimeError(f'{side} Pi joint goal failed: {reply.result.error_string}')
             completed_stamp = self.latest[1] if self.latest is not None else None
             reached = self._wait_combined_update(completed_stamp)
-            if max(abs(a-b) for a, b in zip(reached[offset:offset+6], own_target)) > math.radians(5.0):
+            # 12-07 user decision (나): the Pi may end an SDK goal "stopped short" within 10 deg
+            # (sdk_goal_bridge STOPPED_SHORT_DEG); the caller checks the result (descent: TCP).
+            if max(abs(a-b) for a, b in zip(reached[offset:offset+6], own_target)) > math.radians(10.0):
                 raise RuntimeError(f'Measured {side} arm is outside the Pi goal tolerance')
             self.settled_ref[side] = tuple(reached[offset:offset+6])
             handle.succeed()

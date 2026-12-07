@@ -359,6 +359,14 @@ def main():
             raise TimeoutError('MoveIt response timeout')
         return fut.result()
 
+    def await_fk(client, request, timeout):
+        """12-07 user decision: FK is a pure query; no reply in time -> ask once more."""
+        try:
+            return await_future(client.call_async(request), timeout)
+        except TimeoutError:
+            print(f'MoveIt FK reply missing after {timeout:g} s; asking once more.', flush=True)
+            return await_future(client.call_async(request), timeout)
+
     def run_action(client, goal, name, timeout, *, accept_timeout=12.0):
         stop = False
 
@@ -577,11 +585,18 @@ def main():
                     rw*x + rx*w + ry*z - rz*y, rw*y - rx*z + ry*w + rz*x,
                     rw*z + rx*y - ry*x + rz*w, rw*w - rx*x - ry*y - rz*z)))
         best = None
-        for label, tilt, quat in candidates:
+        started = time.monotonic()   # 12-07 user decision: time log only
+        for number, (label, tilt, quat) in enumerate(candidates, 1):
+            asked = time.monotonic()
             goal = pose_joint_goal(node, await_future, state, args.arm, position, quat)
+            took = time.monotonic() - asked
             if goal is None:
+                print(f'G descent IK {number}/{len(candidates)} {label}: no solution '
+                      f'({took:.2f} s)', flush=True)
                 continue
             margin, joint = limit_margin_deg(goal)
+            print(f'G descent IK {number}/{len(candidates)} {label}: {joint} {margin:.1f} deg '
+                  f'from limit ({took:.2f} s)', flush=True)
             if best is None or margin > best[0]:
                 best = (margin, joint, label, goal, quat)
             if margin >= DESCENT_LIMIT_MARGIN_DEG:
@@ -594,6 +609,9 @@ def main():
                 f'; no candidate had {DESCENT_LIMIT_MARGIN_DEG:g} deg, using the farthest')
         print(f'G descent: IK {label}, closest joint to its limit {joint} '
               f'{margin:.1f} deg{room}.', flush=True)
+        print(f'G descent IK total {time.monotonic() - started:.2f} s; joints deg ' + str(
+            [round(math.degrees(goal[f'{args.arm}_{i}_Joint']), 1) for i in range(1, 7)]),
+            flush=True)
         # 12-04 user decision (가): also return the orientation actually sent, so the endpoint
         # check compares against it (a chosen tilt is intended, not an error).
         return goal, np.asarray(quat, dtype=float)
@@ -755,7 +773,7 @@ def main():
                 fk_req.robot_state.is_diff = True
                 fk_req.robot_state.joint_state.name = list(current)
                 fk_req.robot_state.joint_state.position = list(current.values())
-                before_fk = await_future(fk_client.call_async(fk_req), 8.)
+                before_fk = await_fk(fk_client, fk_req, 8.)
                 if before_fk.error_code.val != MoveItErrorCodes.SUCCESS or len(before_fk.pose_stamped) != 1:
                     raise RuntimeError('Could not compute TCP before alignment')
                 before = before_fk.pose_stamped[0].pose
@@ -853,7 +871,7 @@ def main():
                         segment_fk.robot_state.is_diff = True
                         segment_fk.robot_state.joint_state.name = list(expected)
                         segment_fk.robot_state.joint_state.position = [values[name] for name in expected]
-                        pose_result = await_future(fk_client.call_async(segment_fk), 5.)
+                        pose_result = await_fk(fk_client, segment_fk, 5.)
                         if (pose_result.error_code.val != MoveItErrorCodes.SUCCESS or
                                 len(pose_result.pose_stamped) != 1):
                             raise RuntimeError('Could not check TCP angle along fine correction')
@@ -968,7 +986,7 @@ def main():
                         raise RuntimeError('Native SDK XY prediction failed; inspect Pi bridge log and robot pose')
                 reached = fresh_state()
                 fk_req.robot_state.joint_state.position = list(reached.values())
-                after_fk = await_future(fk_client.call_async(fk_req), 8.)
+                after_fk = await_fk(fk_client, fk_req, 8.)
                 if after_fk.error_code.val != MoveItErrorCodes.SUCCESS or len(after_fk.pose_stamped) != 1:
                     raise RuntimeError('Could not verify TCP after alignment')
                 after = after_fk.pose_stamped[0].pose
@@ -1031,7 +1049,7 @@ def main():
                 fk_req.robot_state.is_diff = True
                 fk_req.robot_state.joint_state.name = list(current)
                 fk_req.robot_state.joint_state.position = list(current.values())
-                fk = await_future(fk_client.call_async(fk_req), 8.)
+                fk = await_fk(fk_client, fk_req, 8.)
                 if fk.error_code.val != MoveItErrorCodes.SUCCESS or len(fk.pose_stamped) != 1:
                     raise RuntimeError(f'Could not compute current {args.tip_link} pose: {fk.error_code.val}')
                 pose = fk.pose_stamped[0].pose
@@ -1098,7 +1116,7 @@ def main():
                     if args.arm == 'left':
                         fk_req.robot_state.joint_state.name = list(jt.joint_names)
                         fk_req.robot_state.joint_state.position = list(jt.points[-1].positions)
-                        endpoint_fk = await_future(fk_client.call_async(fk_req), 8.)
+                        endpoint_fk = await_fk(fk_client, fk_req, 8.)
                         if (endpoint_fk.error_code.val != MoveItErrorCodes.SUCCESS or
                                 len(endpoint_fk.pose_stamped) != 1):
                             raise RuntimeError('Could not verify planned left descent endpoint')
@@ -1140,7 +1158,7 @@ def main():
                                if args.arm == 'left' else fresh_state())
                     fk_req.robot_state.joint_state.name = list(reached)
                     fk_req.robot_state.joint_state.position = list(reached.values())
-                    after_fk = await_future(fk_client.call_async(fk_req), 8.)
+                    after_fk = await_fk(fk_client, fk_req, 8.)
                     if after_fk.error_code.val != MoveItErrorCodes.SUCCESS or len(after_fk.pose_stamped) != 1:
                         raise RuntimeError('Could not verify TCP after SDK MoveL')
                     after_pose = after_fk.pose_stamped[0].pose
@@ -1233,7 +1251,7 @@ def main():
             fk_req.robot_state.is_diff = True
             fk_req.robot_state.joint_state.name = list(current)
             fk_req.robot_state.joint_state.position = list(current.values())
-            fk = await_future(fk_client.call_async(fk_req), 8.)
+            fk = await_fk(fk_client, fk_req, 8.)
             if fk.error_code.val != MoveItErrorCodes.SUCCESS or len(fk.pose_stamped) != 1:
                 raise RuntimeError(f'Could not compute current {args.tip_link} pose: {fk.error_code.val}')
             pose = fk.pose_stamped[0].pose
@@ -1293,7 +1311,7 @@ def main():
             action_goal(exec_client, goal, 'LIFT EXECUTE', 90.)
             print('LIFT SUCCESS.', flush=True)
             return 0
-        except RuntimeError as exc:
+        except (RuntimeError, TimeoutError) as exc:   # 12-07: TimeoutError (no MoveIt reply) too
             if args.phase == 'align' and args.fine_axis and not fine_command_attempted:
                 print(f'FINE PRE-MOTION FAILURE: {exc}', flush=True)
                 return FINE_PRE_MOTION_RETRY_EXIT

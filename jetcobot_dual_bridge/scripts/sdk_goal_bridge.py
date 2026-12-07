@@ -25,6 +25,11 @@ from mode_lease import ModeLease
 
 
 HARDWARE_LIMIT_MARGIN_DEG = 2.0  # Existing joint-limit and movement-envelope margin.
+# 12-07 user decision (나): an SDK goal that moved and then stood still this long within this
+# many degrees of the target ends as success ("stopped short", errors logged); the PC checks
+# the result (pick descent: TCP within 10 mm). Inside goal_tolerance_deg: unchanged.
+STOPPED_SHORT_S = 1.0
+STOPPED_SHORT_DEG = 10.0
 
 
 class SDKGoalBridge(HardwareBridge):
@@ -619,7 +624,7 @@ class SDKGoalBridge(HardwareBridge):
                         stable_since = time.monotonic()
                     last_value = measured
                     stopped_samples = stopped_samples + 1 if moving == 0 else 0
-                    close_confirmed = close_contact and time.monotonic() - stable_since >= 1.5
+                    close_confirmed = close_contact and time.monotonic() - stable_since >= 0.75
                     open_confirmed = open_reached and time.monotonic() - stable_since >= 0.75 and stopped_samples >= 2
                     if close_confirmed or open_confirmed:
                         if close_confirmed and moving != 0:
@@ -699,6 +704,9 @@ class SDKGoalBridge(HardwareBridge):
             deadline=sent_time+(90.0 if slow else max(20.,min(120.,points[-1][0]*3+10.)))
             stable_since=None
             stable_reference=None
+            moved=False            # 12-07 stopped short
+            still_since=None
+            still_reference=None
             while rclpy.ok():
                 if handle.is_cancel_requested or (slow and self.slow_joint_cancel.is_set()):
                     if sent:self.stop_arm()
@@ -734,7 +742,29 @@ class SDKGoalBridge(HardwareBridge):
                 else:
                     stable_since=None
                     stable_reference=None
+                # 12-07 (나): moved, then still for STOPPED_SHORT_S within STOPPED_SHORT_DEG.
+                if stamp>=sent_time:
+                    moved=moved or any(abs(a-b)>math.radians(1.0) for a,b in zip(actual,initial))
+                    if still_since is None or any(abs(a-b)>math.radians(.2)
+                                                  for a,b in zip(actual,still_reference)):
+                        still_since=stamp
+                        still_reference=actual
+                    elif (moved and stamp-still_since>=STOPPED_SHORT_S and
+                          all(abs(a-b)<=math.radians(STOPPED_SHORT_DEG) for a,b in zip(actual,target))):
+                        errors=[round(math.degrees(a-b),3) for a,b in zip(actual,target)]
+                        result.error_code=0
+                        result.error_string=(f'SDK GOAL stopped short within {STOPPED_SHORT_DEG:g}deg; '
+                                             f'errors_deg={errors}; SDK commands={int(sent)}; '
+                                             'NOT path-tracking success')
+                        self.get_logger().warning(result.error_string)
+                        handle.succeed()
+                        return result
                 if time.monotonic()>deadline:
+                    # 12-07: log only, which joint stayed off the goal
+                    errors=[round(math.degrees(a-b),2) for a,b in zip(actual,target)]
+                    self.get_logger().error(
+                        f'SDK GOAL not settled: errors_deg (actual - target)={errors}; '
+                        f'target_deg={[round(math.degrees(q),2) for q in target]}')
                     raise RuntimeError('SDK goal actual position did not settle in time')
                 feedback=FollowJointTrajectory.Feedback()
                 feedback.header.stamp=self.get_clock().now().to_msg()
