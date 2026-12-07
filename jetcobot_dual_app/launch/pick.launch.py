@@ -1,8 +1,10 @@
 """Pick UI: ros2 launch jetcobot_dual_app pick.launch.py first_arm:=left
 
-2026-11-30: default script multi_pick/sam_multi_scan (three-zone scan, subclass of
-sam_multi_real; docs/설계안_작업공간_전체_보기.md 9). Centre only as before:
-script:=multi_pick/sam_multi_real
+2026-12-07 (user: merge the dual A copy into the main path): default script
+multi_pick/sam_multi_dual_a (two-arm simultaneous A + R1 + lane B; same as pick_dual_a.launch.py).
+Needs the PC system with lane_path_goals:=true (system.launch.py default since 12-07).
+Older apps: script:=multi_pick/sam_multi_lane | sam_multi_scan | sam_multi_real
+(sam_multi_scan / sam_multi_real want lane_path_goals:=false and args:='--stereo-fixed-see-center').
 
 Runs scripts/<script>.py with the perception venv (`python`, default
 ~/camera_code/.venv/bin/python: torch, SAM2, LightGlue). The UI is an
@@ -18,7 +20,8 @@ from launch.actions import DeclareLaunchArgument, ExecuteProcess, OpaqueFunction
 from launch.substitutions import LaunchConfiguration
 
 
-APPS = ('multi_pick/sam_multi_real', 'multi_pick/sam_multi_scan')
+APPS = ('multi_pick/sam_multi_real', 'multi_pick/sam_multi_scan', 'multi_pick/sam_multi_lane',
+        'multi_pick/sam_multi_dual_a')
 
 
 def _app(context):
@@ -33,13 +36,13 @@ def _app(context):
         cmd += ['--first-arm', get('first_arm')]
     if get('concurrent_pick_place').lower() == 'true':
         if get('script') not in APPS:
-            raise ValueError('concurrent_pick_place requires sam_multi_real or sam_multi_scan')
+            raise ValueError('concurrent_pick_place requires sam_multi_real, sam_multi_scan or sam_multi_lane')
         cmd.append('--concurrent-pick-place')
     if get('script') in APPS:
         cmd += ['--fine-moveit-planning', get('fine_moveit_planning')]
     if get('fleet').lower() == 'true':
         if get('script') not in APPS:
-            raise ValueError('fleet requires sam_multi_real or sam_multi_scan')
+            raise ValueError('fleet requires sam_multi_real, sam_multi_scan or sam_multi_lane')
         cmd.append('--fleet')
     # realpath: with --symlink-install the script resolves to the source tree,
     # so captures land in scripts/sam_yaw_output (git-ignored).
@@ -51,7 +54,7 @@ def _app(context):
 def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('python', default_value='~/camera_code/.venv/bin/python'),
-        DeclareLaunchArgument('script', default_value='multi_pick/sam_multi_scan'),
+        DeclareLaunchArgument('script', default_value='multi_pick/sam_multi_dual_a'),
         DeclareLaunchArgument('first_arm', default_value='left', description='left or right'),
         DeclareLaunchArgument('concurrent_pick_place', default_value='false',
                               choices=['true', 'false'], description='pair pick and place stages'),
@@ -59,7 +62,7 @@ def generate_launch_description():
                               choices=['true', 'false'], description='plan camera fine corrections in MoveIt'),
         DeclareLaunchArgument('fleet', default_value='false', choices=['true', 'false'],
                               description='team fleet link (auto execute)'),
-        DeclareLaunchArgument('args', default_value='--stereo-fixed-see-center',
+        DeclareLaunchArgument('args', default_value='--stereo-fixed-see-center --yolo-classes chocolate_bar mentos',  # 12-01 mentos
                               description='extra arguments, one string'),
         OpaqueFunction(function=_app),
     ])

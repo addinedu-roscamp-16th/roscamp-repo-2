@@ -26,7 +26,7 @@ STANDARD = {
     'hybrid_drag_corner_trim_deg': '0.0',
     'state_gap_grace_s': '4.0',
     'coordinated_check_step_deg': '2.0',  # 2026-11-30 user: standard 2 deg (11-19 decision)
-    'lane_path_goals': 'false',           # 2026-11-30: true only with pick_mult.launch.py
+    'lane_path_goals': 'true',            # 12-07: pick*.launch.py all run sam_multi_dual_a (lane goals)
 }
 
 

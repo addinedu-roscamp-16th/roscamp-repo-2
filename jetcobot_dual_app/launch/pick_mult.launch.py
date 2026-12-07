@@ -1,8 +1,8 @@
-"""Test copy of pick.launch.py: ros2 launch jetcobot_dual_app pick_mult.launch.py first_arm:=left
+"""ros2 launch jetcobot_dual_app pick_mult.launch.py first_arm:=left
 
-Same arguments as pick.launch.py. 2026-11-30: default script multi_pick/sam_multi_lane
-(three-zone scan + stage 2 B as lane path goals; docs/설계안_B_동시진행.md). Needs the
-PC system with lane_path_goals:=true.
+2026-12-07 (user: merge the dual A copy into the main path): same as pick.launch.py /
+pick_dual_a.launch.py, default script multi_pick/sam_multi_dual_a. The previous default
+(B return as lane goals, one arm's A at a time): script:=multi_pick/sam_multi_lane.
 
 Runs scripts/<script>.py with the perception venv (`python`, default
 ~/camera_code/.venv/bin/python: torch, SAM2, LightGlue). The UI is an
@@ -18,7 +18,8 @@ from launch.actions import DeclareLaunchArgument, ExecuteProcess, OpaqueFunction
 from launch.substitutions import LaunchConfiguration
 
 
-APPS = ('multi_pick/sam_multi_real', 'multi_pick/sam_multi_scan', 'multi_pick/sam_multi_lane')
+APPS = ('multi_pick/sam_multi_real', 'multi_pick/sam_multi_scan', 'multi_pick/sam_multi_lane',
+        'multi_pick/sam_multi_dual_a')
 
 
 def _app(context):
@@ -51,7 +52,7 @@ def _app(context):
 def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('python', default_value='~/camera_code/.venv/bin/python'),
-        DeclareLaunchArgument('script', default_value='multi_pick/sam_multi_lane'),
+        DeclareLaunchArgument('script', default_value='multi_pick/sam_multi_dual_a'),
         DeclareLaunchArgument('first_arm', default_value='left', description='left or right'),
         DeclareLaunchArgument('concurrent_pick_place', default_value='false',
                               choices=['true', 'false'], description='pair pick and place stages'),

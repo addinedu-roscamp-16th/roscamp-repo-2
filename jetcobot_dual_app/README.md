@@ -70,9 +70,9 @@ ros2 launch jetcobot_dual_app pick.launch.py first_arm:=left
 ```bash
 # 앱 (관제 연결 켬)
 source ~/iponic_net/phody_net.sh dev && source ~/phody_fleet_ws/install/setup.bash && source ~/pinky_ws/install/setup.bash &&
-ros2 launch jetcobot_dual_app pick_mult.launch.py first_arm:=left concurrent_pick_place:=true fine_moveit_planning:=false fleet:=true
+ros2 launch jetcobot_dual_app pick.launch.py first_arm:=left concurrent_pick_place:=true fine_moveit_planning:=false fleet:=true
 ```
-2026-12-03부터 관제 시험도 `pick_mult.launch.py`(개발용)를 쓴다. `pick.launch.py`는 남아 있지만 시험에 쓰지 않는다.
+2026-12-07부터 `pick.launch.py` · `pick_mult.launch.py` · `pick_dual_a.launch.py`는 모두 같은 앱(`sam_multi_dual_a`, 두 팔 동시 A)을 띄운다. 개발 · 관제 시험 모두 같다.
 
 ```bash
 # 가짜 관제 (새 터미널, 개발 때만. 실물 망에서는 진짜 관제가 붙으므로 띄우지 않음)

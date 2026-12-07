@@ -93,9 +93,10 @@ echo 'source ~/jetcobot_ws/install/setup.bash' >> ~/.bashrc
    - **Ctrl+C로 끈다. Ctrl+Z 금지**(멈춘 프로세스가 남아 다음 실행이 막힌다).
 3. **픽 UI**
    ```bash
-   ros2 launch jetcobot_dual_app pick_mult.launch.py first_arm:=left concurrent_pick_place:=true fine_moveit_planning:=false
+   ros2 launch jetcobot_dual_app pick.launch.py first_arm:=left concurrent_pick_place:=true fine_moveit_planning:=false
    ```
-   - **2026-12-03부터 관제 시험도 개발용 `pick_mult.launch.py`를 쓴다**(오른팔 받침 +90° 회전 뒤 자세 · 보정은 pick_mult 기준). `pick.launch.py`는 그대로 남아 있지만 시험에는 쓰지 않는다.
+   - **2026-12-07부터 `pick.launch.py` · `pick_mult.launch.py` · `pick_dual_a.launch.py`는 모두 같은 앱(`sam_multi_dual_a`, 두 팔 동시 A)을 띄운다.** 개발 · 관제 시험 모두 이것을 쓴다. 예전 앱은 `script:=multi_pick/sam_multi_lane`처럼 고른다.
+   - PC 제어의 `lane_path_goals` 기본값이 12-07부터 `true`다(동시 A에 필요). 예전 `sam_multi_scan` / `sam_multi_real`을 쓸 때만 `lane_path_goals:=false`.
    - 팀 관제와 연결하려면 끝에 `fleet:=true`를 붙이고, 그 전에 `source ~/phody_fleet_ws/install/setup.bash`를 한다. 관제 없이 시험할 때는 가짜 관제 `fake_fleet.py`를 띄운다([jetcobot_dual_app/README.md](jetcobot_dual_app/README.md)).
    - 수동: 캡처 → `M` YOLO 인식 · 매칭 → 첫 접근 계획 확인 → `E` 실행. 멈춤 `P`, 이어서 하기 `U`, 멈춘 뒤 see_center 복귀 `C`, 처음 화면 `R`.
    - 추가 인자는 `args:='--stereo-fixed-see-center --no-self-correct'`처럼 문자열 하나로 넘긴다.
