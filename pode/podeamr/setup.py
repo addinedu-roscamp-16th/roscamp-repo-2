@@ -31,6 +31,10 @@ setup(
             os.path.join('share', package_name, 'models'),
             glob('models/*.pt')
         ),
+        (
+            os.path.join('share', package_name, 'calibration'),
+            glob('calibration/*.npz')
+        ),
     ],
 
     install_requires=['setuptools'],
@@ -49,6 +53,7 @@ setup(
         'console_scripts': [
             'sensor_fusion_avoid_learn_fleet = podeamr.sensor_fusion_avoid_learn_fleet:main',
             'sensor_fusion_avoid_learn = podeamr.sensor_fusion_avoid_learn:main',
+            'aruco_parking_integrated = podeamr.aruco_parking_integrated:main',
         ],
     },
 )
