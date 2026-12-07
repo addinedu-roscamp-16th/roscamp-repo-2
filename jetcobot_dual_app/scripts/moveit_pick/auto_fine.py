@@ -33,7 +33,14 @@ def dashed_line(image, start, end, color, thickness=1, dash=8, gap=6):
                  tuple(np.rint(last).astype(int)), color, thickness, cv2.LINE_AA)
 
 
+
+MENTOS_STILL_S = 1.0      # 12-07: Mentos search once this arm is still this long, no detection
+MENTOS_STILL_DEG = 0.5
+
+
 class AutoFineMixin:
+    mentos_still = None   # 12-07 (class default: per-arm copies read it before the first reset)
+
     def init_auto_fine(self):
         self.auto_fine_detector = WrapperDetector()
         self.auto_fine_filter = TemporalFilter()
@@ -51,6 +58,7 @@ class AutoFineMixin:
         self.mentos_search_done = False
         self.mentos_search_pending = False
         self.mentos_seen_detection = False
+        self.mentos_still = None
 
     def auto_fine_profile(self):
         object_type = self.selected_object_type
@@ -79,6 +87,7 @@ class AutoFineMixin:
         self.auto_fine_last_count = self.cameras[camera_index].count
         self.auto_fine_deadline = time.monotonic() + 20.
         self.mentos_seen_detection = False
+        self.mentos_still = None
         # Diagnostics only (2026-11-25): printed when the 20 s stability wait fails.
         self.auto_fine_diag = {'frames': 0, 'missed': 0, 'peer_start': None, 'peer_max_deg': 0.0}
         if clear_moves:
@@ -214,6 +223,20 @@ class AutoFineMixin:
         self.auto_fine_stable = None
         self.auto_fine_mask = None
 
+    def _mentos_still_empty(self, detection):
+        """12-07: True once this arm stood still MENTOS_STILL_S with no detection meanwhile."""
+        sample = self.live_poses.samples.get(self.args.arm)
+        if sample is None:
+            return False
+        q = np.array([sample[2][f'{self.args.arm}_{i}_Joint'] for i in range(1, 7)])
+        now = time.monotonic()
+        still = self.mentos_still
+        if (still is None or detection is not None or
+                float(np.rad2deg(np.max(np.abs(q - still['ref'])))) > MENTOS_STILL_DEG):
+            self.mentos_still = {'ref': q, 'since': now}
+            return False
+        return now - still['since'] >= MENTOS_STILL_S
+
     def maybe_auto_fine(self):
         if (not self.args.auto_fine or self.auto_fine_paused or
                 self.execute_phase not in ('fine_y', 'fine_x', 'fine_done') or
@@ -247,18 +270,23 @@ class AutoFineMixin:
             if detection is not None:
                 self.mentos_seen_detection = True
             if stable is None:
-                if self.auto_fine_deadline and time.monotonic() > self.auto_fine_deadline:
-                    if (self.selected_object_type == 'mentos_pair' and
-                            not self.mentos_seen_detection and not self.mentos_search_done):
-                        # Search only once, after 20 s without any Mentos detection.
-                        virtual_y = min(479, round(best_y + y_down + 40.))
-                        virtual_roi = (round(best_x) - 1, virtual_y,
-                                       round(best_x) + 1, virtual_y + 1)
-                        self.start_auto_fine_move('y', virtual_roi,
-                            np.array([best_x, best_y], dtype=float), side_index, search=True)
-                    else:
-                        self._auto_fine_diag_print()
-                        self.pause_auto_fine('selected object not stable within 20 s')
+                # 12-07 user decision: search as soon as the image is still (this arm's joints
+                # within MENTOS_STILL_DEG for MENTOS_STILL_S) with no detection in that time,
+                # instead of after 20 s with no detection at all (10:42: 6 stray detections in
+                # 366 frames skipped the search). Still once only; 20 s without a stable
+                # detection -> pause as before.
+                if (self.selected_object_type == 'mentos_pair' and not self.mentos_search_done
+                        and self._mentos_still_empty(detection)):
+                    print(f'MENTOS SEARCH: {self.args.arm} still {MENTOS_STILL_S:g} s with no '
+                          'detection.', flush=True)
+                    virtual_y = min(479, round(best_y + y_down + 40.))
+                    virtual_roi = (round(best_x) - 1, virtual_y,
+                                   round(best_x) + 1, virtual_y + 1)
+                    self.start_auto_fine_move('y', virtual_roi,
+                        np.array([best_x, best_y], dtype=float), side_index, search=True)
+                elif self.auto_fine_deadline and time.monotonic() > self.auto_fine_deadline:
+                    self._auto_fine_diag_print()
+                    self.pause_auto_fine('selected object not stable within 20 s')
                 return
             target = {'x': best_x, 'y': best_y}
             status, ok_x, ok_y = tolerance_status(stable, target,

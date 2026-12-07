@@ -87,6 +87,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--placing', choices=('left', 'right'), required=True)
     parser.add_argument('--checkpoint', type=Path, required=True)
+    parser.add_argument('--go-file', type=Path,
+                        help='12-07 prestart (pick_dual_a): connect and check first, then wait for '
+                             'this file (the app writes it when C is due). Without it: as before.')
     args = parser.parse_args()
     case_xy, rim_z_mm = case_center_and_rim(CASE_CONFIG)
     coord = DualArmCoordinator(URDF, velocity=.10, acceleration=.10, plan_time=8.0)
@@ -95,6 +98,10 @@ def main():
         before_motion('gate parameters', lambda: require_coordinated_gate(coord))
         before_motion('case scene',
                       lambda: check_case_scene(coord, case_xy, CASE_CONFIG, allow_absent=True))
+        if args.go_file is not None:
+            # Held object, checkpoint, arm pose and descent IK are read only after go.
+            from trial_scan_pose import wait_go
+            wait_go(coord, args.go_file)
         place(coord, args.placing, args.checkpoint, case_xy, rim_z_mm)
     finally:
         coord.close()

@@ -1,0 +1,536 @@
+[INFO] [launch]: All log files can be found below /home/ane/.ros/log/2026-12-07-11-03-22-541869-ane-GP75-Leopard-10SEK-16094
+[INFO] [launch]: Default logging verbosity is set to INFO
+[INFO] [pick_app-1]: process started with pid [16099]
+[pick_app-1] PICK MODE: CONCURRENT PICK + PLACE; DUAL A COPY step 3a (two-arm A for the first pair; sam_multi_dual_a.py)
+[pick_app-1] Camera calibration: /home/ane/pinky_ws/src/jetcobot_dual/jetcobot_dual_app/scripts/moveit_pick/calibration/camera_calibration.npz; distortion=[-0.37837761852068125, -0.0926584402859885, -0.00020929319715067972, -0.00033774961444459485, 1.0379316431981314]
+[pick_app-1] LEFT hand-eye transform: /home/ane/pinky_ws/src/jetcobot_dual/jetcobot_dual_app/scripts/moveit_pick/calibration/T_gripper_camera.json
+[pick_app-1] WARNING: left hand-eye internal consistency FAILED; translation RMS=12.7 mm. Verify real 3D coordinates before motion.
+[pick_app-1] RIGHT hand-eye transform: /home/ane/pinky_ws/src/jetcobot_dual/jetcobot_dual_app/scripts/moveit_pick/calibration/T_right_gripper_camera_20261117.json
+[pick_app-1] WARNING: right hand-eye internal consistency FAILED; translation RMS=20.1 mm. Verify real 3D coordinates before motion.
+[pick_app-1] Inference device: cuda
+[pick_app-1] SAM2 not loaded (YOLO-seg masks).
+[pick_app-1] YOLO-seg: /home/ane/pinky_ws/src/jetcobot_dual/models/bar_mentos_yolo26s_seg_v7/best.pt conf 0.5 classes ['chocolate_bar', 'mentos']
+[pick_app-1] FLEET: link started (fleet:=true, auto execute).
+[pick_app-1] Moving arm=AUTO (initial preview=right); yaw camera=auto; group=arm_right; approach=TCP ABOVE TARGET +40 mm. Initial stereo ROIs -> match; 1 chocolate / 2 Mentos -> PLAN; E approaches. AUTO FINE OK -> calibrated descent -> gripper close -> 5 cm lift -> both see_center; S stops. O open gripper; C both see_center + open both grippers; R reset; S stop; Q quit.
+[pick_app-1] P pauses the queue. While paused, C returns to observation for a fresh capture if grasp has not started; U retries supported failures.
+[pick_app-1] LEFT: UDP 5000, 640x480
+[pick_app-1] RIGHT: UDP 5001, 640x480
+[pick_app-1] Reset: select NEW two ROIs.
+[pick_app-1] FLEET GOAL O-20261207-0002-1: [('choco_bar', 1), ('mentos', 2)]
+[pick_app-1] Captured frozen stereo pair. M = YOLO-seg detection + stereo match.
+[pick_app-1] SCAN: three-zone capture -> /home/ane/pinky_ws/src/jetcobot_dual/jetcobot_dual_app/scripts/sam_yaw_output/multi_capture_20261207_110428_242766
+[pick_app-1] STATE SCAN_MOVE: 16301; log=/home/ane/pinky_ws/src/jetcobot_dual/jetcobot_dual_app/scripts/sam_yaw_output/multi_capture_20261207_110428_242766/scan_move_20261207_110428_243930.log
+[pick_app-1] YOLO LEFT: 1:mentos 0.97, 2:chocolate_bar 0.96, 3:mentos 0.96, 4:mentos 0.78
+[pick_app-1] YOLO RIGHT: 1:mentos 0.97, 2:chocolate_bar 0.97, 3:mentos 0.97, 4:mentos 0.90
+[pick_app-1] SCAN center TABLE MARKERS: L[2, 7, 12, 17, 18, 19, 22, 23, 24, 27, 28, 29, 32, 33, 34, 70, 73, 74] 1.13 px, R[0, 2, 4, 7, 12, 16, 17, 22, 23, 24, 28, 29, 34] 1.56 px; differs from joint FK by 10 / 23 mm
+[pick_app-1] YOLO LEFT ROI 1/4
+[pick_app-1] YOLO LEFT ROI 2/4
+[pick_app-1] YOLO LEFT ROI 3/4
+[pick_app-1] YOLO LEFT ROI 4/4
+[pick_app-1] YOLO RIGHT ROI 1/4
+[pick_app-1] YOLO RIGHT ROI 2/4
+[pick_app-1] YOLO RIGHT ROI 3/4
+[pick_app-1] YOLO RIGHT ROI 4/4
+[pick_app-1] MATCH L1 - R1 (1/16)
+[pick_app-1] MATCH L1 - R2 (2/16)
+[pick_app-1] MATCH L1 - R3 (3/16)
+[pick_app-1] MATCH L1 - R4 (4/16)
+[pick_app-1] MATCH L2 - R1 (5/16)
+[pick_app-1] MATCH L2 - R2 (6/16)
+[pick_app-1] MATCH L2 - R3 (7/16)
+[pick_app-1] MATCH L2 - R4 (8/16)
+[pick_app-1] MATCH L3 - R1 (9/16)
+[pick_app-1] MATCH L3 - R2 (10/16)
+[pick_app-1] MATCH L3 - R3 (11/16)
+[pick_app-1] MATCH L3 - R4 (12/16)
+[pick_app-1] MATCH L4 - R1 (13/16)
+[pick_app-1] MATCH L4 - R2 (14/16)
+[pick_app-1] MATCH L4 - R3 (15/16)
+[pick_app-1] MATCH L4 - R4 (16/16)
+[pick_app-1] #1: mask footprint 57 x 36 mm (SAM mask projected onto Z=24.4 mm plane (LEFT))
+[pick_app-1] #1: LEFT-plane center [-145.9, 146.8, 23.0] mm (stereo [-145.5, 147.3, 24.4], shift [-0.3, -0.5, -1.4]), footprint 58 x 37 mm
+[pick_app-1] #2: mask footprint 76 x 39 mm (SAM mask projected onto Z=24.1 mm plane (RIGHT))
+[pick_app-1] #2: LEFT-plane center [-130.2, 92.6, 23.0] mm (stereo [-130.3, 90.4, 24.1], shift [0.1, 2.2, -1.1]), footprint 76 x 42 mm
+[pick_app-1] #3: mask footprint 53 x 22 mm (SAM mask projected onto Z=24.2 mm plane (LEFT))
+[pick_app-1] #3: LEFT-plane center [-147.8, 187.5, 23.0] mm (stereo [-147.5, 187.7, 24.2], shift [-0.3, -0.2, -1.2]), footprint 54 x 22 mm
+[pick_app-1] RESULT 3 confirmed objects; unresolved LEFT [3], RIGHT [3]
+[pick_app-1] SCAN center: 3 object(s) in 2.6 s
+[pick_app-1] SCAN: capture done; go -> left.
+[pick_app-1] SCAN see_left: plan attempt 1/1
+[pick_app-1] SCAN see_left: checked path in 1.0s.
+[pick_app-1] Ready; waiting for the app go signal (.scan_go_left).
+[pick_app-1] Go signal received.
+[pick_app-1] PHASE 1/1: use freshly checked SCAN see_left plan; start drift=0.0 deg.
+[pick_app-1] SCAN see_left: measured goal difference 2.2 deg.
+[pick_app-1] SCAN POSE see_left COMPLETE.
+[pick_app-1] STATE SCAN_MOVE (left) worker exit=0
+[pick_app-1] STATE SCAN_MOVE: 16319; log=/home/ane/pinky_ws/src/jetcobot_dual/jetcobot_dual_app/scripts/sam_yaw_output/multi_capture_20261207_110428_242766/scan_move_20261207_110438_651017.log
+[pick_app-1] Captured frozen stereo pair. M = YOLO-seg detection + stereo match.
+[pick_app-1] YOLO mode: hand-drawn ROIs are replaced by YOLO detections (--seg sam keeps them).
+[pick_app-1] YOLO LEFT: 1:mentos 0.96
+[pick_app-1] YOLO RIGHT: 1:mentos 0.97, 2:mentos 0.97, 3:mentos 0.93
+[pick_app-1] SCAN left TABLE MARKERS: L[43, 44, 47, 48, 49, 52, 53, 54, 57, 58, 59, 61, 62, 65, 66] 1.12 px, R[27, 32, 34, 37, 42, 43, 44, 47, 48, 49, 52, 53, 54, 57, 58, 59, 62, 63, 64, 65, 66, 68] 1.08 px; differs from joint FK by 30 / 21 mm
+[pick_app-1] YOLO LEFT ROI 1/1
+[pick_app-1] YOLO RIGHT ROI 1/3
+[pick_app-1] YOLO RIGHT ROI 2/3
+[pick_app-1] YOLO RIGHT ROI 3/3
+[pick_app-1] MATCH L1 - R1 (1/3)
+[pick_app-1] MATCH L1 - R2 (2/3)
+[pick_app-1] MATCH L1 - R3 (3/3)
+[pick_app-1] #1: mask footprint 54 x 34 mm (SAM mask projected onto Z=25.6 mm plane (LEFT))
+[pick_app-1] #1: LEFT-plane center [-144.9, 261.3, 23.0] mm (stereo [-143.9, 261.4, 25.6], shift [-0.9, -0.1, -2.6]), footprint 54 x 34 mm
+[pick_app-1] RESULT 1 confirmed objects; unresolved LEFT [], RIGHT [1, 2]
+[pick_app-1] SCAN left: 1 object(s) in 1.0 s
+[pick_app-1] SCAN: capture done; go -> right.
+[pick_app-1] SCAN see_right: plan attempt 1/1
+[pick_app-1] SCAN see_right: checked path in 0.8s.
+[pick_app-1] Ready; waiting for the app go signal (.scan_go_right).
+[pick_app-1] Go signal received.
+[pick_app-1] PHASE 1/1: use freshly checked SCAN see_right plan; start drift=0.0 deg.
+[pick_app-1] SCAN see_right: measured goal difference 2.5 deg.
+[pick_app-1] SCAN POSE see_right COMPLETE.
+[pick_app-1] STATE SCAN_MOVE (right) worker exit=0
+[pick_app-1] STATE SCAN_MOVE: 16344; log=/home/ane/pinky_ws/src/jetcobot_dual/jetcobot_dual_app/scripts/sam_yaw_output/multi_capture_20261207_110428_242766/scan_move_20261207_110449_724490.log
+[pick_app-1] Captured frozen stereo pair. M = YOLO-seg detection + stereo match.
+[pick_app-1] YOLO mode: hand-drawn ROIs are replaced by YOLO detections (--seg sam keeps them).
+[pick_app-1] YOLO LEFT: 1:mentos 0.97, 2:mentos 0.97, 3:chocolate_bar 0.97, 4:mentos 0.51
+[pick_app-1] YOLO RIGHT: 1:chocolate_bar 0.96, 2:mentos 0.96, 3:mentos 0.95
+[pick_app-1] SCAN right TABLE MARKERS: L[2, 7, 70, 73, 74, 75, 78, 79, 80, 83, 84, 85, 88, 89, 93, 94, 98, 99, 101, 102, 103, 104] 1.09 px, R[0, 2, 4, 7, 70, 73, 75, 78, 80, 83, 85, 88, 93, 98, 100, 101, 102, 103] 1.17 px; differs from joint FK by 12 / 30 mm
+[pick_app-1] YOLO LEFT ROI 1/4
+[pick_app-1] YOLO LEFT ROI 2/4
+[pick_app-1] YOLO LEFT ROI 3/4
+[pick_app-1] YOLO LEFT ROI 4/4
+[pick_app-1] YOLO RIGHT ROI 1/3
+[pick_app-1] YOLO RIGHT ROI 2/3
+[pick_app-1] YOLO RIGHT ROI 3/3
+[pick_app-1] MATCH L1 - R1 (1/12)
+[pick_app-1] MATCH L1 - R2 (2/12)
+[pick_app-1] MATCH L1 - R3 (3/12)
+[pick_app-1] MATCH L2 - R1 (4/12)
+[pick_app-1] MATCH L2 - R2 (5/12)
+[pick_app-1] MATCH L2 - R3 (6/12)
+[pick_app-1] MATCH L3 - R1 (7/12)
+[pick_app-1] MATCH L3 - R2 (8/12)
+[pick_app-1] MATCH L3 - R3 (9/12)
+[pick_app-1] MATCH L4 - R1 (10/12)
+[pick_app-1] MATCH L4 - R2 (11/12)
+[pick_app-1] MATCH L4 - R3 (12/12)
+[pick_app-1] #1: mask footprint 57 x 34 mm (SAM mask projected onto Z=25.1 mm plane (RIGHT))
+[pick_app-1] #1: LEFT-plane center [-149.3, 24.6, 23.0] mm (stereo [-146.5, 21.2, 25.1], shift [-2.8, 3.4, -2.1]), footprint 52 x 37 mm
+[pick_app-1] #2: mask footprint 57 x 35 mm (SAM mask projected onto Z=23.6 mm plane (RIGHT))
+[pick_app-1] #2: LEFT-plane center [-153.1, -26.0, 23.0] mm (stereo [-151.2, -28.8, 23.6], shift [-1.9, 2.7, -0.6]), footprint 52 x 41 mm
+[pick_app-1] RESULT 2 confirmed objects; unresolved LEFT [2, 3], RIGHT [0]
+[pick_app-1] SCAN right: 2 object(s) in 1.5 s
+[pick_app-1] SCAN: capture done; go -> center.
+[pick_app-1] LEFT observation target (deg): [-103.53, 54.31, -72.86, -44.12, -10.37, -11.07]
+[pick_app-1] RIGHT observation target (deg): [70.75, 47.54, -69.16, -49.57, -5.62, -2.54]
+[pick_app-1] OBSERVATION RETURN: plan attempt 1/1
+[pick_app-1] OBSERVATION RETURN: checked path in 0.8s.
+[pick_app-1] Ready; waiting for the app go signal (.scan_go_center).
+[pick_app-1] Go signal received.
+[pick_app-1] PHASE 1/1: use freshly checked OBSERVATION RETURN plan; start drift=0.0 deg.
+[pick_app-1] OBSERVATION RETURN: measured goal difference 2.3 deg.
+[pick_app-1] TRIAL SEE_CENTER COMPLETE.
+[pick_app-1] STATE SCAN_MOVE (center) worker exit=0
+[pick_app-1] SCAN done in 31.3 s: 6 object(s) {'center': 3, 'left': 1, 'right': 2}; skipped zones none
+[pick_app-1] REACH object_1: left+right
+[pick_app-1] REACH object_2: left+right
+[pick_app-1] REACH object_3: left+right
+[pick_app-1] REACH left_object_1: left+right
+[pick_app-1] REACH right_object_1: right
+[pick_app-1] REACH right_object_2: right
+[pick_app-1]   object_1 [center] mentos: XYZ [-145.9, 146.8, 23.0] mm, long yaw -3.4 deg, 309 points
+[pick_app-1]   object_2 [center] chocolate_bar: XYZ [-130.2, 92.6, 23.0] mm, long yaw +4.6 deg, 307 points
+[pick_app-1]   object_3 [center] mentos: XYZ [-147.8, 187.5, 23.0] mm, long yaw -8.8 deg, 267 points
+[pick_app-1]   left_object_1 [left] mentos: XYZ [-144.9, 261.3, 23.0] mm, long yaw -0.3 deg, 313 points
+[pick_app-1]   right_object_1 [right] mentos: XYZ [-149.3, 24.6, 23.0] mm, long yaw -5.1 deg, 229 points
+[pick_app-1]   right_object_2 [right] mentos: XYZ [-153.1, -26.0, 23.0] mm, long yaw -5.6 deg, 203 points
+[pick_app-1] PAIR CHECK L=left_object_1 R=right_object_2: OK (all four combinations valid) 2.12 s
+[pick_app-1] DUAL A QUEUE: pair L=left_object_1 R=right_object_2 first, then ['object_3']
+[pick_app-1] STATE see_center TCP Z (each base): {'left': 212.4, 'right': 200.6} mm
+[pick_app-1] FLEET: 3 of 6 recognised ['chocolate_bar', 'mentos'] queued, 3 spare.
+[pick_app-1] STATE QUEUE: 6 object(s); assignment=[('left_object_1', 'left', 'left'), ('right_object_2', 'right', 'right'), ('object_3', 'center', 'left')].
+[pick_app-1] STATE OBJECT 1/3: left_object_1 -> LEFT XYZ [-144.9, 261.3, 23.0] mm
+[pick_app-1] MENTOS_PAIR SELECTED - PLANNING
+[pick_app-1] MoveIt PLAN worker PID=16374, log=/home/ane/pinky_ws/src/jetcobot_dual/jetcobot_dual_app/scripts/sam_yaw_output/multi_capture_20261207_110428_242766/run_01_left_object_1/moveit_plan.log
+[pick_app-1] DUAL A LANE: left -> right
+[pick_app-1] STATE OBJECT 2/3: right_object_2 -> RIGHT XYZ [-153.1, -26.0, 23.0] mm
+[pick_app-1] MENTOS_PAIR SELECTED - PLANNING
+[pick_app-1] MoveIt PLAN worker PID=16388, log=/home/ane/pinky_ws/src/jetcobot_dual/jetcobot_dual_app/scripts/sam_yaw_output/multi_capture_20261207_110428_242766/run_02_right_object_2/moveit_plan.log
+[pick_app-1] DUAL A PAIR START: L=left_object_1 R=right_object_2
+[pick_app-1] CANDIDATE left peer=hold cost=266.8 deg, J6 travel=53.1 deg
+[pick_app-1] CANDIDATE left peer=hold cost=355.6 deg, J6 travel=131.8 deg
+[pick_app-1] ARM CHOICE: left (distance 151 mm, cost 266.8 deg; J6 travel 53.1 deg)
+[pick_app-1] SELECTED LEFT: peer=hold, route=['auto'], cost=266.8 deg. PLAN ONLY.
+[pick_app-1] TIMING BOTH ARMS STATIONARY WAITING FOR PLAN: 0.802 s
+[pick_app-1] TIMING PLAN/approach: 0.0 s (exit=0); 3.4 s since capture
+[pick_app-1] AUTO SELECTED LEFT arm; peer=hold; routes=['auto']
+[pick_app-1] Plan successful. Inspect MoveIt RViz path. Press E only if safe & enabled.
+[pick_app-1] STATE: auto-execute next assigned arm approach.
+[pick_app-1] DUAL A: left approach planned, waiting for right plan.
+[pick_app-1] CANDIDATE right peer=hold cost=283.9 deg, J6 travel=44.1 deg
+[pick_app-1] CANDIDATE right peer=hold cost=379.1 deg, J6 travel=140.4 deg
+[pick_app-1] ARM CHOICE: right (distance 211 mm, cost 283.9 deg; J6 travel 44.1 deg)
+[pick_app-1] SELECTED RIGHT: peer=hold, route=['auto'], cost=283.9 deg. PLAN ONLY.
+[pick_app-1] TIMING PLAN/approach: 1.4 s (exit=0); 3.2 s since capture
+[pick_app-1] AUTO SELECTED RIGHT arm; peer=hold; routes=['auto']
+[pick_app-1] Plan successful. Inspect MoveIt RViz path. Press E only if safe & enabled.
+[pick_app-1] STATE: auto-execute next assigned arm approach.
+[pick_app-1] MoveIt EXECUTE worker PID=16402, log=/home/ane/pinky_ws/src/jetcobot_dual/jetcobot_dual_app/scripts/sam_yaw_output/multi_capture_20261207_110428_242766/run_01_left_object_1/moveit_approach.log
+[pick_app-1] DUAL A: both approaches sent.
+[pick_app-1] MoveIt EXECUTE worker PID=16403, log=/home/ane/pinky_ws/src/jetcobot_dual/jetcobot_dual_app/scripts/sam_yaw_output/multi_capture_20261207_110428_242766/run_02_right_object_2/moveit_approach.log
+[pick_app-1] EXECUTE SAVED: LEFT arm; peer=hold; routes=['auto']
+[pick_app-1] EXECUTE SAVED: RIGHT arm; peer=hold; routes=['auto']
+[pick_app-1] EXECUTE 1/1 left direct joint goal
+[pick_app-1] EXECUTE 1/1 right direct joint goal
+[pick_app-1] DONE 1/1 left
+[pick_app-1] APPROACH COMPLETE: LEFT
+[pick_app-1] TIMING EXECUTE/approach: 0.0 s (exit=0); 12.7 s since capture
+[pick_app-1] APPROACH DONE - AUTO FINE WATCHING
+[pick_app-1] MoveIt EXECUTE worker exit=0
+[pick_app-1] AUTO FINE: YOLO-seg mentos detection (fine_yolo.py)
+[pick_app-1] AUTO FINE X move 1: SDK XY [0.52, 9.99] mm
+[pick_app-1] Fine worker PID=16438, log=/home/ane/pinky_ws/src/jetcobot_dual/jetcobot_dual_app/scripts/sam_yaw_output/multi_capture_20261207_110428_242766/run_01_left_object_1/fine_x_20261207_110516_524252.log
+[pick_app-1] RIGHT measured endpoint joint difference: 1.76 deg (visual inspection requested; no automatic settling move).
+[pick_app-1] DONE 1/1 right
+[pick_app-1] APPROACH COMPLETE: RIGHT
+[pick_app-1] TIMING EXECUTE/approach: 0.0 s (exit=0); 14.3 s since capture
+[pick_app-1] APPROACH DONE - AUTO FINE WATCHING
+[pick_app-1] MoveIt EXECUTE worker exit=0
+[pick_app-1] AUTO FINE: YOLO-seg mentos detection (fine_yolo.py)
+[pick_app-1] AUTO FINE Y move 1: SDK XY [9.93, -1.17] mm
+[pick_app-1] Fine worker PID=16454, log=/home/ane/pinky_ws/src/jetcobot_dual/jetcobot_dual_app/scripts/sam_yaw_output/multi_capture_20261207_110428_242766/run_02_right_object_2/fine_y_20261207_110520_061927.log
+[pick_app-1] FINE Z HOLD: reference 59.4 mm, now 59.4 mm, correct +0.0 mm
+[pick_app-1] FINE LEVEL: start tilt 2.2 deg -> goal 0.0 deg (heading kept 91.3 deg)
+[pick_app-1] FINE BIAS deg: J1 -0.76, J2 +0.81, J3 +0.56, J4 +1.41, J5 -0.97, J6 +0.68
+[pick_app-1] FINE: direct IK joint goal via execution gate.
+[pick_app-1] FINE Z HOLD: reference 58.3 mm, now 58.3 mm, correct +0.0 mm
+[pick_app-1] FINE LEVEL: start tilt 2.8 deg -> goal 0.0 deg (heading kept 84.4 deg)
+[pick_app-1] FINE SHORTFALL deg (desired - reached): J1 -0.09, J2 +0.08, J3 +0.03, J4 +0.55, J5 -0.11, J6 -0.02
+[pick_app-1] ALIGN measured TCP delta [mm]: [1.84, 10.52, -1.03], orientation change=0.7 deg
+[pick_app-1] FINE measured TCP down tilt=0.66 deg (start 2.17 deg), orientation change=0.67 deg
+[pick_app-1] FINE measured position error: 1.8 mm
+[pick_app-1] SDK XY command ended. Recheck the live camera range before another move.
+[pick_app-1] TIMING FINE/fine_x: 0.0 s (exit=0); 21.0 s since capture
+[pick_app-1] Fine worker exit=0
+[pick_app-1] AUTO FINE Y move 2: SDK XY [-5.28, 0.17] mm
+[pick_app-1] Fine worker PID=16471, log=/home/ane/pinky_ws/src/jetcobot_dual/jetcobot_dual_app/scripts/sam_yaw_output/multi_capture_20261207_110428_242766/run_01_left_object_1/fine_y_20261207_110524_850738.log
+[pick_app-1] FINE BIAS deg: J1 +0.30, J2 +0.70, J3 +0.35, J4 +1.11, J5 +0.66, J6 +0.23
+[pick_app-1] FINE: direct IK joint goal via execution gate.
+[pick_app-1] FINE Z HOLD: reference 59.4 mm, now 58.5 mm, correct +0.9 mm
+[pick_app-1] FINE LEVEL: start tilt 0.6 deg -> goal 0.0 deg (heading kept 91.4 deg)
+[pick_app-1] FINE BIAS deg: J1 -0.82, J2 +0.85, J3 +0.58, J4 +1.74, J5 -1.04, J6 +0.68
+[pick_app-1] FINE: direct IK joint goal via execution gate.
+[pick_app-1] FINE SHORTFALL deg (desired - reached): J1 +0.74, J2 +0.14, J3 +0.17, J4 +0.80, J5 -0.02, J6 +0.43
+[pick_app-1] ALIGN measured TCP delta [mm]: [11.75, 2.08, -1.88], orientation change=1.2 deg
+[pick_app-1] FINE measured TCP down tilt=1.11 deg (start 2.76 deg), orientation change=1.15 deg
+[pick_app-1] FINE measured position error: 4.2 mm
+[pick_app-1] SDK XY command ended. Recheck the live camera range before another move.
+[pick_app-1] TIMING FINE/fine_y: 0.0 s (exit=0); 22.8 s since capture
+[pick_app-1] Fine worker exit=0
+[pick_app-1] AUTO FINE X move 2: SDK XY [-0.88, -7.5] mm
+[pick_app-1] Fine worker PID=16473, log=/home/ane/pinky_ws/src/jetcobot_dual/jetcobot_dual_app/scripts/sam_yaw_output/multi_capture_20261207_110428_242766/run_02_right_object_2/fine_x_20261207_110528_152214.log
+[pick_app-1] FINE SHORTFALL deg (desired - reached): J1 -0.14, J2 -1.08, J3 +0.92, J4 +0.20, J5 +0.06, J6 +0.04
+[pick_app-1] ALIGN measured TCP delta [mm]: [-3.8, 1.11, 0.39], orientation change=0.2 deg
+[pick_app-1] FINE measured TCP down tilt=0.07 deg (start 0.58 deg), orientation change=0.20 deg
+[pick_app-1] FINE measured position error: 1.8 mm
+[pick_app-1] SDK XY command ended. Recheck the live camera range before another move.
+[pick_app-1] TIMING FINE/fine_y: 0.0 s (exit=0); 25.8 s since capture
+[pick_app-1] Fine worker exit=0
+[pick_app-1] AUTO FINE X move 3: SDK XY [0.21, 5.92] mm
+[pick_app-1] Fine worker PID=16475, log=/home/ane/pinky_ws/src/jetcobot_dual/jetcobot_dual_app/scripts/sam_yaw_output/multi_capture_20261207_110428_242766/run_01_left_object_1/fine_x_20261207_110529_654958.log
+[pick_app-1] FINE Z HOLD: reference 59.4 mm, now 58.9 mm, correct +0.5 mm
+[pick_app-1] FINE LEVEL: start tilt 0.1 deg -> goal 0.0 deg (heading kept 91.5 deg)
+[pick_app-1] FINE BIAS deg: J1 -0.91, J2 +0.21, J3 +1.13, J4 +1.86, J5 -1.00, J6 +0.70
+[pick_app-1] FINE: direct IK joint goal via execution gate.
+[pick_app-1] FINE SHORTFALL deg (desired - reached): J1 -0.05, J2 +0.80, J3 -0.31, J4 -0.72, J5 +0.06, J6 -0.06
+[pick_app-1] ALIGN measured TCP delta [mm]: [-1.12, 4.99, 0.67], orientation change=0.2 deg
+[pick_app-1] FINE measured TCP down tilt=0.24 deg (start 0.07 deg), orientation change=0.24 deg
+[pick_app-1] FINE measured position error: 1.8 mm
+[pick_app-1] SDK XY command ended. Recheck the live camera range before another move.
+[pick_app-1] TIMING FINE/fine_x: 0.0 s (exit=0); 30.8 s since capture
+[pick_app-1] Fine worker exit=0
+[pick_app-1] AUTO FINE OK x=326.5 top=345.0 - AUTO GRASP STARTING
+[pick_app-1] G PREVIEW LEFT: current TCP Z=59.6 mm, target TCP Z=41.0 mm, vertical move=+18.6 mm (+down).
+[pick_app-1] GRASP HEIGHT CHECKED - AUTO DESCENT STARTING
+[pick_app-1] AUTO GRASP - DESCEND, CLOSE, LIFT
+[pick_app-1] MoveIt EXECUTE worker PID=16478, log=/home/ane/pinky_ws/src/jetcobot_dual/jetcobot_dual_app/scripts/sam_yaw_output/multi_capture_20261207_110428_242766/run_01_left_object_1/moveit_grasp.log
+[pick_app-1] STATE STAGE2_ENTER (left) prestarted: 16479; waits for its turn; log=/home/ane/pinky_ws/src/jetcobot_dual/jetcobot_dual_app/scripts/sam_yaw_output/multi_capture_20261207_110428_242766/run_01_left_object_1/stage2_enter_20261207_110535_448757.log
+[pick_app-1] G descent: using current measured arm pose; last recorded endpoint difference=0.0 deg.
+[pick_app-1] Measured TCP xyz [m]: [-0.14299975518574173, 0.27927947059408564, 0.059558660486461926]; G calibrated TCP Z target: 36.0 mm (mentos_pair -5 mm), down 23.6 mm
+[pick_app-1] G descent IK 1/9 exact: J3 0.8 deg from limit (0.02 s)
+[pick_app-1] G descent IK 2/9 2.5 deg about world +x: J3 2.0 deg from limit (0.12 s)
+[pick_app-1] MoveIt FK reply missing after 8 s; asking once more.
+[pick_app-1] LEFT GOAL IK: code=-31
+[pick_app-1] G descent IK 3/9 2.5 deg about world -x: no solution (1.12 s)
+[pick_app-1] FINE Z HOLD: reference 58.3 mm, now 56.4 mm, correct +1.9 mm
+[pick_app-1] FINE LEVEL: start tilt 1.1 deg -> goal 0.0 deg (heading kept 84.1 deg)
+[pick_app-1] LEFT GOAL IK: code=-31
+[pick_app-1] G descent IK 4/9 2.5 deg about world +y: no solution (1.18 s)
+[pick_app-1] FINE BIAS deg: J1 +0.74, J2 +0.79, J3 +0.45, J4 +1.60, J5 +0.65, J6 +0.49
+[pick_app-1] FINE: direct IK joint goal via execution gate.
+[pick_app-1] G descent IK 5/9 2.5 deg about world -y: J3 4.9 deg from limit (0.11 s)
+[pick_app-1] G descent IK 6/9 5 deg about world +x: J3 3.4 deg from limit (0.11 s)
+[pick_app-1] LEFT GOAL IK: code=-31
+[pick_app-1] G descent IK 7/9 5 deg about world -x: no solution (1.12 s)
+[pick_app-1] LEFT GOAL IK: code=-31
+[pick_app-1] G descent IK 8/9 5 deg about world +y: no solution (1.12 s)
+[pick_app-1] G descent IK 9/9 5 deg about world -y: J3 9.1 deg from limit (0.11 s)
+[pick_app-1] G descent: IK 5 deg about world -y, closest joint to its limit J3 9.1 deg.
+[pick_app-1] G descent IK total 5.01 s; joints deg [-146.5, 3.1, -140.9, 43.9, 2.7, 31.9]
+[pick_app-1] LEFT DESCENT planned TCP Z=36.0 mm; target error=0.0 mm
+[pick_app-1] FINE SHORTFALL deg (desired - reached): J1 +0.03, J2 +0.25, J3 +0.11, J4 +0.22, J5 -0.02, J6 +0.11
+[pick_app-1] ALIGN measured TCP delta [mm]: [0.05, -6.71, 0.73], orientation change=0.6 deg
+[pick_app-1] FINE measured TCP down tilt=0.58 deg (start 1.11 deg), orientation change=0.59 deg
+[pick_app-1] FINE measured position error: 1.4 mm
+[pick_app-1] SDK XY command ended. Recheck the live camera range before another move.
+[pick_app-1] TIMING FINE/fine_x: 0.0 s (exit=0); 37.1 s since capture
+[pick_app-1] Fine worker exit=0
+[pick_app-1] AUTO FINE OK x=317.0 top=344.0 - AUTO GRASP STARTING
+[pick_app-1] G PREVIEW RIGHT: current TCP Z=57.1 mm, target TCP Z=36.0 mm, vertical move=+21.1 mm (+down).
+[pick_app-1] GRASP HEIGHT CHECKED - AUTO DESCENT STARTING
+[pick_app-1] AUTO GRASP - DESCEND, CLOSE, LIFT
+[pick_app-1] MoveIt EXECUTE worker PID=16494, log=/home/ane/pinky_ws/src/jetcobot_dual/jetcobot_dual_app/scripts/sam_yaw_output/multi_capture_20261207_110428_242766/run_02_right_object_2/moveit_grasp.log
+[pick_app-1] G descent: using current measured arm pose; last recorded endpoint difference=0.0 deg.
+[pick_app-1] Measured TCP xyz [m]: [-0.13742667921047838, -0.023894813497351078, 0.057136128433813535]; G calibrated TCP Z target: 36.0 mm, down 21.1 mm
+[pick_app-1] RIGHT GOAL IK: code=-31
+[pick_app-1] G descent IK 1/9 exact: no solution (1.11 s)
+[pick_app-1] Measured IK joint goal TCP delta [mm]: [5.0, 1.8, -27.1], orientation change=2.8 deg
+[pick_app-1] G descent IK 2/9 2.5 deg about world +x: J3 1.0 deg from limit (0.13 s)
+[pick_app-1] IK joint goal DESCENT SUCCESS. Camera remains live; closing gripper next.
+[pick_app-1] EXECUTE: closing LEFT gripper.
+[pick_app-1] RIGHT GOAL IK: code=-31
+[pick_app-1] G descent IK 3/9 2.5 deg about world -x: no solution (1.10 s)
+[pick_app-1] RIGHT GOAL IK: code=-31
+[pick_app-1] G descent IK 4/9 2.5 deg about world +y: no solution (1.11 s)
+[pick_app-1] G descent IK 5/9 2.5 deg about world -y: J3 3.7 deg from limit (0.10 s)
+[pick_app-1] G descent IK 6/9 5 deg about world +x: J3 2.6 deg from limit (0.10 s)
+[pick_app-1] GRIPPER CLOSE SUCCESS.
+[pick_app-1] RIGHT GOAL IK: code=-31
+[pick_app-1] G descent IK 7/9 5 deg about world -x: no solution (1.16 s)
+[pick_app-1] HELD OBJECT mentos_pair attached to left_TCP (long side along TCP Y, +0 mm per long side, +0 mm other sides).
+[pick_app-1] RIGHT GOAL IK: code=-31
+[pick_app-1] G descent IK 8/9 5 deg about world +y: no solution (1.12 s)
+[pick_app-1] Measured TCP xyz [m]: [-0.13754761336569007, 0.27962794568320787, 0.03268675537783029]; 5 cm lift target: [-0.13754761336569007, 0.27962794568320787, 0.0826867553778303]
+[pick_app-1] G descent IK 9/9 5 deg about world -y: J3 7.8 deg from limit (0.15 s)
+[pick_app-1] G descent: IK 5 deg about world -y, closest joint to its limit J3 7.8 deg.
+[pick_app-1] G descent IK total 6.10 s; joints deg [126.3, 5.4, -142.2, 42.2, 3.0, 42.1]
+[pick_app-1] Measured IK joint goal TCP delta [mm]: [4.4, 4.3, -24.6], orientation change=2.5 deg
+[pick_app-1] IK joint goal DESCENT SUCCESS. Camera remains live; closing gripper next.
+[pick_app-1] EXECUTE: closing RIGHT gripper.
+[pick_app-1] GRIPPER CLOSE SUCCESS.
+[pick_app-1] HELD OBJECT mentos_pair attached to right_TCP (long side along TCP Y, +0 mm per long side, +0 mm other sides).
+[pick_app-1] Measured TCP xyz [m]: [-0.133292659425793, -0.020032092911653115, 0.03270917425807795]; 5 cm lift target: [-0.133292659425793, -0.020032092911653115, 0.08270917425807794]
+[pick_app-1] PICK COMPLETE: holding object at see_center.
+[pick_app-1] TIMING EXECUTE/grasp: 0.0 s (exit=0); 54.9 s since capture
+[pick_app-1] LIFT DONE - CARRYING OBJECT TO CASE
+[pick_app-1] MoveIt EXECUTE worker exit=0
+[pick_app-1] STATE STAGE2_ENTER (left): prestarted worker 16479 goes; log=/home/ane/pinky_ws/src/jetcobot_dual/jetcobot_dual_app/scripts/sam_yaw_output/multi_capture_20261207_110428_242766/run_01_left_object_1/stage2_enter_20261207_110535_448757.log
+[pick_app-1] Reset: select NEW two ROIs.
+[pick_app-1] MoveIt case object is disabled; planning uses tin_case.yaml for the target pose but does not check collisions with the physical case.
+[pick_app-1] TIME connect (prestarted): 3.3 s (total 3.3 s)
+[pick_app-1] Ready; waiting for the app go signal (.go_stage2_enter).
+[pick_app-1] Go signal received.
+[pick_app-1] TIME waiting for the go file: 19.4 s (total 22.7 s)
+[pick_app-1] FROM PICK: left gripper already closed on the object; starting from see_center.
+[pick_app-1] HELD OBJECT mentos_pair: planning with left gripper at -0.117 (fingers at object width).
+[pick_app-1] TIME setup (gate/scene checks, gripper): 0.1 s (total 22.8 s)
+[pick_app-1] STATE PLACE PLANNING BEGIN
+[pick_app-1] LEFT SEE_CENTER->PRE_PLACE: stored path by this arm only (start drift 1.2 deg, other arm not compared; the gate checks it).
+[pick_app-1] TIME stored pre_place path (execution padding): 0.0 s (total 22.8 s)
+[pick_app-1] STATE PLACE PLANNING END
+[pick_app-1] TIME plan case arrival (RRT + paired checks): 0.0 s (total 22.8 s)
+[pick_app-1] COORDINATED CASE PLAN: left carries, right=held at its pose (pre_place route); LEFT SEE_CENTER->PRE_PLACE
+[pick_app-1] Both arms have one paired path. The gate independently checks its Pi endpoint/drag sections before sending any arm command.
+[pick_app-1] PRE_PLACE_ENDPOINT {"left_1_Joint": -0.3501673390869268, "left_2_Joint": -0.5351874097089309, "left_3_Joint": -0.7993147294947207, "left_4_Joint": -0.2353189066856213, "left_5_Joint": 0.003541676340624716, "left_6_Joint": 1.2162874727778403, "right_1_Joint": 2.211855761052414, "right_2_Joint": 0.21624629432209744, "right_3_Joint": -2.3177972466484698, "right_4_Joint": 0.4248131399354198, "right_5_Joint": 0.03822271061867582, "right_6_Joint": 0.7531095722355532}
+[pick_app-1] PHASE 1/1: LEFT SEE_CENTER->PRE_PLACE as a left lane path goal (B enter; the other arm keeps doing A).
+[pick_app-1] LEFT SEE_CENTER->PRE_PLACE: measured goal difference 1.9 deg (3.7 s with gate check).
+[pick_app-1] STATE PICK RELEASED by LEFT: reached pre_place (B entry done)
+[pick_app-1] STATE STAGE2_ENTER worker exit=0
+[pick_app-1] STATE STAGE3_PLACE (left): 16503; log=/home/ane/pinky_ws/src/jetcobot_dual/jetcobot_dual_app/scripts/sam_yaw_output/multi_capture_20261207_110428_242766/run_01_left_object_1/stage3_place_20261207_110602_940947.log
+[pick_app-1] STATE STAGE2_RETURN (left) prestarted: 16504; waits for its turn; log=/home/ane/pinky_ws/src/jetcobot_dual/jetcobot_dual_app/scripts/sam_yaw_output/multi_capture_20261207_110428_242766/run_01_left_object_1/stage2_return_20261207_110602_942060.log
+[pick_app-1] PICK COMPLETE: holding object at see_center.
+[pick_app-1] TIMING EXECUTE/grasp: 6.8 s (exit=0); 60.2 s since capture
+[pick_app-1] LIFT DONE - CARRYING OBJECT TO CASE
+[pick_app-1] MoveIt EXECUTE worker exit=0
+[pick_app-1] RIGHT PLACE WAITING - BASKET OCCUPIED
+[pick_app-1] Reset: select NEW two ROIs.
+[pick_app-1] MoveIt case object is disabled; planning uses tin_case.yaml for the target pose but does not check collisions with the physical case.
+[pick_app-1] PLACE RELEASE: open left gripper to model gap 37 mm (joint +0.029).
+[pick_app-1] HELD OBJECT removed from MoveIt.
+[pick_app-1] STATE STAGE3_PLACE worker exit=0
+[pick_app-1] STATE STAGE2_RETURN (left): prestarted worker 16504 goes; log=/home/ane/pinky_ws/src/jetcobot_dual/jetcobot_dual_app/scripts/sam_yaw_output/multi_capture_20261207_110428_242766/run_01_left_object_1/stage2_return_20261207_110602_942060.log
+[pick_app-1] MoveIt case object is disabled; planning uses tin_case.yaml for the target pose but does not check collisions with the physical case.
+[pick_app-1] TIME connect (prestarted): 3.8 s (total 3.8 s)
+[pick_app-1] Ready; waiting for the app go signal (.go_stage2_return).
+[pick_app-1] Go signal received.
+[pick_app-1] TIME waiting for the go file: 9.1 s (total 12.9 s)
+[pick_app-1] LEFT RETURN: stored pre_place path reversed as a lane goal (the gate checks it against the other arm).
+[pick_app-1] SEE_CENTER_RETURN_ENDPOINT {"left_1_Joint": -1.8191566793536897, "left_2_Joint": 0.9449212570297301, "left_3_Joint": -1.2899728501490089, "left_4_Joint": -0.7929030791810239, "left_5_Joint": -0.15638150097869194, "left_6_Joint": -0.20245819323134223, "right_1_Joint": 1.2454669542231536, "right_2_Joint": 0.823620874016124, "right_3_Joint": -1.2255702007504181, "right_4_Joint": -0.8850564636863245, "right_5_Joint": -0.08115781021773633, "right_6_Joint": -0.02897246558310587}
+[pick_app-1] PHASE 1/1: LEFT PRE_PLACE->SEE_CENTER as a left lane path goal.
+[pick_app-1] LEFT PRE_PLACE->SEE_CENTER: lane blocked by the other arm (LEFT PRE_PLACE->SEE_CENTER failed: status=6, code=-4, left joint goal collides with the other arm path; no Pi goal sent); stored-path sections, else lift-rotate-lower now.
+[pick_app-1] LEFT PRE_PLACE->SEE_CENTER: stored path in 2 straight section(s) (found in 0.1 s).
+[pick_app-1] LEFT PRE_PLACE->SEE_CENTER: stored-path section 1/2.
+[pick_app-1] LEFT PRE_PLACE->SEE_CENTER: stored-path section 2/2.
+[pick_app-1] LEFT PRE_PLACE->SEE_CENTER: measured goal difference 2.7 deg (8.0 s incl. waiting).
+[pick_app-1] STATE STAGE2_RETURN worker exit=0
+[pick_app-1] STATE STAGE2_ENTER (right): 16541; log=/home/ane/pinky_ws/src/jetcobot_dual/jetcobot_dual_app/scripts/sam_yaw_output/multi_capture_20261207_110428_242766/run_02_right_object_2/stage2_enter_20261207_110624_890018.log
+[pick_app-1] MoveIt case object is disabled; planning uses tin_case.yaml for the target pose but does not check collisions with the physical case.
+[pick_app-1] FROM PICK: right gripper already closed on the object; starting from see_center.
+[pick_app-1] HELD OBJECT mentos_pair: planning with right gripper at -0.117 (fingers at object width).
+[pick_app-1] TIME setup (gate/scene checks, gripper): 2.8 s (total 2.8 s)
+[pick_app-1] STATE PLACE PLANNING BEGIN
+[pick_app-1] RIGHT SEE_CENTER->PRE_PLACE: stored path by this arm only (start drift 0.1 deg, other arm not compared; the gate checks it).
+[pick_app-1] TIME stored pre_place path (execution padding): 0.0 s (total 2.8 s)
+[pick_app-1] STATE PLACE PLANNING END
+[pick_app-1] TIME plan case arrival (RRT + paired checks): 0.0 s (total 2.8 s)
+[pick_app-1] COORDINATED CASE PLAN: right carries, left=held at its pose (pre_place route); RIGHT SEE_CENTER->PRE_PLACE
+[pick_app-1] Both arms have one paired path. The gate independently checks its Pi endpoint/drag sections before sending any arm command.
+[pick_app-1] PRE_PLACE_ENDPOINT {"left_1_Joint": -1.8085101709165243, "left_2_Joint": 0.9417796643761402, "left_3_Joint": -1.308473340220149, "left_4_Joint": -0.8129743655789586, "left_5_Joint": -0.13334315485236678, "left_6_Joint": -0.21310470166850765, "right_1_Joint": -0.6414074845530117, "right_2_Joint": -0.5662339729634344, "right_3_Joint": -0.9042581163465462, "right_4_Joint": -0.09987799524141748, "right_5_Joint": -0.002747058782726526, "right_6_Joint": -0.6344306355758437}
+[pick_app-1] STATE NEXT PLAN: object 3 -> LEFT while RIGHT moves to pre_place (B); log=/home/ane/pinky_ws/src/jetcobot_dual/jetcobot_dual_app/scripts/sam_yaw_output/multi_capture_20261207_110428_242766/run_03_object_3/moveit_plan_background.log
+[pick_app-1] PHASE 1/1: RIGHT SEE_CENTER->PRE_PLACE as a right lane path goal (B enter; the other arm keeps doing A).
+[pick_app-1] STATE NEXT PLAN exit=0 in 3.3 s; log=/home/ane/pinky_ws/src/jetcobot_dual/jetcobot_dual_app/scripts/sam_yaw_output/multi_capture_20261207_110428_242766/run_03_object_3/moveit_plan_background.log
+[pick_app-1] RIGHT SEE_CENTER->PRE_PLACE: measured goal difference 1.9 deg (4.0 s with gate check).
+[pick_app-1] STATE PICK RELEASED by RIGHT: reached pre_place (B entry done)
+[pick_app-1] STATE STAGE2_ENTER worker exit=0
+[pick_app-1] STATE STAGE3_PLACE (right): 16569; log=/home/ane/pinky_ws/src/jetcobot_dual/jetcobot_dual_app/scripts/sam_yaw_output/multi_capture_20261207_110428_242766/run_02_right_object_2/stage3_place_20261207_110632_566467.log
+[pick_app-1] STATE STAGE2_RETURN (right) prestarted: 16570; waits for its turn; log=/home/ane/pinky_ws/src/jetcobot_dual/jetcobot_dual_app/scripts/sam_yaw_output/multi_capture_20261207_110428_242766/run_02_right_object_2/stage2_return_20261207_110632_567340.log
+[pick_app-1] DUAL A LANE: right -> left
+[pick_app-1] Reset: select NEW two ROIs.
+[pick_app-1] STATE OBJECT 3/3: object_3 -> LEFT (approach planned while RIGHT moves to pre_place (B))
+[pick_app-1] MoveIt EXECUTE worker PID=16571, log=/home/ane/pinky_ws/src/jetcobot_dual/jetcobot_dual_app/scripts/sam_yaw_output/multi_capture_20261207_110428_242766/run_03_object_3/moveit_approach.log
+[pick_app-1] EXECUTE SAVED: LEFT arm; peer=hold; routes=['auto']
+[pick_app-1] MoveIt case object is disabled; planning uses tin_case.yaml for the target pose but does not check collisions with the physical case.
+[pick_app-1] EXECUTE 1/1 left direct joint goal
+[pick_app-1] DONE 1/1 left
+[pick_app-1] APPROACH COMPLETE: LEFT
+[pick_app-1] PLACE RELEASE: open right gripper to model gap 37 mm (joint +0.029).
+[pick_app-1] TIMING EXECUTE/approach: 7.2 s (exit=0); 11.6 s since capture
+[pick_app-1] APPROACH DONE - AUTO FINE WATCHING
+[pick_app-1] MoveIt EXECUTE worker exit=0
+[pick_app-1] AUTO FINE Y move 1: SDK XY [-4.2, 0.69] mm
+[pick_app-1] Fine worker PID=16612, log=/home/ane/pinky_ws/src/jetcobot_dual/jetcobot_dual_app/scripts/sam_yaw_output/multi_capture_20261207_110428_242766/run_03_object_3/fine_y_20261207_110640_070236.log
+[pick_app-1] FINE Z HOLD: reference 57.1 mm, now 57.1 mm, correct +0.0 mm
+[pick_app-1] FINE LEVEL: start tilt 3.1 deg -> goal 0.0 deg (heading kept 83.1 deg)
+[pick_app-1] FINE BIAS deg: J1 -0.93, J2 +0.69, J3 +0.95, J4 +1.42, J5 -0.96, J6 +0.66
+[pick_app-1] FINE: direct IK joint goal via execution gate.
+[pick_app-1] HELD OBJECT removed from MoveIt.
+[pick_app-1] FINE SHORTFALL deg (desired - reached): J1 +0.03, J2 +0.93, J3 -0.37, J4 +0.45, J5 -0.17, J6 +0.09
+[pick_app-1] ALIGN measured TCP delta [mm]: [-3.35, 1.5, -2.34], orientation change=1.0 deg
+[pick_app-1] FINE measured TCP down tilt=1.03 deg (start 3.14 deg), orientation change=1.03 deg
+[pick_app-1] FINE measured position error: 2.6 mm
+[pick_app-1] SDK XY command ended. Recheck the live camera range before another move.
+[pick_app-1] TIMING FINE/fine_y: 3.0 s (exit=0); 15.0 s since capture
+[pick_app-1] Fine worker exit=0
+[pick_app-1] AUTO FINE X move 2: SDK XY [1.94, 9.81] mm
+[pick_app-1] Fine worker PID=16614, log=/home/ane/pinky_ws/src/jetcobot_dual/jetcobot_dual_app/scripts/sam_yaw_output/multi_capture_20261207_110428_242766/run_03_object_3/fine_x_20261207_110643_468126.log
+[pick_app-1] FINE Z HOLD: reference 57.1 mm, now 54.8 mm, correct +2.3 mm
+[pick_app-1] FINE LEVEL: start tilt 1.0 deg -> goal 0.0 deg (heading kept 83.2 deg)
+[pick_app-1] FINE BIAS deg: J1 -0.92, J2 +1.25, J3 +0.72, J4 +1.69, J5 -1.07, J6 +0.72
+[pick_app-1] FINE: direct IK joint goal via execution gate.
+[pick_app-1] FINE SHORTFALL deg (desired - reached): J1 -0.11, J2 -0.02, J3 -0.17, J4 +0.24, J5 +0.09, J6 +0.06
+[pick_app-1] ALIGN measured TCP delta [mm]: [1.94, 9.61, 2.54], orientation change=0.2 deg
+[pick_app-1] FINE measured TCP down tilt=0.10 deg (start 1.03 deg), orientation change=0.20 deg
+[pick_app-1] FINE measured position error: 2.5 mm
+[pick_app-1] SDK XY command ended. Recheck the live camera range before another move.
+[pick_app-1] TIMING FINE/fine_x: 2.6 s (exit=0); 18.0 s since capture
+[pick_app-1] Fine worker exit=0
+[pick_app-1] STATE STAGE3_PLACE worker exit=0
+[pick_app-1] STATE STAGE2_RETURN (right): prestarted worker 16570 goes; log=/home/ane/pinky_ws/src/jetcobot_dual/jetcobot_dual_app/scripts/sam_yaw_output/multi_capture_20261207_110428_242766/run_02_right_object_2/stage2_return_20261207_110632_567340.log
+[pick_app-1] MoveIt case object is disabled; planning uses tin_case.yaml for the target pose but does not check collisions with the physical case.
+[pick_app-1] TIME connect (prestarted): 3.1 s (total 3.1 s)
+[pick_app-1] Ready; waiting for the app go signal (.go_stage2_return).
+[pick_app-1] Go signal received.
+[pick_app-1] TIME waiting for the go file: 10.3 s (total 13.4 s)
+[pick_app-1] AUTO FINE X move 3: SDK XY [1.82, 9.83] mm
+[pick_app-1] Fine worker PID=16624, log=/home/ane/pinky_ws/src/jetcobot_dual/jetcobot_dual_app/scripts/sam_yaw_output/multi_capture_20261207_110428_242766/run_03_object_3/fine_x_20261207_110646_420543.log
+[pick_app-1] RIGHT RETURN: stored pre_place path reversed as a lane goal (the gate checks it against the other arm).
+[pick_app-1] SEE_CENTER_RETURN_ENDPOINT {"left_1_Joint": -2.1198769094723127, "left_2_Joint": -0.019896753472735354, "left_3_Joint": -2.164382805398168, "left_4_Joint": 0.6134832320760069, "left_5_Joint": -0.0013962634015954637, "left_6_Joint": 1.138129205225502, "right_1_Joint": 1.2454669542231536, "right_2_Joint": 0.823620874016124, "right_3_Joint": -1.2255702007504181, "right_4_Joint": -0.8850564636863245, "right_5_Joint": -0.08272860654453122, "right_6_Joint": -0.02897246558310587}
+[pick_app-1] PHASE 1/1: RIGHT PRE_PLACE->SEE_CENTER as a right lane path goal.
+[pick_app-1] FINE Z HOLD: reference 57.1 mm, now 57.3 mm, correct -0.2 mm
+[pick_app-1] FINE LEVEL: start tilt 0.1 deg -> goal 0.0 deg (heading kept 83.4 deg)
+[pick_app-1] FINE BIAS deg: J1 -0.98, J2 +1.24, J3 +0.62, J4 +1.84, J5 -1.01, J6 +0.75
+[pick_app-1] FINE: direct IK joint goal via execution gate.
+[pick_app-1] FINE SHORTFALL deg (desired - reached): J1 +0.01, J2 +0.05, J3 +0.02, J4 +0.07, J5 +0.10, J6 -0.07
+[pick_app-1] ALIGN measured TCP delta [mm]: [1.78, 10.25, -0.47], orientation change=0.2 deg
+[pick_app-1] FINE measured TCP down tilt=0.17 deg (start 0.10 deg), orientation change=0.19 deg
+[pick_app-1] FINE measured position error: 0.6 mm
+[pick_app-1] SDK XY command ended. Recheck the live camera range before another move.
+[pick_app-1] TIMING FINE/fine_x: 3.6 s (exit=0); 21.9 s since capture
+[pick_app-1] Fine worker exit=0
+[pick_app-1] AUTO FINE OK x=330.0 top=325.0 - AUTO GRASP STARTING
+[pick_app-1] G PREVIEW LEFT: current TCP Z=56.8 mm, target TCP Z=41.0 mm, vertical move=+15.8 mm (+down).
+[pick_app-1] GRASP HEIGHT CHECKED - AUTO DESCENT STARTING
+[pick_app-1] AUTO GRASP - DESCEND, CLOSE, LIFT
+[pick_app-1] MoveIt EXECUTE worker PID=16664, log=/home/ane/pinky_ws/src/jetcobot_dual/jetcobot_dual_app/scripts/sam_yaw_output/multi_capture_20261207_110428_242766/run_03_object_3/moveit_grasp.log
+[pick_app-1] STATE STAGE2_ENTER (left) prestarted: 16665; waits for its turn; log=/home/ane/pinky_ws/src/jetcobot_dual/jetcobot_dual_app/scripts/sam_yaw_output/multi_capture_20261207_110428_242766/run_03_object_3/stage2_enter_20261207_110651_108390.log
+[pick_app-1] RIGHT PRE_PLACE->SEE_CENTER: measured goal difference 2.3 deg (4.6 s with gate check).
+[pick_app-1] G descent: using current measured arm pose; last recorded endpoint difference=0.0 deg.
+[pick_app-1] Measured TCP xyz [m]: [-0.14130901919859526, 0.2122886661048711, 0.05684823703871061]; G calibrated TCP Z target: 36.0 mm (mentos_pair -5 mm), down 20.8 mm
+[pick_app-1] G descent IK 1/9 exact: J3 15.2 deg from limit (0.04 s)
+[pick_app-1] G descent: IK exact, closest joint to its limit J3 15.2 deg.
+[pick_app-1] G descent IK total 0.04 s; joints deg [-122.9, -7.2, -134.8, 51.9, -0.1, 63.8]
+[pick_app-1] LEFT DESCENT planned TCP Z=36.0 mm; target error=0.0 mm
+[pick_app-1] STATE STAGE2_RETURN worker exit=0
+[pick_app-1] Measured IK joint goal TCP delta [mm]: [3.3, 3.9, -24.5], orientation change=2.4 deg
+[pick_app-1] IK joint goal DESCENT SUCCESS. Camera remains live; closing gripper next.
+[pick_app-1] EXECUTE: closing LEFT gripper.
+[pick_app-1] GRIPPER CLOSE SUCCESS.
+[pick_app-1] HELD OBJECT mentos_pair attached to left_TCP (long side along TCP Y, +0 mm per long side, +0 mm other sides).
+[pick_app-1] Measured TCP xyz [m]: [-0.13780776639169104, 0.21576383585595038, 0.03246276303429588]; 5 cm lift target: [-0.13780776639169104, 0.21576383585595038, 0.08246276303429588]
+[pick_app-1] PICK COMPLETE: holding object at see_center.
+[pick_app-1] TIMING EXECUTE/grasp: 12.9 s (exit=0); 35.9 s since capture
+[pick_app-1] LIFT DONE - CARRYING OBJECT TO CASE
+[pick_app-1] MoveIt EXECUTE worker exit=0
+[pick_app-1] STATE STAGE2_ENTER (left): prestarted worker 16665 goes; log=/home/ane/pinky_ws/src/jetcobot_dual/jetcobot_dual_app/scripts/sam_yaw_output/multi_capture_20261207_110428_242766/run_03_object_3/stage2_enter_20261207_110651_108390.log
+[pick_app-1] Reset: select NEW two ROIs.
+[pick_app-1] MoveIt case object is disabled; planning uses tin_case.yaml for the target pose but does not check collisions with the physical case.
+[pick_app-1] TIME connect (prestarted): 3.0 s (total 3.0 s)
+[pick_app-1] Ready; waiting for the app go signal (.go_stage2_enter).
+[pick_app-1] Go signal received.
+[pick_app-1] TIME waiting for the go file: 9.7 s (total 12.7 s)
+[pick_app-1] FROM PICK: left gripper already closed on the object; starting from see_center.
+[pick_app-1] HELD OBJECT mentos_pair: planning with left gripper at -0.117 (fingers at object width).
+[pick_app-1] TIME setup (gate/scene checks, gripper): 0.1 s (total 12.8 s)
+[pick_app-1] STATE PLACE PLANNING BEGIN
+[pick_app-1] LEFT SEE_CENTER->PRE_PLACE: stored path by this arm only (start drift 1.1 deg, other arm not compared; the gate checks it).
+[pick_app-1] TIME stored pre_place path (execution padding): 0.0 s (total 12.8 s)
+[pick_app-1] STATE PLACE PLANNING END
+[pick_app-1] TIME plan case arrival (RRT + paired checks): 0.0 s (total 12.8 s)
+[pick_app-1] COORDINATED CASE PLAN: left carries, right=held at its pose (pre_place route); LEFT SEE_CENTER->PRE_PLACE
+[pick_app-1] Both arms have one paired path. The gate independently checks its Pi endpoint/drag sections before sending any arm command.
+[pick_app-1] PRE_PLACE_ENDPOINT {"left_1_Joint": -0.3501673390869268, "left_2_Joint": -0.5351874097089309, "left_3_Joint": -0.7993147294947207, "left_4_Joint": -0.2353189066856213, "left_5_Joint": 0.003541676340624716, "left_6_Joint": 1.2162874727778403, "right_1_Joint": 1.2287117934040082, "right_2_Joint": 0.8190830179609389, "right_3_Joint": -1.2287117934040082, "right_4_Joint": -0.9049532171590599, "right_5_Joint": -0.06736970912698112, "right_6_Joint": -0.015184364492350668}
+[pick_app-1] PHASE 1/1: LEFT SEE_CENTER->PRE_PLACE as a left lane path goal (B enter; the other arm keeps doing A).
+[pick_app-1] LEFT SEE_CENTER->PRE_PLACE: lane blocked by the other arm (LEFT SEE_CENTER->PRE_PLACE failed: status=6, code=-4, left joint goal collides with the other arm path; no Pi goal sent); stored-path sections as lane goals, else combined goal once.
+[pick_app-1] LEFT SEE_CENTER->PRE_PLACE: stored path in 2 straight section(s) (found in 0.2 s).
+[pick_app-1] LEFT SEE_CENTER->PRE_PLACE: stored-path section 1/2.
+[pick_app-1] LEFT SEE_CENTER->PRE_PLACE: stored-path section 2/2.
+[pick_app-1] LEFT SEE_CENTER->PRE_PLACE: measured goal difference 1.9 deg (6.9 s with gate check).
+[pick_app-1] STATE PICK RELEASED by LEFT: reached pre_place (B entry done)
+[pick_app-1] STATE STAGE2_ENTER worker exit=0
+[pick_app-1] STATE STAGE3_PLACE (left): 16683; log=/home/ane/pinky_ws/src/jetcobot_dual/jetcobot_dual_app/scripts/sam_yaw_output/multi_capture_20261207_110428_242766/run_03_object_3/stage3_place_20261207_110711_880839.log
+[pick_app-1] STATE STAGE2_RETURN (left) prestarted: 16684; waits for its turn; log=/home/ane/pinky_ws/src/jetcobot_dual/jetcobot_dual_app/scripts/sam_yaw_output/multi_capture_20261207_110428_242766/run_03_object_3/stage2_return_20261207_110711_881837.log
+[pick_app-1] MoveIt case object is disabled; planning uses tin_case.yaml for the target pose but does not check collisions with the physical case.
+[pick_app-1] PLACE RELEASE: open left gripper to model gap 37 mm (joint +0.029).
+[pick_app-1] HELD OBJECT removed from MoveIt.
+[pick_app-1] STATE STAGE3_PLACE worker exit=0
+[pick_app-1] STATE STAGE2_RETURN (left): prestarted worker 16684 goes; log=/home/ane/pinky_ws/src/jetcobot_dual/jetcobot_dual_app/scripts/sam_yaw_output/multi_capture_20261207_110428_242766/run_03_object_3/stage2_return_20261207_110711_881837.log
+[pick_app-1] MoveIt case object is disabled; planning uses tin_case.yaml for the target pose but does not check collisions with the physical case.
+[pick_app-1] TIME connect (prestarted): 3.4 s (total 3.4 s)
+[pick_app-1] Ready; waiting for the app go signal (.go_stage2_return).
+[pick_app-1] Go signal received.
+[pick_app-1] TIME waiting for the go file: 9.6 s (total 12.9 s)
+[pick_app-1] LEFT RETURN: stored pre_place path reversed as a lane goal (the gate checks it against the other arm).
+[pick_app-1] SEE_CENTER_RETURN_ENDPOINT {"left_1_Joint": -1.8191566793536897, "left_2_Joint": 0.9449212570297301, "left_3_Joint": -1.2899728501490089, "left_4_Joint": -0.7929030791810239, "left_5_Joint": -0.15638150097869194, "left_6_Joint": -0.20245819323134223, "right_1_Joint": 1.2287117934040082, "right_2_Joint": 0.8190830179609389, "right_3_Joint": -1.2287117934040082, "right_4_Joint": -0.9049532171590599, "right_5_Joint": -0.06736970912698112, "right_6_Joint": -0.015184364492350668}
+[pick_app-1] PHASE 1/1: LEFT PRE_PLACE->SEE_CENTER as a left lane path goal.
+[pick_app-1] LEFT PRE_PLACE->SEE_CENTER: lane blocked by the other arm (LEFT PRE_PLACE->SEE_CENTER failed: status=6, code=-4, left joint goal collides with the other arm path; no Pi goal sent); stored-path sections, else lift-rotate-lower now.
+[pick_app-1] LEFT PRE_PLACE->SEE_CENTER: stored path in 2 straight section(s) (found in 0.2 s).
+[pick_app-1] LEFT PRE_PLACE->SEE_CENTER: stored-path section 1/2.
+[pick_app-1] LEFT PRE_PLACE->SEE_CENTER: stored-path section 2/2.
+[pick_app-1] LEFT PRE_PLACE->SEE_CENTER: measured goal difference 2.6 deg (6.5 s incl. waiting).
+[pick_app-1] STATE STAGE2_RETURN worker exit=0
+[pick_app-1] ALL 3 OBJECTS DONE - R NEW CAPTURE
+[pick_app-1] FLEET GOAL O-20261207-0002-1 END: success=True placed=3 reason=-
+[pick_app-1] Reset: select NEW two ROIs.
+[pick_app-1] STATE: done -> reset to the first screen (same as R).
+[pick_app-1] FLEET: /fleet/heartbeat LOST for 30 s; work continues

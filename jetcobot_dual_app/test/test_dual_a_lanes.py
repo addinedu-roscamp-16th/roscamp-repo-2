@@ -2,6 +2,7 @@
 import sys
 import types
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts' / 'multi_pick'))
@@ -111,6 +112,7 @@ class LaneTests(unittest.TestCase):
     def test_real_app_class_defaults(self):
         app = object.__new__(d.DualAApp)
         app._lanes, app._lane = {'left': {}, 'right': {}}, 'left'
+        app._lanes, app._lane = {'left': {}, 'right': {}}, 'left'
         self.assertIsNone(app.exec_retry)        # MultiApp class attribute
         self.assertIsNone(app.fine_saved_key)    # LaneApp class attribute
         with self.assertRaises(AttributeError):
@@ -205,6 +207,28 @@ class PairQueueTests(unittest.TestCase):
         self.assertEqual(seen['need'], {'mentos': 1, 'chocolate_bar': 0})
         self.assertEqual(app.fleet_goal['need_by'], {'mentos': 2, 'chocolate_bar': 1})
 
+    def test_rest_only_kinds_still_needed(self):
+        # 12-07 11:04: 2 Mentos + 1 chocolate, Mentos pair -> the one left must be the chocolate
+        app = make3()
+        app.fleet_goal = {'need_by': {'mentos': 2, 'chocolate_bar': 1}}
+        pair = ({'id': 'l1', 'class_name': 'mentos'}, {'id': 'r1', 'class_name': 'mentos'})
+        app._find_pair = lambda pool: pair
+        seen = {}
+
+        def rest(self, objects, assignments):
+            seen['ids'] = [o['id'] for o in objects]
+            return [dict(objects[0], assigned_arm=assignments[0])]
+        old, old_mode = d.LaneApp._order_by_side, d.MULTI.concurrent_pick_place
+        d.LaneApp._order_by_side, d.MULTI.concurrent_pick_place = rest, True
+        try:
+            queue = app._order_by_side(list(pair) + [{'id': 'm3', 'class_name': 'mentos'},
+                                                     {'id': 'c1', 'class_name': 'chocolate_bar'}],
+                                       ['left', 'right', 'left'])
+        finally:
+            d.LaneApp._order_by_side, d.MULTI.concurrent_pick_place = old, old_mode
+        self.assertEqual(seen['ids'], ['c1'])
+        self.assertEqual([o['id'] for o in queue], ['l1', 'r1', 'c1'])
+
 
 class ApproachTogetherTests(unittest.TestCase):
     def setUp(self):
@@ -242,3 +266,219 @@ class ApproachTogetherTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class _Log:
+    def read(self):
+        return ''
+
+    def close(self):
+        pass
+
+
+class R1BasketTests(unittest.TestCase):
+    """12-07 R1 (나): the basket is free once the returning arm moves off pre_place."""
+
+    def setUp(self):
+        app = make3()
+        app.held_jobs, app.queue, app.queue_total = [], [], 3
+        app.place_child = None
+        app.motion_child = app.active_arm = None
+        app.operator_paused, app.queue_started = False, True
+        app.started, app.paused = [], []
+        app._start_place = lambda job: app.started.append(job['arm'])
+
+        def pause(reason, stage=None, **kw):
+            app.paused.append(reason)
+            app.operator_paused = True
+        app.pause_motion = pause
+        self.now = {'left_1_Joint': 0.0}
+        app._arm_now = lambda arm: dict(self.now)
+        self.left, self.right = {'arm': 'left'}, {'arm': 'right'}
+        app.work.arms.update(left='placing', right='place_waiting')
+        app.work.basket_owner = 'left'
+        app.held_jobs[:] = [self.left, self.right]
+        self.child = _Child(True)
+        app._return_runs()['left'] = {'job': self.left, 'child': self.child, 'reader': _Log(),
+                                      'writer': _Log(), 'start': {'left_1_Joint': 0.0},
+                                      'released': False}
+        self.app = app
+
+    def test_small_shake_keeps_basket(self):
+        self.now['left_1_Joint'] = 0.02           # 1.1 deg
+        self.app._poll_returns()
+        self.assertEqual(self.app.work.basket_owner, 'left')
+        self.assertEqual(self.app.started, [])
+
+    def test_move_frees_basket_and_starts_next_enter(self):
+        self.now['left_1_Joint'] = 0.1            # 5.7 deg
+        self.app._poll_returns()
+        self.assertIsNone(self.app.work.basket_owner)
+        self.assertEqual(self.app.held_jobs, [self.right])
+        self.assertEqual(self.app.started, ['right'])
+        self.assertEqual(self.app.work.arms['left'], 'placing')    # no new pick yet
+
+    def test_done_sets_idle_and_all_done(self):
+        self.now['left_1_Joint'] = 0.1
+        self.app._poll_returns()
+        self.app.held_jobs.clear()
+        self.child.running = False
+        self.app._poll_returns()
+        self.assertEqual(self.app.work.arms['left'], 'idle')
+        self.assertFalse(self.app.queue_started)
+        self.assertEqual(self.app._return_runs(), {})
+
+    def test_failure_after_free_then_u_reruns_return(self):
+        self.now['left_1_Joint'] = 0.1
+        self.app._poll_returns()
+        self.child.running = False
+        self.child.poll = lambda: 1
+        self.app._poll_returns()
+        self.assertEqual(self.app._return_failed(), {'left': self.left})
+        self.assertEqual(len(self.app.paused), 1)
+        reran = []
+        self.app._continue_place = lambda job, stage, released=False: reran.append(
+            (job['arm'], stage, released))
+        self.app.recovery = None
+        self.app.held_jobs.clear()
+        self.app.recover_work()
+        self.assertEqual(reran, [('left', 'STAGE2_RETURN', True)])
+        self.assertFalse(self.app.operator_paused)
+
+
+class KeepReturnTests(unittest.TestCase):
+    """12-07 fix 3: the other arm failed without moving -> the B return is not interrupted."""
+
+    def setUp(self):
+        self.app = make3()
+        self.signals = []
+        child = _Child(True)
+        child.send_signal = lambda sig: self.signals.append(sig)
+        child.wait = lambda timeout=None: 0
+        self.app._return_runs()['left'] = {'child': child}
+        self.saved = d.LaneApp.stop_motion
+        d.LaneApp.stop_motion = lambda self: None
+
+    def tearDown(self):
+        d.LaneApp.stop_motion = self.saved
+
+    def test_kept(self):
+        self.app._keep_returns = True
+        self.app.stop_motion()
+        self.assertEqual(self.signals, [])
+
+    def test_interrupted_otherwise(self):
+        self.app.stop_motion()
+        self.assertEqual(len(self.signals), 1)
+
+    def test_enter_goal_seen(self):
+        self.app._enter_sent = False
+        saved = d.LaneApp._on_place_output
+        d.LaneApp._on_place_output = lambda self, stage, text: None
+        try:
+            self.app._on_place_output('STAGE2_ENTER', 'TIME setup\n')
+            self.assertFalse(self.app._enter_sent)
+            self.app._on_place_output('STAGE2_ENTER', 'PHASE 1/1: RIGHT ...\n')
+            self.assertTrue(self.app._enter_sent)
+        finally:
+            d.LaneApp._on_place_output = saved
+
+    def test_self_recovery_waits_for_return(self):
+        self.app.operator_paused = True
+        self.app.self_recovery = {'n': 1}
+        self.app._poll_self_recovery()            # returns early; base not called
+        self.assertEqual(self.app.self_recovery, {'n': 1})
+
+
+class CPrestartTests(unittest.TestCase):
+    """12-07: C worker prestarted in its own slot, taken at its turn."""
+
+    def setUp(self):
+        app = make3()
+        app.place_next = {'name': 'other arm B enter'}
+        app.dropped = []
+        app._drop_place_next = lambda why: (app.dropped.append((app.place_next, why)),
+                                            setattr(app, 'place_next', None))
+        self.app = app
+
+    def test_prestart_keeps_place_next(self):
+        def fake(job, stage):
+            self.assertIsNone(self.app.place_next)      # own slot while starting
+            self.app.place_next = {'name': 'C', 'stage': stage}
+        self.app._prestart_place = fake
+        self.app._prestart_c({'arm': 'left'})
+        self.assertEqual(self.app.c_next, {'name': 'C', 'stage': 'STAGE3_PLACE'})
+        self.assertEqual(self.app.place_next, {'name': 'other arm B enter'})
+
+    def test_take_c_and_restore(self):
+        self.app.c_next = {'name': 'C'}
+        saved = d.LaneApp._take_place_next
+
+        def take(self_, stage, args, folder):
+            self.assertEqual(self_.place_next, {'name': 'C'})
+            self_.place_next = None
+            return True
+        d.LaneApp._take_place_next = take
+        try:
+            self.assertTrue(self.app._take_place_next('STAGE3_PLACE', [], None))
+        finally:
+            d.LaneApp._take_place_next = saved
+        self.assertIsNone(self.app.c_next)
+        self.assertEqual(self.app.place_next, {'name': 'other arm B enter'})
+
+    def test_mismatch_dropped(self):
+        self.app.c_next = {'name': 'C'}
+        saved = d.LaneApp._take_place_next
+        d.LaneApp._take_place_next = lambda self_, stage, args, folder: False
+        try:
+            self.assertFalse(self.app._take_place_next('STAGE3_PLACE', [], None))
+        finally:
+            d.LaneApp._take_place_next = saved
+        self.assertEqual(self.app.dropped[0][0], {'name': 'C'})
+        self.assertEqual(self.app.place_next, {'name': 'other arm B enter'})
+
+
+class StaleSnapshotTests(unittest.TestCase):
+    def test_stale_after_alignment_retries_once(self):
+        calls = []
+
+        def fake(self):
+            calls.append(1)
+            if len(calls) == 1:
+                raise RuntimeError('left joints are stale (no valid message received within 1.5 s).')
+            return 'ok'
+        saved = d._ORIGINAL_SNAPSHOT
+        d._ORIGINAL_SNAPSHOT = fake
+        try:
+            self.assertEqual(d._snapshot_with_stale_wait(object()), 'ok')
+            self.assertEqual(len(calls), 2)
+        finally:
+            d._ORIGINAL_SNAPSHOT = saved
+
+    def test_other_errors_raise(self):
+        def fake(self):
+            raise RuntimeError('Waiting for /left/real_joint_states')
+        saved = d._ORIGINAL_SNAPSHOT
+        d._ORIGINAL_SNAPSHOT = fake
+        try:
+            with self.assertRaises(RuntimeError):
+                d._snapshot_with_stale_wait(object())
+        finally:
+            d._ORIGINAL_SNAPSHOT = saved
+
+
+class FineRecoveryAgeTests(unittest.TestCase):
+    def test_uses_object_capture_and_restores(self):
+        seen = []
+
+        class Parent:
+            def recover_fine(self, recovery, **kwargs):
+                seen.append(self.multi_capture_time)
+
+        app = object.__new__(d.DualAApp)
+        app._lanes, app._lane = {'left': {}, 'right': {}}, 'left'
+        app.multi_capture_time, app.capture_time_unix = 100.0, 250.0
+        with unittest.mock.patch.object(d.LaneApp, 'recover_fine', Parent.recover_fine):
+            d.DualAApp.recover_fine(app, {'arm': 'left'})
+        self.assertEqual(seen, [250.0])
+        self.assertEqual(app.multi_capture_time, 100.0)

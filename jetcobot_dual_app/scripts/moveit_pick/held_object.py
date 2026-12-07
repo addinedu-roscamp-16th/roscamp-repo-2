@@ -125,8 +125,10 @@ def attached_object(object_type, arm, inflate_mm=0.0, inflate_long_mm=None):
     attached.link_name = f'{arm}_TCP'
     # Everything rigidly carried by the wrist moves with the object, so their
     # mutual contact is not a real collision.
+    # 12-07 user: the held item touching this arm's own base is harmless in reality (12:53 run:
+    # a lift near the left base stopped both arms on chocobar vs left_base_link).
     attached.touch_links = [f'{arm}_TCP', f'{arm}_gripper_base', f'{arm}_6_Link',
-                            f'{arm}_jetcocam'] + [
+                            f'{arm}_jetcocam', f'{arm}_base_link'] + [
         f'{arm}_gripper_{side}{index}' for side in ('left', 'right') for index in (1, 2, 3)]
     attached.object = obj
     return attached

@@ -1674,8 +1674,36 @@ def main():
 # UI is forwarded as STOP. If the server cannot be used, the step runs in-process.
 _SERVING = False
 _CONTEXTS = {}
-_SOCKET = Path.home() / '.cache' / 'jetcobot_move_worker.sock'
-_SERVER_LOG = Path.home() / '.cache' / 'jetcobot_move_worker.log'
+# 12-07 user decision: one server PER ARM (it handled one step at a time, so one arm's fine
+# step waited for the other arm's grasp: 14 s on 12-07, 24 s on 12-05). Collision checks stay
+# in the gate and the basket order in the app; the server only keeps the ROS node alive.
+def _socket(arm):
+    return Path.home() / '.cache' / f'jetcobot_move_worker_{arm}.sock'
+
+
+def _server_log(arm):
+    return Path.home() / '.cache' / f'jetcobot_move_worker_{arm}.log'
+
+
+# 12-07: a server started from a dev terminal (domain 83) stayed up 15 min and served the
+# fleet-network app (domain 6 + .148 server): /left/real_joint_states never arrived. Each request
+# carries these values; a server started with others restarts (same way as a code change).
+_NET_KEYS = ('ROS_DOMAIN_ID', 'ROS_DISCOVERY_SERVER', 'ROS_SUPER_CLIENT', 'ROS_LOCALHOST_ONLY',
+             'ROS_AUTOMATIC_DISCOVERY_RANGE', 'ROS_STATIC_PEERS', 'RMW_IMPLEMENTATION',
+             'FASTRTPS_DEFAULT_PROFILES_FILE', 'FASTDDS_DEFAULT_PROFILES_FILE')
+
+
+def _net_env():
+    return {key: os.environ.get(key) for key in _NET_KEYS}
+
+
+def _arm_of(argv):
+    """The arm a worker step is for: --arm, or the arm in a --fine-request file."""
+    if '--arm' in argv and argv.index('--arm') + 1 < len(argv):
+        return argv[argv.index('--arm') + 1]
+    if '--fine-request' in argv and argv.index('--fine-request') + 1 < len(argv):
+        return json.loads(Path(argv[argv.index('--fine-request') + 1]).read_text())['arm']
+    return 'right'    # argparse default of --arm
 
 
 def _ros_context(arm, peer):
@@ -1727,7 +1755,7 @@ def _run_main_like_cli():
         return 1
 
 
-def serve_worker(max_requests=60, idle_s=900.0):
+def serve_worker(arm, max_requests=60, idle_s=900.0):
     import socket, threading
     global _SERVING
     _SERVING = True
@@ -1736,6 +1764,8 @@ def serve_worker(max_requests=60, idle_s=900.0):
         return max(f.stat().st_mtime for d in (here, here.parent / 'right_place_trial')
                    for f in d.glob('*.py'))
     source_mtime = code_mtime()
+    net = _net_env()
+    _SOCKET = _socket(arm)
     _SOCKET.parent.mkdir(parents=True, exist_ok=True)
     _SOCKET.unlink(missing_ok=True)
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -1753,9 +1783,9 @@ def serve_worker(max_requests=60, idle_s=900.0):
                 reader = conn.makefile('r', encoding='utf-8', errors='replace')
                 stream = conn.makefile('w', buffering=1, encoding='utf-8', errors='replace')
                 request = json.loads(reader.readline())
-                if code_mtime() != source_mtime:
+                if code_mtime() != source_mtime or request.get('net', net) != net:
                     stream.write('\x00RESTART\n'); stream.flush()
-                    break  # code changed: the client starts a fresh server
+                    break  # code or network setting changed: the client starts a fresh server
                 active = [True]
                 def watch_stop():
                     for line in reader:
@@ -1784,6 +1814,8 @@ def serve_worker(max_requests=60, idle_s=900.0):
 def run_via_server(argv):
     """Forward this step to the worker server; None if it cannot be used."""
     import socket, subprocess
+    arm = _arm_of(argv)
+    _SOCKET, _SERVER_LOG = _socket(arm), _server_log(arm)
     def connect():
         client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         client.connect(str(_SOCKET))
@@ -1794,7 +1826,7 @@ def run_via_server(argv):
         except OSError:
             _SERVER_LOG.parent.mkdir(parents=True, exist_ok=True)
             with open(_SERVER_LOG, 'a') as log:
-                subprocess.Popen([sys.executable, str(Path(__file__)), '--serve-worker'],
+                subprocess.Popen([sys.executable, str(Path(__file__)), '--serve-worker', arm],
                                  stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                  start_new_session=True, env=os.environ.copy())
             client = None
@@ -1808,7 +1840,8 @@ def run_via_server(argv):
                 return None
         reader = client.makefile('r', encoding='utf-8', errors='replace')
         stream = client.makefile('w', buffering=1, encoding='utf-8', errors='replace')
-        stream.write(json.dumps({'argv': argv, 'cwd': os.getcwd()}) + '\n'); stream.flush()
+        stream.write(json.dumps({'argv': argv, 'cwd': os.getcwd(), 'net': _net_env()}) + '\n')
+        stream.flush()
         def forward_stop(*_):
             try:
                 stream.write('STOP\n'); stream.flush()
@@ -1834,8 +1867,8 @@ def run_via_server(argv):
 
 
 if __name__ == '__main__':
-    if sys.argv[1:] == ['--serve-worker']:
-        serve_worker()
+    if sys.argv[1:2] == ['--serve-worker'] and sys.argv[2:] in (['left'], ['right']):
+        serve_worker(sys.argv[2])
         sys.exit(0)
     if not os.environ.get('JETCOBOT_NO_WORKER_SERVER'):
         forwarded = run_via_server(sys.argv[1:])

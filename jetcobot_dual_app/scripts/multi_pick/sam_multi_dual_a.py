@@ -29,10 +29,19 @@ the same time:
   - Q2: one arm fails during the pair -> both arms stop; automatic recovery is off for that
     pause (U with two A's is step 4).
   - From the first switch on each arm keeps its own values (no copy as in step 2).
+R1 (user 12-07 (나) + 1차, docs/구간_정의.md): only C holds the basket. The B return runs in its
+own worker slot; when the returning arm's measured joints move > RETURN_MOVED_DEG off pre_place
+(its lane goal passed the gate and the Pi moves) the basket is free and the next arm's B enter
+starts. The gate checks that enter against the return's remaining path (overlap -> it waits).
+The returning arm stays 'placing' (no new pick) until its return worker ends.
+Logs: R1 RETURN SLOT, R1 BASKET FREE, R1 RETURN DONE, R1 RETURN FAILED.
 Logs: DUAL A PAIR START, DUAL A: ... waiting for ..., DUAL A: both approaches sent, DUAL A PAUSE
 """
 import copy
+import math
 import os
+import signal
+import subprocess
 import time
 
 from sam_multi_scan import base, sam, MULTI
@@ -40,6 +49,32 @@ from sam_multi_lane import LaneApp
 from pair_check import PairChecker
 from reach_check import reach_of
 
+
+# 12-07 user (매칭 (가), "해보고 안 나아지면 되돌림"): stereo-matched points come only from the
+# textured band of the top, so the fitted top was 6-14 mm wide and real bars were dropped as
+# "unstable or implausible footprint dimensions" (15 of 39 unmatched today). Lower bounds only;
+# upper bounds, class match, epipolar and pair score checks unchanged. Revert: delete these lines.
+base.PERCEPTION_SETTINGS.length_range_m = (0.020, base.PERCEPTION_SETTINGS.length_range_m[1])
+base.PERCEPTION_SETTINGS.width_range_m = (0.005, base.PERCEPTION_SETTINGS.width_range_m[1])
+
+# 12-07 user ("둘 다 고치자", 15:26 left fine stop): the 12-04 rule (a joint stream gap waits up
+# to STALE_WAIT_S for a new message) was skipped when the sample turned > 1.5 s old during the
+# 1 s left/right time-alignment wait inside snapshot(): it raised "joints are stale" at once.
+# Here (dual A app only): that error -> snapshot() once more, which does the 6 s wait.
+_ORIGINAL_SNAPSHOT = sam.LivePoses.snapshot
+
+
+def _snapshot_with_stale_wait(self):
+    try:
+        return _ORIGINAL_SNAPSHOT(self)
+    except RuntimeError as exc:
+        if 'joints are stale' not in str(exc):
+            raise
+        print(f'JOINTS: {exc} after the time-alignment wait; waiting as for any gap.', flush=True)
+        return _ORIGINAL_SNAPSHOT(self)
+
+
+sam.LivePoses.snapshot = _snapshot_with_stale_wait
 
 # Step 2: per-arm A state (docs/설계안_A_동시.md 4절). Queue, B, C, recovery, fleet, scan and
 # UI state stay shared.
@@ -57,8 +92,10 @@ LANE_ATTRS = (
     'auto_fine_detector', 'auto_fine_diag', 'auto_fine_filter', 'auto_fine_last_count',
     'auto_fine_mask', 'auto_fine_moves', 'auto_fine_ok', 'auto_fine_paused',
     'auto_fine_profile_type', 'auto_fine_reason', 'auto_fine_stable',
-    'mentos_search_done', 'mentos_search_pending', 'mentos_seen_detection',
-    'auto_execute_pending')   # 3a: each arm's plan auto-executes its own approach
+    'mentos_search_done', 'mentos_search_pending', 'mentos_seen_detection', 'mentos_still',
+    'auto_execute_pending',   # 3a: each arm's plan auto-executes its own approach
+    'fine_stop_pending')      # 12-07: a fine stop is paused in the arm that set it (was shared:
+                              # the right arm's stop was taken by the left arm's turn)
 LANE_ARGS = ('arm', 'group', 'tip_link', 'object_type')
 
 
@@ -275,6 +312,9 @@ class DualAApp(_LaneState, LaneApp):
                 for obj in pair:
                     need[obj.get('class_name')] = need.get(obj.get('class_name'), 0) - 1
                 self.fleet_goal = dict(goal, need_by=need)
+                # 12-07 11:04: one object left -> LaneApp's one-arm branch ignores the counts
+                # (picked a 3rd Mentos for 2 Mentos + 1 chocolate). Drop kinds with none left.
+                rest = [o for o in rest if need.get(o.get('class_name'), 0) > 0]
             queue = super()._order_by_side(rest, assignments[2:]) if assignments[2:] else []
         finally:
             self.fleet_goal = goal
@@ -415,6 +455,7 @@ class DualAApp(_LaneState, LaneApp):
         call()
 
     def poll_motion(self):
+        self._poll_returns()
         self._each_lane(super().poll_motion)
         self._dual_tick()
 
@@ -445,7 +486,23 @@ class DualAApp(_LaneState, LaneApp):
     def pause_motion(self, reason='operator pressed P', *, stage=None, retry_fine=False):
         me = self._lane
         peer = _other(me)
-        result = super().pause_motion(reason, stage=stage, retry_fine=retry_fine)
+        # 12-07 fix 3: the other arm failed without moving (pick plan, or B enter before any
+        # goal was sent) -> a running B return goes on to see_center (not interrupted).
+        no_motion = (not str(reason).startswith(('operator pressed', 'fleet ')) and
+                     (stage == 'PLAN' or (stage == 'STAGE2_ENTER' and not self._enter_sent)))
+        self._keep_returns = no_motion
+        returning = (not no_motion and
+                     any(run['child'].poll() is None for run in self._return_runs().values()))
+        try:
+            result = super().pause_motion(reason, stage=stage, retry_fine=retry_fine)
+        finally:
+            self._keep_returns = False
+        if returning:
+            # R1: base only looks at place_child / motion_child; a running B return may have
+            # sent a Pi goal too -> same latch handling (fleet shows it, self-recovery resets).
+            self.fleet_gate_latched = True
+            if self.self_recovery is not None:
+                self.self_recovery['need_reset'] = True
         if self.dual is not None and self._lane_busy(peer):
             self._lane = peer
             try:
@@ -480,10 +537,254 @@ class DualAApp(_LaneState, LaneApp):
         return script.with_name('lane_case_dual.py') if script.name == 'lane_case.py' else script
 
     def _launch_worker(self, stage, script, args, folder):
+        if stage == 'STAGE2_ENTER':
+            self._enter_sent = False
         script = base.Path(script)
         if script.name in ('coordinated_right_case.py', 'lane_case.py'):
             script = script.with_name('lane_case_dual.py')
         return super()._launch_worker(stage, script, args, folder)
+
+    # ---------------------------------------------- R1 (12-07): basket free when B return starts
+    RETURN_MOVED_DEG = 3.0   # measured joints shake ~0.5 deg at rest (12-03); 3 deg = really moving
+
+    def _return_runs(self):
+        return self.__dict__.setdefault('_r1_runs', {})      # arm -> running B return
+
+    def _return_failed(self):
+        return self.__dict__.setdefault('_r1_failed', {})    # arm -> job (basket already free)
+
+    def _arm_now(self, arm):
+        try:
+            _, joints, _ = self.live_poses.snapshot()
+        except RuntimeError:
+            return None
+        return {n: v for n, v in self._joint_dict(joints).items() if n.startswith(f'{arm}_')}
+
+    def _continue_place(self, job, stage, released=False):
+        super()._continue_place(job, stage)
+        if not (MULTI.concurrent_pick_place and stage == 'STAGE2_RETURN' and
+                self.place_child is not None):
+            return
+        arm = job['arm']
+        self._return_runs()[arm] = {
+            'job': job, 'child': self.place_child, 'reader': self.place_log_reader,
+            'writer': self.place_log_writer, 'start': self._arm_now(arm), 'released': released}
+        print(f'R1 RETURN SLOT: {arm} B return worker {self.place_child.pid} runs in its own slot; '
+              + ('basket already free.' if released else
+                 f'basket is freed when the arm moves > {self.RETURN_MOVED_DEG:g} deg off pre_place.'),
+              flush=True)
+        self.place_child = self.place_stage = None
+        self.place_log_reader = self.place_log_writer = None
+
+    def _release_basket(self, arm, why):
+        run = self._return_runs()[arm]
+        run['released'] = True
+        if run['job'] in self.held_jobs:
+            self.held_jobs.remove(run['job'])
+        if self.work.basket_owner == arm:
+            self.work.basket_owner = None
+        print(f'R1 BASKET FREE: {arm} B return {why}; the next placement may start '
+              '(the gate checks its B path against this return).', flush=True)
+        if self.held_jobs and self.place_child is None and not self.operator_paused:
+            job = self.held_jobs[0]
+            try:
+                self._start_place(job)
+            except Exception as exc:
+                self.pause_motion(f'{job["arm"]} placement start failed: {exc}', stage='STAGE2_ENTER')
+
+    def _poll_returns(self):
+        runs = self._return_runs()
+        for arm in list(runs):
+            run = runs[arm]
+            text = run['reader'].read()
+            if text:
+                print(text, end='', flush=True)
+            if not run['released']:
+                now = self._arm_now(arm)
+                if now is not None and run['start'] is None:
+                    run['start'] = now
+                elif now is not None:
+                    moved = max(abs(math.degrees(now[n] - run['start'][n])) for n in run['start'])
+                    if moved > self.RETURN_MOVED_DEG:
+                        self._release_basket(arm, f'moving ({moved:.1f} deg off pre_place)')
+            code = run['child'].poll()
+            if code is None:
+                continue
+            rest = run['reader'].read()
+            if rest:
+                print(rest, end='', flush=True)
+            run['reader'].close()
+            run['writer'].close()
+            del runs[arm]
+            print(f'STATE STAGE2_RETURN ({arm}) worker exit={code}', flush=True)
+            if code != 0:
+                self._return_failed_now(arm, run, f'STAGE2_RETURN worker exit={code}')
+                continue
+            if not run['released']:
+                self._release_basket(arm, 'finished')
+            if self.work.arms.get(arm) == 'placing':
+                self.work.arms[arm] = 'idle'
+            print(f'R1 RETURN DONE: {arm} at see_center.', flush=True)
+            if (self.queue_started and not self.queue and not self.held_jobs and not runs and
+                    self.place_child is None and self.motion_child is None and
+                    self.active_arm is None):
+                self.queue_started = False
+                self.status = f'ALL {self.queue_total} OBJECTS DONE - R NEW CAPTURE'
+                self.auto_reset_pending = True
+                print(self.status, flush=True)
+
+    def _return_failed_now(self, arm, run, reason):
+        # Not freed yet: the job is still in held_jobs (stage STAGE2_RETURN, not ok) and the
+        # old U (_recover_place) runs the return again. Freed: kept here for U.
+        if run['released']:
+            self._return_failed()[arm] = run['job']
+        print(f'R1 RETURN FAILED: {arm} ({reason}); basket '
+              f'{"already free" if run["released"] else "still held"}.', flush=True)
+        if not self.work.stopped and self.work.arms.get(arm) != 'paused':
+            self.work.pause(arm, reason)
+        if not self.operator_paused:
+            self.pause_motion(reason, stage='STAGE2_RETURN')
+
+    def _schedule_self_recovery(self, reason, need_reset=False):
+        failed = self._return_failed()
+        if self.recovery is not None or self.held_jobs or not failed:
+            return super()._schedule_self_recovery(reason, need_reset=need_reset)
+        # Same as the base for a failed B return (it used to be held_jobs[0]).
+        if str(reason).startswith(('operator pressed', 'fleet ')):
+            return
+        key = f'place/{next(iter(failed))}/STAGE2_RETURN'
+        used = self.self_recovery_used.get(key, 0)
+        if used >= base.SELF_RECOVERY_MAX:
+            print(f'STATE: self-recovery {base.SELF_RECOVERY_MAX}/{base.SELF_RECOVERY_MAX} used '
+                  f'for {key}; waiting for the operator / fleet.', flush=True)
+            return
+        self.self_recovery_used = dict(self.self_recovery_used, **{key: used + 1})
+        self.self_recovery = {'n': used + 1, 'at': time.monotonic() + 1.0, 'state': 'PLACING',
+                              'key': key, 'reason': str(reason), 'need_reset': bool(need_reset)}
+        print(f'STATE: self-recovery {used + 1}/{base.SELF_RECOVERY_MAX} (U) for {key}.',
+              flush=True)
+
+    def _returns_running(self):
+        return any(run['child'].poll() is None for run in self._return_runs().values())
+
+    def _poll_self_recovery(self):
+        if self.operator_paused and self._returns_running():
+            return       # fix 3: a kept B return is still moving; U after it (no attempt used)
+        return super()._poll_self_recovery()
+
+    def recover_fine(self, recovery, **kwargs):
+        # 12-07 user (나): a fine retry looks at the live camera, so its 120 s limit counts from
+        # this object's own capture (capture_time_unix), not the first scan. The 3rd object in
+        # dual A starts > 120 s after the scan, so U was always refused ("product capture
+        # expired"). Other recoveries keep the scan time.
+        saved = self.multi_capture_time
+        own = getattr(self, 'capture_time_unix', None)
+        if own is not None and saved is not None:
+            self.multi_capture_time = max(saved, float(own))
+        try:
+            return super().recover_fine(recovery, **kwargs)
+        finally:
+            self.multi_capture_time = saved
+
+    def recover_work(self):
+        if self.operator_paused and self._returns_running():
+            # fix 3: U (e.g. a pick re-plan resets the work state) only after the return ended.
+            print('STATE: wait for the B return to reach see_center before recovery.', flush=True)
+            return
+        failed = self._return_failed()
+        if not self.operator_paused or not failed:
+            return super().recover_work()
+        if (self.place_child is not None or self.motion_child is not None or
+                any(run['child'].poll() is None for run in self._return_runs().values())):
+            print('STATE: wait for workers to exit before recovery.', flush=True)
+            return
+        for arm, job in list(failed.items()):
+            del failed[arm]
+            self.work.arms[arm] = 'placing'
+            self.work.reasons.pop(arm, None)
+            print(f'STATE: U resumes {arm} B return (basket already free) -> STAGE2_RETURN',
+                  flush=True)
+            try:
+                self._continue_place(job, 'STAGE2_RETURN', released=True)
+            except (RuntimeError, OSError) as exc:
+                failed[arm] = job
+                self.pause_motion(f'U B return resume failed: {exc}', stage='STAGE2_RETURN')
+                return
+        if self.held_jobs or self.recovery is not None:
+            return super().recover_work()      # the other arm's pick / placement, as before
+        self.operator_paused = False
+        self.auto_fine_paused = False
+        self.auto_fine_reason = None
+        self.status = 'B RETURN RESUMED'
+        print(f'STATE: {self.status}', flush=True)
+
+    _keep_returns = False
+    _enter_sent = False
+
+    def _on_place_output(self, stage, text):
+        if stage == 'STAGE2_ENTER' and 'PHASE ' in text:
+            self._enter_sent = True       # fix 3: the B enter worker sent (or is sending) a goal
+        return super()._on_place_output(stage, text)
+
+    # ---------------------------------------------- C prestart (12-07 user "미리 띄우자")
+    # C (stage3_place.py) started cold after the B enter: ~3.4 s at pre_place before the
+    # descent (14:46 run: process, ROS connect, service / gate / case checks). Now started when
+    # the B enter starts and waiting for its go file, in its own slot (place_next is often the
+    # other arm's prestarted B enter). Not taken (stop, other order) -> dropped as before.
+    c_next = None
+
+    def _start_place(self, job):
+        super()._start_place(job)
+        if (job.get('stage') == 'STAGE2_ENTER' and self.place_child is not None and
+                self.place_stage == 'STAGE2_ENTER'):
+            self._prestart_c(job)
+
+    def _prestart_c(self, job):
+        saved, self.place_next = self.place_next, None
+        try:
+            if self.c_next is not None:
+                self.place_next, self.c_next = self.c_next, None
+                self._drop_place_next('a newer C prestart')
+            self._prestart_place(job, 'STAGE3_PLACE')
+        finally:
+            self.c_next, self.place_next = self.place_next, saved
+
+    def _take_place_next(self, stage, args, folder):
+        if stage != 'STAGE3_PLACE' or self.c_next is None:
+            return super()._take_place_next(stage, args, folder)
+        saved, self.place_next, self.c_next = self.place_next, self.c_next, None
+        try:
+            return super()._take_place_next(stage, args, folder)
+        finally:
+            if self.place_next is not None and self.place_next is not saved:
+                self._drop_place_next('not this C')        # other arm / folder
+            self.place_next = saved
+
+    def _drop_c_next(self, why):
+        if self.c_next is None:
+            return
+        saved, self.place_next, self.c_next = self.place_next, self.c_next, None
+        try:
+            self._drop_place_next(why)
+        finally:
+            self.place_next = saved
+
+    def stop_motion(self):
+        super().stop_motion()
+        self._drop_c_next('stop requested')
+        if self._keep_returns and self._return_runs():
+            print(f'R1: other arm failed without moving; B return of '
+                  f'{"/".join(self._return_runs())} goes on.', flush=True)
+            return
+        for arm, run in self._return_runs().items():
+            child = run['child']
+            if child.poll() is None:
+                print(f'Requesting {arm} B return worker cancellation.', flush=True)
+                child.send_signal(signal.SIGINT)
+                try:
+                    child.wait(timeout=5.)
+                except subprocess.TimeoutExpired:
+                    print(f'{arm} B return worker still active, PID={child.pid}.', flush=True)
 
     def _start_background_plan(self, placing_arm, endpoint, *, timing=None):
         if self.dual is not None:
