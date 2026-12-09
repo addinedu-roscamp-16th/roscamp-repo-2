@@ -187,9 +187,8 @@ class FakeWorkcellNode(Node):
                 self._forced_err.add(arm)
                 self._error_until[arm] = math.inf
                 self._state[arm] = STATE_ERROR
-        run = self._run
-        if run is not None:
-            run.halt.set()
+            if self._run is not None:  # 결과 직전 _run 비우기와 같은 잠금
+                self._run.halt.set()
 
     def _modes_match(self) -> bool:
         with self._admin_lock:
@@ -322,9 +321,11 @@ class FakeWorkcellNode(Node):
         units, missing = self._plan(handle.request.items)
         fail_at = self._plan_failures(units)
         abort_at = self._plan_aborts(units)
-        run = self._run = _Run(handle)
-        if self._forced_err:
-            run.halt.set()  # 강제 ERROR 중에 온 목표는 담지 않는다
+        run = _Run(handle)
+        with self._state_lock:
+            self._run = run
+            if self._forced_err:
+                run.halt.set()  # 강제 ERROR 중에 온 목표는 담지 않는다
         workers = [threading.Thread(target=self._work,
                                     args=(run, arm, units[arm], fail_at.get(arm),
                                           abort_at.get(arm)), daemon=True)
@@ -336,7 +337,8 @@ class FakeWorkcellNode(Node):
         if handle.is_cancel_requested and self._cancel_at is not None:
             # 실제 팔은 멈추는 데 시간이 걸리고 그동안 서버는 바쁘다.
             self._sc.sleep_until(self._cancel_at + self._cfg.cancel_seconds, self._running)
-        self._run = None  # 이 뒤에 온 강제 ERROR는 끝난 목표 뒤의 일이다
+        with self._state_lock:
+            self._run = None  # 이 뒤에 온 강제 ERROR는 끝난 목표 뒤의 일이다
         if run.halt.is_set():
             time.sleep(ERROR_FIRST_S)  # ERROR를 본 관제에는 늦은 결과다
 
@@ -400,7 +402,7 @@ class FakeWorkcellNode(Node):
                 break
             if not self._enter_basket_space(run):
                 if run.halt.is_set():
-                    self._holding[arm] = True  # 바구니 공간을 기다리다 강제 ERROR: 쥔 채 멈춘다
+                    self._hold(arm)  # 바구니 공간을 기다리다 강제 ERROR: 쥔 채 멈춘다
                     with run.lock:
                         run.uncertain[kind] += 1
                     return
@@ -415,7 +417,7 @@ class FakeWorkcellNode(Node):
                 self._basket_space.release()
             if not placed:
                 if run.halt.is_set():
-                    self._holding[arm] = True  # 놓기 전에 강제 ERROR: 쥔 채 멈춘다
+                    self._hold(arm)  # 놓기 전에 강제 ERROR: 쥔 채 멈춘다
                 with run.lock:
                     run.uncertain[kind] += 1
                 return
@@ -430,6 +432,12 @@ class FakeWorkcellNode(Node):
                 arm_id=arm, phase="PLACED", placed_total=total,
                 placed=order_items(snapshot)))
         self._set_state(arm, STATE_IDLE)
+
+    def _hold(self, arm: str) -> None:
+        """강제 ERROR로 쥔 채 멈춘다. 그새 fault_resolved로 풀렸으면 쥔 것으로 남기지 않는다."""
+        with self._state_lock:
+            if arm in self._forced_err:
+                self._holding[arm] = True
 
     def _enter_basket_space(self, run: _Run) -> bool:
         while self._go_on(run):

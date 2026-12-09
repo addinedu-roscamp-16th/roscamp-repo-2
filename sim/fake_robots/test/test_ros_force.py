@@ -72,6 +72,7 @@ def test_nav_fail_does_not_count_a_retreat_or_a_dock(harness, tmp_path):
 def test_a_forced_error_stops_the_wheels_and_clearing_lets_it_go_on(harness, tmp_path):
     p = start(harness, tmp_path)
     assert _set_mode(p, "TEST", "m1").accepted
+    assert wait_until(lambda: p.states, 5.0)
     handle = p.goal("O_Q")
     assert wait_until(lambda: last(p).state == RobotState.STATE_MOVING, 5.0)
     assert force(p.node, "pode1", "STATE", "ERROR", "bumper").accepted
