@@ -13,6 +13,7 @@ from fleet_core.traffic.mission import (
     NOT_PLACEABLE,
     OUT_OF_SERVICE,
     PARKED,
+    ROBOT_ERROR,
     SELF_RECOVERING,
 )
 
@@ -29,7 +30,7 @@ def release_gap(p) -> float:
 # ---- 상태 보고 받아 배치, 복구, 추적으로 나누기 ----
 class Progress:
     def on_robot_state(self, robot, x, y, yaw, state, battery=0.0, obstacle=None,
-                       local_yield="") -> None:
+                       local_yield="", detail="") -> None:
         m = self._robots.get(robot)
         if m is None:
             return
@@ -57,6 +58,9 @@ class Progress:
             self._settle_lost(m, now, state)  # 들은 그 순간 정한다. 통신이 끊겼던 로봇은 복구가 끝낸다
         if m.health.fault == OUT_OF_SERVICE:
             return
+        # 지도에 오른 로봇이 ERROR를 처음 보고하면 격리한다. 격리 뒤의 ERROR 보고는 다시 세지 않는다 (RQ-F3)
+        if state == ERROR and m.placed and not m.health.fault:
+            self._fail(m, ROBOT_ERROR, detail)
         if not m.placed:
             self._place(m)
         elif m.health.comm == COMM_LOST:

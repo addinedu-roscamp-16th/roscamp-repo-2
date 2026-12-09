@@ -19,8 +19,8 @@ class TrafficApi(Protocol):
 
     # ---- 로봇 상태 보고와 운영 입력 ----
     def on_robot_state(self, robot, x, y, yaw, state, battery=0.0, obstacle=None,
-                       local_yield="") -> None:
-        """로봇 상태 보고를 받아 지도에 올리고 위치를 따라간다."""
+                       local_yield="", detail="") -> None:
+        """로봇 상태 보고를 받아 지도에 올리고 위치를 따라간다. ERROR를 처음 보고하면 격리한다(detail은 사건 글)."""
 
     def on_clear_check(self, robot, check_id, answer) -> None:
         """막힘 지점 확인(CheckClear)의 답을 받는다."""

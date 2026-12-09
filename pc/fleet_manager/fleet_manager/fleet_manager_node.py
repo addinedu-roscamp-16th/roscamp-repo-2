@@ -389,7 +389,8 @@ class FleetManagerNode(Node):
             self.core.on_robot_state(robot, *adapters.robot_report(msg),
                                      adapters.robot_report_id(msg),
                                      *adapters.robot_obstacle(msg),
-                                     adapters.robot_local_yield(msg))
+                                     adapters.robot_local_yield(msg),
+                                     adapters.robot_error_detail(msg))
             # 같은 사유는 3 s 동안 실려 오므로 바뀔 때 한 번만 넘긴다
             note = adapters.robot_lost_note(msg)
             if note and note != self._lost_notes.get(robot):

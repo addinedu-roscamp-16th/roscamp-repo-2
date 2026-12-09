@@ -150,6 +150,11 @@ def robot_local_yield(msg) -> str:
     return msg.local_yield
 
 
+# ERROR일 때만 사유를 넘긴다(격리 사건 글, RQ-F3). 다른 상태의 detail은 빈 문자열
+def robot_error_detail(msg) -> str:
+    return msg.detail if msg.state == msg.STATE_ERROR else ""
+
+
 # 명령 유실(H1 · H2) 사유 코드만 넘긴다. 다른 detail은 빈 문자열
 def robot_lost_note(msg) -> str:
     detail = msg.detail
