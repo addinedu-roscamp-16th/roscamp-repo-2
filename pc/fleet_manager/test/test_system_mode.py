@@ -21,13 +21,16 @@ class _Log:
 
 
 def test_a_mode_is_logged_once_per_change():
-    log = _Log()
+    log, gates = _Log(), []
     node = SimpleNamespace(_mode_sync=ModeSync(["pode1"]), get_logger=lambda: log, _gate=set(),
+                           core=SimpleNamespace(set_dispatch_gate=lambda g: gates.append(set(g))),
                            _push_mode_waits=lambda: None)  # 배정 문은 이미 열린 것으로 둔다
     for mode in ("TEST", "TEST", "NORMAL"):
         FleetManagerNode._on_system_mode(node, SystemMode(mode=mode))
-    assert log.lines == ["system mode TEST, telling the robots",
-                         "system mode NORMAL, telling the robots"]
+    wait = "dispatch waits until every Pode reports it or 2 s"
+    assert log.lines == [f"system mode TEST, telling the robots; {wait}",
+                         f"system mode NORMAL, telling the robots; {wait}"]
+    assert gates == [{"mode"}], "the mode closes dispatch once; it is still closed at NORMAL"
 
 
 def test_the_node_listens_to_the_latched_system_mode():

@@ -300,7 +300,7 @@ class FleetManagerNode(Node):
         self.core.set_dispatch_gate(self._gate)
         self._push_mode_waits()
         self._mode_wait_logged_at: float | None = None
-        self._mode_came_at: float | None = None  # 모드를 받은 뒤 처음 본 때 (배정 열기 기다림)
+        self._mode_came_at: float | None = None  # 시스템 모드를 받거나 바뀐 때 (배정 열기 기다림)
         self._held_arm_goals: list[FillCmd | SwapCmd] = []  # 팔의 모드 보고를 기다리는 담기 · 교환 목표
         self._set_mode = {r: self.create_client(SetMode, name("robot_set_mode", robot=r),
                                                 callback_group=inbox)
@@ -459,7 +459,13 @@ class FleetManagerNode(Node):
 
     def _on_system_mode(self, msg: SystemMode) -> None:
         if self._mode_sync.on_system_mode(msg.mode):
-            self.get_logger().info(f"system mode {msg.mode}, telling the robots")
+            # 받거나 바뀌면 Pode가 모두 맞출 때까지(최대 MODE_SETTLE_S) 배정을 닫는다
+            self._mode_came_at = time.monotonic()
+            if GATE_MODE not in self._gate:
+                self._gate.add(GATE_MODE)
+                self.core.set_dispatch_gate(self._gate)
+            self.get_logger().info(f"system mode {msg.mode}, telling the robots; dispatch waits "
+                                   f"until every Pode reports it or {MODE_SETTLE_S:.0f} s")
         self._push_mode_waits()
 
     def _open_after_settle(self, now: float) -> None:
@@ -468,10 +474,8 @@ class FleetManagerNode(Node):
         먼저 맞춘 로봇이 첫 건을 다 가져가지 않게, 시작 배정은 모두가 맞춘 뒤에 한다 (RQ-F2).
         """
         mode = self._mode_sync.system_mode
-        if mode is None or GATE_MODE not in self._gate:
+        if mode is None or GATE_MODE not in self._gate or self._mode_came_at is None:
             return
-        if self._mode_came_at is None:
-            self._mode_came_at = now
         settled = self._mode_sync.pods_settled(now)
         if not settled and now - self._mode_came_at < MODE_SETTLE_S:
             return

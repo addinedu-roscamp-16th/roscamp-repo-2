@@ -319,16 +319,15 @@ def test_dispatch_is_closed_until_the_system_mode_comes_and_pode_waits_follow_th
 
 
 def test_dispatch_opens_two_seconds_after_the_mode_when_a_pode_never_matches_it():
-    """RQ-F2 (가): 먼저 맞춘 로봇이 첫 건을 다 가져가지 않게 모두 맞출 때까지 닫되, 2초가 지나면 연다."""
+    """RQ-F2 (가): 먼저 맞춘 로봇이 첫 건을 다 가져가지 않게 모두 맞출 때까지 닫되, 모드를 받고 2초가 지나면 연다."""
     from fleet_manager.fleet_manager_node import MODE_SETTLE_S
     fms, _, _, _, stop = node_with_spied_sends()
     logged = []
     fms.get_logger().info = lambda text, *a, **k: logged.append(text)
     try:
         assert MODE_SETTLE_S == 2.0
-        t = 1000.0
         fms._on_system_mode(SystemMode(mode="TEST"))
-        fms._sync_modes(t)
+        t = time.monotonic()
         fms._mode_sync.on_state("pode1", "UNKNOWN", "b1", t + 1.0)
         fms._sync_modes(t + 1.5)
         assert fms.core.dispatch_gate == frozenset({"mode"})
@@ -339,5 +338,53 @@ def test_dispatch_opens_two_seconds_after_the_mode_when_a_pode_never_matches_it(
         assert fms.core.dispatch_gate == frozenset()
         assert fms.core.traffic._robots["pode1"].mode_wait is True, "pode1 itself still waits"
         assert any("not every Pode reports it after 2 s" in text for text in logged)
+    finally:
+        stop()
+
+
+def test_the_two_seconds_count_from_when_the_mode_came_even_if_the_first_check_is_late():
+    fms, _, _, _, stop = node_with_spied_sends()
+    try:
+        fms._on_system_mode(SystemMode(mode="TEST"))
+        fms._sync_modes(time.monotonic() + 2.1)  # 모드를 받은 뒤 첫 확인이 2초 넘게 늦었다
+        assert fms.core.dispatch_gate == frozenset()
+    finally:
+        stop()
+
+
+def test_a_new_system_mode_closes_dispatch_again_until_every_pode_reports_it():
+    """모드가 바뀌어도 먼저 맞춘 로봇이 새 건을 다 가져가지 않게 다시 닫고, 그때부터 2초를 다시 센다."""
+    fms, _, _, _, stop = node_with_spied_sends()
+    try:
+        fms._on_system_mode(SystemMode(mode="TEST"))
+        t = time.monotonic()
+        fms._mode_sync.on_state("pode1", "TEST", "b1", t)
+        fms._sync_modes(t)
+        assert fms.core.dispatch_gate == frozenset()
+        fms._on_system_mode(SystemMode(mode="NORMAL"))
+        t2 = time.monotonic()
+        assert fms.core.dispatch_gate == frozenset({"mode"}), "the new mode closes dispatch"
+        fms._mode_sync.on_state("pode1", "TEST", "b1", t2 + 0.5)
+        fms._sync_modes(t2 + 0.5)
+        assert fms.core.dispatch_gate == frozenset({"mode"}), "pode1 still reports the old mode"
+        fms._mode_sync.on_state("pode1", "NORMAL", "b1", t2 + 1.0)
+        fms._sync_modes(t2 + 1.0)
+        assert fms.core.dispatch_gate == frozenset()
+    finally:
+        stop()
+
+
+def test_a_mode_change_while_waiting_restarts_the_two_seconds():
+    fms, _, _, _, stop = node_with_spied_sends()
+    try:
+        fms._on_system_mode(SystemMode(mode="TEST"))
+        t = time.monotonic()
+        fms._sync_modes(t + 1.5)
+        fms._on_system_mode(SystemMode(mode="NORMAL"))
+        t2 = time.monotonic()
+        fms._sync_modes(t2 + 1.5)
+        assert fms.core.dispatch_gate == frozenset({"mode"}), "only 1.5 s since the new mode"
+        fms._sync_modes(t2 + 2.0)
+        assert fms.core.dispatch_gate == frozenset()
     finally:
         stop()
