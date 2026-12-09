@@ -1,0 +1,72 @@
+Phony 입고 단독 시험 — phony_fleet 대비 바뀐 점 (2026-12-09)
+브랜치: feat/phony-inbound-traj-2026-12-09  (기준: origin/phony_fleet 8014425 "Add files via upload")
+
+관제 노드(swap_node.py), pi_scripts/put_empty.py, pi_scripts/take_full.py 는 바꾸지 않았다.
+노드로 돌리는 기존 동작은 아래 1번 바구니 인식만 바뀐다.
+
+
+1. 바구니 인식 — arm/phony/phony/basket_vision.py (수정)
+--------------------------------------------------------
+(1) 화면을 자르지 않고 전체에서 찾은 뒤, 상자 중심 x로 LEFT/RIGHT를 나눈다.
+    - 원본: DIVIDER(가운데 선)에서 화면을 잘라 왼쪽·오른쪽을 따로 검출.
+      → 선에 걸친 바구니는 잘려서 인식 안 됨. 잘린 선이 윤곽을 닫아 가짜 상자가 생기기도 함.
+    - 지금: 전체 화면에서 검출 → 상자 중심 x < DIVIDER 이면 LEFT, 아니면 RIGHT.
+    - 원본 방식으로 돌리려면 환경변수 PHONY_WHOLE_FRAME=0.
+(2) 에지 마스크 값 변경
+    - Canny 30,100 → 20,60 / 닫힘 커널 5x5 → 7x7
+    - 흰 바구니·흰 벽처럼 대비가 약한 윗변이 끊겨 LEFT가 깜빡이던 문제.
+      같은 영상 200프레임에서 LEFT 인식 103 → 200, 안정 판정 4 → 192.
+    - 나머지 조건(크기·비율·사각형·중복 제거·9프레임 안정화)은 원본 그대로.
+
+
+2. 입고 관절각 — arm/phony/phony/inbound_poses.py (새 파일)
+--------------------------------------------------------
+- 손으로 녹화한 궤적(jsonl, 0.2초 간격)에서 팔이 멈춘 자세를 뽑아 관절각으로 씀.
+  파일 이름 _2 = 위층, _1 = 아래층.
+- 층은 그 쪽 바구니 개수로 자동 선택: 2개 = 위층, 1개 = 아래층.
+- 동작 순서:
+  HOME(0,0,0,0,0,0) → 그리퍼 열기 → (경유점) → ABOVE(바구니 위) → PICK → 그리퍼 닫기
+  → 들어 올리기 → (경유점) → PINKY_ABOVE(핑키 위) → PLACE → 그리퍼 열기
+  → PINKY_ABOVE → HOME
+- RIGHT 아래층: right_1.jsonl 재녹화(v5) 기준, 현장 시험으로 확정.
+    PICK  = 녹화값보다 25mm 위  [-97.82, -30.33, -63.56, 0.26, -6.28, -2.42]
+    PLACE = 녹화값에서 앞 10mm + 로봇 기준 왼쪽 10mm  [7.0, -60.32, -63.82, 32.09, 13.25, 94.59]
+    핑키 쪽 자세는 이 녹화 전용값(공통값 안 씀).
+- LEFT 위·아래, RIGHT 위: 처음 녹화(left_1, left_2, right_2) + 공통 핑키 자세.
+  아직 현장 확정 전.
+- 원본 swap_node.STACK_POSES · AMR_PLACE 는 건드리지 않음 (노드는 계속 원래 값 사용).
+
+
+3. 팔 실행 스크립트 — arm/phony/phony/pi_scripts/put_empty_traj.py (새 파일)
+--------------------------------------------------------
+- put_empty.py 를 복사. 도착 확인(허용 3°, 45초 시간 초과), 그리퍼 열기/닫기,
+  오류 시 mc.stop() 은 원본 그대로.
+- 바뀐 점: 고정된 7단계 대신 PC가 넘겨 주는 plan(단계 목록)을 차례로 실행.
+  단계마다 [STEP i/n] 출력. [PHONY_STAGE] EMPTY_PICKED / EMPTY_PLACED 는 그대로 출력.
+
+
+4. 단독 시험 도구 — arm/phony/phony/vision_test.py, vision_debug.py (새 파일)
+--------------------------------------------------------
+- vision_test: 노드 없이 카메라 화면을 보면서 SPACE로 입고 1회 실행.
+  STABLE(초록)이고 바구니가 1~2개일 때만 실행. 실행 중 Q/ESC → Pi에 Ctrl-C → mc.stop().
+    python3 -m phony.vision_test --show-plan   # 네 경우의 동작 순서·관절각만 출력 (팔 안 움직임)
+    python3 -m phony.vision_test --view-only   # 인식만
+    python3 -m phony.vision_test               # SPACE = 팔 동작
+  옵션: --side, --no-fallback, --no-transit, --no-home, --place-fwd
+  주의: 노드(swap_node)를 먼저 끌 것 (같은 UDP 포트, 같은 팔).
+- vision_debug: 인식 마스크·후보를 화면에 그려 보는 도구.
+- setup.py: console_scripts 에 vision_test 등록 (ros2 run phony vision_test).
+- docs/실행_혼자.md: 단독 시험 안내 추가.
+
+
+5. 녹화 데이터 — right_1.jsonl (교체)
+--------------------------------------------------------
+- RIGHT 아래층을 다시 녹화(v5)한 파일로 교체.
+- left_1, left_2, right_2 는 올라와 있는 것과 같아서 그대로 둠.
+
+
+참고: 카메라가 1fps로 느렸던 원인
+--------------------------------------------------------
+코드 문제 아님. multiudpsink 한 개에 꺼진 노트북(192.168.0.10)과 Wi-Fi 노트북을
+같이 넣으면 소켓이 막혀 ~1fps가 됨 (CPU 0%). 목적지마다 tee + queue leaky + udpsink
+따로 두는 방식으로 송신하면 30fps.
