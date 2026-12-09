@@ -141,15 +141,28 @@ def test_the_dock_node_robots_argument_is_declared_and_empty_by_default():
     assert value == ""
 
 
-def test_one_robot_may_not_have_both_the_dock_stand_in_and_the_dock_node():
-    """같은 로봇에 대역(real_dock_wait)과 도킹 노드를 같이 띄우면 Dock 서버가 둘이 된다."""
+def test_one_robot_may_not_have_two_dock_servers_from_this_launch():
+    """대역(real_dock_wait) · 가짜 Pode · 도킹 노드 가운데 둘이 같은 로봇이면 Dock 서버가 둘이 된다."""
     module = _pc_launch()
-    with pytest.raises(RuntimeError, match="pode2"):
-        module._dock_robots("pode1 pode2", "pode2 pode3", "pode1 pode2 pode3")
+    robots = "pode1 pode2 pode3"
+    with pytest.raises(RuntimeError, match="pode2.*dock_wait_robots"):
+        module._dock_robots("pode1 pode2", "pode2 pode3", robots, [])
+    with pytest.raises(RuntimeError, match="pode3.*fake_robots"):
+        module._dock_robots("", "pode3", robots, ["pode1", "pode3"])
+    with pytest.raises(RuntimeError, match="pode2.*twice"):
+        module._dock_robots("", "pode2 pode2", robots, [])
     with pytest.raises(RuntimeError, match="pode4"):
-        module._dock_robots("", "pode4", "pode1 pode2 pode3")
-    assert module._dock_robots("pode1", "pode2 pode3", "pode1 pode2 pode3") == ["pode2", "pode3"]
-    assert module._dock_robots("pode1 pode2", "", "pode1 pode2") == []
+        module._dock_robots("", "pode4", robots, [])
+    assert module._dock_robots("pode1", "pode2 pode3", robots, ["pode1"]) == ["pode2", "pode3"]
+    assert module._dock_robots("pode1 pode2", "", "pode1 pode2", ["pode1"]) == []
+
+
+def test_fake_robots_count_only_when_the_fakes_run():
+    module = _pc_launch()
+    assert module._running_fakes({"use_fake": "true", "fake_robots": "pode1 pode2"}.get) == [
+        "pode1", "pode2"]
+    assert module._running_fakes({"use_fake": "true", "fake_robots": "none"}.get) == []
+    assert module._running_fakes({"use_fake": "false", "fake_robots": "pode1"}.get) == []
 
 
 def test_each_dock_node_robot_gets_the_dock_launch_of_pode_dock(tmp_path):
