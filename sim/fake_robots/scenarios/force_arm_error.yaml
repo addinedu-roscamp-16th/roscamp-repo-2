@@ -1,0 +1,44 @@
+# 강제 입력 양팔 ERROR (RQ-F4, 요청서 5장): O-001(A 4개)을 담는 중, 1개를 놓고 2개째를 놓는 동안 운영자가
+# arm_left에 ERROR를 넣는다. 두 팔이 ERROR로 쥔 채 멈추고 담기 목표는 CANCELED로 늦게 끝난다.
+# 관제는 ERROR를 먼저 보고 ARM_ERROR → HELD(ARM_FAULT), 늦은 결과는 수량에 넣지 않는다.
+# central(가짜)이 force_ship_after_s 뒤 강제 출고를 불러 O-001은 PARTIAL(놓은 1개)이다.
+# ARM_ERROR 10초 뒤 운영자가 두 팔에 [장애 처리 완료]를 부르면 O-002가 배차되어 출고된다.
+map: d2  # D2 배치용 시나리오(기본 배치는 v7)
+seed: 31
+speed_factor: 5.0
+timeout_s: 900
+stock: {arm_left: {A: 6, B: 6}, arm_right: {C: 6, D: 6}}
+force_ship_after_s: 20
+orders:
+  - {at_s: 0, id: O-001, items: {A: 4}}
+  - {at_s: 5, id: O-002, items: {C: 1}}
+robots:
+  pode1: {start: P-1, speed_scale: 1.0, pose_noise_m: 0.03}
+  pode2: {start: P-2, speed_scale: 0.9, pose_noise_m: 0.03}
+  pode3: {start: P-3, speed_scale: 1.0, pose_noise_m: 0.03}
+# 한 개에 8초(집기 4 · 놓기 4): 첫 배차(약 12.7 s)부터 2개째 놓기는 약 24.7 ~ 28.7 s다
+arm: {seconds_per_item: 8.0, swap_seconds: 8.0, fail_rate: 0.0}
+dock: {duration_s: 1.0, error_cm: 1.0}
+faults:
+  - {at_s: 26.5, robot: arm_left, type: operator_force, kind: STATE, key: ERROR, value: test}
+  - {at_s: 10, arm: arm_left, type: operator_fault_resolved, after_event: ARM_ERROR}
+  - {at_s: 10, arm: arm_right, type: operator_fault_resolved, after_event: ARM_ERROR}
+expect:
+  robot_idle: null  # 고장 시나리오는 ROBOT_IDLE을 세지 않는다
+  all_orders_finished: true
+  orders_shipped: 1
+  orders_partial: 1
+  orders_held: 0
+  orders_canceled: 0
+  robots_isolated: 0
+  fifo_violations: 0
+  zone_holder_max: 1
+  released_without_position_check: 0
+  unheld_zone_pose: 0
+  fill_dispatch_while_arm_error: 0
+  fill_dispatch_after_resolved_min: 1
+  events_include: [ARM_ERROR, ORDER_HELD, FORCE_SHIP, ORDER_PARTIAL]
+  event_counts: {FILL_RETRY: 0, ORDER_HELD: 1, FORCE_SHIP: 1, ROBOT_ISOLATED: 0}
+  order_results: {O-001: PARTIAL, O-002: SHIPPED}
+  hold_reasons: {O-001: ARM_FAULT}
+  forced_keys_seen: {arm_left: [ERROR], arm_right: [ERROR]}
