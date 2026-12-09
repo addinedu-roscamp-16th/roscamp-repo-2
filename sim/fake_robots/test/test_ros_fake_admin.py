@@ -49,10 +49,10 @@ def test_force_and_charge_end_need_the_test_mode(harness, tmp_path):
     assert res.reason == "NOT_TEST_MODE"
     assert _set_mode(p, "TEST", "m1").accepted
     res = ask(p, ForceInput, "robot_force", "robot", request_id="f2", robot_id="pode1",
-              kind="CONDITION", key="battery", value="20")
+              kind="CONDITION", key="nav_fail", value="2")
     assert res.accepted
-    assert wait_until(lambda: list(p.states[-1][1].forced) == ["battery"], 5.0)
+    assert wait_until(lambda: list(p.states[-1][1].forced) == ["nav_fail"], 5.0)
     pode = next(n for n in harness.nodes if hasattr(n, "_admin"))
-    assert pode._admin.forced_values == {"battery": "20"}
+    assert pode._admin.forced_values == {"nav_fail": "2"}
     assert ask(p, RobotCommand, "pode_charge_end", "pode", request_id="c2",
                robot_id="pode1").accepted

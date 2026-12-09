@@ -18,7 +18,7 @@ from fleet_core.common.contract import to_ros_qos
 from fleet_interfaces.action import FillBasket
 from fleet_interfaces.msg import ArmState, OrderItem
 from fleet_interfaces.srv import RobotCommand, SetMode
-from pode_fsm.admin import MODE_MISMATCH, AdminState
+from pode_fsm.admin import FORCE_STATE, MODE_MISMATCH
 from rclpy.action import ActionServer, CancelResponse, GoalResponse
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
@@ -26,6 +26,7 @@ from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from std_msgs.msg import String
 
+from fake_robots.fake_admin import ERROR, PAIR_ARM_KEYS, FakeAdmin, mount_force
 from fake_robots.common import (
     STOCK_TOPIC,
     ScenarioClock,
@@ -47,6 +48,7 @@ STATE_PLACING = "PLACING"
 STATE_ERROR = "ERROR"
 STATE_PERIOD_S = 0.2  # IR-34: 초당 5번
 RESULT_FIRST_S = 0.1  # 실제 초. 고장 결과가 관제에 먼저 닿은 뒤 ERROR를 보인다
+ERROR_FIRST_S = 0.5  # 실제 초. 강제 ERROR는 상태가 관제에 먼저 닿은 뒤 결과를 낸다
 
 STOCK_QOS = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
                        durability=DurabilityPolicy.TRANSIENT_LOCAL)
@@ -66,6 +68,7 @@ class _Run:
         self.errored: list[str] = []  # 이 목표에서 고장 난 팔
         self.fault = threading.Event()
         self.abort = threading.Event()  # 운영자 강제 종료: 두 팔 모두 멈추고 팔은 ERROR가 아니다
+        self.halt = threading.Event()  # 강제 ERROR: 두 팔이 쥔 채 멈추고 목표는 CANCELED
         self.lock = threading.Lock()
 
 
@@ -95,16 +98,26 @@ class FakeWorkcellNode(Node):
         self._state = dict.fromkeys(self._arms, STATE_IDLE)
         self._error_until = dict.fromkeys(self._arms, 0.0)
         self._resolved_n = dict.fromkeys(self._arms, 0)  # fault_resolved로 ERROR를 푼 횟수
+        self._forced_err: set[str] = set()  # 강제 ERROR로 멈춘 팔. fault_resolved까지 남는다
+        self._holding = dict.fromkeys(self._arms, False)  # 강제 ERROR로 놓다가 쥔 채 멈췄다
+        self._run: _Run | None = None
         self._cancel_at: float | None = None
         self._boot_id = str(uuid.uuid4())
         self._order_id = ""
         self._placed = dict.fromkeys(self._arms, 0)
-        # 팔마다 pode_fsm과 같은 규칙의 운영 모드와 요청 번호 기억(IR-72)
-        self._admin = {arm: AdminState(arm, self._boot_id) for arm in self._arms}
+        # 팔마다 pode_fsm과 같은 규칙의 운영 모드와 요청 번호 기억(IR-72).
+        # 강제 값은 두 팔 공용이고 두 팔이 모두 TEST일 때만 받는다
+        self._admin = {arm: FakeAdmin(arm, self._boot_id, keys=PAIR_ARM_KEYS,
+                                      testing=self._both_test, on_force=self._on_force)
+                       for arm in self._arms}
+        shared: dict[str, str] = {}
+        for admin in self._admin.values():
+            admin.forced_values = shared
         self._admin_lock = threading.Lock()
         for arm in self._arms:
             self.create_service(SetMode, contract.name("robot_set_mode", robot=arm),
                                 lambda req, res, a=arm: self._on_set_mode(a, req, res))
+            mount_force(self, contract, self._admin[arm], self._admin_lock)
             # [장애 처리 완료]: ERROR를 푼다
             self.create_service(RobotCommand, contract.name("arm_fault_resolved", arm=arm),
                                 lambda req, res, a=arm: self._on_fault_resolved(a, req, res))
@@ -142,7 +155,8 @@ class FakeWorkcellNode(Node):
 
     def _set_state(self, arm: str, state: str) -> None:
         with self._state_lock:
-            self._state[arm] = state
+            if arm not in self._forced_err:
+                self._state[arm] = state
 
     def _tick(self) -> None:
         t = self._sc.now()
@@ -159,6 +173,23 @@ class FakeWorkcellNode(Node):
         response.detail = reply.detail
         response.request_id = request.request_id
         return response
+
+    def _both_test(self) -> bool:
+        """두 팔 모두 TEST인가. _admin_lock 안에서 불린다."""
+        return all(self._admin[arm].mode == "TEST" for arm in self._arms)
+
+    def _on_force(self, kind: str, key: str, _value: str) -> None:
+        """강제 ERROR: 두 팔을 ERROR로 두고 쥔 채 멈춘다. 지워도 fault_resolved까지 남는다."""
+        if kind != FORCE_STATE or key != ERROR:
+            return
+        with self._state_lock:
+            for arm in self._arms:
+                self._forced_err.add(arm)
+                self._error_until[arm] = math.inf
+                self._state[arm] = STATE_ERROR
+        run = self._run
+        if run is not None:
+            run.halt.set()
 
     def _modes_match(self) -> bool:
         with self._admin_lock:
@@ -179,6 +210,8 @@ class FakeWorkcellNode(Node):
         with self._state_lock:
             self._resolved_n[arm] += 1
             self._error_until[arm] = 0.0
+            self._forced_err.discard(arm)
+            self._holding[arm] = False
             if self._state[arm] == STATE_ERROR:
                 self._state[arm] = STATE_IDLE
         response.accepted = True
@@ -190,15 +223,16 @@ class FakeWorkcellNode(Node):
         stamp = self.get_clock().now().to_msg()
         for arm in self._arms:
             state = self._state[arm]
-            holding = state == STATE_PLACING
+            holding = state == STATE_PLACING or self._holding[arm]
             with self._admin_lock:
-                mode, last_id = self._admin[arm].mode, self._admin[arm].last_request_id
+                admin = self._admin[arm]
+                mode, last_id, forced = admin.mode, admin.last_request_id, admin.forced
             self._state_pubs[arm].publish(ArmState(
                 arm_id=arm, boot_id=self._boot_id, state=state,
                 detail=REASON_ARM_FAULT if state == STATE_ERROR else "", lock=True,
                 gripper=ArmState.GRIPPER_CLOSED if holding else ArmState.GRIPPER_OPEN,
                 holding=holding, order_id=self._order_id, placed_total=self._placed[arm],
-                mode=mode, last_request_id=last_id, stamp=stamp))
+                mode=mode, last_request_id=last_id, forced=forced, stamp=stamp))
 
     def _publish_stock(self, arm: str) -> None:
         with self._stock_lock:
@@ -288,7 +322,9 @@ class FakeWorkcellNode(Node):
         units, missing = self._plan(handle.request.items)
         fail_at = self._plan_failures(units)
         abort_at = self._plan_aborts(units)
-        run = _Run(handle)
+        run = self._run = _Run(handle)
+        if self._forced_err:
+            run.halt.set()  # 강제 ERROR 중에 온 목표는 담지 않는다
         workers = [threading.Thread(target=self._work,
                                     args=(run, arm, units[arm], fail_at.get(arm),
                                           abort_at.get(arm)), daemon=True)
@@ -297,6 +333,9 @@ class FakeWorkcellNode(Node):
             worker.start()
         for worker in workers:
             worker.join()
+        self._run = None
+        if run.halt.is_set():
+            time.sleep(ERROR_FIRST_S)  # ERROR를 본 관제에는 늦은 결과다
         if handle.is_cancel_requested and self._cancel_at is not None:
             # 실제 팔은 멈추는 데 시간이 걸리고 그동안 서버는 바쁘다.
             self._sc.sleep_until(self._cancel_at + self._cfg.cancel_seconds, self._running)
@@ -334,7 +373,7 @@ class FakeWorkcellNode(Node):
 
     def _go_on(self, run: _Run) -> bool:
         return (self._running() and not run.fault.is_set() and not run.abort.is_set()
-                and not run.handle.is_cancel_requested)
+                and not run.halt.is_set() and not run.handle.is_cancel_requested)
 
     def _work(self, run: _Run, arm: str, kinds: list[str], fail_at: int | None,
               abort: tuple[int, bool] | None = None) -> None:
@@ -363,11 +402,14 @@ class FakeWorkcellNode(Node):
                 break
             try:
                 self._set_state(arm, STATE_PLACING)
-                placed = self._sc.sleep_until(self._sc.now() + half, self._running)
+                placed = self._sc.sleep_until(
+                    self._sc.now() + half, lambda: self._running() and not run.halt.is_set())
                 self._set_state(arm, STATE_IDLE)
             finally:
                 self._basket_space.release()
             if not placed:
+                if run.halt.is_set():
+                    self._holding[arm] = True  # 놓기 전에 강제 ERROR: 쥔 채 멈춘다
                 with run.lock:
                     run.uncertain[kind] += 1
                 return
