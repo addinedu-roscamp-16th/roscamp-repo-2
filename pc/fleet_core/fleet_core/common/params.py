@@ -68,7 +68,7 @@ class FleetParams:
     input_pose_margin_m: float = 1.0
     stall_s: float = 12.0
     stall_move_m: float = 0.05
-    dock_stall_s: float = 15.0
+    dock_stall_s: float = 130.0
     blocked_mark_s: float = 10.0
     blocked_timeout_s: float = 60.0
     blocked_reset_m: float = 0.30

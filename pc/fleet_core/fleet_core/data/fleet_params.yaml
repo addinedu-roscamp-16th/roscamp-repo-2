@@ -9,7 +9,7 @@ move_retry_limit: 2           # 첫 실패 뒤 재시도 수
 move_retry_wait_s: 2.0        # 재시도 대기
 stall_s: 12.0                 # 목표가 열린 채 이만큼 제자리면 멈춤. Pode blocked_after_s보다 2 s 길어야 한다
 stall_move_m: 0.05            # 보고 위치가 이보다 덜 움직이면 제자리
-dock_stall_s: 15.0            # 도킹은 천천히 맞추므로 더 길게 본다
+dock_stall_s: 130.0           # 도킹 노드 전체 상한(goal_timeout_s 120)보다 길게. 새 단계마다 다시 셈
 blocked_mark_s: 10.0          # BLOCKED가 이만큼 이어지면 그 연결을 막힘으로 표시
 blocked_timeout_s: 60.0       # BLOCKED가 이만큼이면 ERROR(BLOCKED)
 blocked_reset_m: 0.30         # 같은 goal의 막힘 일화가 끝나려면 시작점에서 넘어야 할 거리

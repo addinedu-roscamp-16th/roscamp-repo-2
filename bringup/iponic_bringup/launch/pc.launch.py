@@ -15,6 +15,10 @@ fake_arms: arm_left와 arm_right는 함께 적는다(fill_basket 서버 하나�
 none은 가짜 팔 없음(셋 모두 실물)이다.
 monitor는 시뮬 전용 자세(/sim/truth)를 읽으므로 실물 시험에서는 false로 둔다.
 dock_wait_robots: 실물 로봇의 도킹을 PC가 대신 받는다(fake_robots real_dock_wait_node).
+dock_node_robots: 실물 로봇마다 PC에서 도킹 노드(pode_dock dock.launch.py robot:=podeN)를 띄운다. 그 로봇은
+DOCK_STUB=1로 띄운다(tools/real_pode/start.sh, 로봇 쪽 Dock 서버가 비켜 남). 같은 로봇을 dock_wait_robots에
+같이 적거나 가짜 Pode(use_fake:=true의 fake_robots)로 띄우면 Dock 서버가 둘이 되므로 띄우지 않는다.
+로봇은 robots에 있어야 한다.
 cleaners: 청소 로봇 이름. 비면(기본) 모두 운반 로봇이다. 실물 운반 2 + 청소 1은 tools/real_pode/transport_cleaner.
 bridge_stub: 가짜 central(use_fake:=true fake_central:=true)과 함께 브리지 대역(board_trips_stub, /system/mode TEST)을
 띄운다(기본 true). 진짜 브리지를 쓰거나 대역을 따로 띄우면 false. 대역도 브리지도 없으면 FMS는 /system/mode를 받지 못해
@@ -102,12 +106,54 @@ def _setup(context):
                     "dock_wait_robots", default="").perform(context),
             }.items(),
         ))
+    dock_nodes = _dock_robots(LaunchConfiguration("dock_wait_robots", default="").perform(context),
+                              LaunchConfiguration("dock_node_robots", default="").perform(context),
+                              get("robots"), _running_fakes(get))
+    if dock_nodes:
+        actions += _dock_nodes(dock_nodes, FindPackageShare("pode_dock").perform(context))
     if _stub_wanted(lambda name: LaunchConfiguration(name, default="true").perform(context)):
         actions.append(ExecuteProcess(cmd=BRIDGE_STUB, name="bridge_stub", output="screen"))
     return actions
 
 
 BRIDGE_STUB = ["python3", "-m", "service_bridge.tools.board_trips_stub"]
+
+
+def _running_fakes(get) -> list[str]:
+    """이 launch가 띄우는 가짜 Pode. 가짜 Pode도 Dock 서버를 가진다."""
+    if get("use_fake").lower() != "true" or get("fake_robots").strip().lower() == "none":
+        return []
+    return get("fake_robots").split()
+
+
+def _dock_robots(dock_wait: str, dock_node: str, robots: str, fakes: list[str]) -> list[str]:
+    """도킹 노드를 띄울 로봇. 다른 Dock 서버(대역 · 가짜 Pode)와 겹치거나, 두 번 적었거나,
+    robots에 없는 로봇이 있으면 띄우지 않는다 (S7-5)."""
+    node = dock_node.split()
+    twice = sorted({r for r in node if node.count(r) > 1})
+    if twice:
+        raise RuntimeError(f"dock_node_robots names {twice} twice: one Dock server per robot")
+    for name, others in (("dock_wait_robots", dock_wait.split()), ("fake_robots", fakes)):
+        both = sorted(set(others) & set(node))
+        if both:
+            raise RuntimeError(f"{both} in both {name} and dock_node_robots: "
+                               "one Dock server per robot, pick one")
+    unknown = sorted(set(node) - set(robots.split()))
+    if unknown:
+        raise RuntimeError(f"dock_node_robots {unknown} are not in robots")
+    return node
+
+
+def _dock_nodes(robots: list[str], share: str) -> list:
+    """로봇마다 pode_dock의 dock.launch.py를 그 이름 공간으로 띄운다."""
+    import os
+
+    path = os.path.join(share, "launch", "dock.launch.py")
+    if robots and not os.path.isfile(path):
+        raise RuntimeError(f"{path} not found: build pode_dock with its dock.launch.py first")
+    return [IncludeLaunchDescription(PythonLaunchDescriptionSource(path),
+                                     launch_arguments={"robot": robot}.items())
+            for robot in robots]
 
 
 def _stub_wanted(get) -> bool:
@@ -133,6 +179,7 @@ def generate_launch_description():
         "lookahead_s": "",  # 초
         "monitor": "true",  # 시나리오 감시 노드
         "dock_wait_robots": "",  # 도킹을 PC가 받을 실물 로봇
+        "dock_node_robots": "",  # 도킹 노드(pode_dock)를 PC에서 띄울 실물 로봇. 로봇은 DOCK_STUB=1
         "cleaners": "",  # 청소 로봇 이름(띄어 씀). 비면 모두 운반
         "bridge_stub": "true",  # 가짜 central과 함께 브리지 대역
     }

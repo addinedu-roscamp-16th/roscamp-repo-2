@@ -61,6 +61,8 @@ class FakePodeNode(PodeGoals, PodeOrder, PodeRetreat, PodeReport, Node):
         scenario = load_scenario_param(self, site)
         cfg = scenario.robots[self.robot_id]
         self._cfg, self._dock_cfg = cfg, scenario.dock
+        # 스테이션(dock_id)마다 처음 실패할 도킹 수
+        self._dock_fails_left = dict(scenario.dock.fails.get(self.robot_id, {}))
         self._rng = random.Random(f"{scenario.seed}-{self.robot_id}")
         self._faults = FaultSchedule(scenario.faults, self.robot_id)
         # 충전 자리는 주차 지점이다. low_battery가 없으면 늘 90
@@ -240,11 +242,15 @@ class FakePodeNode(PodeGoals, PodeOrder, PodeRetreat, PodeReport, Node):
                     self._end(goal, *out)
             elif goal.kind == "retreat":
                 self._retreat_step(t, dt, goal)
-            elif t >= goal.end_at:
+            elif t >= goal.end_at and not goal.handle.is_cancel_requested:
+                # 취소를 받은 도킹은 실행 쪽이 CANCELED로 끝낸다(실패 수를 쓰지 않음)
                 e = self._dock_cfg.error_cm
                 goal.error = (self._rng.gauss(e, 0.1 * e), self._rng.gauss(e, 0.1 * e),
                               self._rng.gauss(0.5, 0.1))
-                self._end(goal, True)
+                fails = self._dock_fails_left.get(goal.target_id, 0) > 0
+                if fails:
+                    self._dock_fails_left[goal.target_id] -= 1
+                self._end(goal, not fails)
 
     def _move_step(self, t: float, dt: float, goal: _Goal):
         """이동 한 틱. 끝나면 (성공, 이유), 아니면 None. order 조각도 이것으로 달린다."""

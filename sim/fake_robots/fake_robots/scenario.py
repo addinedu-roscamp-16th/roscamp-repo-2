@@ -109,12 +109,33 @@ def parse_scenario(data: dict, site, seed: int | None = None) -> Scenario:
         arm=ArmCfg(float(arm.get("seconds_per_item", 4.0)), float(arm.get("swap_seconds", 8.0)),
                    float(arm.get("fail_rate", 0.0)), float(arm.get("cancel_seconds", 0.0)),
                    bool(arm.get("error_until_resolved", False))),
-        dock=DockCfg(float(dock.get("duration_s", 3.0)), float(dock.get("error_cm", 1.0))),
+        dock=DockCfg(float(dock.get("duration_s", 3.0)), float(dock.get("error_cm", 1.0)),
+                     _dock_fails(dock.get("fails"), robots, site)),
         faults=faults,
         expect=_parse_expect(data, faults),
         force_ship_after_s=(_not_negative(data, "force_ship_after_s")
                             if "force_ship_after_s" in data else None),
     )
+
+
+def _dock_fails(raw, robots, site) -> dict:
+    """dock.fails: {로봇: {스테이션: 처음 실패할 도킹 수}}. 스테이션 이름 = Dock의 dock_id."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ScenarioError(f"dock.fails must map robots to stations, got {raw!r}")
+    for robot, per in raw.items():
+        if robot not in robots:
+            raise ScenarioError(f"dock.fails names {robot}, not a scenario robot")
+        if not isinstance(per, dict):
+            raise ScenarioError(f"dock.fails of {robot} must map stations to counts, got {per!r}")
+        for station, count in per.items():
+            if station not in site.stations:
+                raise ScenarioError(f"dock.fails of {robot} names {station}, not a station")
+            if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+                raise ScenarioError(f"dock.fails of {robot} at {station} must be a whole number "
+                                    f">= 0, got {count!r}")
+    return {robot: dict(per) for robot, per in raw.items()}
 
 
 def load_scenario(path, site=None, seed: int | None = None) -> Scenario:

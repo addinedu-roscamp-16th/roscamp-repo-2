@@ -44,6 +44,7 @@ from fleet_interfaces.srv import (  # noqa: E402
     SetMode,
     TripCommand,
 )
+from fleet_manager import fleet_manager_node  # noqa: E402
 from fleet_manager.fleet_manager_node import FleetManagerNode, make_executor  # noqa: E402
 from fleet_manager.goal_tracker import GoalTracker  # noqa: E402
 from rclpy.action import ActionServer, CancelResponse  # noqa: E402
@@ -168,6 +169,8 @@ class World(Node):
         return Retreat.Result(success=True)
 
     def _on_dock(self, handle):
+        for phase in ("SEARCH", "SETTLE"):
+            handle.publish_feedback(Dock.Feedback(phase=phase))
         handle.succeed()
         return Dock.Result(success=True)
 
@@ -497,6 +500,19 @@ def test_a_move_plan_of_a_robot_reaches_the_core(graph, monkeypatch):
     assert got[0] == ("pode1", "O-7", 3, [(0.5, 1.25), (1.0, 1.25)])
 
 
+def test_the_dock_phases_of_a_robot_reach_the_core(graph, monkeypatch):
+    seen = []
+    real = graph.fms.core.on_dock_feedback
+
+    def spy(robot, goal_id, phase):
+        seen.append((robot, phase))
+        real(robot, goal_id, phase)
+    monkeypatch.setattr(graph.fms.core, "on_dock_feedback", spy)
+    publish(graph, "RUN", {"A": 1})
+    assert wait_for(lambda: ("pode1", "SETTLE") in seen), seen
+    assert seen.index(("pode1", "SEARCH")) < seen.index(("pode1", "SETTLE"))
+
+
 def test_a_move_plan_with_a_core_that_has_no_handler_yet_is_dropped():
     """on_move_plan이 없는 코어여도 노드는 죽지 않는다."""
     node = SimpleNamespace(core=SimpleNamespace(), silent=lambda: False,
@@ -520,6 +536,35 @@ def test_a_command_loss_note_reaches_the_core_once_per_new_code():
         FleetManagerNode._on_robot_state(node, "pode1", RobotState(robot_id="pode1",
                                                                     detail=detail))
     assert notes == [("pode1", "NAV_CMD_LOST H2 seq=7"), ("pode1", "NAV_CMD_LOST H1 seq=9")]
+
+
+def test_two_dock_servers_for_one_robot_that_last_are_an_error_once_until_it_is_fixed():
+    """S7-5: 대역과 도킹 노드, 또는 DOCK_STUB=1 없이 뜬 로봇 쪽 서버가 같이 있으면 Dock 서버가 둘이 된다.
+    재시작 직후 DDS에 옛 서버가 잠깐 남는 것은 알리지 않도록 DOCK_SERVER_DUP_S 동안 이어질 때만 알린다."""
+    counts = {"/pode1/dock/_action/send_goal": 2, "/pode2/dock/_action/send_goal": 1}
+    events = []
+    node = SimpleNamespace(
+        count_services=lambda name: counts.get(name, 0), _dock={"pode1": None, "pode2": None},
+        contract=SimpleNamespace(name=lambda key, pode: f"/{pode}/{key}"),
+        _dock_dupes={}, _dock_told=set(), _dock_checked_at=None,
+        _command_event=lambda level, code, detail, source: events.append((level, code, source)))
+    check, last = FleetManagerNode._check_dock_servers, fleet_manager_node.DOCK_SERVER_DUP_S
+    check(node, 0.0)
+    check(node, last - 1.0)
+    assert events == [], "a short overlap is not told"
+    check(node, last)
+    check(node, last + 3.0)
+    assert events == [("ERROR", "DOCK_SERVER_DUPLICATE", "pode1")], "once while it lasts"
+    counts["/pode1/dock/_action/send_goal"] = 1
+    check(node, last + 6.0)
+    counts["/pode1/dock/_action/send_goal"] = 2
+    check(node, last + 7.0)
+    assert len(events) == 1, "not looked at again within the interval"
+    check(node, last + 9.0)
+    check(node, 2 * last + 8.0)
+    assert len(events) == 1, "the clock starts again after it was fixed"
+    check(node, 2 * last + 10.0)
+    assert events[1:] == [("ERROR", "DOCK_SERVER_DUPLICATE", "pode1")], "again after it was fixed"
 
 
 class _Tracker:

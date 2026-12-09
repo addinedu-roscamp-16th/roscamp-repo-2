@@ -122,3 +122,65 @@ def test_the_bridge_stub_comes_with_the_fake_central_unless_turned_off():
     assert stubs(bridge_stub="false") == []
     assert stubs(fake_central="false") == []
     assert stubs(use_fake="false") == []
+
+
+def _pc_launch():
+    spec = importlib.util.spec_from_file_location("pc_launch", PC_LAUNCH)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_dock_node_robots_argument_is_declared_and_empty_by_default():
+    """S7-5: 도킹 노드(pode_dock)를 PC에서 띄울 실물 로봇. 기본은 아무도 없다."""
+    declared = {a.name: a.default_value for a in _pc_launch().generate_launch_description().entities
+                if hasattr(a, "default_value")}
+    assert "dock_node_robots" in declared
+    context = LaunchContext()
+    value = perform_substitutions(context, declared["dock_node_robots"])
+    assert value == ""
+
+
+def test_one_robot_may_not_have_two_dock_servers_from_this_launch():
+    """대역(real_dock_wait) · 가짜 Pode · 도킹 노드 가운데 둘이 같은 로봇이면 Dock 서버가 둘이 된다."""
+    module = _pc_launch()
+    robots = "pode1 pode2 pode3"
+    with pytest.raises(RuntimeError, match="pode2.*dock_wait_robots"):
+        module._dock_robots("pode1 pode2", "pode2 pode3", robots, [])
+    with pytest.raises(RuntimeError, match="pode3.*fake_robots"):
+        module._dock_robots("", "pode3", robots, ["pode1", "pode3"])
+    with pytest.raises(RuntimeError, match="pode2.*twice"):
+        module._dock_robots("", "pode2 pode2", robots, [])
+    with pytest.raises(RuntimeError, match="pode4"):
+        module._dock_robots("", "pode4", robots, [])
+    assert module._dock_robots("pode1", "pode2 pode3", robots, ["pode1"]) == ["pode2", "pode3"]
+    assert module._dock_robots("pode1 pode2", "", "pode1 pode2", ["pode1"]) == []
+
+
+def test_fake_robots_count_only_when_the_fakes_run():
+    module = _pc_launch()
+    assert module._running_fakes({"use_fake": "true", "fake_robots": "pode1 pode2"}.get) == [
+        "pode1", "pode2"]
+    assert module._running_fakes({"use_fake": "true", "fake_robots": "none"}.get) == []
+    assert module._running_fakes({"use_fake": "false", "fake_robots": "pode1"}.get) == []
+
+
+def test_each_dock_node_robot_gets_the_dock_launch_of_pode_dock(tmp_path):
+    module = _pc_launch()
+    launch = tmp_path / "launch" / "dock.launch.py"
+    launch.parent.mkdir()
+    launch.write_text("", encoding="utf-8")
+    includes = module._dock_nodes(["pode2", "pode3"], str(tmp_path))
+    context = LaunchContext()
+
+    def text(value):
+        return perform_substitutions(context, normalize_to_list_of_substitutions(value))
+
+    assert [dict((text(k), text(v)) for k, v in i.launch_arguments) for i in includes] == [
+        {"robot": "pode2"}, {"robot": "pode3"}]
+    assert module._dock_nodes([], str(tmp_path)) == []
+
+
+def test_a_pode_dock_without_the_dock_launch_is_refused_with_the_reason(tmp_path):
+    with pytest.raises(RuntimeError, match="dock.launch.py"):
+        _pc_launch()._dock_nodes(["pode2"], str(tmp_path))

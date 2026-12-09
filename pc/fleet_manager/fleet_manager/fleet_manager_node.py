@@ -107,6 +107,9 @@ SLOW_TICK_WARN_S = 5.0  # 느린 틱 경고 사이 최소 간격
 GATE_MODE = "mode"  # 배정을 닫는 이유: /system/mode를 아직 못 받음 (RQ-F2)
 MODE_WAIT_LOG_S = 5.0  # 모드를 받기 전 MODE_WAIT 로그 간격
 MODE_SETTLE_S = 2.0  # 모드를 받은 뒤 Pode가 모두 맞추길 기다리는 한도. 지나면 배정을 연다 (RQ-F2)
+DOCK_SERVER_CHECK_S = 2.0  # 로봇마다 Dock 서버가 하나인지 보는 간격 (S7-5)
+# 겹침이 이만큼 이어져야 알린다. 꺼진 노드가 DDS 그래프에 남는 시간(Fast DDS 기본 lease 20 s)보다 길게
+DOCK_SERVER_DUP_S = 30.0
 COMMAND_REPORTS_KEPT = 100  # 최근 관리 명령 결과를 기억하는 수(시험 · 확인용). 브리지 송신은 보고 대기열이 맡음
 POD_MOVING = (RobotState.STATE_MOVING, RobotState.STATE_DOCKING, RobotState.STATE_RECOVERING)
 ARM_STOPPED = (ArmState.STATE_IDLE, ArmState.STATE_PAUSED, ArmState.STATE_ERROR)
@@ -190,6 +193,9 @@ class FleetManagerNode(Node):
         self._pending = {}  # 요청 번호 → (종류, 답을 기다리는 future)
         self._not_ready_logged = set()  # central가 NOT_READY로 답한 ReportOrder의 order_id (INFO는 처음 한 번만)
         self._reached = set()
+        self._dock_dupes: dict[str, float] = {}  # Dock 서버가 둘 이상으로 보이기 시작한 시각
+        self._dock_told: set[str] = set()  # 그 겹침을 이미 알린 로봇
+        self._dock_checked_at: float | None = None
         self._last_zones = None
         self._last_assignments = None
         self._pode_states = {}
@@ -501,6 +507,26 @@ class FleetManagerNode(Node):
             rows.append((arm, msg, fresh, *self.core.arm_task(arm)))
         return rows
 
+    # ---- 로봇마다 Dock 서버는 하나: 대역과 도킹 노드, 또는 DOCK_STUB 없는 로봇 쪽 서버가 겹치면 알린다 ----
+    def _check_dock_servers(self, now: float) -> None:
+        if self._dock_checked_at is not None and now - self._dock_checked_at < DOCK_SERVER_CHECK_S:
+            return
+        self._dock_checked_at = now
+        for robot in self._dock:
+            name = self.contract.name("dock", pode=robot)
+            count = self.count_services(f"{name}/_action/send_goal")
+            if count <= 1:
+                self._dock_dupes.pop(robot, None)
+                self._dock_told.discard(robot)
+                continue
+            since = self._dock_dupes.setdefault(robot, now)
+            if robot not in self._dock_told and now - since >= DOCK_SERVER_DUP_S:
+                self._dock_told.add(robot)
+                self._command_event(
+                    "ERROR", "DOCK_SERVER_DUPLICATE",
+                    f"{count} Dock servers on {name}: run either the dock stand-in or the dock "
+                    "node, and start the robot with DOCK_STUB=1", robot)
+
     def _reachable(self, robot) -> bool:
         if (robot not in self._reached and self._move[robot].server_is_ready()
                 and self._dock[robot].server_is_ready()):
@@ -795,6 +821,7 @@ class FleetManagerNode(Node):
         if now > 0.0 and not self.silent():
             self._sync_modes(time.monotonic())
             self._check_arms_lost()
+            self._check_dock_servers(time.monotonic())
             for command in self.core.tick():
                 self._dispatch(command, now)
             # 코어가 낸 취소 · 타임아웃을 먼저 처리한 뒤 보낸다
@@ -961,9 +988,10 @@ class FleetManagerNode(Node):
                            self._move_done, self._robot_rejected,
                            feedback=partial(self._post, self._on_move_feedback, key))
             case DockCmd():
-                self._send(self._dock[command.robot], adapters.dock_goal(command),
-                           (command.robot, command.goal_id), self._dock_done,
-                           self._robot_rejected)
+                key = (command.robot, command.goal_id)
+                self._send(self._dock[command.robot], adapters.dock_goal(command), key,
+                           self._dock_done, self._robot_rejected,
+                           feedback=partial(self._post, self._on_dock_feedback, key))
             case RetreatCmd():
                 self._send(self._retreat[command.robot], adapters.retreat_goal(command),
                            (command.robot, command.goal_id), self._retreat_done,
@@ -1094,6 +1122,9 @@ class FleetManagerNode(Node):
     # ---- 액션 goal 보내기와 feedback, 수락, 결과 받기 ----
     def _on_move_feedback(self, key, msg) -> None:
         self.core.on_move_feedback(key[0], key[1], *adapters.move_feedback(msg.feedback))
+
+    def _on_dock_feedback(self, key, msg) -> None:
+        self.core.on_dock_feedback(key[0], key[1], msg.feedback.phase)
 
     def _on_fill_feedback(self, key, msg) -> None:
         # key[1] = goal_id. 메시지 → 값 바꾸기는 adapters.fill_feedback 한 곳에 둔다(종류별 placed 포함)

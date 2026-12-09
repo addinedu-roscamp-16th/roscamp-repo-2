@@ -208,6 +208,12 @@ class FleetManager(ManagerRoute, ManagerViews, ManagerRecord):
             self.traffic.on_goal_lost(robot, goal_id)
             self._pump()
 
+    def on_dock_feedback(self, robot, goal_id, phase) -> None:
+        self._input("on_dock_feedback", robot, goal_id, phase)
+        if not self._robot_refused("dock feedback", robot):
+            self.traffic.on_dock_feedback(robot, goal_id, str(phase))
+            self._pump()
+
     def on_dock_result(self, robot, goal_id, success, error_x_cm=0.0, error_y_cm=0.0,
                        error_yaw_deg=0.0) -> None:
         self._input("on_dock_result", robot, goal_id, success, error_x_cm, error_y_cm,
