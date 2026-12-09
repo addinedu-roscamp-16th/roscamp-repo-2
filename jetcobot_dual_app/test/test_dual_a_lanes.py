@@ -300,6 +300,47 @@ class PairQueueTests(unittest.TestCase):
         self.assertEqual(seen['ids'], ['c1'])
         self.assertEqual([o['id'] for o in queue], ['l1', 'r1', 'c1'])
 
+    def test_nothing_left_after_pair_queues_the_pair_only(self):
+        # 12-09 H-11: 2 Mentos + 1 chocolate, found 3 Mentos -> rest empty, one turn left
+        app = make3()
+        app.fleet_goal = {'need_by': {'mentos': 2, 'chocolate_bar': 1}}
+        pair = ({'id': 'l1', 'class_name': 'mentos'}, {'id': 'r1', 'class_name': 'mentos'})
+        app._find_pair = lambda pool: pair
+        called = []
+
+        def rest(self, objects, assignments):
+            called.append(list(objects))
+            return min(objects)   # the real one-arm order crashed on min([])
+        old, old_mode = d.LaneApp._order_by_side, d.MULTI.concurrent_pick_place
+        d.LaneApp._order_by_side, d.MULTI.concurrent_pick_place = rest, True
+        try:
+            queue = app._order_by_side(list(pair) + [{'id': 'm3', 'class_name': 'mentos'}],
+                                       ['left', 'right', 'left'])
+        finally:
+            d.LaneApp._order_by_side, d.MULTI.concurrent_pick_place = old, old_mode
+        self.assertEqual(called, [])
+        self.assertEqual([o['id'] for o in queue], ['l1', 'r1'])
+
+
+class HeldClassesTests(unittest.TestCase):
+    def test_both_arms_descending_items_counted(self):
+        # 12-09 H-10: forced ERROR while both arms are in A -> both items in uncertain
+        import tempfile
+        app = make3()
+        with tempfile.TemporaryDirectory() as tmp:
+            for arm, cls in (('left', 'mentos'), ('right', 'chocolate_bar')):
+                folder = Path(tmp) / arm
+                folder.mkdir()
+                (folder / 'descend_attempt.json').write_text('{}')
+                app._lanes[arm].update(active_arm=arm, preview_file=folder / 'preview.json',
+                                       active_object={'class_name': cls})
+            app.held_jobs = [{'arm': 'left', 'class_name': 'mnms'}]   # lifted earlier
+            app._lanes['left']['active_object'] = {'class_name': 'mentos'}
+            self.assertEqual(sorted(app._fleet_held_classes()), ['chocolate_bar', 'mnms'])
+            app.held_jobs = []
+            self.assertEqual(sorted(app._fleet_held_classes()), ['chocolate_bar', 'mentos'])
+            self.assertEqual(app._lane, 'left')
+
 
 class ApproachTogetherTests(unittest.TestCase):
     def setUp(self):

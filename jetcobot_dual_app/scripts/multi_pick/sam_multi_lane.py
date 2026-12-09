@@ -101,8 +101,8 @@ class LaneApp(ScanApp):
         pre_place = bool(self.bg and self.bg.get('pre_place'))
         result = super()._adopt_background()
         if (self.active_object is not None and
-                self._object_type_of(self.active_object) == 'mentos_pair'):
-            self.selected_object_type = self.args.object_type = 'mentos_pair'
+                self._object_type_of(self.active_object) in ('mentos_pair', 'mnms')):   # 12-09 mnms
+            self.selected_object_type = self.args.object_type = self._object_type_of(self.active_object)
         if pre_place and self.return_settling is not None:
             # 12-02: this arm did not move (it waited at see_center), and the other arm starts C
             # now, so no wait for both arms to stand still (that is for a return). The execute
@@ -311,16 +311,18 @@ class LaneApp(ScanApp):
             # 12-01: fleet code mentos -> YOLO class mentos (pick_mult only; the shared
             # config/fleet_names_pending.yaml stays chocobar-only for the team test path).
             self.fleet.kinds.setdefault('mentos', 'mentos')
+            self.fleet.kinds.setdefault('mnms', 'mnms')   # 12-09 user: team code = YOLO class mnms
 
     # ---------------------------------------------- object type per YOLO class (12-01)
     def _object_type_of(self, obj):
-        return 'mentos_pair' if (obj or {}).get('class_name') == 'mentos' else 'chocobar'
+        # 12-09 user: YOLO class mnms -> object type mnms (pick_objects.yaml)
+        return {'mentos': 'mentos_pair', 'mnms': 'mnms'}.get((obj or {}).get('class_name'), 'chocobar')
 
     def _write_object_target(self, obj, number, arm, joints, stamps, assumed=None):
         preview, target = super()._write_object_target(obj, number, arm, joints, stamps,
                                                        assumed=assumed)
-        if target.get('object_type') and self._object_type_of(obj) == 'mentos_pair':
-            target['object_type'] = 'mentos_pair'
+        if target.get('object_type') and self._object_type_of(obj) in ('mentos_pair', 'mnms'):
+            target['object_type'] = self._object_type_of(obj)
             preview.write_text(base.json.dumps(target, indent=2, ensure_ascii=False))
         return preview, target
 
@@ -338,7 +340,7 @@ class LaneApp(ScanApp):
         # mask top (cap included), so it is off by the cap length. Re-set Y from the first
         # close-up Mentos photos.
         profile = super().auto_fine_profile()
-        fine_class = {'chocobar': 'chocolate_bar', 'mentos_pair': 'mentos'}.get(
+        fine_class = {'chocobar': 'chocolate_bar', 'mentos_pair': 'mentos', 'mnms': 'mnms'}.get(
             self.auto_fine_profile_type)
         if (fine_class and self.yolo is not None and
                 getattr(self.auto_fine_detector, 'fine_class', None) != fine_class):

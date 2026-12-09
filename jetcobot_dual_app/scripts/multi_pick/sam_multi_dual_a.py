@@ -346,7 +346,9 @@ class DualAApp(_LaneState, LaneApp):
                 # 12-07 11:04: one object left -> LaneApp's one-arm branch ignores the counts
                 # (picked a 3rd Mentos for 2 Mentos + 1 chocolate). Drop kinds with none left.
                 rest = [o for o in rest if need.get(o.get('class_name'), 0) > 0]
-            queue = super()._order_by_side(rest, assignments[2:]) if assignments[2:] else []
+            # 12-09 H-11: nothing left after the pair -> pair only (min([]) crashed the app).
+            queue = (super()._order_by_side(rest, assignments[2:])
+                     if assignments[2:] and rest else [])
         finally:
             self.fleet_goal = goal
         queue = [dict(pair[0], assigned_arm='left', dual_pair=True),
@@ -354,6 +356,22 @@ class DualAApp(_LaneState, LaneApp):
         print(f'DUAL A QUEUE: pair L={pair[0]["id"]} R={pair[1]["id"]} first, then '
               f'{[o["id"] for o in queue[2:]]}', flush=True)
         return queue
+
+    def _fleet_held_classes(self):
+        """12-09 H-10: active_object / preview_file are per arm, so the base counted only the
+        current arm's descending item. Count both arms; held_jobs (shared) once."""
+        current = self._lane
+        held = super()._fleet_held_classes()
+        base = len([job for job in self.held_jobs if not job.get('fleet_released')])
+        for side in ('left', 'right'):
+            if side == current:
+                continue
+            self._lane = side
+            try:
+                held += super()._fleet_held_classes()[base:]
+            finally:
+                self._lane = current
+        return held
 
     def _reach_from_pair_ik(self, objects):
         """12-09 user (가): an arm the pair check found no IK for (cached, nothing new solved)

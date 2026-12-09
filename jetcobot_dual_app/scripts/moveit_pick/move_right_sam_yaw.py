@@ -39,7 +39,8 @@ PICK_FEEDBACK_WAIT_S = 30.0
 # stops higher). Lower the LEFT Mentos descent target by 5 mm in the same single descent
 # (no extra small move: few-mm follow-up moves fail on this hardware). Chocobar and the
 # right arm are unchanged. Backup: ~/pinky_ws/backups/jetcobot_dual/move_right_sam_yaw.py.before_left_mentos_z_*
-GRASP_LOWER_MM = {('left', 'mentos_pair'): 5.0}
+# 12-09 user: mnms is gripped 2-2.5 cm above the floor -> raise the tips 19 mm (3 -> 22 mm).
+GRASP_LOWER_MM = {('left', 'mentos_pair'): 5.0, ('left', 'mnms'): -19.0, ('right', 'mnms'): -19.0}
 
 
 def grasp_tcp_target_z_m(side, object_type=None):

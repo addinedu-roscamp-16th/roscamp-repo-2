@@ -56,7 +56,8 @@ TIP_ABOVE_BOTTOM_MM = 3.0                         # GRASP_CLOSED_TIP_ABOVE_FLOOR
 # apart (offline URDF calculation, 2026-11-19). -0.83 = model fully closed
 # (fingers overlap by 5 mm), 0.535 = fully open (45 mm). The real command
 # still closes fully; the object stops the fingers at about this width.
-GRIP_PLANNING_VALUE = {'chocobar': -0.0334, 'mentos_pair': -0.1169}
+# 12-09 mnms: ~33 mm wide at the grip height, linear between the two values above (measure later).
+GRIP_PLANNING_VALUE = {'chocobar': -0.0334, 'mentos_pair': -0.1169, 'mnms': -0.089}
 # 180 deg about (1,1,0)/sqrt2: maps local X->TCP Y, Y->TCP X, Z->TCP -Z.
 _Q_OBJECT = (math.sqrt(.5), math.sqrt(.5), 0.0, 0.0)
 # MoveIt cylinder axis is local Z; turn it onto the object's long X.

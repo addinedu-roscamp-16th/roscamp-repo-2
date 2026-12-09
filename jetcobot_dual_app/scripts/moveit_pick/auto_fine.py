@@ -63,7 +63,7 @@ class AutoFineMixin:
 
     def auto_fine_profile(self):
         object_type = self.selected_object_type
-        if object_type not in ('chocobar', 'mentos_pair'):
+        if object_type not in ('chocobar', 'mentos_pair', 'mnms'):   # 12-09 mnms
             raise ValueError('Choose chocolate or Mentos before automatic fine alignment')
         if object_type != self.auto_fine_profile_type:
             self.auto_fine_detector = (MentosDetector() if object_type == 'mentos_pair'
@@ -227,7 +227,9 @@ class AutoFineMixin:
         self._fine_wait_print(f'{"Mentos search" if search else "move " + str(self.auto_fine_moves + 1)} '
                               f'({axis})')
         transforms, joints, _ = self.live_poses.snapshot()
-        z_object = json.loads(self.preview_file.read_text())['center_xyz_mm'][2] / 1000.
+        target = json.loads(self.preview_file.read_text())
+        # 12-09 mnms: the target z was raised for the approach; the fine scale uses the real plane.
+        z_object = (target['center_xyz_mm'][2] - float(target.get('approach_extra_mm', 0.0))) / 1000.
         model_delta = roi_translation(roi, axis, transforms[side_index], self.camera_K,
             self.camera_DIST, z_object, max_distance=.01, target_pixel_xy=target_px)
         # Search uses the same Y correction and sign as a detected box below range.

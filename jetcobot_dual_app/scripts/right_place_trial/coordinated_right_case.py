@@ -686,7 +686,7 @@ def main():
     parser.add_argument('--from-pick', action='store_true',
                         help='Called by the pick UI after lift: start from the lifted pose '
                              '(not see_center) with the gripper already closed on the object')
-    parser.add_argument('--held-object', choices=('chocobar', 'mentos_pair'),
+    parser.add_argument('--held-object', choices=('chocobar', 'mentos_pair', 'mnms'),
                         help='Attach this object to right_TCP before planning (stand-alone test '
                              'without the camera pick; the pick UI attaches it automatically)')
     parser.add_argument('--place', action='store_true',

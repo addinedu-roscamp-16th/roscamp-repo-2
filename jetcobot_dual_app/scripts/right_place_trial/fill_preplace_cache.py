@@ -29,7 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import lane_case_dual as d  # noqa: E402  (dual cache size, same planning functions)
 
 crc = d.crc
-HELD_TYPES = ('chocobar', 'mentos_pair')
+HELD_TYPES = ('chocobar', 'mentos_pair', 'mnms')   # 12-09 mnms
 
 
 def logged_pick_poses(paths):

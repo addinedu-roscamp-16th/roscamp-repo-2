@@ -20,11 +20,30 @@ from surface_geometry import planar_points_rectangle
 class PerceptionCancelled(Exception):pass
 
 
+# 12-09 user (mnms, start values; tune after the first real captures): per YOLO class
+# overrides of the perception settings. Classes not listed keep the settings as before.
+# mnms = M&M's tetrahedron (edge 65-70 mm, height ~50 mm, pointed top): match / center on a
+# 25 mm plane (near the grip height), +-25 mm height window, top-view 68 x 59 mm footprint,
+# and the approach 30 mm higher (center z + 30 mm; the descent uses the calibrated grasp Z).
+CLASS_PRIORS = {
+    'mnms': {'object_height_mm': 25.0, 'height_tolerance_mm': 25.0,
+             'length_range_m': (0.04, 0.11), 'width_range_m': (0.03, 0.09),
+             'approach_extra_mm': 30.0},
+}
+
+
 class MultiROIPerception:
     def __init__(self,predictor,extractor,matcher,device,settings):
         import sam_dual_yaw_moveit as sam
         self.sam=sam;self.predictor=predictor;self.extractor=extractor
         self.matcher=matcher;self.device=device;self.args=settings
+
+    def prior(self,cls,name):
+        """12-09: per-class setting (CLASS_PRIORS), else the shared setting."""
+        return CLASS_PRIORS.get(cls,{}).get(name,getattr(self.args,name,0.))
+
+    def top_z(self,cls):
+        return self.args.floor_z_m+self.prior(cls,'object_height_mm')/1000.
 
     def native_points(self,variant,points):
         if 'plane_patch' not in variant:return restore_points(points,variant['inverse'],variant['origin'])
@@ -33,9 +52,9 @@ class MultiROIPerception:
         world=np.column_stack([xy,np.full(len(xy),z)])
         return self.sam.project_points(world,camera)[0]
 
-    def rectified_pair(self,images,masks,cameras):
+    def rectified_pair(self,images,masks,cameras,cls=None):
         """Bring both top surfaces to a common metric plane before feature matching."""
-        z=self.args.floor_z_m+self.args.object_height_mm/1000.;bounds=[]
+        z=self.top_z(cls);bounds=[]
         for mask,camera in zip(masks,cameras):
             contours,_=cv2.findContours(mask.astype(np.uint8),cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_SIMPLE)
             if not contours:return None
@@ -114,7 +133,7 @@ class MultiROIPerception:
                             self.device,self.args.mask_erode,self.args.max_keypoints)
                         pixels=restore_points(value['keypoints'][0].detach().cpu().numpy(),inverse,(x1,y1))
                         mapped=plane_transfer(pixels,cameras[side],cameras[1-side],self.sam.K,self.sam.DIST,
-                            self.args.floor_z_m+self.args.object_height_mm/1000.)
+                            self.top_z(classes[side][index] if classes is not None else None))
                         variants.append({'features':value,'inverse':inverse,'origin':(x1,y1),'angle':angle,'kept':kept,'other_pixels':mapped})
                     except RuntimeError as exc:progress(f'ROI {side}/{index+1} angle {angle}: {exc}')
                 features[side].append(variants)
@@ -128,7 +147,8 @@ class MultiROIPerception:
                     continue
                 trials=[]
                 variants=[(l,r) for l in left_variants for r in right_variants]
-                rectified=self.rectified_pair(images,[masks[0][i],masks[1][j]],cameras)
+                cls=classes[0][i] if classes is not None else None
+                rectified=self.rectified_pair(images,[masks[0][i],masks[1][j]],cameras,cls)
                 if rectified:variants.insert(0,rectified)
                 for left,right in variants:
                     check()
@@ -149,7 +169,7 @@ class MultiROIPerception:
                     p1=self.native_points(right,f1['keypoints'][pairs[:,1]].cpu().numpy())
                     tri=self.sam.triangulate_matches(p0,p1,cameras[0],cameras[1],self.args.reproj_px,self.args.min_angle_deg)
                     epi=epipolar_errors(p0,p1,cameras,self.sam.K,self.sam.DIST)
-                    top=self.args.floor_z_m+self.args.object_height_mm/1000.
+                    top=self.top_z(cls)
                     geometric=tri['valid']&(epi<=self.args.epipolar_px)
                     # 2026-11-24: right-arm return scatters 1-2 deg; the camera pose then
                     # biases triangulated height by 15-35 mm. Center the height window on
@@ -158,7 +178,7 @@ class MultiROIPerception:
                     if max_offset>0 and geometric.sum()>=self.args.min_valid_points:
                         measured=float(np.median(tri['xyz_m'][geometric,2]))
                         if abs(measured-top)<=max_offset:top=measured
-                    valid=geometric&(np.abs(tri['xyz_m'][:,2]-top)<=self.args.height_tolerance_mm/1000.)
+                    valid=geometric&(np.abs(tri['xyz_m'][:,2]-top)<=self.prior(cls,'height_tolerance_mm')/1000.)
                     tri['valid']=valid;count=int(valid.sum());ratio=int(geometric.sum())/max(1,len(p0))
                     trial={'left_index':i,'right_index':j,'rotation_deg':right['angle'],'matches':len(p0),
                            'top_height_used_mm':top*1000,
@@ -190,8 +210,8 @@ class MultiROIPerception:
                                 length=preview.get('length_m');width=preview.get('width_m')
                                 trial['footprint_mm']=[length*1000,width*1000]
                                 if (length is None or width is None or
-                                        not self.args.length_range_m[0]<=length<=self.args.length_range_m[1] or
-                                        not self.args.width_range_m[0]<=width<=self.args.width_range_m[1]):
+                                        not self.prior(cls,'length_range_m')[0]<=length<=self.prior(cls,'length_range_m')[1] or
+                                        not self.prior(cls,'width_range_m')[0]<=width<=self.prior(cls,'width_range_m')[1]):
                                     trial['reason']='unstable or implausible footprint dimensions'
                                 else:
                                     error=float(np.median(np.maximum(tri['reproj_left'][valid],tri['reproj_right'][valid])))
@@ -209,7 +229,8 @@ class MultiROIPerception:
                 'rois':{'left':rois[0],'right':rois[1]},'segmentation':'yolo' if masks_in is not None else 'sam',
                 'classes':classes,'known_priors':{
                     'object_height_mm':self.args.object_height_mm,
-                    'floor_z_m':self.args.floor_z_m,'top_height_tolerance_mm':self.args.height_tolerance_mm},
+                    'floor_z_m':self.args.floor_z_m,'top_height_tolerance_mm':self.args.height_tolerance_mm,
+                    'class_priors':CLASS_PRIORS},
                 'association':associations,'pair_trials':pair_reports,'roi_errors':roi_errors,'objects':[],
                 'motion_executed':False}
         overlay=np.hstack([im.copy() for im in images]);w=images[0].shape[1]
@@ -237,6 +258,7 @@ class MultiROIPerception:
                 cv2.rectangle(overlay,(x1,y1),(x2,y2),color,2)
                 cv2.putText(overlay,label,(x1,max(16,y1)),cv2.FONT_HERSHEY_SIMPLEX,.55,color,2)
             if not accepted:continue
+            cls=classes[0][i] if classes is not None else None
             # Center/yaw like the single-object UI: SAM mask projected onto the
             # stereo median height. The sparse-feature rectangle above only
             # covered the textured part (66-72 x 28-32 mm for a 90 x 35 mm
@@ -248,8 +270,8 @@ class MultiROIPerception:
                                              self.args.single_reproj_px,self.args.single_min_angle_deg)
             single,single_msg=self.sam.estimate_grasp_preview([masks[0][i],masks[1][j]],cameras,tri,
                                                              self.args.single_min_valid_points,
-                                                             footprint_ranges=(self.args.length_range_m,
-                                                                               self.args.width_range_m))
+                                                             footprint_ranges=(self.prior(cls,'length_range_m'),
+                                                                               self.prior(cls,'width_range_m')))
             yaw_by_side=None;yaw_camera=None
             if single is not None:
                 preview=dict(preview,center_xyz_m=np.asarray(single['center_xyz_m'],float),
@@ -268,7 +290,7 @@ class MultiROIPerception:
                 # (1-2 deg, wrong hand-eye) and biases stereo height/XY by 10-20 mm.
                 # Use the LEFT mask on the known top plane for the center; stereo
                 # is kept for association and yaw.
-                top=self.args.floor_z_m+self.args.object_height_mm/1000.
+                top=self.top_z(cls)
                 contours,_=cv2.findContours(masks[0][i].astype(np.uint8),cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_NONE)
                 if contours:
                     pixels=max(contours,key=cv2.contourArea).reshape(-1,2).astype(float)
@@ -276,8 +298,8 @@ class MultiROIPerception:
                     if int(np.sum(ok))>=20:
                         (cx,cy),(rw,rh),_=cv2.minAreaRect((world[ok][:,:2]*1000).astype(np.float32))
                         length_mm, width_mm = max(rw, rh), min(rw, rh)
-                        min_length, max_length = self.args.length_range_m
-                        min_width, max_width = self.args.width_range_m
+                        min_length, max_length = self.prior(cls,'length_range_m')
+                        min_width, max_width = self.prior(cls,'width_range_m')
                         if (min_length <= length_mm / 1000 <= max_length
                                 and min_width <= width_mm / 1000 <= max_width):
                             stereo=np.asarray(preview['center_xyz_m'],float)
@@ -306,6 +328,10 @@ class MultiROIPerception:
                  'matching_mode':trial['matching_mode'],
                  'pose_fit_points':trial['pose_fit_points'],
                  'warnings':list(preview['warnings'])}
+            extra=CLASS_PRIORS.get(cls,{}).get('approach_extra_mm',0.)
+            if extra:   # 12-09 mnms: approach = center z + above_mm, so raise z (descent is calibrated)
+                obj['center_xyz_mm'][2]+=extra;obj['approach_extra_mm']=float(extra)
+                obj['warnings'].append(f'{cls}: center z +{extra:g} mm for a higher approach')
             report['objects'].append(obj)
             destination=folder/obj['id'];destination.mkdir(exist_ok=True)
             target={'frame':'right_base_link','center_xyz_mm':obj['center_xyz_mm'],

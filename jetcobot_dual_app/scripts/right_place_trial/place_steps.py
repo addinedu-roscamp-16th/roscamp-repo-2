@@ -290,7 +290,7 @@ def place(coord, case_xy, rim_z_mm, below_rim_mm=-13.0, release_gap_mm=None, up_
     wait = lambda f, t: coord.wait(f, t)
     kind = held_object.held_type(coord.node, wait, ARM)
     if release_gap_mm is None:
-        width = {'chocobar': 35.0, 'mentos_pair': 32.0}.get(kind, 35.0)
+        width = {'chocobar': 35.0, 'mentos_pair': 32.0, 'mnms': 35.0}.get(kind, 35.0)   # mnms: 40 mm gap
         release_gap_mm = width + 5.0
     t = time.monotonic()
     # Disabled 2026-11-19 (user): release right at the arrival pose (tips

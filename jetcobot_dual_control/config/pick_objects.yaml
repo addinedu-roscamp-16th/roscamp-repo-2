@@ -4,6 +4,12 @@ chocobar:
   kind: box
   size_mm: [90.0, 35.0, 15.0]
 
+# 12-09 user: M&M's tetrahedron (edge 65-70 mm, height ~50 mm), as its bounding box for now.
+# Local X = one triangle edge (68), Y = vertex <-> opposite edge (59, the gripping direction).
+mnms:
+  kind: box
+  size_mm: [68.0, 59.0, 50.0]
+
 mentos_pair:
   kind: two_cylinders
   cylinder_length_mm: 50.0

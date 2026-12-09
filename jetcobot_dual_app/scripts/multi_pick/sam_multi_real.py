@@ -769,6 +769,8 @@ class MultiApp(sam.SAMYawApp):
             'frame': 'right_base_link',
             'object_type': 'chocobar' if assumed else None,
             'center_xyz_mm': [float(v) for v in obj['center_xyz_mm']],
+            # 12-09 mnms: center z includes this approach raise (multi_roi_perception.CLASS_PRIORS)
+            'approach_extra_mm': float(obj.get('approach_extra_mm', 0.0)),
             'closing_axis_yaw_deg': yaw,
             'selected_arm': arm,
             'yaw_by_side': obj.get('yaw_by_side') or {

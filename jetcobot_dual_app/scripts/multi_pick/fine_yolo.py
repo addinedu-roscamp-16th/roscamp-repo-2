@@ -26,6 +26,9 @@ class YoloFineDetector(WrapperDetector):
         self.conf = conf
         names = {int(k): v for k, v in model.names.items()}
         self.class_ids = [k for k, v in names.items() if v == class_name]
+        # 12-09 user (가): a triangle is not 180 deg symmetric, so the box centre / top row moves
+        # with the vertex direction. mnms uses the mask centroid for both x and y.
+        self.centroid = class_name == 'mnms'
         if not self.class_ids:
             raise ValueError(f'YOLO model has no {class_name} class')
 
@@ -51,9 +54,12 @@ class YoloFineDetector(WrapperDetector):
                 continue
             top_y = min(y for _, y in tops)
             top_clipped = top_y <= 3
+            if self.centroid:
+                ys, xs = np.nonzero(mask)
+                cx, cy = float(xs.mean()), float(ys.mean())
             candidates.append({
-                'x': (x0 + x1) / 2.0,
-                'y': 0.0 if top_clipped else float(top_y),
+                'x': cx if self.centroid else (x0 + x1) / 2.0,
+                'y': cy if self.centroid else (0.0 if top_clipped else float(top_y)),
                 'top_x': float(np.mean([x for x, y in tops if y == top_y])),
                 'box': (x0, y0, x1 - x0, y1 - y0),
                 'edge': tops,
