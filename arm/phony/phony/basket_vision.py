@@ -1,7 +1,8 @@
 # ---- 빈 바구니 더미 인식: 카메라(UDP)에서 LEFT/RIGHT 더미 중 집을 쪽을 고른다 ----
 #
 # 원본: 포니 담당 vision_exc.py 3 ~ 8절 (GStreamer 수신, 후보 검출, 중복 제거, 좌우 분리, 맨 위 선택, 안정화).
-# 검출 조건 · 수치는 원본 그대로이다. 바꾼 것:
+# 검출 조건 · 수치는 원본 그대로이다. 단, 에지 마스크 값만 2026-12-08에 바꿨다(아래 CANNY_* · CLOSE_KERNEL).
+# 바꾼 것:
 #   - 화면 창(cv2.imshow)과 키 입력(스페이스 · L · R)을 뺐다. 노드가 put_empty 요청을 받을 때 detect()를 부른다.
 #   - 원본의 전역 TARGET · PICK_LEVEL 대신 생성자 인자로 받는다.
 #   - 안정 판정까지 기다리는 시간 한도(timeout_s)를 더했다. 넘으면 None → 노드가 RECOGNITION_ERROR로 보고.
@@ -31,6 +32,13 @@ MIN_ASPECT = 0.80
 MAX_ASPECT = 1.55
 MIN_RECTANGULARITY = 0.35
 DUPLICATE_IOU = 0.55
+
+# ---- 마스크 값 (2026-12-08 변경, 원본 Canny 30,100 · 닫힘 5x5) ----
+# 흰 바구니 · 흰 벽처럼 대비가 약한 윗변이 끊겨 LEFT가 깜빡이던 문제. 같은 영상 200프레임에서
+# LEFT 인식 103 → 200, 안정 판정 4 → 192 (vision_debug로 확인). 원본 백업: ~/phony_backup/
+CANNY_LOW = 20
+CANNY_HIGH = 60
+CLOSE_KERNEL = 7               # 닫힘(MORPH_CLOSE) 커널 한 변 px. 에지 · 적응 이진화 마스크에 같이 씀 (원본도 같은 커널 공유)
 
 # ---- 안정화 조건 (원본 값): 9프레임 연속 같은 쪽 · 같은 개수 · 중심 12 px 안 ----
 HISTORY_SIZE = 9
@@ -75,8 +83,8 @@ def extract_candidates(roi, full_frame_width, full_frame_height):
     """에지 · 적응 이진화 두 가지 마스크에서 바구니 크기 · 비율 · 사각형에 맞는 윤곽만 고른다."""
     gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
     blur = cv2.GaussianBlur(gray, (5, 5), 0)
-    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))
-    edge = cv2.morphologyEx(cv2.Canny(blur, 30, 100), cv2.MORPH_CLOSE, kernel, iterations=2)
+    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (CLOSE_KERNEL, CLOSE_KERNEL))
+    edge = cv2.morphologyEx(cv2.Canny(blur, CANNY_LOW, CANNY_HIGH), cv2.MORPH_CLOSE, kernel, iterations=2)
     adaptive = cv2.adaptiveThreshold(blur, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
                                      cv2.THRESH_BINARY_INV, 31, 7)
     adaptive = cv2.morphologyEx(adaptive, cv2.MORPH_CLOSE, kernel, iterations=2)
@@ -112,13 +120,28 @@ def extract_candidates(roi, full_frame_width, full_frame_height):
     return remove_duplicates(candidates)
 
 
+# 2026-12-08 적용 (백업: ~/phony_backup/basket_vision.py.repo_before_wholeframe_*): 화면을 자르지 않고 전체에서 찾은 뒤, 상자 중심 x로 LEFT/RIGHT를 나눈다.
+# 원본은 DIVIDER에서 화면을 잘라 따로 검출했는데, 잘린 선이 윤곽을 닫아 가짜 상자(바구니+책상)가 생겼다.
+# 기본 True = 전체+중심x (2026-12-08 사용자 결정). 원본 방식(잘라서 검출)으로 보려면 PHONY_WHOLE_FRAME=0
+import os as _os
+WHOLE_FRAME = _os.environ.get("PHONY_WHOLE_FRAME", "1") == "1"
+
+
 def detect_baskets(frame):
-    """돌려주는 값: (왼쪽 상자들, 오른쪽 상자들). 각각 위에서 아래 순서."""
+    """돌려주는 값: (왼쪽 상자들, 오른쪽 상자들). 각각 위에서 아래 순서.
+
+    화면 전체에서 후보를 찾고, 상자 중심 x가 DIVIDER보다 왼쪽이면 LEFT, 아니면 RIGHT.
+    """
     height, width = frame.shape[:2]
     divider = int(width * DIVIDER_RATIO)
-    left_boxes = [c["box"] for c in extract_candidates(frame[:, :divider], width, height)]
-    right_boxes = [(x + divider, y, w, h)
-                   for (x, y, w, h) in (c["box"] for c in extract_candidates(frame[:, divider:], width, height))]
+    if WHOLE_FRAME:
+        boxes = [c["box"] for c in extract_candidates(frame, width, height)]
+        left_boxes = [b for b in boxes if b[0] + b[2] / 2 < divider]
+        right_boxes = [b for b in boxes if b[0] + b[2] / 2 >= divider]
+    else:   # 원본 그대로
+        left_boxes = [c["box"] for c in extract_candidates(frame[:, :divider], width, height)]
+        right_boxes = [(x + divider, y, w, h)
+                       for (x, y, w, h) in (c["box"] for c in extract_candidates(frame[:, divider:], width, height))]
     left_boxes.sort(key=lambda box: box[1])
     right_boxes.sort(key=lambda box: box[1])
     return left_boxes, right_boxes

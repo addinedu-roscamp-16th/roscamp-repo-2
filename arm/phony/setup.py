@@ -19,5 +19,8 @@ setup(
     install_requires=["setuptools"],
     tests_require=["pytest"],  # 팀 개발 규칙: 없으면 colcon이 시험을 돌리지 않음
     zip_safe=False,
-    entry_points={"console_scripts": ["swap_node = phony.swap_node:main"]},
+    entry_points={"console_scripts": [
+        "swap_node = phony.swap_node:main",
+        "vision_test = phony.vision_test:main",   # 입고 단독 시험 (카메라 화면 + SPACE)
+    ]},
 )
