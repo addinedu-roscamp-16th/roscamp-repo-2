@@ -158,6 +158,12 @@ def test_the_robot_state_step_is_read_and_the_status_shows_the_priority():
     assert adapters.robot_local_yield(RobotState()) == ""
 
 
+def test_the_error_detail_goes_only_with_the_error_state():
+    msg = RobotState(state=RobotState.STATE_ERROR, detail="FORCED motor test")
+    assert adapters.robot_error_detail(msg) == "FORCED motor test"
+    assert adapters.robot_error_detail(RobotState(state="IDLE", detail="START_POSE_SUSPECT x")) == ""
+
+
 def test_robot_lost_note_passes_only_the_command_loss_code():
     """pode_fsm 감지 기록(NAV_CMD_LOST)만 넘기고 다른 detail은 버린다."""
     assert adapters.robot_lost_note(RobotState(detail="NAV_CMD_LOST H2 seq=7")) == (

@@ -7,7 +7,15 @@ import math
 from fleet_core.common.commands import DispatchResult, EventOut, RobotIsolated
 from fleet_core.fleet_map import SHARED
 from fleet_core.traffic.deadlock import priority
-from fleet_core.traffic.mission import AT_STATION, ERROR, FILL, LOCALIZING, NOT_AT_TARGET, RUN
+from fleet_core.traffic.mission import (
+    AT_STATION,
+    ERROR,
+    FILL,
+    LOCALIZING,
+    NOT_AT_TARGET,
+    OUT_OF_SERVICE,
+    RUN,
+)
 from fleet_core.traffic.selector import RobotSelector
 
 from .block_marks import MarkBook
@@ -188,7 +196,10 @@ class ZoneBase:
         m.watch.wait.clear()
 
     # ---- 로봇 격리와 goal 실패 재시도 ----
-    def _fail(self, m, reason: str) -> None:
+    def _fail(self, m, reason: str, note: str = "") -> None:
+        # 운행 제외(OUT_OF_SERVICE)인 로봇은 다시 격리하지 않는다 (F-4)
+        if m.health.fault == OUT_OF_SERVICE:
+            return
         first = m.health.fault != ERROR
         if first:
             m.health.fault_xy = (m.x, m.y)
@@ -205,7 +216,8 @@ class ZoneBase:
                 self._cancel_goal(m)
             self._out.append(RobotIsolated(m.name, reason))
             held = list(self.grants.held_by(m.name))
-            self._event("ERROR", "ROBOT_ISOLATED", f"{reason}; holds {held}", m.name)
+            why = f"{reason} ({note})" if note else reason
+            self._event("ERROR", "ROBOT_ISOLATED", f"{why}; holds {held}", m.name)
 
     def _goal_failed(self, m, reason: str) -> None:
         m.attempts += 1

@@ -11,7 +11,10 @@ ROBOT_FAULTS = ("comm_loss", "nav_abort", "stuck", "operator_remove", "blocked",
 ARM_FAULTS = ("arm_fail", "swap_partial", "operator_fault_resolved", "operator_abort")
 # 로봇에 묶이지 않는 고장. object: 지도에 없는 물체가 (x, y)에 duration_s 동안 있다. 관제는 모른다
 WORLD_FAULTS = ("object",)
-FAULT_TYPES = ROBOT_FAULTS + ARM_FAULTS + WORLD_FAULTS
+# operator_force: 운영자의 강제 입력. /fleet/force_input으로 robot(Pode나 팔)에 kind · key · value를 넣는다
+OPERATOR_FAULTS = ("operator_force",)
+FORCE_KINDS = ("CONDITION", "STATE", "CLEAR")
+FAULT_TYPES = ROBOT_FAULTS + ARM_FAULTS + WORLD_FAULTS + OPERATOR_FAULTS
 # 이 고장이 난 로봇은 돌아오지 않으므로 주차를 기다리지 않는다.
 GONE_FAULTS = ("stuck", "operator_remove")
 OBJECT_RADIUS_M = 0.10  # object 고장의 기본 반지름: 사람 다리나 작은 상자
@@ -47,6 +50,7 @@ EXPECT_DEFAULTS = {
     "robot_idle": 0,  # ROBOT_IDLE 이벤트 수(오탐 검사). 정상이면 0, null이면 안 봄
     "fill_dispatch_while_arm_error": None,  # 작업대 팔이 ERROR인 동안 새 TO_WORK 배차 수. null이면 안 봄
     "fill_dispatch_after_resolved_min": 0,  # [장애 처리 완료] 뒤 팔이 ERROR를 벗어나고 나서 TO_WORK 배차 수
+    "forced_keys_seen": {},  # 로봇: 상태 forced 칸에 한 번이라도 보인 key 목록(정확히 일치)
 }
 TOP_LEVEL_KEYS = {"seed", "speed_factor", "timeout_s", "stock", "inventory", "orders", "robots",
                   "arm", "dock", "faults", "expect", "map", "random", "force_ship_after_s"}
@@ -112,10 +116,14 @@ class Fault:
     after_event: str = ""  # 이 사건이 처음 난 뒤 at_s초에 시작한다(at_s는 시각이 아니라 지연)
     after_detail: str = ""  # after_event의 설명에 이 글이 있어야 한다
     until_event: str = ""  # 시작한 뒤 이 사건이 나면 끝난다(duration_s는 상한)
+    kind: str = ""  # operator_force: CONDITION · STATE · CLEAR
+    key: str = ""  # operator_force: 강제 키
+    value: str = ""  # operator_force: 강제 값
 
 
 # 사건 고장을 받는 종류
-AFTER_EVENT_FAULTS = ("stuck", "blocked", "operator_remove", "operator_fault_resolved")
+AFTER_EVENT_FAULTS = ("stuck", "blocked", "operator_remove", "operator_fault_resolved",
+                      "operator_force")
 UNTIL_EVENT_FAULTS = ("blocked",)
 
 
@@ -149,6 +157,7 @@ class Expect:
     robot_idle: int | None = 0
     fill_dispatch_while_arm_error: int | None = None
     fill_dispatch_after_resolved_min: int = 0
+    forced_keys_seen: dict = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

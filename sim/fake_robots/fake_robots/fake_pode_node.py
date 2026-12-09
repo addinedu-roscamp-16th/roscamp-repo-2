@@ -84,7 +84,9 @@ class FakePodeNode(PodeGoals, PodeOrder, PodeRetreat, PodeReport, Node):
         self._active: _Goal | None = None
         self._goals: dict[bytes, _Goal] = {}
         self._rest = RobotState.STATE_IDLE
-        self._admin = fake_admin.FakeAdmin(self.robot_id, str(uuid.uuid4()))  # 락 · 모드 · 요청 번호
+        # 락 · 모드 · 요청 번호 · 강제 입력(nav_fail · ERROR)
+        self._admin = fake_admin.FakeAdmin(self.robot_id, str(uuid.uuid4()),
+                                           keys=fake_admin.PODE_KEYS)
         self._last_t = self._sc.now()
         params = load_params_param(self)
         timeout = float(self.get_parameter("heartbeat_timeout_s").value)
@@ -215,6 +217,8 @@ class FakePodeNode(PodeGoals, PodeOrder, PodeRetreat, PodeReport, Node):
                 return
             if self._removed:
                 self._put_back(self._faults.put_back(t))
+            if fake_admin.ERROR in self._admin.forced_values:
+                return  # 강제 ERROR: 바퀴만 멈춘다. 목표 취소는 관제 격리가 한다
             # order는 조각을 달릴 때만 가는 중이다(base 끝 대기는 서 있는 로봇). 물체 자리는
             # 조각을 시작할 때 잡는다(pode_order._start_segment)
             moving = (goal is not None and not goal.done.is_set() and goal.kind == "move"

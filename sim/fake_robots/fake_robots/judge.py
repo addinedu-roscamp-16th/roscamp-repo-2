@@ -126,6 +126,7 @@ class ScenarioJudge(ZoneChecks, Laps, OrderChecks, Outcome):
         # 관제가 버린 결과(이미 바뀐 목표의 결과)는 이벤트가 없어 세지 않는다
         self.path_not_connected = 0
         self.robot_idle = 0  # 목적지가 있는데 goal도 구역 대기표도 없이 섰다
+        self.forced_seen: dict[str, set[str]] = {}  # 로봇 -> 상태 forced 칸에 보인 key
 
     def _station_zones(self, action: str) -> set[str]:
         return {self.site.nodes[s.dock].zone for s in self.site.stations.values()
@@ -138,6 +139,9 @@ class ScenarioJudge(ZoneChecks, Laps, OrderChecks, Outcome):
         if t - self._last_logged.get(robot, -1e9) >= RATE_PERIOD_S - EPS:
             self._last_logged[robot] = t
             self.robot_rows.append((t, robot, x, y, state))
+
+    def on_forced(self, robot: str, keys) -> None:
+        self.forced_seen.setdefault(robot, set()).update(keys)
 
     def on_true_pose(self, robot: str, x: float, y: float) -> None:
         self.truth[robot] = (x, y)
