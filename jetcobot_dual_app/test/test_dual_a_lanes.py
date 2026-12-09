@@ -165,6 +165,42 @@ class DualWorkTests(unittest.TestCase):
 
 
 class PairQueueTests(unittest.TestCase):
+    def test_find_pair_own_zone_first(self):
+        # 12-07 17:52: left_object_1 + right_object_1 before the centre Mentos.
+        app = make3()
+        app.fleet_goal = None
+        bars = [{'id': 'c1', 'zone': 'center'}, {'id': 'l1', 'zone': 'left'},
+                {'id': 'r1', 'zone': 'right'}]
+        app.pair_checker = types.SimpleNamespace(check=lambda l, r, *a: (True, 'ok'))
+        app._object_type_of = lambda o: 'chocobar'
+        app._arm_order = lambda objs, arm: list(objs)
+        old = d.reach_of
+        d.reach_of = lambda o: {'left': True, 'right': True}
+        try:
+            pair = app._find_pair(bars)
+        finally:
+            d.reach_of = old
+        self.assertEqual((pair[0]['id'], pair[1]['id']), ('l1', 'r1'))
+
+    def test_find_pair_any_zone(self):
+        # 12-07 17:30: centre bars pair too; the same bar is never both arms'.
+        app = make3()
+        app.fleet_goal = None
+        bars = [{'id': 'c1', 'zone': 'center'}, {'id': 'c3', 'zone': 'center'}]
+        checked = []
+        app.pair_checker = types.SimpleNamespace(
+            check=lambda l, r, *a: (checked.append((l['id'], r['id'])), (True, 'ok'))[1])
+        app._object_type_of = lambda o: 'chocobar'
+        app._arm_order = lambda objs, arm: list(objs)
+        old = d.reach_of
+        d.reach_of = lambda o: {'left': o['id'] == 'c1', 'right': True}
+        try:
+            pair = app._find_pair(bars)
+        finally:
+            d.reach_of = old
+        self.assertEqual((pair[0]['id'], pair[1]['id']), ('c1', 'c3'))
+        self.assertEqual(checked, [('c1', 'c3')])
+
     def test_pair_first_then_rest(self):
         app = make3()
         app.fleet_goal = None
@@ -482,3 +518,25 @@ class FineRecoveryAgeTests(unittest.TestCase):
             d.DualAApp.recover_fine(app, {'arm': 'left'})
         self.assertEqual(seen, [250.0])
         self.assertEqual(app.multi_capture_time, 100.0)
+
+
+class PairWarmTests(unittest.TestCase):
+    """12-07 (가): pair check services are connected once while idle."""
+    def test_warm_once_when_idle(self):
+        import sam_multi_dual_a as dual
+        app = object.__new__(dual.DualAApp)
+        calls = []
+
+        class _Checker:
+            def warm(self):
+                calls.append(1)
+                return 0.1
+        app.pair_checker = _Checker()
+        app.queue_started = True
+        app._scanning = lambda: False
+        app._warm_pair_check()
+        self.assertEqual(calls, [])              # busy: not yet
+        app.queue_started = False
+        app._warm_pair_check()
+        app._warm_pair_check()
+        self.assertEqual(calls, [1])

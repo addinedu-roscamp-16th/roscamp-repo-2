@@ -5,7 +5,9 @@ import math
 JOINT_GOAL_ACTION = '/jetcobot_dual/guarded_joint_goal/follow_joint_trajectory'
 
 
-def pose_joint_goal(node, wait, state, arm, position, quaternion):
+def pose_joint_goal(node, wait, state, arm, position, quaternion, timeout_s=1.0):
+    # 12-07 user (가): the G descent candidates pass 0.3 s (a missing solution used the whole
+    # 1 s; found ones took <= 0.15 s). Every other caller keeps 1 s.
     from builtin_interfaces.msg import Duration
     from moveit_msgs.srv import GetPositionIK
 
@@ -18,7 +20,7 @@ def pose_joint_goal(node, wait, state, arm, position, quaternion):
         ik.group_name = f'arm_{arm}'
         ik.ik_link_name = f'{arm}_TCP'
         ik.avoid_collisions = True
-        ik.timeout = Duration(sec=1)
+        ik.timeout = Duration(sec=int(timeout_s), nanosec=int(round((timeout_s % 1.0) * 1e9)))
         ik.robot_state.is_diff = True
         ik.robot_state.joint_state.name = list(state)
         ik.robot_state.joint_state.position = [float(q) for q in state.values()]

@@ -50,6 +50,17 @@ from pair_check import PairChecker
 from reach_check import reach_of
 
 
+def b_return_flag(arm):
+    """12-07 18:54 (user (가)): exists while the arm's B return runs in the R1 slot, so the
+    other arm's B enter worker (right_place_trial/lane_case_dual.py, same path) knows it is
+    returning even off its stored path (lift-rotate-lower)."""
+    return base.Path.home() / '.cache' / f'jetcobot_b_return_{arm}'
+
+
+for _arm in ('left', 'right'):       # a flag left by a stopped app is stale
+    b_return_flag(_arm).unlink(missing_ok=True)
+
+
 # 12-07 user (매칭 (가), "해보고 안 나아지면 되돌림"): stereo-matched points come only from the
 # textured band of the top, so the fitted top was 6-14 mm wide and real bars were dropped as
 # "unstable or implausible footprint dimensions" (15 of 39 unmatched today). Lower bounds only;
@@ -94,8 +105,9 @@ LANE_ATTRS = (
     'auto_fine_profile_type', 'auto_fine_reason', 'auto_fine_stable',
     'mentos_search_done', 'mentos_search_pending', 'mentos_seen_detection', 'mentos_still',
     'auto_execute_pending',   # 3a: each arm's plan auto-executes its own approach
-    'fine_stop_pending')      # 12-07: a fine stop is paused in the arm that set it (was shared:
+    'fine_stop_pending',      # 12-07: a fine stop is paused in the arm that set it (was shared:
                               # the right arm's stop was taken by the left arm's turn)
+    'fine_wait')              # 12-07 timing log only (auto_fine.py TIME fine wait)
 LANE_ARGS = ('arm', 'group', 'tip_link', 'object_type')
 
 
@@ -274,6 +286,7 @@ class DualWork(base.WorkState):
 
 class DualAApp(_LaneState, LaneApp):
     pair_checker = None
+    pair_warmed = False
     dual = None          # 3a: {'ready': set of arms with a planned approach, 'go': sent}
 
     # ---------------------------------------------- pick slot (3a)
@@ -324,19 +337,40 @@ class DualAApp(_LaneState, LaneApp):
               f'{[o["id"] for o in queue[2:]]}', flush=True)
         return queue
 
-    def _find_pair(self, pool):
+    def _pair_checker(self):
         if self.pair_checker is None:
             self.pair_checker = PairChecker(self.args.above_mm, self.args.tcp_closing_axis,
                                             self.args.yaw_offset_deg)
+        return self.pair_checker
+
+    def _warm_pair_check(self):
+        """12-07 user (가): once, while idle, before the first scan (see PairChecker.warm)."""
+        if self.pair_warmed or self._scanning() or self.queue_started:
+            return
+        self.pair_warmed = True
+        try:
+            took = self._pair_checker().warm()
+            print(f'PAIR CHECK: MoveIt services connected ({took:.2f} s).', flush=True)
+        except Exception as exc:  # noqa: BLE001 (the first real check connects as before)
+            print(f'PAIR CHECK: warm-up failed ({type(exc).__name__}: {exc}).', flush=True)
+
+    def _find_pair(self, pool):
+        self._pair_checker()
         goal = self.fleet_goal
         quota = dict(goal['need_by']) if goal is not None else None
-        lefts = self._arm_order([o for o in pool if o.get('zone') == 'left' and
-                                 reach_of(o)['left']], 'left')
-        rights = self._arm_order([o for o in pool if o.get('zone') == 'right' and
-                                  reach_of(o)['right']], 'right')
+        # 12-07 17:30 (user "동시에 잡을 수 있으면 잡아"): any zone. Before: left zone + right
+        # zone only, and a bar seen from see_center is 'center' even on the right side.
+        # 12-07 17:52 (user): for the pair each arm's own zone first (centre-first is the order
+        # without a pair); then the rest in the arm's usual order.
+        lefts = sorted(self._arm_order([o for o in pool if reach_of(o)['left']], 'left'),
+                       key=lambda o: o.get('zone') != 'left')
+        rights = sorted(self._arm_order([o for o in pool if reach_of(o)['right']], 'right'),
+                        key=lambda o: o.get('zone') != 'right')
         started = time.monotonic()
         for left in lefts:
             for right in rights:
+                if right['id'] == left['id']:
+                    continue
                 if quota is not None:   # fleet: the pair must fit the per-kind counts
                     kinds = [left.get('class_name'), right.get('class_name')]
                     if any(quota.get(k, 0) < kinds.count(k) for k in kinds):
@@ -455,6 +489,7 @@ class DualAApp(_LaneState, LaneApp):
         call()
 
     def poll_motion(self):
+        self._warm_pair_check()
         self._poll_returns()
         self._each_lane(super().poll_motion)
         self._dual_tick()
@@ -569,6 +604,8 @@ class DualAApp(_LaneState, LaneApp):
         self._return_runs()[arm] = {
             'job': job, 'child': self.place_child, 'reader': self.place_log_reader,
             'writer': self.place_log_writer, 'start': self._arm_now(arm), 'released': released}
+        b_return_flag(arm).parent.mkdir(parents=True, exist_ok=True)
+        b_return_flag(arm).touch()
         print(f'R1 RETURN SLOT: {arm} B return worker {self.place_child.pid} runs in its own slot; '
               + ('basket already free.' if released else
                  f'basket is freed when the arm moves > {self.RETURN_MOVED_DEG:g} deg off pre_place.'),
@@ -616,6 +653,7 @@ class DualAApp(_LaneState, LaneApp):
             run['reader'].close()
             run['writer'].close()
             del runs[arm]
+            b_return_flag(arm).unlink(missing_ok=True)
             print(f'STATE STAGE2_RETURN ({arm}) worker exit={code}', flush=True)
             if code != 0:
                 self._return_failed_now(arm, run, f'STAGE2_RETURN worker exit={code}')

@@ -24,9 +24,14 @@ lane_case.py (pick_mult) is imported unchanged; on top of it:
     (R1: it is usually returning there).
   - Fix 2: a B return resumed midway (U) starts at the closest stored point (dual_preplace_return).
   - (가) sections: each stays within 5 deg of the stored path, up to 6 (dual_path_sections).
+  - 12-07 "둘 다 가자" (15:38 graze): no straight lane goal for B enter or B return; the
+    stored path in sections right away (_NoStraight). Fix 1 only while the other arm is on
+    its own stored B path (peer_on_b_path, (나)).
   - Lane blocked (straight line hits the other arm): the stored path in straight sections
     as lane goals first (lane_case.path_section_return, like the B return), then the old
     combined goal once only if the arm is still at see_center.
+  - 12-07 17:14 (user "1번 2번 둘다"): blocked while the other arm is on its B return (R1)
+    -> no section search, the combined goal at once (peer_returning).
 """
 import json
 import math
@@ -46,6 +51,47 @@ OWN_DRIFT_DEG = 3.0         # same limit as the stored-path lookup (crc._load_pr
 PEER_DRIFT_DEG = 10.0       # 12-07 (가): the other arm must be near where it was when planned
 
 
+PEER_ON_PATH_DEG = 10.0     # 12-07 (나): "on its B path" = within this of a stored segment
+
+
+def b_return_flag(arm):
+    """12-07 18:54 (user (가)): the app (multi_pick/sam_multi_dual_a.py, same path) keeps this
+    file while the arm's B return runs. 18:54 run: the left return went lift-rotate-lower (off
+    its stored path) -> not 'on its B path' -> right enter compared it as is (81.7 deg) and
+    planned anew (16.3 s)."""
+    return Path.home() / '.cache' / f'jetcobot_b_return_{arm}'
+
+
+def peer_in_b(state, peer):
+    """The other arm is on B: its B return runs (app flag) or it is on its stored B path."""
+    return b_return_flag(peer).exists() or peer_on_b_path(state, peer)
+
+
+def peer_on_b_path(state, peer):
+    """12-07 (나): True if the other arm is within PEER_ON_PATH_DEG (its joints) of a segment
+    between two neighbouring points of any of its own stored see_center <-> pre_place paths
+    (it is on B, or at see_center). 12-07 15:59 fix (가): points only and 5 deg missed the left
+    arm on its return section (sections leave the stored path by up to 5 deg) -> segments, 10."""
+    from rclpy.serialization import deserialize_message
+    from moveit_msgs.msg import MotionPlanResponse
+    names = lc.arm_joints(peer)
+    for base in sorted(crc.PREPLACE_CACHE.glob(f'{peer}_*')):
+        for folder in crc._preplace_entries(peer, base.name[len(peer) + 1:]):
+            try:
+                trajectory = deserialize_message((folder / 'phase.cdr').read_bytes(),
+                                                 MotionPlanResponse).trajectory.joint_trajectory
+                index = [trajectory.joint_names.index(n) for n in names]
+            except Exception:
+                continue
+            now = {n: state[n] for n in names}
+            points = [{n: float(p.positions[i]) for n, i in zip(names, index)}
+                      for p in trajectory.points]
+            for a, b in zip(points, points[1:] or points):
+                if _deviation_deg(a, b, now, names) <= PEER_ON_PATH_DEG:
+                    return True
+    return False
+
+
 def own_arm_cache(state, arm, held_type, label, peer_center=None):
     """12-07: a stored see_center -> pre_place path within 3 deg in THIS arm's joints; among
     those the one planned with the other arm closest to where it is now (12-07 (가): left paths
@@ -57,14 +103,16 @@ def own_arm_cache(state, arm, held_type, label, peer_center=None):
     own = lc.arm_joints(arm)
     peer = lc.arm_joints('right' if arm == 'left' else 'left')
     best, closest = None, None
+    peer_on_b = peer_center is not None and peer_in_b(state, 'right' if arm == 'left' else 'left')
     for folder in crc._preplace_entries(arm, held_type):
         try:
             row = json.loads((folder / 'manifest.json').read_text())
             drift = max(abs(math.degrees(state[n] - row['start'][n])) for n in own)
             peer_drift = max(abs(math.degrees(state[n] - row['start'][n])) for n in peer)
-            if peer_center:
+            if peer_center and peer_on_b:
                 # 12-07 fix 1: with R1 the other arm is usually on its B return to see_center;
                 # a path planned with it at see_center is the right one (the gate waits).
+                # 12-07 (나) 15:38: only while it is on its B path (it was picking 55 deg away).
                 peer_drift = min(peer_drift, max(abs(math.degrees(peer_center[n] - row['start'][n]))
                                                  for n in peer))
         except Exception:
@@ -104,6 +152,21 @@ def dual_preplace_route(coord, state, arm, held_type, use_cache=True, *, from_ce
     return phases
 
 
+PEER_AT_CENTER_DEG = 3.0    # 12-07: within this of see_center = not returning (same as R1's 3 deg)
+
+
+def peer_returning(coord, arm):
+    """12-07: deg from see_center if the other arm is on its stored B path and not at
+    see_center (with R1 that is its B return), else None."""
+    peer = 'right' if arm == 'left' else 'left'
+    state = coord.state()
+    if not peer_in_b(state, peer):
+        return None
+    center = crc.named_goals(coord, 'see_center')[peer]
+    away = max(abs(math.degrees(state[n] - center[n])) for n in lc.arm_joints(peer))
+    return away if away > PEER_AT_CENTER_DEG else None
+
+
 def dual_execute_phases(coord, phases):
     if not (len(phases) == 1 and phases[0].get('lane_enter')):
         return LANE_EXECUTE(coord, phases)
@@ -123,6 +186,14 @@ def dual_execute_phases(coord, phases):
             raise
         print(f'{label}: lane blocked by the other arm ({exc}); stored-path sections as lane '
               'goals, else combined goal once.', flush=True)
+        returning = peer_returning(coord, arm)
+        if returning is not None:
+            # 12-07 17:14 (user "1번 2번 둘다"): R1 starts this enter while the other arm is
+            # still on its B return; the section search checks one snapshot of it near the
+            # basket, so every section collides (16.9 s, then the combined goal passed at once).
+            print(f'{label}: other arm on its B return ({returning:.1f} deg from see_center); '
+                  'no section search, combined goal at once (the gate waits for it).', flush=True)
+            return lc.ORIGINAL_EXECUTE(coord, [dict(phase, lane_enter=False)])
         if not lc.path_section_return(coord, client, arm, trajectory, label):
             start = dict(zip(trajectory.joint_names, trajectory.points[0].positions))
             state = coord.state()
@@ -217,7 +288,55 @@ def dual_path_sections(coord, arm, trajectory):
     return sections
 
 
+class _NoStraight:
+    """12-07 user ("둘 다 가자", 15:38 left chocobar grazed right_2_Link): the real arm leaves
+    the straight joint line by 3-5 deg, more than the gate padding. B enter and B return no
+    longer send the straight lane goal: it counts as blocked, so the existing blocked flow
+    runs at once (stored path in sections within 5 deg of it; then as before: enter = combined
+    goal once, return = lift-rotate-lower / wait / fresh plan)."""
+
+
+STRAIGHT_SKIPPED = ('straight lane goal not sent (12-07: stored path in sections instead); '
+                    'collides with the other arm path; no Pi goal sent')
+_WAIT_ACTION = crc.wait_action
+
+
+def _no_straight_goal(trajectory, arm):
+    return _NoStraight()
+
+
+def _wait_action(coord, client, goal, label, **kwargs):
+    if isinstance(goal, _NoStraight):
+        raise RuntimeError(f'{label}: {STRAIGHT_SKIPPED}')
+    return _WAIT_ACTION(coord, client, goal, label, **kwargs)
+
+
+DUAL_CACHE_MAX = 20          # 12-07 (1) fill_preplace_cache.py: one path per other-arm pose
+
+
+def dual_save_preplace_cache(phase, arm, held_type):
+    """crc._save_preplace_cache keeps 5 paths per arm + held object (oldest deleted); dual A
+    needs one per other-arm pick pose (~10 per arm), so keep DUAL_CACHE_MAX here."""
+    from rclpy.serialization import serialize_message
+    base = crc.PREPLACE_CACHE / f'{arm}_{held_type or "none"}'
+    for old in sorted(base.glob('entry_*'))[:-(DUAL_CACHE_MAX - 1)]:
+        for f in old.iterdir():
+            f.unlink()
+        old.rmdir()
+    folder = base / f'entry_{int(time.time()*1000)}'
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / 'phase.cdr').write_bytes(serialize_message(phase['result']))
+    (folder / 'manifest.json').write_text(json.dumps({
+        'start': {n: float(phase['start'][n]) for n in crc.ALL_JOINTS},
+        'end': {n: float(v) for n, v in phase['end'].items() if n in crc.ALL_JOINTS},
+        'goal': {n: float(v) for n, v in phase['goal'].items()}}, indent=2))
+
+
+crc._save_preplace_cache = dual_save_preplace_cache
+lc.lane_goal = _no_straight_goal
+crc.wait_action = _wait_action
 lc.path_sections = dual_path_sections
+lc.SECTION_MAX = DUAL_SECTION_MAX    # 12-07: only the "no sections (max N)" message reads it now
 crc.preplace_return = dual_preplace_return
 crc.preplace_route = dual_preplace_route
 crc.execute_phases = dual_execute_phases

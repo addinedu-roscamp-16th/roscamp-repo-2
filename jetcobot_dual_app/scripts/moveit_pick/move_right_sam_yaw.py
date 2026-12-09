@@ -197,7 +197,22 @@ def read_target(path, args):
     return d, goal_m, yaw
 
 
+# 12-07 user (1단계): time log only for a fine step (where the stop between fine moves goes).
+_FINE_T = {'t0': None, 'last': None}
+
+
+def fine_time(label):
+    if _FINE_T['t0'] is None:
+        return
+    now = time.monotonic()
+    print(f'TIME fine {label}: {now - _FINE_T["last"]:.2f} s (total {now - _FINE_T["t0"]:.2f} s)',
+          flush=True)
+    _FINE_T['last'] = now
+
+
 def main():
+    _FINE_T.update(t0=None, last=None)
+    started_wall, started = time.time(), time.monotonic()
     # The UI saves a complete request before starting this worker. Expanding it
     # here keeps the UI request and worker arguments in one place.
     if '--fine-request' in sys.argv:
@@ -246,6 +261,11 @@ def main():
     ap.add_argument('--execute', action='store_true', help='Actually execute trajectory; default PLAN ONLY')
     ap.add_argument('--out-dir', type=Path, default=None)
     args = ap.parse_args()
+    if args.fine_axis:
+        _FINE_T.update(t0=started, last=started)
+        print(f'TIME fine start: worker step began at {time.strftime("%H:%M:%S", time.localtime(started_wall))}'
+              f'.{int(started_wall % 1 * 1000):03d} (the app log file name is when the app launched it)',
+              flush=True)
     if args.phase != 'approach' and not args.execute:
         ap.error('Alignment, descent and close phases require --execute')
     args.group = args.group or f'arm_{args.arm}'
@@ -561,6 +581,7 @@ def main():
     # first one with every joint >= DESCENT_LIMIT_MARGIN_DEG inside the limits is used; if
     # none has that room, the candidate farthest from the limits is used.
     DESCENT_LIMIT_MARGIN_DEG = 5.0
+    DESCENT_IK_TIMEOUT_S = 0.3   # 12-07 user (가)
 
     def limit_margin_deg(goal):
         from jetcobot_dual_control.model import LEFT_LIMITS_DEG, LIMITS_DEG
@@ -584,11 +605,18 @@ def main():
                 candidates.append((f'{tilt:g} deg about world {name}', tilt, (
                     rw*x + rx*w + ry*z - rz*y, rw*y - rx*z + ry*w + rz*x,
                     rw*z + rx*y - ry*x + rz*w, rw*w - rx*x - ry*y - rz*z)))
+        # 12-07 user ("같이 하자"): since 12-03 the used tilt was -y in 34 of 36 cases (26 at
+        # 5 deg) -> exact, 5 deg -y, 2.5 deg -y, then the rest in the old order; each IK try
+        # waits DESCENT_IK_TIMEOUT_S (not 1 s) when there is no solution.
+        first = ('exact', '5 deg about world -y', '2.5 deg about world -y')
+        candidates = ([c for name in first for c in candidates if c[0] == name] +
+                      [c for c in candidates if c[0] not in first])
         best = None
         started = time.monotonic()   # 12-07 user decision: time log only
         for number, (label, tilt, quat) in enumerate(candidates, 1):
             asked = time.monotonic()
-            goal = pose_joint_goal(node, await_future, state, args.arm, position, quat)
+            goal = pose_joint_goal(node, await_future, state, args.arm, position, quat,
+                                   timeout_s=DESCENT_IK_TIMEOUT_S)
             took = time.monotonic() - asked
             if goal is None:
                 print(f'G descent IK {number}/{len(candidates)} {label}: no solution '
@@ -621,7 +649,20 @@ def main():
         client = ActionClient(node, FollowJointTrajectory, JOINT_GOAL_ACTION)
         if not client.wait_for_server(timeout_sec=8.0):
             raise RuntimeError('Combined execution gate unavailable')
+        sent = time.monotonic()
+        joint_current.update(moved_first=None, moved_last=None, anchor=None)
         wrapped = run_action(client, endpoint_request(goal), label, 150.)
+        if args.fine_axis:
+            done = time.monotonic()
+            first, last = joint_current.get('moved_first'), joint_current.get('moved_last')
+            if first is None:
+                print(f'TIME fine gate detail: result after {done - sent:.2f} s; joints did not '
+                      f'move more than {GOAL_MOVE_DEG} deg', flush=True)
+            else:
+                print(f'TIME fine gate detail: joints started moving after {first - sent:.2f} s '
+                      f'(gate check + Pi start), moved for {last - first:.2f} s, gate result '
+                      f'{done - last:.2f} s after the last movement (arrival wait); '
+                      f'total {done - sent:.2f} s', flush=True)
         if wrapped is None:
             raise RuntimeError(f'{label}: gate rejected the goal')
         if wrapped.status != GoalStatus.STATUS_SUCCEEDED or wrapped.result.error_code != 0:
@@ -734,7 +775,9 @@ def main():
                 endpoint = aligned['endpoint_rad']
             if not endpoint:
                 raise RuntimeError('Approach endpoint missing; recapture')
+            fine_time('records read')
             current = fresh_state()
+            fine_time('fresh joint state')
             mismatch = max(abs(math.degrees(current[k]-endpoint[k])) for k in expected)
             if args.phase == 'align' and mismatch > 5.0 and not args.fine_axis:
                 raise RuntimeError(f'Arm moved from last approach/alignment endpoint ({mismatch:.1f} deg)')
@@ -773,7 +816,9 @@ def main():
                 fk_req.robot_state.is_diff = True
                 fk_req.robot_state.joint_state.name = list(current)
                 fk_req.robot_state.joint_state.position = list(current.values())
+                fine_time('services ready')
                 before_fk = await_fk(fk_client, fk_req, 8.)
+                fine_time('FK before')
                 if before_fk.error_code.val != MoveItErrorCodes.SUCCESS or len(before_fk.pose_stamped) != 1:
                     raise RuntimeError('Could not compute TCP before alignment')
                 before = before_fk.pose_stamped[0].pose
@@ -924,7 +969,9 @@ def main():
                             'commanded_joint_goal_rad': goal_joint, 'at': time.time()}))
                         fine_command_attempted = True
                         print('FINE: direct IK joint goal via execution gate.', flush=True)
+                        fine_time('IK + checks before the goal')
                         run_joint_goal(goal_joint, 'FINE IK GOAL')
+                        fine_time('gate goal done (check + Pi motion + arrival)')
                     else:
                         max_joint_delta = max(abs(goal_joint[name]-measured[name]) for name in expected)
                         duration = max(5., max_joint_delta / .07)
@@ -960,6 +1007,7 @@ def main():
                                 f'message={wrapped.result.error_string}')
                         print(f'Pi slow joint goal: {wrapped.result.error_string}', flush=True)
                     reached_now = fresh_state()
+                    fine_time('fresh joint state after the goal')
                     limit = math.radians(3.0)
                     new_bias = {name: float(np.clip(joint_bias.get(name, 0.) +
                                                     0.6 * (desired_goal[name] - reached_now[name]),
@@ -987,6 +1035,7 @@ def main():
                 reached = fresh_state()
                 fk_req.robot_state.joint_state.position = list(reached.values())
                 after_fk = await_fk(fk_client, fk_req, 8.)
+                fine_time('fresh state + FK after')
                 if after_fk.error_code.val != MoveItErrorCodes.SUCCESS or len(after_fk.pose_stamped) != 1:
                     raise RuntimeError('Could not verify TCP after alignment')
                 after = after_fk.pose_stamped[0].pose
@@ -1027,6 +1076,7 @@ def main():
                 if args.fine_axis:
                     print('SDK XY command ended. Recheck the live camera range before another move.',
                           flush=True)
+                    fine_time('step end')
                 else:
                     print('ONE-SHOT PREDICTION MOVE COMPLETE. Check live ROI; no automatic descent or close.',
                           flush=True)
@@ -1706,6 +1756,9 @@ def _arm_of(argv):
     return 'right'    # argparse default of --arm
 
 
+GOAL_MOVE_DEG = 0.3     # 12-07 timing log only (TIME fine gate detail)
+
+
 def _ros_context(arm, peer):
     import rclpy
     from rclpy.signals import SignalHandlerOptions
@@ -1716,8 +1769,21 @@ def _ros_context(arm, peer):
         node = rclpy.create_node(f'sam_yaw_moveit_{arm}')
         joint_current = {'msg': None, 'at': 0.}
         peer_current = {'msg': None, 'at': 0.}
-        node.create_subscription(JointState, f'/{arm}/real_joint_states',
-            lambda msg: joint_current.update(msg=msg, at=time.monotonic()), 10)
+        def own_joints(msg):
+            # 12-07 timing log only: when this arm's measured joints last moved
+            # (> GOAL_MOVE_DEG from the last moving sample), for TIME fine gate detail.
+            now = time.monotonic()
+            anchor = joint_current.get('anchor')
+            if (anchor is None or len(anchor) != len(msg.position) or
+                    max(abs(a - b) for a, b in zip(anchor, msg.position)) >
+                    math.radians(GOAL_MOVE_DEG)):
+                if anchor is not None:
+                    joint_current['moved_last'] = now
+                    if joint_current.get('moved_first') is None:
+                        joint_current['moved_first'] = now
+                joint_current['anchor'] = list(msg.position)
+            joint_current.update(msg=msg, at=now)
+        node.create_subscription(JointState, f'/{arm}/real_joint_states', own_joints, 10)
         node.create_subscription(JointState, f'/{peer}/real_joint_states',
             lambda msg: peer_current.update(msg=msg, at=time.monotonic()), 10)
         _CONTEXTS[arm] = (node, joint_current, peer_current)

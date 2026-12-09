@@ -40,6 +40,7 @@ MENTOS_STILL_DEG = 0.5
 
 class AutoFineMixin:
     mentos_still = None   # 12-07 (class default: per-arm copies read it before the first reset)
+    fine_wait = None      # 12-07 timing log only: app wait from a finished fine worker to the next step
 
     def init_auto_fine(self):
         self.auto_fine_detector = WrapperDetector()
@@ -129,7 +130,47 @@ class AutoFineMixin:
               f'(stable needs {getattr(f, "size", "?")} in a row, std <= {getattr(f, "max_std", "?")} px); '
               f'{peer} arm moved up to {diag["peer_max_deg"]:.1f} deg during the wait', flush=True)
 
+    def _fine_wait_tick(self, outcome):
+        """12-07 timing log only (no behaviour change): count what each new frame showed."""
+        w = self.fine_wait
+        if w is None:
+            return
+        now = time.monotonic()
+        if outcome != 'no_video':
+            w['frames'] += 1
+            if w['first_frame'] is None:
+                w['first_frame'] = now - w['t0']
+        w[outcome] = w.get(outcome, 0) + 1
+        if outcome in ('filling', 'jitter') and w['first_detection'] is None:
+            w['first_detection'] = now - w['t0']
+        peer = 'right' if self.args.arm == 'left' else 'left'
+        sample = self.live_poses.samples.get(peer)
+        if sample is not None:
+            q = np.array([sample[2][f'{peer}_{i}_Joint'] for i in range(1, 7)])
+            if w['peer0'] is None:
+                w['peer0'] = q
+            w['peer_max'] = max(w['peer_max'], float(np.rad2deg(np.max(np.abs(q - w['peer0'])))))
+
+    def _fine_wait_print(self, what):
+        w, self.fine_wait = self.fine_wait, None
+        if w is None:
+            return
+        f = self.auto_fine_filter
+        need = getattr(f, 'size', getattr(f, 'count', '?'))
+        limit = getattr(f, 'max_std', getattr(f, 'jitter_limit', '?'))
+        def at(v):
+            return 'none' if v is None else f'{v:.2f} s'
+        peer = 'right' if self.args.arm == 'left' else 'left'
+        print(f'TIME fine wait {self.args.arm.upper()}: {time.monotonic() - w["t0"]:.2f} s until '
+              f'{what}; new frames {w["frames"]} (first after {at(w["first_frame"])}), '
+              f'no detection {w.get("missed", 0)}, detected but fewer than {need} in a row '
+              f'{w.get("filling", 0)}, {need} in a row but std > {limit} px {w.get("jitter", 0)}, '
+              f'ticks without video {w.get("no_video", 0)}; first detection after '
+              f'{at(w["first_detection"])}; {peer} arm moved up to {w["peer_max"]:.1f} deg',
+              flush=True)
+
     def pause_auto_fine(self, reason):
+        self._fine_wait_print(f'pause ({reason})')
         self.auto_fine_paused = True
         self.auto_fine_reason = reason
         self.fine_request = None
@@ -183,6 +224,8 @@ class AutoFineMixin:
         return image
 
     def start_auto_fine_move(self, axis, roi, target_px, side_index, search=False):
+        self._fine_wait_print(f'{"Mentos search" if search else "move " + str(self.auto_fine_moves + 1)} '
+                              f'({axis})')
         transforms, joints, _ = self.live_poses.snapshot()
         z_object = json.loads(self.preview_file.read_text())['center_xyz_mm'][2] / 1000.
         model_delta = roi_translation(roi, axis, transforms[side_index], self.camera_K,
@@ -242,9 +285,13 @@ class AutoFineMixin:
                 self.execute_phase not in ('fine_y', 'fine_x', 'fine_done') or
                 self.motion_child is not None or self.preview_file is None):
             return
+        if self.fine_wait is None:
+            self.fine_wait = {'t0': time.monotonic(), 'frames': 0, 'first_frame': None,
+                              'first_detection': None, 'peer0': None, 'peer_max': 0.0}
         side_index = 0 if self.args.arm == 'left' else 1
         camera = self.cameras[side_index]
         if not camera.is_live() or camera.frame is None or camera.frame.shape[:2] != (480, 640):
+            self._fine_wait_tick('no_video')
             if self.auto_fine_deadline and time.monotonic() > self.auto_fine_deadline:
                 self.pause_auto_fine(f'no fresh {self.args.arm.upper()} video')
             return
@@ -266,6 +313,15 @@ class AutoFineMixin:
             # magenta and yellow samples in one stability window.
             stable = self.auto_fine_filter.update(detection)
             self._auto_fine_diag_update(detection)
+            if detection is None:
+                self._fine_wait_tick('missed')
+            elif stable is None:
+                f = self.auto_fine_filter
+                held = len(getattr(f, 'xs', getattr(f, 'x', ())))
+                self._fine_wait_tick('filling' if held < getattr(f, 'size', getattr(f, 'count', 0))
+                                     else 'jitter')
+            else:
+                self._fine_wait_tick('stable')
             self.auto_fine_detection, self.auto_fine_stable, self.auto_fine_mask = detection, stable, mask
             if detection is not None:
                 self.mentos_seen_detection = True
@@ -299,6 +355,7 @@ class AutoFineMixin:
                 self.auto_grasp_ready_at = time.monotonic() + .75
                 self.status = (f'AUTO FINE OK x={stable[0]:.1f} top={stable[1]:.1f}'
                                ' - AUTO GRASP STARTING')
+                self._fine_wait_print('fine OK')
                 print(self.status, flush=True)
                 return
             axis = 'y' if not ok_y else 'x'

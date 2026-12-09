@@ -429,7 +429,9 @@ class ExecutionGate(Node):
         # 2026-11-20: move_group busy with the background next-object plan can
         # drop/delay one reply. Resend once (same state) before failing; the
         # check itself is unchanged and a missing answer still raises.
-        for wait_s in (2.0, 2.0):
+        # 2026-12-07 user (가): the other arm's B-enter margin plan keeps move_group busy
+        # 2-4 s (padding on/off); 15:49 a lift failed after 2 x 2 s -> up to 4 x 2 s.
+        for wait_s in (2.0, 2.0, 2.0, 2.0):
             future = self.validity_client.call_async(request)
             deadline = time.monotonic() + wait_s
             while rclpy.ok() and not future.done() and time.monotonic() < deadline:
@@ -437,7 +439,7 @@ class ExecutionGate(Node):
             if future.done() and future.result() is not None:
                 break
             future.cancel()
-            self.get_logger().warning('Combined validity reply missing; resending once')
+            self.get_logger().warning('Combined validity reply missing; resending')
         if not future.done() or future.result() is None:
             raise ValueError('Combined collision check timed out or failed')
         response = future.result()

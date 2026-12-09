@@ -20,6 +20,9 @@ correction (calibration/stereo_see_{left,right}_correction_20261128.json).
 Plan-only mode (no --enable-execute) captures the centre only.
 """
 import json
+import os
+import signal
+import subprocess
 import time
 from datetime import datetime
 
@@ -37,17 +40,33 @@ ZONE_CORRECTION = {
     'right': CALIBRATION / 'stereo_see_right_correction_20261128.json',
 }
 SCAN_STAGE = 'SCAN_MOVE'
+IDLE_RETRY_MIN_S = 100.0   # 12-07: an idle see_left worker that lived this long (go timeout
+                           # 120 s) is started again; one that ended sooner is not (no churn)
+
+
+def _stop_side(entry):
+    """End a worker the app started beside motion_child (idle or next scan worker)."""
+    if entry['child'].poll() is None:
+        try:
+            os.killpg(entry['child'].pid, signal.SIGTERM)
+            entry['child'].wait(timeout=3)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            print(f'SCAN: side worker {entry["child"].pid} exit unconfirmed ({exc}).', flush=True)
+    entry['log'].close()
 
 
 class ScanApp(base.MultiApp):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.scan = None
+        self.idle_scan = None        # 12-07 (가'): see_left worker started while idle
+        self.idle_scan_spent = False
 
     # ------------------------------------------------------------- reset
     def reset(self, *, observation_returned=False):
         result = super().reset(observation_returned=observation_returned)
         if result is not False and not getattr(self, '_keep_queue', False):
+            self._scan_next_stop()
             self.scan = None
         return result
 
@@ -73,7 +92,9 @@ class ScanApp(base.MultiApp):
                      'started': time.monotonic(), 'moving_to': None,
                      'steps': ['left', 'right'] if self.args.enable_execute else []}
         print(f'SCAN: three-zone capture -> {folder}', flush=True)
-        self._scan_prestart()          # 12-03: see_left worker plans during this capture
+        self.idle_scan_spent = False
+        if not self._adopt_idle_scan():
+            self._scan_prestart()      # 12-03: see_left worker plans during this capture
         self._scan_capture('center', fresh=False)
 
     def _scan_capture(self, zone, fresh=True):
@@ -87,6 +108,10 @@ class ScanApp(base.MultiApp):
                 raise RuntimeError('cameras not LIVE or no measured poses')
             if zone == 'center':
                 self.scan['capture_time'] = float(self.capture_time_unix)
+            # 12-07 user ("계산하는 동안 다음 포즈로"): the pair, joints and camera poses are
+            # frozen copies, so the prestarted next move goes now and the arms move during
+            # the recognition below (before: it went after it, 2-3 s per zone).
+            self._scan_release_go()
             if self._yolo_detect():
                 objects, overlay = self._perceive(zone)
             else:
@@ -227,8 +252,156 @@ class ScanApp(base.MultiApp):
             print(f'SCAN: prestart of {target} failed ({exc}); it starts after the capture.',
                   flush=True)
 
+    def _scan_release_go(self):
+        scan = self.scan
+        go = scan.pop('go', None)
+        if go is None:
+            return
+        go.touch()
+        scan['released'] = True
+        print(f'SCAN: frozen; go -> {scan["moving_to"]} (recognition runs while it moves).',
+              flush=True)
+        self._scan_spawn_next()
+
+    # ------------------------------------- 12-07 next move's worker starts with this move
+    def _scan_spawn_next(self):
+        """12-07 user (2번): the worker of the move after this one used to start on arrival
+        and needed 1.7-4.3 s (process, ROS, plan). Start it now beside the moving worker; it
+        plans from the moving arms and, at its go, replans from the measured arms (drift > 5
+        deg, execute_phases). If it ends early, the arrival starts one as before."""
+        scan = self.scan
+        if scan['steps']:
+            target = scan['steps'][0]
+        elif scan['moving_to'] not in (None, 'center'):
+            target = 'center'
+        else:
+            return
+        script, args = self._scan_worker(target)
+        go = scan['folder'] / f'.scan_go_{target}'
+        go.unlink(missing_ok=True)
+        path = scan['folder'] / f'scan_move_next_{target}_{datetime.now():%Y%m%d_%H%M%S_%f}.log'
+        log = path.open('w')
+        try:
+            child = subprocess.Popen(
+                [str(self.args.motion_python), str(script), *args, '--go-file', str(go)],
+                stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        except Exception as exc:
+            log.close()
+            print(f'SCAN: next worker for {target} not started ({exc}); it starts on arrival.',
+                  flush=True)
+            return
+        scan['next'] = {'target': target, 'child': child, 'go': go, 'path': path, 'log': log}
+        print(f'SCAN: next worker {child.pid} for {target} starts now (plans during this move); '
+              f'log={path}', flush=True)
+
+    def _adopt_scan_next(self):
+        scan = self.scan
+        nxt = scan.pop('next', None)
+        if nxt is None:
+            return False
+        if nxt['child'].poll() is not None or self.motion_child is not None:
+            print(f'SCAN: next worker for {nxt["target"]} ended early '
+                  f'(exit={nxt["child"].returncode}); starting one now; log={nxt["path"]}',
+                  flush=True)
+            _stop_side(nxt)
+            return False
+        target = self._next_target()     # same as nxt['target']: steps did not change
+        scan['moving_to'] = target
+        scan['go'] = nxt['go']
+        self.motion_child = nxt['child']
+        self.motion_log_writer = nxt['log']
+        self.motion_log_reader = nxt['path'].open('r')
+        self.motion_stage = SCAN_STAGE
+        self.status = f'SCAN: MOVING TO {"see_center" if target == "center" else SCAN_POSE[target]}'
+        print(f'SCAN: using the next worker {nxt["child"].pid} for {target} (planned already).',
+              flush=True)
+        return True
+
+    def _scan_next_stop(self):
+        if self.scan is not None:
+            nxt = self.scan.pop('next', None)
+            if nxt is not None:
+                _stop_side(nxt)
+
+    # ------------------------------------------------ 12-07 (가') idle see_left worker
+    def _idle_scan_ok(self):
+        return (self.yolo is not None and self.args.enable_execute and not self._scanning()
+                and not self.queue_started and not self.operator_paused and not self.held_jobs
+                and self.motion_child is None and self.place_child is None
+                and all(state == 'idle' for state in self.work.arms.values()))
+
+    def _idle_scan_tick(self):
+        """12-07 user (가'): while both arms rest, keep a see_left scan worker connected and
+        planned, waiting for its go file, so the next scan's first move goes at the centre
+        freeze (it took 5.7 s to start and plan after the capture)."""
+        idle = self.idle_scan
+        if idle is not None:
+            if idle['child'].poll() is None:
+                return
+            idle['log'].close()
+            self.idle_scan = None
+            lived = time.monotonic() - idle['started']
+            print(f'SCAN: idle see_left worker ended (exit={idle["child"].returncode}, '
+                  f'{lived:.0f} s); log={idle["path"]}', flush=True)
+            if lived < IDLE_RETRY_MIN_S:
+                self.idle_scan_spent = True     # not the go timeout: start one at the scan
+            return
+        if self.idle_scan_spent or not self._idle_scan_ok():
+            return
+        folder = self.args.out_dir / 'scan_idle'
+        folder.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now().strftime('%Y%m%d_%H%M%S_%f')
+        go = folder / f'.scan_go_left_{stamp}'      # unique: an orphan never gets a go
+        path = folder / f'scan_move_idle_{stamp}.log'
+        script = base.HERE.parent / 'right_place_trial' / 'trial_scan_pose.py'
+        log = path.open('w')
+        try:
+            child = subprocess.Popen(
+                [str(self.args.motion_python), str(script), '--execute', '--pose',
+                 SCAN_POSE['left'], '--go-file', str(go)],
+                stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        except Exception as exc:
+            log.close()
+            self.idle_scan_spent = True
+            print(f'SCAN: idle see_left worker not started ({exc}).', flush=True)
+            return
+        self.idle_scan = {'child': child, 'go': go, 'path': path, 'log': log,
+                          'started': time.monotonic()}
+        print(f'SCAN: idle see_left worker {child.pid} plans now and waits for the next scan; '
+              f'log={path}', flush=True)
+
+    def _adopt_idle_scan(self):
+        idle, scan = self.idle_scan, self.scan
+        if (idle is None or idle['child'].poll() is not None or self.motion_child is not None
+                or not scan['steps'] or scan['steps'][0] != 'left'):
+            return False
+        scan['steps'].pop(0)
+        scan['moving_to'] = 'left'
+        scan['go'] = idle['go']
+        self.motion_child = idle['child']
+        self.motion_log_writer = idle['log']
+        self.motion_log_reader = idle['path'].open('r')
+        self.motion_stage = SCAN_STAGE
+        self.idle_scan = None
+        self.status = 'SCAN: MOVING TO see_left'
+        print(f'SCAN: using the idle see_left worker {idle["child"].pid} (planned already); '
+              f'log={idle["path"]}', flush=True)
+        return True
+
+    def _idle_scan_stop(self):
+        idle, self.idle_scan = self.idle_scan, None
+        if idle is not None:
+            _stop_side(idle)
+
+    def stop_motion(self):
+        self._idle_scan_stop()
+        self._scan_next_stop()
+        return super().stop_motion()
+
     def _scan_next(self):
         scan = self.scan
+        if scan.pop('released', False):      # 12-07: the next move already went at the freeze
+            return
         go = scan.pop('go', None)
         if go is not None:                   # prestarted worker: release it now
             go.touch()
@@ -252,20 +425,23 @@ class ScanApp(base.MultiApp):
         go.unlink(missing_ok=True)
         if not hold:
             go.touch()
-        workers = base.HERE.parent / 'right_place_trial'
-        if target == 'center':
-            # Same target as C (start_reset_return).
-            fixed_only = MULTI.no_table_markers and self.args.stereo_fixed_see_center
-            script, args = workers / 'trial_see_center.py', [
-                '--execute', *([] if fixed_only else ['--named-see-center'])]
-        else:
-            script, args = workers / 'trial_scan_pose.py', ['--execute', '--pose', SCAN_POSE[target]]
+        script, args = self._scan_worker(target)
         self.status = f'SCAN: MOVING TO {"see_center" if target == "center" else SCAN_POSE[target]}'
         self._launch_worker(SCAN_STAGE, script, [*args, '--go-file', str(go)], scan['folder'])
         if hold:
             scan['go'] = go
 
+    def _scan_worker(self, target):
+        workers = base.HERE.parent / 'right_place_trial'
+        if target == 'center':
+            # Same target as C (start_reset_return).
+            fixed_only = MULTI.no_table_markers and self.args.stereo_fixed_see_center
+            return workers / 'trial_see_center.py', [
+                '--execute', *([] if fixed_only else ['--named-see-center'])]
+        return workers / 'trial_scan_pose.py', ['--execute', '--pose', SCAN_POSE[target]]
+
     def _scan_move_failed(self, target, reason):
+        self._scan_next_stop()           # 12-07: its plan assumed this move succeeded
         if target == 'center':
             # Picking needs see_center; stop like any worker failure.
             self.scan['active'] = False
@@ -276,6 +452,7 @@ class ScanApp(base.MultiApp):
         self._scan_next()
 
     def poll_motion(self):
+        self._idle_scan_tick()
         if (self.motion_stage == SCAN_STAGE and self.motion_child is not None and
                 not self.operator_paused):
             if self.fleet is not None:
@@ -298,7 +475,7 @@ class ScanApp(base.MultiApp):
             if child.returncode != 0:
                 self._scan_move_failed(target, f'exit={child.returncode}')
                 return
-            if target != 'center':
+            if target != 'center' and not self._adopt_scan_next():
                 self._scan_prestart()        # 12-03: next move plans during this capture
             self._wait_arms_still()
             if target == 'center':

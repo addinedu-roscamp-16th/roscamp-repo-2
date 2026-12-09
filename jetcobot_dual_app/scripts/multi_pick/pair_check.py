@@ -68,6 +68,18 @@ class PairChecker:
             rclpy.shutdown(context=self._context)
             self._node = None
 
+    def warm(self):
+        """12-07 user (가): connect and send one IK + one validity request while the app
+        is idle. 20:18 the first request of the new node lost its reply (move_group: 'failed
+        to send response ... client will not receive response'), the pair check was skipped
+        and the queue went one arm at a time. Replies here are not used."""
+        started = time.monotonic()
+        self._start()
+        seed = _see_center()
+        self._solve('left', (-0.15, 0.15, 0.10), (1.0, 0.0, 0.0, 0.0), seed)
+        self._valid(seed)
+        return time.monotonic() - started
+
     # ------------------------------------------------------------------ IK
     def _solve(self, side, position_m, quaternion, seed):
         from builtin_interfaces.msg import Duration
