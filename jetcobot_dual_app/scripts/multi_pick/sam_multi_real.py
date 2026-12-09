@@ -271,21 +271,30 @@ class MultiApp(sam.SAMYawApp):
             self.fleet = FleetLink()
             self.fleet.start()
             atexit.register(self.fleet.stop)
+            # 12-09 RQ-H7: WARN lines (and FLEET GOAL INFO) also go to /rosout (fleet_link.rosout_level).
+            from fleet_link import RosoutTee
+            if self.fleet.node is not None:
+                sys.stdout = RosoutTee(sys.stdout, self.fleet.node.get_logger())
             print('FLEET: link started (fleet:=true, auto execute).', flush=True)
 
     # ----------------------------------------------------------- ROI input
     def _freeze(self):
+        # 12-09 H-7: the failure sentence is kept for the fleet ERROR detail ('capture failed: ...').
+        self.freeze_error = ''
         if not all(c.is_live() for c in self.cameras):
-            print('Both UDP cameras must be LIVE.', flush=True)
+            self.freeze_error = 'Both UDP cameras must be LIVE.'
+            print(self.freeze_error, flush=True)
             return False
         if any(c.frame.shape[:2] != (480, 640) for c in self.cameras):
-            print('Expected 640x480; calibration K is for 640x480.', flush=True)
+            self.freeze_error = 'Expected 640x480; calibration K is for 640x480.'
+            print(self.freeze_error, flush=True)
             return False
         try:
             self.T_wc, self.frozen_joints, self.frozen_stamps = self.live_poses.snapshot()
             self.T_wc_measured = [transform.copy() for transform in self.T_wc]
         except RuntimeError as exc:
-            print('Cannot capture measured poses:', exc, flush=True)
+            self.freeze_error = f'Cannot capture measured poses: {exc}'
+            print(self.freeze_error, flush=True)
             return False
         self.frozen = [cam.frame.copy() for cam in self.cameras]
         self.capture_time_unix = time.time()
@@ -1506,7 +1515,12 @@ class MultiApp(sam.SAMYawApp):
 
     def _fleet_candidates(self, objects):
         """Requested classes only (fleet goal)."""
-        found = [obj for obj in objects if obj.get('class_name') in self.fleet_goal['classes']]
+        # 12-09 RQ-H5: a forced hide_kind (test mode) drops that class as if it were not seen.
+        hidden = self.fleet.hidden_class()
+        if hidden is not None:
+            print(f'FLEET: forced hide_kind -> {hidden} not counted.', flush=True)
+        found = [obj for obj in objects if obj.get('class_name') in self.fleet_goal['classes']
+                 and obj.get('class_name') != hidden]
         self.fleet_goal['found'] = len(found)
         self.fleet_goal['found_by'] = {}
         self._fleet_count(self.fleet_goal['found_by'], [obj.get('class_name') for obj in found])
@@ -1603,7 +1617,8 @@ class MultiApp(sam.SAMYawApp):
             # 12-09 H-7 (user: 제안대로 구현): capture itself failed (cameras not LIVE, no frame,
             # perception error) -> capture once more; still failing -> both arms ERROR
             # ('capture failed: ...') and the goal ends CANCELED like a forced ERROR. Before: RECOGNITION_ERROR.
-            text = str(goal.get('error_text') or self.status or 'cameras not LIVE or no measured poses')
+            text = str(goal.get('error_text') or getattr(self, 'freeze_error', '') or self.status or
+                       'cameras not LIVE or no measured poses')
             if goal.get('capture_retries', 0) < FLEET_CAPTURE_RETRIES:
                 goal['capture_retries'] = goal.get('capture_retries', 0) + 1
                 goal['capture_retry'] = True

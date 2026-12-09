@@ -29,8 +29,54 @@ NOT_IMPLEMENTED = 'NOT_IMPLEMENTED'
 FORCE_KEYS = {'STATE': ('ERROR', 'PAUSED'), 'CONDITION': ('hide_kind',)}
 FORCE_CLEAR = 'CLEAR'
 # 앱에 반영이 들어간 key만 받는다. 아직 없는 key는 NOT_IMPLEMENTED로 거절(받아 놓고 아무 일도 안 하면
-# 관리자 화면에 '강제 중'만 보이고 팔은 그대로라서). 12-09 RQ-H2: ERROR · PAUSED. hide_kind(RQ-H5)는 시험 뒤.
-FORCE_APPLIED = frozenset({'ERROR', 'PAUSED'})
+# 관리자 화면에 '강제 중'만 보이고 팔은 그대로라서). 12-09 RQ-H2: ERROR · PAUSED. RQ-H5: hide_kind
+# (앱이 찍은 결과를 거를 때 hidden_class()로 직접 읽음; CLEAR · NORMAL로 지우면 바로 풀림).
+FORCE_APPLIED = frozenset({'ERROR', 'PAUSED', 'hide_kind'})
+
+# 12-09 RQ-H7 (H-8 회신 목록): fleet 모드에서 앱이 찍는 줄 중 이것만 /rosout에도 낸다.
+ROSOUT_WARN = ('PRE-MOTION FAILURE', 'timed out', 'gate fault latched', 'PAIR CHECK skipped',
+               'Scan move failed', 'AUTO FINE PAUSED', 'STATE: PAUSED', 'FLEET: fleet forced ERROR',
+               'FLEET CAPTURE FAILED')
+ROSOUT_INFO = ('FLEET GOAL ',)
+
+
+def rosout_level(line):
+    """12-09 RQ-H7: 앱 한 줄 -> 'warn' · 'info' · None."""
+    if line.startswith('ERROR ') or any(word in line for word in ROSOUT_WARN):
+        return 'warn'
+    if 'worker exit=' in line and 'worker exit=0' not in line:
+        return 'warn'
+    if line.startswith('SCAN ') and ': skipped' in line:
+        return 'warn'
+    if any(line.startswith(word) for word in ROSOUT_INFO):
+        return 'info'
+    return None
+
+
+class RosoutTee:
+    """12-09 RQ-H7: stdout은 그대로 쓰고, rosout_level에 맞는 줄만 logger로도 낸다."""
+
+    def __init__(self, stream, logger):
+        self._stream, self._logger, self._buffer = stream, logger, ''
+
+    def write(self, text):
+        self._stream.write(text)
+        self._buffer += text
+        *lines, self._buffer = self._buffer.split('\n')
+        for line in lines:
+            level = rosout_level(line)
+            if level is not None:
+                try:
+                    getattr(self._logger, level)(line[:500])
+                except Exception:  # noqa: BLE001 (로그 실패가 앱을 멈추면 안 됨)
+                    pass
+        return len(text)
+
+    def flush(self):
+        self._stream.flush()
+
+    def __getattr__(self, name):
+        return getattr(self._stream, name)
 LOCK_RELEASED = 'LOCK_RELEASED'   # 락이 풀린 동안 담기 거절 (팀 통합 절차 3.1)
 NOT_STOPPED = 'NOT_STOPPED'       # 이어서 하기: 앱이 멈춰 있지 않음 (U와 같은 조건)
 RESUME_SAME_PRESS_SEC = 2.0       # 두 팔에 온 이어서 하기를 한 번의 [재개]로 보는 간격
@@ -548,6 +594,12 @@ class FleetLink:
                     self.last_request_id[arm] = request_id
         return reply
 
+    def hidden_class(self):
+        """12-09 RQ-H5: 강제 hide_kind 중인 Phody 클래스(없으면 None)."""
+        with self._state_lock:
+            kind = self.forced.get('hide_kind')
+        return self.kinds.get(kind) if kind else None
+
     def force(self, arm, request_id, robot_id, kind, key, value):
         """12-09 RQ-H1: 시험 모드 강제 입력. 어느 팔 서버로 받아도 두 팔 공용(H-1).
 
@@ -582,7 +634,7 @@ class FleetLink:
             # 12-09 RQ-H2: 사유를 'fleet '로 시작해 앱이 스스로 풀지 않게(self-recovery 안 함)
             if key == 'ERROR':
                 self.push_command({'type': 'forced_error', 'reason': f'fleet forced ERROR: {value}'})
-            else:
+            elif key == 'PAUSED':
                 self.push_command({'type': 'pause', 'reason': f'fleet forced PAUSED: {value}'})
             return (True, '', '')
         return self._admin('force', arm, request_id, decide)

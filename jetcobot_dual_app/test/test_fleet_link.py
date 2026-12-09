@@ -1,4 +1,5 @@
 """fleet 연결 뼈대 단위 테스트. 앱과 로봇 없이 가짜 스냅샷으로 확인한다."""
+import io
 import os
 import threading
 import time
@@ -282,12 +283,6 @@ class ForceTests(unittest.TestCase):
             self.assertEqual(link.force('arm_left', '', 'arm_left', kind, key, value)[:2],
                              (False, 'NOT_FOUND'), (kind, key, value))
 
-    def test_keys_without_app_effect_are_not_implemented(self):
-        link = self._link()
-        self.assertEqual(link.force('arm_left', '', 'arm_left', 'CONDITION', 'hide_kind', 'choco_bar')[:2],
-                         (False, 'NOT_IMPLEMENTED'))   # RQ-H5: after the test day
-        self.assertEqual(link.forced, {})
-
     # ---- 12-09 RQ-H2 ----
     def test_forced_error_stops_app_and_reports_error(self):
         link = self._link()
@@ -558,6 +553,10 @@ class FakeFleet:
     def __init__(self):
         self.finished = []
         self.snapshot = SnapshotBox()
+        self.hidden = None
+
+    def hidden_class(self):   # 12-09 RQ-H5
+        return self.hidden
 
     def finish_fill(self, goal_id, success, placed, reason, uncertain=0, **extra):
         self.finished.append((goal_id, success, placed, reason) + ((uncertain,) if uncertain else ())
@@ -626,6 +625,15 @@ class AppFillTests(unittest.TestCase):
             app._fleet_check_goal_end()
             self.assertEqual(app.fleet.finished, [(7,) + expected], (goal_change, app_change))
             self.assertIsNone(app.fleet_goal)
+
+    def test_hide_kind_drops_that_class(self):
+        # 12-09 RQ-H5: forced hide_kind -> that class is not counted
+        app = self._app()
+        self._goal(app)
+        app.fleet.hidden = 'chocolate_bar'
+        found = app._fleet_candidates([{'class_name': 'chocolate_bar'}, {'class_name': 'mentos'}])
+        self.assertEqual(found, [])
+        self.assertEqual(app.fleet_goal['found_by'], {})
 
     def test_capture_failure_retries_once_then_error(self):
         # 12-09 H-7: first failure -> capture again (no end); second -> ERROR + CANCELED
@@ -1503,6 +1511,37 @@ class AdminCommandTests(unittest.TestCase):
         self.assertEqual(calls, [True])  # same request_id: not called again
         self.assertEqual(link.pop_commands(),
                          [{'type': 'gate_reset', 'ok': True, 'message': 'PC fault latch cleared'}])
+
+    def test_hide_kind_force_and_clear(self):
+        # 12-09 RQ-H5: accepted in TEST, read by the app, cleared by CLEAR
+        link = FleetLink()
+        link.set_mode('arm_left', 'm1', 'TEST')
+        link.set_mode('arm_right', 'm2', 'TEST')
+        self.assertEqual(link.force('arm_left', 'h1', 'arm_left', 'CONDITION', 'hide_kind', 'choco_bar'),
+                         (True, '', ''))
+        self.assertEqual(link.hidden_class(), 'chocolate_bar')
+        self.assertEqual(link.pop_commands(), [])
+        link.force('arm_left', 'h2', 'arm_left', 'CLEAR', 'hide_kind', '')
+        self.assertIsNone(link.hidden_class())
+
+    def test_rosout_levels(self):
+        # 12-09 RQ-H7
+        from multi_pick.fleet_link import rosout_level, RosoutTee
+        self.assertEqual(rosout_level('MoveIt EXECUTE worker exit=1'), 'warn')
+        self.assertIsNone(rosout_level('MoveIt EXECUTE worker exit=0'))
+        self.assertEqual(rosout_level('ERROR RuntimeError: x'), 'warn')
+        self.assertEqual(rosout_level("SCAN right: skipped (move exit=1)"), 'warn')
+        self.assertEqual(rosout_level('FLEET GOAL O-1 END: success=True placed=2 reason=-'), 'info')
+        self.assertIsNone(rosout_level('SCAN done in 19.5 s'))
+        out, logged = io.StringIO(), []
+        logger = SimpleNamespace(warn=lambda t: logged.append(('warn', t)),
+                                 info=lambda t: logged.append(('info', t)))
+        tee = RosoutTee(out, logger)
+        tee.write('PAIR CHECK skipped (x)\nplain\nFLEET GOAL O-2: [')
+        tee.write("('choco_bar', 2)]\n")
+        self.assertEqual(out.getvalue(), "PAIR CHECK skipped (x)\nplain\nFLEET GOAL O-2: [('choco_bar', 2)]\n")
+        self.assertEqual(logged, [('warn', 'PAIR CHECK skipped (x)'),
+                                  ('info', "FLEET GOAL O-2: [('choco_bar', 2)]")])
 
     def test_capture_error_is_error_until_fault_resolved(self):
         # 12-09 H-7: capture failed twice -> both arms ERROR; fault_resolved clears it

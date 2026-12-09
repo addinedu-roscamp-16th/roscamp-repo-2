@@ -105,7 +105,7 @@ class ScanApp(base.MultiApp):
             if fresh and not self._fresh_frames():
                 raise RuntimeError('no new camera frame after the arms stopped (3 s)')
             if fresh and not self._freeze():
-                raise RuntimeError('cameras not LIVE or no measured poses')
+                raise RuntimeError(getattr(self, 'freeze_error', '') or 'cameras not LIVE or no measured poses')
             if zone == 'center':
                 self.scan['capture_time'] = float(self.capture_time_unix)
             # 12-07 user ("계산하는 동안 다음 포즈로"): the pair, joints and camera poses are
