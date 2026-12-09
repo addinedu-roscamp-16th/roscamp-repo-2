@@ -58,3 +58,32 @@ vision_debug: 인식이 왜 안 되는지 볼 때 쓰는 도구. 카메라가 �
     python3 -m phony.vision_test               # 스페이스 = 팔 동작
 
 setup.py와 docs/실행_혼자.md에 이 도구 실행 방법을 추가했다.
+
+
+
+[코드]
+카메라 영상 송출(라즈베리 파이)
+gst-launch-1.0 -v \
+v4l2src device=/dev/video0 ! \
+video/x-raw,format=YUY2,width=640,height=480,framerate=30/1 ! \
+videoconvert ! video/x-raw,format=I420 ! \
+jpegenc quality=85 ! rtpjpegpay pt=26 ! \
+udpsink host=192.168.0.10 port=5003 sync=false
+
+PC터미널 입고 테스트
+
+- 작업 폴더 이동:
+cd ~/phony_ws/src/phony_fleet/arm/phony
+
+
+- 궤적 확인만
+python3 -u -m phony.vision_test --show-plan
+
+
+- 카메라 인식만
+python3 -u -m phony.vision_test --view-only
+
+
+- 카메라 인식 + 실제 로봇팔 입고
+python3 -u -m phony.vision_test
+
