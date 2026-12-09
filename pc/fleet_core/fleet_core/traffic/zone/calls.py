@@ -30,6 +30,21 @@ class Calls:
         m.mode_blocked = blocked
         return True
 
+    # ---- 로봇 모드가 맞기 전에는 새 goal을 내지 않고 새 호출에서 뺀다. 하던 goal은 그대로 (RQ-F2) ----
+    def set_mode_wait(self, robot, waiting: bool) -> bool:
+        m = self._robots.get(robot)
+        if m is None or m.mode_wait == waiting:
+            return False
+        m.mode_wait = waiting
+        return True
+
+    # ---- 배정 닫기: 열린 호출에 응할 로봇을 고르지 않는다 (RQ-F2) ----
+    def set_dispatch_open(self, open_: bool) -> bool:
+        if self._dispatch_open == open_:
+            return False
+        self._dispatch_open = open_
+        return True
+
     # ---- 락이 풀린 로봇도 새 호출을 받지 않는다 (W-34) ----
     def set_lock_released(self, robot, released: bool) -> bool:
         m = self._robots.get(robot)
@@ -121,6 +136,7 @@ class Calls:
     def _robot_info(self, m, stopped: bool) -> RobotInfo:
         node = m.route.goal if m.route is not None and m.phase == TO_PARK else m.node
         eligible = (self.available(m.name) and not m.hold and not m.mode_blocked
+                    and not m.mode_wait and self._dispatch_open
                     and not m.lock_released
                     and m.dispatch is None and not stopped
                     and not self._localizing(m)

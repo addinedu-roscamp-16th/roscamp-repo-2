@@ -177,6 +177,7 @@ class Robot:
     dispatch: Dispatch | None = None
     hold: bool = False
     mode_blocked: bool = False  # 운영 모드가 달라 새 호출에서 뺌 (IR-73)
+    mode_wait: bool = False  # 로봇 모드가 시스템 모드와 맞기 전: 새 goal과 새 호출을 보류 (RQ-F2)
     lock_released: bool = False  # 락이 풀려 새 호출에서 뺌 (W-34)
     asked_at: float | None = None
     asked_gap: float = 0.0

@@ -89,3 +89,36 @@ def test_real_test_arguments_are_declared_and_forwarded():
     doc = PC_LAUNCH.read_text(encoding="utf-8")
     # 빈 값은 ros2 launch가 거부한다
     assert "fake_robots:= " not in doc and "fake_robots:=none" in doc
+
+
+def test_the_bridge_stub_comes_with_the_fake_central_unless_turned_off():
+    """F-7: 가짜 central이면 브리지 대역(/system/mode TEST)도 띄워 FMS가 MODE_WAIT에 머물지 않게 한다."""
+    try:
+        get_package_share_directory("fake_robots")
+    except PackageNotFoundError:
+        pytest.skip("fake_robots is not built in this workspace")
+    from launch.actions import ExecuteProcess
+
+    spec = importlib.util.spec_from_file_location("pc_launch", PC_LAUNCH)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    declared = {a.name: a.default_value for a in module.generate_launch_description().entities
+                if hasattr(a, "default_value")}
+    assert "bridge_stub" in declared
+
+    def stubs(**given):
+        context = LaunchContext()
+        context.launch_configurations.update({
+            "use_fake": "true", "use_sim_clock": "true", "scenario": "basic_orders",
+            "robots": "pode1", "fake_robots": "pode1", "fake_arms": "arm_left", "result_dir": "/x",
+            "record": "", "fake_central": "true", **FILES, **given})
+        found = [a for a in module._setup(context) if type(a) is ExecuteProcess]  # Node는 뺌
+        # 글자 조각만 본다(ExecuteProcess가 실행 때 채우는 ROS 인자 자리는 빼고)
+        return [" ".join(sub.text for part in a.cmd for sub in part if hasattr(sub, "text"))
+                for a in found]
+
+    assert stubs() == ["python3 -m service_bridge.tools.board_trips_stub"]
+    assert stubs(bridge_stub="true") == ["python3 -m service_bridge.tools.board_trips_stub"]
+    assert stubs(bridge_stub="false") == []
+    assert stubs(fake_central="false") == []
+    assert stubs(use_fake="false") == []

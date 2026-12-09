@@ -9,7 +9,7 @@ import pytest
 rclpy = pytest.importorskip("rclpy")
 pytest.importorskip("fleet_interfaces")
 
-from fleet_core.common.commands import CancelCmd, FillCmd  # noqa: E402
+from fleet_core.common.commands import CancelCmd, FillCmd, SwapCmd  # noqa: E402
 from fleet_core.common.contract import to_ros_qos  # noqa: E402
 from fleet_interfaces.msg import RobotState, SystemMode  # noqa: E402
 from fleet_interfaces.srv import SetMode  # noqa: E402
@@ -156,22 +156,62 @@ def test_a_fill_waits_until_both_arms_report_the_system_mode():
         fms._mode_sync.on_system_mode("TEST")
         arms_report(fms, "TEST", "UNKNOWN")
         fms._dispatch(FILL, time.monotonic())
-        fms._release_fills()
+        fms._release_arm_goals()
         assert sent == []
         arms_report(fms, "TEST", "TEST")
-        fms._release_fills()
-        fms._release_fills()
+        fms._release_arm_goals()
+        fms._release_arm_goals()
         assert sent == [("workcell", 7)]
     finally:
         stop()
 
 
-def test_a_fill_goes_at_once_while_the_system_mode_is_unknown():
+def test_a_fill_waits_while_the_system_mode_is_unknown():
+    """RQ-F2: 모드를 받기 전에는 팔이 맞았는지 알 수 없으므로 담기도 보류한다."""
     fms, sent, _, _, stop = node_with_spied_sends()
     try:
         arms_report(fms, "UNKNOWN", "UNKNOWN")
         fms._dispatch(FILL, time.monotonic())
+        fms._release_arm_goals()
+        assert sent == []
+        fms._mode_sync.on_system_mode("UNKNOWN")
+        fms._release_arm_goals()
         assert sent == [("workcell", 7)]
+    finally:
+        stop()
+
+
+# ---- 교환 목표도 출고 팔이 시스템 모드를 보고하기 전에는 보내지 않는다 (RQ-F2) ----
+SWAP = SwapCmd(arm="arm_ship", goal_id=9, robot="pode1", station_id="OUTBOUND", order_id="O-1",
+               take_full=True, put_empty=True)
+
+
+def test_a_swap_waits_until_the_outbound_arm_reports_the_system_mode():
+    fms, sent, _, _, stop = node_with_spied_sends()
+    try:
+        fms._mode_sync.on_system_mode("TEST")
+        fms._mode_sync.on_state("arm_ship", "UNKNOWN", "b-ship", time.monotonic())
+        fms._dispatch(SWAP, time.monotonic())
+        fms._release_arm_goals()
+        assert sent == []
+        fms._mode_sync.on_state("arm_ship", "TEST", "b-ship", time.monotonic())
+        fms._release_arm_goals()
+        assert sent == [("arm_ship", 9)] and fms._held_arm_goals == []
+    finally:
+        stop()
+
+
+def test_a_held_swap_that_is_canceled_ends_as_canceled_and_is_never_sent():
+    fms, sent, _, _, stop = node_with_spied_sends()
+    swaps = []
+    fms.core.on_swap_result = lambda goal_id, *rest: swaps.append((goal_id, *rest))
+    try:
+        fms._mode_sync.on_system_mode("TEST")
+        fms._dispatch(SWAP, time.monotonic())
+        fms._dispatch(CancelCmd("arm_ship", 9), time.monotonic())
+        fms._mode_sync.on_state("arm_ship", "TEST", "b-ship", time.monotonic())
+        fms._release_arm_goals()
+        assert sent == [] and swaps == [(9, False, False, False, "CANCELED")]
     finally:
         stop()
 
@@ -184,7 +224,7 @@ def test_a_held_fill_that_is_canceled_ends_as_canceled_and_is_never_sent():
         fms._dispatch(FILL, time.monotonic())
         fms._dispatch(CancelCmd("workcell", 7), time.monotonic())
         arms_report(fms, "TEST", "TEST")
-        fms._release_fills()
+        fms._release_arm_goals()
         assert sent == [] and results == [(7, False, "CANCELED")]
     finally:
         stop()
@@ -198,8 +238,8 @@ def test_a_held_fill_the_core_gave_up_on_is_dropped_and_never_sent():
         fms._dispatch(FILL, time.monotonic())
         given_up.add(7)  # 팔 ERROR로 코어가 작업을 포기함 (취소 명령 없음)
         arms_report(fms, "TEST", "TEST")
-        fms._release_fills()
-        assert sent == [] and results == [] and fms._held_fills == []
+        fms._release_arm_goals()
+        assert sent == [] and results == [] and fms._held_arm_goals == []
     finally:
         stop()
 
@@ -224,5 +264,35 @@ def test_an_arm_in_another_mode_reaches_the_core_as_a_workcell_block_and_clears_
         fms._mode_sync.on_state("arm_left", "TEST", "b-left", t)
         fms._sync_modes(t)
         assert arm_blocks == [("arm_left", True), ("arm_left", False)] and pode_blocks == []
+    finally:
+        stop()
+
+
+# ---- RQ-F2: 모드를 받기 전에는 배정을 닫고 5 s마다 MODE_WAIT, 로봇 모드가 맞을 때까지 Pode 목표 보류 ----
+def test_dispatch_is_closed_until_the_system_mode_comes_and_pode_waits_follow_their_mode():
+    fms, _, _, _, stop = node_with_spied_sends()
+    logged, waits = [], []
+    real_wait = fms.core.set_mode_wait
+    fms.core.set_mode_wait = lambda robot, waiting: (waits.append((robot, waiting)),
+                                                     real_wait(robot, waiting))
+    fms.get_logger().info = lambda text, *a, **k: logged.append(text)
+    try:
+        assert fms.core.dispatch_gate == frozenset({"mode"})
+        assert fms.core.traffic._robots["pode1"].mode_wait is True
+        t = 1000.0  # 0.5초 간격이 정확히 떨어지는 값
+        for step in range(21):  # 10초 동안 0.5초마다
+            fms._sync_modes(t + 0.5 * step)
+        assert sum(text.startswith("MODE_WAIT") for text in logged) == 3
+        fms._on_system_mode(SystemMode(mode="TEST"))
+        assert fms.core.dispatch_gate == frozenset()
+        assert fms.core.traffic._dispatch_open is True
+        assert fms.core.traffic._robots["pode1"].mode_wait is True, "pode1 still reports no mode"
+        fms._mode_sync.on_state("pode1", "TEST", "b1", t + 11.0)
+        fms._sync_modes(t + 11.0)
+        assert fms.core.traffic._robots["pode1"].mode_wait is False
+        assert waits == [("pode1", False)], "only the change goes to the core"
+        logged.clear()
+        fms._sync_modes(t + 40.0)
+        assert not any(text.startswith("MODE_WAIT") for text in logged)
     finally:
         stop()

@@ -886,8 +886,8 @@ class Cleaning:
     def _clean_make_way(self, m, other, why: str) -> bool:
         """청소 로봇 m을 운반 로봇 other의 길에서 비키게 한다. 비켰거나 비키러 가면 True."""
         job, now, p = self._cleaners[m.name], self._clock(), self.params
-        if not self.running or not m.available or self._localizing(m):
-            return False
+        if not self.running or not m.available or m.mode_wait or self._localizing(m):
+            return False  # 모드가 맞기 전 청소 로봇에는 비킬 goal도 내지 않는다 (RQ-F2)
         if job.stage not in (LINES, BACK, EDGE):
             return False
         if job.leg is not None and job.leg.kind in (YIELD, EDGE_BACK) and job.goal_id is not None:

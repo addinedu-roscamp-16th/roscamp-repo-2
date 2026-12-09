@@ -16,9 +16,17 @@ none은 가짜 팔 없음(셋 모두 실물)이다.
 monitor는 시뮬 전용 자세(/sim/truth)를 읽으므로 실물 시험에서는 false로 둔다.
 dock_wait_robots: 실물 로봇의 도킹을 PC가 대신 받는다(fake_robots real_dock_wait_node).
 cleaners: 청소 로봇 이름. 비면(기본) 모두 운반 로봇이다. 실물 운반 2 + 청소 1은 tools/real_pode/transport_cleaner.
+bridge_stub: 가짜 central(use_fake:=true fake_central:=true)과 함께 브리지 대역(board_trips_stub, /system/mode TEST)을
+띄운다(기본 true). 진짜 브리지를 쓰거나 대역을 따로 띄우면 false. 대역도 브리지도 없으면 FMS는 /system/mode를 받지 못해
+MODE_WAIT 로그만 남기고 배정 · 목표를 내지 않는다.
 """
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction
+from launch.actions import (
+    DeclareLaunchArgument,
+    ExecuteProcess,
+    IncludeLaunchDescription,
+    OpaqueFunction,
+)
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
@@ -94,7 +102,17 @@ def _setup(context):
                     "dock_wait_robots", default="").perform(context),
             }.items(),
         ))
+    if _stub_wanted(lambda name: LaunchConfiguration(name, default="true").perform(context)):
+        actions.append(ExecuteProcess(cmd=BRIDGE_STUB, name="bridge_stub", output="screen"))
     return actions
+
+
+BRIDGE_STUB = ["python3", "-m", "service_bridge.tools.board_trips_stub"]
+
+
+def _stub_wanted(get) -> bool:
+    """가짜 central을 쓰면 브리지 대역을 같이 띄운다. bridge_stub:=false면 띄우지 않는다."""
+    return all(get(name).lower() == "true" for name in ("use_fake", "fake_central", "bridge_stub"))
 
 
 def generate_launch_description():
@@ -116,6 +134,7 @@ def generate_launch_description():
         "monitor": "true",  # 시나리오 감시 노드
         "dock_wait_robots": "",  # 도킹을 PC가 받을 실물 로봇
         "cleaners": "",  # 청소 로봇 이름(띄어 씀). 비면 모두 운반
+        "bridge_stub": "true",  # 가짜 central과 함께 브리지 대역
     }
     declared = [DeclareLaunchArgument(k, default_value=v) for k, v in defaults.items()]
     return LaunchDescription([*declared, OpaqueFunction(function=_setup)])

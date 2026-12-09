@@ -408,3 +408,25 @@ def test_a_reboot_after_the_second_call_starts_over():
     _report(s, "b2", t2 + RETRY_S - 0.1, t2 + RETRY_S)
     s.due(t2 + RETRY_S, READY)
     assert s.changes() == [("pode1", True, "reports UNKNOWN, system TEST")]
+
+
+# ---- RQ-F2: 시스템 모드를 받기 전에는 아무 로봇도 맞지 않은 것으로 보고, Pode 목표 보류를 바뀐 것만 알린다 ----
+def test_no_robot_is_settled_before_the_system_mode_comes():
+    s = sync()
+    s.on_state("pode1", "TEST", "b1", 0.0)
+    assert not s.settled("pode1") and not s.settled("arm_ship")
+    assert s.settled("nobody"), "a name the sync does not know never holds goals"
+    s.on_system_mode("TEST")
+    assert s.settled("pode1") and not s.settled("pode2")
+
+
+def test_mode_waits_go_out_once_per_change_and_only_for_podes():
+    s = sync()
+    assert s.wait_changes() == [("pode1", True), ("pode2", True)]
+    assert s.wait_changes() == []
+    s.on_system_mode("TEST")
+    s.on_state("pode1", "TEST", "b1", 0.0)
+    assert s.wait_changes() == [("pode1", False)]
+    s.on_state("pode1", "UNKNOWN", "b2", 0.1)  # 재시작해 모드를 잃었다
+    s.on_state("pode2", "TEST", "b1", 0.1)
+    assert s.wait_changes() == [("pode1", True), ("pode2", False)]

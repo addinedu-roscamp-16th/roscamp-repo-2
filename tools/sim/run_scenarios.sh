@@ -61,7 +61,7 @@ run_one() {  # <시나리오> <도메인>
   source install/setup.bash
   setsid timeout -k 5 $((cap + 30)) python3 -m service_bridge.tools.board_trips_stub > "$d/stub.log" 2>&1 &
   local stub=$!
-  setsid timeout -k 10 "$cap" ros2 launch iponic_bringup pc.launch.py use_fake:=true \
+  setsid timeout -k 10 "$cap" ros2 launch iponic_bringup pc.launch.py use_fake:=true bridge_stub:=false \
     scenario:="$sc" result_dir:="$d/result" > "$d/launch.log" 2>&1 &
   local launch=$!
   echo "$stub $launch" > "$d/pgids.txt"

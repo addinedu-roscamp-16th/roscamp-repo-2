@@ -70,6 +70,7 @@ class FleetManager(ManagerRoute, ManagerViews, ManagerRecord):
         self._bounds = site.bounds()
         self._board: list = []
         self._rejecting: set = set()
+        self._dispatch_gate: frozenset = frozenset()  # 배정을 닫은 이유. 비면 열림 (RQ-F2)
         self.last_clear_reason = ""
         self.last_clear_code = ""
         self.last_reinstate_reason = ""
@@ -342,6 +343,29 @@ class FleetManager(ManagerRoute, ManagerViews, ManagerRecord):
         if self._robot_refused("charge end", robot):
             return
         if self.traffic.end_charge(text(robot)):
+            self._pump()
+
+    # ---- 배정 열림: 이유가 하나라도 있으면 열린 호출에 응할 로봇을 고르지 않는다 (RQ-F2, IR-73) ----
+    @property
+    def dispatch_gate(self) -> frozenset:
+        return self._dispatch_gate
+
+    def set_dispatch_gate(self, reasons) -> None:
+        names = sorted(reasons) if isinstance(reasons, (list, tuple, set, frozenset)) else None
+        self._input("set_dispatch_gate", names if names is not None else reasons)
+        if names is None or not all(isinstance(r, str) and r for r in names):
+            self._reject(f"dispatch gate refused: reasons must be names, not {reasons!r}")
+            return
+        self._dispatch_gate = frozenset(names)
+        if self.traffic.set_dispatch_open(not self._dispatch_gate):
+            self._pump()
+
+    # ---- 로봇 모드가 맞기 전에는 그 Pode에 새 goal을 내지 않는다 (RQ-F2, IR-72) ----
+    def set_mode_wait(self, robot, waiting) -> None:
+        self._input("set_mode_wait", robot, waiting)
+        if self._robot_refused("mode wait", robot):
+            return
+        if self.traffic.set_mode_wait(text(robot), bool(waiting)):
             self._pump()
 
     # ---- 운영 모드가 다른 Pode는 새 운반 건에서 뺀다 (IR-73) ----

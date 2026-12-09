@@ -22,7 +22,8 @@ class _Log:
 
 def test_a_mode_is_logged_once_per_change():
     log = _Log()
-    node = SimpleNamespace(_mode_sync=ModeSync(["pode1"]), get_logger=lambda: log)
+    node = SimpleNamespace(_mode_sync=ModeSync(["pode1"]), get_logger=lambda: log, _gate=set(),
+                           _push_mode_waits=lambda: None)  # 배정 문은 이미 열린 것으로 둔다
     for mode in ("TEST", "TEST", "NORMAL"):
         FleetManagerNode._on_system_mode(node, SystemMode(mode=mode))
     assert log.lines == ["system mode TEST, telling the robots",

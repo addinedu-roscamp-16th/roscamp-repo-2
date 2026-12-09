@@ -145,7 +145,8 @@ class Watch:
 
     def _to_parking(self, m, level: str, code: str, why: str, clear_of=None) -> bool:
         # step을 거치지 않는 길이라 LOCALIZING 로봇과 청소 로봇에는 보내지 않는다
-        if m.goal is not None or self._localizing(m) or m.name in self._cleaners:
+        if (m.goal is not None or m.mode_wait or self._localizing(m)
+                or m.name in self._cleaners):
             return False
         waited = self.grants.waiting().get(m.name)
         reserved = self._reserved(m)

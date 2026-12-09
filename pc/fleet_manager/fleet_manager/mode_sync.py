@@ -31,6 +31,7 @@ class _Robot:
     answered: bool = True       # request_id에 답이 왔음 (다음 호출은 새 번호)
     blocked: bool = False
     told: bool = False
+    told_wait: bool | None = None  # 코어에 마지막으로 알린 목표 보류 (RQ-F2). None은 아직 안 알림
 
 
 class ModeSync:
@@ -78,9 +79,11 @@ class ModeSync:
             r.asked_at, r.answered = None, True
 
     def settled(self, robot: str) -> bool:
-        """업무 목표를 보내도 되는지: 시스템 모드를 모르거나, 로봇이 그 모드를 보고했다 (IR-72)."""
+        """업무 목표를 보내도 되는지: 시스템 모드를 받았고 로봇이 그 모드를 보고했다 (IR-72 · IR-73, RQ-F2)."""
         r = self._robots.get(robot)
-        return self.system_mode is None or r is None or r.mode == self.system_mode
+        if r is None:
+            return True
+        return self.system_mode is not None and r.mode == self.system_mode
 
     # ---- 출력: 지금 부를 로봇, 배정 제외가 바뀐 Pode ----
     def due(self, now: float, ready: Callable[[str], bool]) -> list[tuple[str, str]]:
@@ -122,6 +125,16 @@ class ModeSync:
                     r.blocked = True
                 self.no_server.add(name)
         return calls
+
+    def wait_changes(self) -> list[tuple[str, bool]]:
+        """(Pode, 목표 보류 여부). 처음에는 모두, 그 뒤에는 바뀐 것만 한 번 (RQ-F2)."""
+        out = []
+        for name, r in self._robots.items():
+            waiting = not self.settled(name)
+            if r.blockable and r.told_wait != waiting:
+                r.told_wait = waiting
+                out.append((name, waiting))
+        return out
 
     def changes(self) -> list[tuple[str, bool, str]]:
         """(Pode, 배정 제외 여부, 까닭). 바뀐 것만 한 번."""

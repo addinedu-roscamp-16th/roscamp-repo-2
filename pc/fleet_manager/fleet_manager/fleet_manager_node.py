@@ -104,6 +104,8 @@ from fleet_manager.robot_calls import (
 
 
 SLOW_TICK_WARN_S = 5.0  # 느린 틱 경고 사이 최소 간격
+GATE_MODE = "mode"  # 배정을 닫는 이유: /system/mode를 아직 못 받음 (RQ-F2)
+MODE_WAIT_LOG_S = 5.0  # 모드를 받기 전 MODE_WAIT 로그 간격
 COMMAND_REPORTS_KEPT = 100  # 최근 관리 명령 결과를 기억하는 수(시험 · 확인용). 브리지 송신은 보고 대기열이 맡음
 POD_MOVING = (RobotState.STATE_MOVING, RobotState.STATE_DOCKING, RobotState.STATE_RECOVERING)
 ARM_STOPPED = (ArmState.STATE_IDLE, ArmState.STATE_PAUSED, ArmState.STATE_ERROR)
@@ -292,7 +294,12 @@ class FleetManagerNode(Node):
         # 운영 모드: 브리지가 내면 로봇마다 set_mode, 받기 전에는 아무것도 하지 않는다 (IR-73)
         arms = list(self.contract.placeholders.get("arm", []))
         self._mode_sync = ModeSync(robots, arms)
-        self._held_fills: list[FillCmd] = []  # 작업대 팔의 모드 보고를 기다리는 담기 목표
+        # 모드를 받기 전에는 배정을 닫고, 로봇 모드가 맞기 전에는 그 Pode에 새 goal을 내지 않는다 (RQ-F2)
+        self._gate = {GATE_MODE}
+        self.core.set_dispatch_gate(self._gate)
+        self._push_mode_waits()
+        self._mode_wait_logged_at: float | None = None
+        self._held_arm_goals: list[FillCmd | SwapCmd] = []  # 팔의 모드 보고를 기다리는 담기 · 교환 목표
         self._set_mode = {r: self.create_client(SetMode, name("robot_set_mode", robot=r),
                                                 callback_group=inbox)
                           for r in list(robots) + arms}
@@ -386,6 +393,7 @@ class FleetManagerNode(Node):
         self._mode_sync.on_state(robot, msg.mode, msg.boot_id, time.monotonic())
         self._observe_lock(robot, msg)
         if not self.silent() and self._reachable(robot):
+            self._push_mode_waits()  # 모드가 맞은 보고에서 바로 푼다
             self.core.on_robot_state(robot, *adapters.robot_report(msg),
                                      adapters.robot_report_id(msg),
                                      *adapters.robot_obstacle(msg),
@@ -449,6 +457,16 @@ class FleetManagerNode(Node):
     def _on_system_mode(self, msg: SystemMode) -> None:
         if self._mode_sync.on_system_mode(msg.mode):
             self.get_logger().info(f"system mode {msg.mode}, telling the robots")
+        if self._mode_sync.system_mode is not None and GATE_MODE in self._gate:
+            self._gate.discard(GATE_MODE)
+            self.core.set_dispatch_gate(self._gate)
+            state = f"closed by {', '.join(sorted(self._gate))}" if self._gate else "opens"
+            self.get_logger().info(f"system mode {msg.mode} came, dispatch {state}")
+        self._push_mode_waits()
+
+    def _push_mode_waits(self) -> None:
+        for robot, waiting in self._mode_sync.wait_changes():
+            self.core.set_mode_wait(robot, waiting)
 
     def _arm_rows(self) -> list:
         rows = []
@@ -743,7 +761,7 @@ class FleetManagerNode(Node):
             for command in self.core.tick():
                 self._dispatch(command, now)
             # 코어가 낸 취소 · 타임아웃을 먼저 처리한 뒤 보낸다
-            self._release_fills()
+            self._release_arm_goals()
             self._retry_cancels(now)
             self._flush_reports(now)
             self._publish_snapshots(now)
@@ -758,6 +776,12 @@ class FleetManagerNode(Node):
     # ---- 운영 모드: set_mode 부르기, 모드가 다른 Pode · 팔을 코어에 알리기 ----
     def _sync_modes(self, now: float) -> None:
         mode = self._mode_sync.system_mode
+        if mode is None and (self._mode_wait_logged_at is None
+                             or now - self._mode_wait_logged_at >= MODE_WAIT_LOG_S):
+            self._mode_wait_logged_at = now
+            self.get_logger().info("MODE_WAIT no /system/mode yet: dispatch closed, "
+                                   "no goals to the robots (IR-73)")
+        self._push_mode_waits()
         missing = set(self._mode_sync.no_server)
         ready = lambda r: self._set_mode[r].service_is_ready()  # noqa: E731
         calls = self._mode_sync.due(now, ready)
@@ -906,16 +930,12 @@ class FleetManagerNode(Node):
                 self._send(self._retreat[command.robot], adapters.retreat_goal(command),
                            (command.robot, command.goal_id), self._retreat_done,
                            self._robot_rejected)
-            case FillCmd():
-                self._fill_or_hold(command)
-            case SwapCmd():
-                self._send(self._swap[command.station_id], adapters.swap_goal(command),
-                           (command.arm, command.goal_id), self._swap_done,
-                           self._swap_rejected)
+            case FillCmd() | SwapCmd():
+                self._arm_goal_or_hold(command)
             case CheckClearCmd():
                 self._ask_clear(command)
             case CancelCmd():
-                if not self._drop_held_fill(command):
+                if not self._drop_held_arm_goal(command):
                     self._goals.cancel((command.robot, command.goal_id), now)
             case ReportTripCmd() | ReportOrderCmd():
                 self._reports.add(command)
@@ -923,33 +943,42 @@ class FleetManagerNode(Node):
                 self._events_pub.publish(adapters.event_to_msg(command, now))
                 self._log_event(command)
 
-    # ---- 담기: 작업대 팔이 시스템 모드를 보고하기 전에는 보내지 않는다 (IR-72, PI-20) ----
+    # ---- 담기 · 교환: 그 팔이 시스템 모드를 보고하기 전에는 보내지 않는다 (IR-72, PI-20, RQ-F2) ----
     def _arms_waiting(self, command) -> list[str]:
-        arms = self.site.stations[command.station_id].arms
+        arms = (command.arm,) if isinstance(command, SwapCmd) else (
+            self.site.stations[command.station_id].arms)
         return [arm for arm in arms if not self._mode_sync.settled(arm)]
 
-    def _fill_or_hold(self, command) -> None:
+    def _arm_goal_or_hold(self, command) -> None:
         waiting = self._arms_waiting(command)
         if not waiting:
-            self._send_fill(command)
+            self._send_arm_goal(command)
             return
-        self._held_fills.append(command)
+        self._held_arm_goals.append(command)
+        kind = "swap" if isinstance(command, SwapCmd) else "fill"
         self.get_logger().info(
-            f"fill goal {command.goal_id} waits until {', '.join(waiting)} report mode "
+            f"{kind} goal {command.goal_id} waits until {', '.join(waiting)} report mode "
             f"{self._mode_sync.system_mode}")
 
-    def _release_fills(self) -> None:
-        if not self._held_fills:
+    def _release_arm_goals(self) -> None:
+        if not self._held_arm_goals:
             return
         # 팔 ERROR · 초기화로 코어가 이미 포기한 목표는 취소 명령 없이 버린다
-        for command in self._held_fills:
+        for command in self._held_arm_goals:
             if not self.core.arm.holds(command.goal_id):
-                self.get_logger().info(f"held fill goal {command.goal_id} dropped: "
+                self.get_logger().info(f"held arm goal {command.goal_id} dropped: "
                                        "the core gave the job up")
-        live = [c for c in self._held_fills if self.core.arm.holds(c.goal_id)]
+        live = [c for c in self._held_arm_goals if self.core.arm.holds(c.goal_id)]
         ready = [c for c in live if not self._arms_waiting(c)]
-        self._held_fills = [c for c in live if all(c is not r for r in ready)]
+        self._held_arm_goals = [c for c in live if all(c is not r for r in ready)]
         for command in ready:
+            self._send_arm_goal(command)
+
+    def _send_arm_goal(self, command) -> None:
+        if isinstance(command, SwapCmd):
+            self._send(self._swap[command.station_id], adapters.swap_goal(command),
+                       (command.arm, command.goal_id), self._swap_done, self._swap_rejected)
+        else:
             self._send_fill(command)
 
     def _send_fill(self, command) -> None:
@@ -959,13 +988,17 @@ class FleetManagerNode(Node):
                    self._fill_done, self._fill_rejected,
                    feedback=partial(self._post, self._on_fill_feedback, key))
 
-    def _drop_held_fill(self, command) -> bool:
-        """보내기 전에 취소된 담기 목표는 버리고 취소된 결과로 끝낸다."""
-        for held in self._held_fills:
-            server = self.site.stations[held.station_id].server
+    def _drop_held_arm_goal(self, command) -> bool:
+        """보내기 전에 취소된 담기 · 교환 목표는 버리고 취소된 결과로 끝낸다."""
+        for held in self._held_arm_goals:
+            swap = isinstance(held, SwapCmd)
+            server = held.arm if swap else self.site.stations[held.station_id].server
             if (server, held.goal_id) == (command.robot, command.goal_id):
-                self._held_fills.remove(held)
-                self.core.on_fill_result(held.goal_id, False, {}, {}, CANCELED)
+                self._held_arm_goals.remove(held)
+                if swap:
+                    self.core.on_swap_result(held.goal_id, False, False, False, CANCELED)
+                else:
+                    self.core.on_fill_result(held.goal_id, False, {}, {}, CANCELED)
                 return True
         return False
 

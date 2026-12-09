@@ -83,6 +83,12 @@ class TrafficApi(Protocol):
     def set_mode_blocked(self, robot, blocked: bool) -> bool:
         """운영 모드가 다른 로봇을 새 호출에서 빼거나 되돌린다. 바뀌었으면 True."""
 
+    def set_mode_wait(self, robot, waiting: bool) -> bool:
+        """로봇 모드가 시스템 모드와 맞기 전이면 새 goal을 내지 않고 새 호출에서 뺀다. 바뀌었으면 True."""
+
+    def set_dispatch_open(self, open_: bool) -> bool:
+        """배정을 열거나 닫는다. 닫히면 열린 호출에 응할 로봇을 고르지 않는다. 바뀌었으면 True."""
+
     def set_lock_released(self, robot, released: bool) -> bool:
         """락이 풀린 로봇을 새 호출에서 빼거나 되돌린다. 바뀌었으면 True."""
 
