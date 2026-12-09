@@ -66,6 +66,9 @@ class TrafficApi(Protocol):
     def on_retreat_result(self, robot, goal_id, success, reason="") -> None:
         """물러나기 goal 결과를 받는다."""
 
+    def on_dock_feedback(self, robot, goal_id, phase) -> None:
+        """도킹 goal의 진행 단계를 받는다. 새 단계면 멈춤 시계를 다시 센다."""
+
     def on_dock_result(self, robot, goal_id, success, error_x_cm=0.0, error_y_cm=0.0,
                        error_yaw_deg=0.0) -> None:
         """도킹 goal 결과를 받는다."""

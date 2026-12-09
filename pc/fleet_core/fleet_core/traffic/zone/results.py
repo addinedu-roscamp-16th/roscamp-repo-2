@@ -67,6 +67,14 @@ class Results:
         else:
             self._move_failed(m, reason or "RETREAT_FAILED")
 
+    # ---- 도킹 진행 단계: 새 단계가 오면 멈춤 시계를 다시 센다 (S7-1) ----
+    def on_dock_feedback(self, robot, goal_id, phase) -> None:
+        m = self._active(robot, goal_id, DOCK)
+        if m is None or not phase or phase == m.goal.phase:
+            return
+        m.goal.phase = phase
+        self._reset_stall(m)
+
     def on_dock_result(self, robot, goal_id, success, error_x_cm=0.0, error_y_cm=0.0,
                        error_yaw_deg=0.0) -> None:
         m = self._active(robot, goal_id, DOCK)

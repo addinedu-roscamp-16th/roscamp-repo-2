@@ -168,6 +168,8 @@ class World(Node):
         return Retreat.Result(success=True)
 
     def _on_dock(self, handle):
+        for phase in ("SEARCH", "SETTLE"):
+            handle.publish_feedback(Dock.Feedback(phase=phase))
         handle.succeed()
         return Dock.Result(success=True)
 
@@ -495,6 +497,19 @@ def test_a_move_plan_of_a_robot_reaches_the_core(graph, monkeypatch):
                    points=[Point32(x=0.5, y=1.25), Point32(x=1.0, y=1.25)])
     assert wait_for(lambda: pub.publish(msg) or got, 10.0)
     assert got[0] == ("pode1", "O-7", 3, [(0.5, 1.25), (1.0, 1.25)])
+
+
+def test_the_dock_phases_of_a_robot_reach_the_core(graph, monkeypatch):
+    seen = []
+    real = graph.fms.core.on_dock_feedback
+
+    def spy(robot, goal_id, phase):
+        seen.append((robot, phase))
+        real(robot, goal_id, phase)
+    monkeypatch.setattr(graph.fms.core, "on_dock_feedback", spy)
+    publish(graph, "RUN", {"A": 1})
+    assert wait_for(lambda: ("pode1", "SETTLE") in seen), seen
+    assert seen.index(("pode1", "SEARCH")) < seen.index(("pode1", "SETTLE"))
 
 
 def test_a_move_plan_with_a_core_that_has_no_handler_yet_is_dropped():

@@ -16,6 +16,7 @@ class Goal:
     edges: int = 0
     end: str = ""
     mode: str = ""
+    phase: str = ""  # 도킹 goal의 마지막 진행 단계
 
 
 # ---- order 모델 주문 기록 ----

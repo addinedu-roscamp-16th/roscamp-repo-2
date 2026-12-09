@@ -961,9 +961,10 @@ class FleetManagerNode(Node):
                            self._move_done, self._robot_rejected,
                            feedback=partial(self._post, self._on_move_feedback, key))
             case DockCmd():
-                self._send(self._dock[command.robot], adapters.dock_goal(command),
-                           (command.robot, command.goal_id), self._dock_done,
-                           self._robot_rejected)
+                key = (command.robot, command.goal_id)
+                self._send(self._dock[command.robot], adapters.dock_goal(command), key,
+                           self._dock_done, self._robot_rejected,
+                           feedback=partial(self._post, self._on_dock_feedback, key))
             case RetreatCmd():
                 self._send(self._retreat[command.robot], adapters.retreat_goal(command),
                            (command.robot, command.goal_id), self._retreat_done,
@@ -1094,6 +1095,9 @@ class FleetManagerNode(Node):
     # ---- 액션 goal 보내기와 feedback, 수락, 결과 받기 ----
     def _on_move_feedback(self, key, msg) -> None:
         self.core.on_move_feedback(key[0], key[1], *adapters.move_feedback(msg.feedback))
+
+    def _on_dock_feedback(self, key, msg) -> None:
+        self.core.on_dock_feedback(key[0], key[1], msg.feedback.phase)
 
     def _on_fill_feedback(self, key, msg) -> None:
         # key[1] = goal_id. 메시지 → 값 바꾸기는 adapters.fill_feedback 한 곳에 둔다(종류별 placed 포함)
