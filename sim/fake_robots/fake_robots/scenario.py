@@ -110,7 +110,7 @@ def parse_scenario(data: dict, site, seed: int | None = None) -> Scenario:
                    float(arm.get("fail_rate", 0.0)), float(arm.get("cancel_seconds", 0.0)),
                    bool(arm.get("error_until_resolved", False))),
         dock=DockCfg(float(dock.get("duration_s", 3.0)), float(dock.get("error_cm", 1.0)),
-                     _dock_fails(dock.get("fails") or {}, robots, site)),
+                     _dock_fails(dock.get("fails"), robots, site)),
         faults=faults,
         expect=_parse_expect(data, faults),
         force_ship_after_s=(_not_negative(data, "force_ship_after_s")
@@ -120,6 +120,8 @@ def parse_scenario(data: dict, site, seed: int | None = None) -> Scenario:
 
 def _dock_fails(raw, robots, site) -> dict:
     """dock.fails: {로봇: {스테이션: 처음 실패할 도킹 수}}. 스테이션 이름 = Dock의 dock_id."""
+    if raw is None:
+        return {}
     if not isinstance(raw, dict):
         raise ScenarioError(f"dock.fails must map robots to stations, got {raw!r}")
     for robot, per in raw.items():

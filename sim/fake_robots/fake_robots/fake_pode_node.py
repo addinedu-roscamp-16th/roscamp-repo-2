@@ -240,7 +240,8 @@ class FakePodeNode(PodeGoals, PodeOrder, PodeRetreat, PodeReport, Node):
                     self._end(goal, *out)
             elif goal.kind == "retreat":
                 self._retreat_step(t, dt, goal)
-            elif t >= goal.end_at:
+            elif t >= goal.end_at and not goal.handle.is_cancel_requested:
+                # 취소를 받은 도킹은 실행 쪽이 CANCELED로 끝낸다(실패 수를 쓰지 않음)
                 e = self._dock_cfg.error_cm
                 goal.error = (self._rng.gauss(e, 0.1 * e), self._rng.gauss(e, 0.1 * e),
                               self._rng.gauss(0.5, 0.1))

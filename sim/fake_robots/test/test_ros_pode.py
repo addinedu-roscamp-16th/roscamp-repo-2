@@ -386,6 +386,39 @@ def test_a_dock_reports_its_dock_id_as_the_current_goal(harness, tmp_path):
     assert {s.current_goal for _, s in p.states if s.state == RobotState.STATE_DOCKING} == {"WORK"}
 
 
+def test_a_dock_fails_as_often_as_the_scenario_says_at_that_station(harness, tmp_path):
+    """S7-6: dock.fails의 수만큼 그 스테이션 도킹이 success=false로 끝나고, 그 뒤와 다른 스테이션은 성공."""
+    p = start(harness, tmp_path,
+              dock={"duration_s": 0.3, "error_cm": 1.0, "fails": {"pode1": {"WORK": 1}}})
+
+    def dock(dock_id):
+        fut = p.dock.send_goal_async(Dock.Goal(dock_id=dock_id))
+        assert wait_until(fut.done, 5.0) and fut.result().accepted
+        return result_of(fut.result()).result.success
+
+    assert [dock("OUTBOUND"), dock("WORK"), dock("WORK")] == [True, False, True]
+
+
+def test_a_dock_whose_cancel_is_waiting_neither_ends_nor_uses_up_a_failure(harness, tmp_path):
+    """취소를 받은 Dock은 끝 시각이 지나도 _tick이 끝내지 않는다. 끝내기는 실행 쪽이 CANCELED로 한다."""
+    from types import SimpleNamespace
+
+    from fake_robots.fake_pode_node import FakePodeNode
+    from fake_robots.pode_goal import _Goal
+    scenario = write_scenario(tmp_path, dock={"duration_s": 0.0, "error_cm": 1.0,
+                                              "fails": {"pode1": {"WORK": 1}}})
+    node = harness.add(FakePodeNode(parameter_overrides=harness.params(
+        robot_id="pode1", scenario_file=scenario, state_rate_hz=20.0, heartbeat_timeout_s=0.0,
+        map_file="d2")))
+    goal = _Goal("dock", SimpleNamespace(is_cancel_requested=True))
+    goal.target_id, goal.end_at = "WORK", 0.0
+    with node._lock:
+        node._active = goal
+    time.sleep(0.5)  # 타이머의 _tick이 여러 번 돈다
+    assert not goal.done.is_set()
+    assert node._dock_fails_left == {"WORK": 1}
+
+
 # ---- 하트비트 ----
 
 SLOW = {"pode1": {"start": "P-1", "speed_scale": 0.83, "pose_noise_m": 0.0}}

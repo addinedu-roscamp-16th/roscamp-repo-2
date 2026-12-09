@@ -59,10 +59,11 @@ def test_defaults_are_filled(site):
 def test_a_robot_can_fail_its_first_dockings_at_a_station(site):
     """S7-6: dock.fails = 로봇 · 스테이션마다 처음 몇 번의 도킹을 success=false로 끝낼지. 기본은 없다."""
     assert parse_scenario(minimal(), site).dock.fails == {}
+    assert parse_scenario(minimal(dock={"fails": None}), site).dock.fails == {}
     sc = parse_scenario(minimal(dock={"fails": {"pode1": {"OUTBOUND": 3, "WORK": 0}}}), site)
     assert sc.dock.fails == {"pode1": {"OUTBOUND": 3, "WORK": 0}} and sc.dock.duration_s == 3.0
     for bad in ({"pode9": {"WORK": 1}}, {"pode1": {"WORK": -1}}, {"pode1": {"WORK": 1.5}},
-                {"pode1": {"HALL": 1}}, {"pode1": 2}, ["pode1"]):
+                {"pode1": {"HALL": 1}}, {"pode1": 2}, ["pode1"], [], False, 0):
         with pytest.raises(ScenarioError):
             parse_scenario(minimal(dock={"fails": bad}), site)
 
