@@ -190,12 +190,55 @@ def test_a_cancel_never_confirmed_keeps_the_pode_until_the_arm_restarts():
     assert codes(out).count(MANUAL_SHIP_DONE) == 1
 
 
-def test_a_stale_release_of_an_earlier_trip_does_not_free_a_later_manual_ship():
+def test_a_swap_lost_to_an_arm_error_before_the_command_is_still_waited_for():
+    core, _, goal = _at_outbound()
+    _handler(core)
+    core.on_arm_state("arm_ship", "ERROR", "E", False, "s1", True)
+    assert core.on_manual_ship("r1")[0]
+    out = core.tick()
+    assert [c.goal_id for c in cmds(out, "CancelCmd")] == [goal]
+    core._route(ManualShipReleaseCmd("r1", "O-001", "SHIPPED"))
+    assert MANUAL_SHIP_DONE not in codes(core.tick()) and core.arm.swap_running("r1")
+    core.on_swap_result(goal, False, False, False, "CANCELED")
+    assert codes(core.tick()).count(MANUAL_SHIP_DONE) == 1
+
+
+def test_a_swap_lost_to_an_arm_error_ends_with_an_arm_restart():
     core, _, _ = _at_outbound()
+    _handler(core)
+    core.on_arm_state("arm_ship", "ERROR", "E", False, "s1", True)
+    assert core.on_manual_ship("r1")[0]
+    core._route(ManualShipReleaseCmd("r1", "O-001", "SHIPPED"))
+    assert MANUAL_SHIP_DONE not in codes(core.tick())
+    core.on_arm_state("arm_ship", "IDLE", "", False, "s2", True)
+    assert codes(core.tick()).count(MANUAL_SHIP_DONE) == 1
+
+
+def test_a_stale_release_does_not_free_a_later_manual_ship_with_no_trip_bound():
+    core, _, goal = _at_outbound()
     _handler(core)
     trip = ["O-001"]
     core.orchestrator.order_of = lambda robot: trip[0]
     core.on_arm_state("arm_ship", "ERROR", "E", False, "s1", True)
+    core.on_swap_result(goal, False, False, False, "ABORTED")
+    assert core.on_manual_ship("r1")[0]
+    core._route(ManualShipReleaseCmd("r1", "O-001", "SHIPPED"))
+    assert codes(core.tick()).count(MANUAL_SHIP_DONE) == 1
+    trip[0] = ""
+    assert core.on_manual_ship("r1")[0]
+    core._route(ManualShipReleaseCmd("r1", "O-001", "SHIPPED"))
+    assert MANUAL_SHIP_DONE not in codes(core.tick()) and core.arm.in_manual_ship("r1")
+    core._route(ManualShipReleaseCmd("r1", "O-002", "SHIPPED"))
+    assert codes(core.tick()).count(MANUAL_SHIP_DONE) == 1
+
+
+def test_a_stale_release_of_an_earlier_trip_does_not_free_a_later_manual_ship():
+    core, _, goal = _at_outbound()
+    _handler(core)
+    trip = ["O-001"]
+    core.orchestrator.order_of = lambda robot: trip[0]
+    core.on_arm_state("arm_ship", "ERROR", "E", False, "s1", True)
+    core.on_swap_result(goal, False, False, False, "ABORTED")
     assert core.on_manual_ship("r1")[0]
     core.tick()
     core._route(ManualShipReleaseCmd("r1", "O-001", "SHIPPED"))
@@ -232,7 +275,7 @@ def test_the_release_waits_for_the_swap_then_frees_the_pode_once():
 
 
 def test_the_released_pode_leaves_the_outbound_dock_for_a_wait_spot():
-    core, _, _ = _at_outbound()
+    core, _, goal = _at_outbound()
     _handler(core)
     core.on_arm_state("arm_ship", "ERROR", "E", False, "s1", True)
     assert core.on_manual_ship("r1")[0]
@@ -240,6 +283,7 @@ def test_the_released_pode_leaves_the_outbound_dock_for_a_wait_spot():
         report(core, "r1", "O", "DOCKED")
         core.tick()
     assert core.traffic.robot_view("r1")["node"] == "O", "풀기 전에는 그 자리에 둔다"
+    core.on_swap_result(goal, False, False, False, "CANCELED")
     core._route(ManualShipReleaseCmd("r1", "O-001", "SHIPPED"))
     out = drive(core, "r1", lambda: core.traffic.robot_view("r1")["node"] in SITE.parking)
     assert codes(out).count(MANUAL_SHIP_DONE) == 1
@@ -259,9 +303,10 @@ def test_the_new_input_is_recorded_and_plays_back_the_same(tmp_path, monkeypatch
         return True, "", ""
     monkeypatch.setattr(OrderOrchestrator, "on_manual_ship", handler, raising=False)
     lines = []
-    core = _recorded_at_outbound(lines)
+    core, goal = _recorded_at_outbound(lines)
     core.on_arm_state("arm_ship", "ERROR", "E", False, "s1", True)
     assert core.on_manual_ship("r1") == (True, "", "")
+    core.on_swap_result(goal, False, False, False, "CANCELED")
     out = core.tick()
     assert codes(out).count(MANUAL_SHIP_DONE) == 1
     assert any('"in": "on_manual_ship"' in line for line in lines)
@@ -287,5 +332,5 @@ def _recorded_at_outbound(lines):
     core.on_arm_state("arm_ship", "IDLE", "", False, "s1", True)
     out = drive(core, "r1", lambda: core.robot_view("r1")["order"] == "O-001")
     core.on_fill_result(cmds(out, "FillCmd")[0].goal_id, True, {"A": 1}, {}, "")
-    drive(core, "r1", lambda: core.arm.swap_running("r1"))
-    return core
+    out = drive(core, "r1", lambda: core.arm.swap_running("r1"))
+    return core, cmds(out, "SwapCmd")[-1].goal_id

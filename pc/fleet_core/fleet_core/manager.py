@@ -76,6 +76,7 @@ class FleetManager(ManagerRoute, ManagerViews, ManagerRecord):
         self.last_reinstate_code = ""
         self._manual_waiting: dict = {}  # 로봇 -> 교환이 끝나길 기다리는 Pode 풀기 명령
         self._manual_order: dict = {}  # 로봇 -> 수동 출고를 받을 때 묶여 있던 건
+        self._manual_done: dict = {}  # 로봇 -> 마지막으로 풀어 준 수동 출고의 건
 
     # ---- 읽기 전용 속성 ----
     @property
