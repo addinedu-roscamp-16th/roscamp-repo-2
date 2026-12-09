@@ -118,3 +118,78 @@ def test_bad_gate_reasons_and_unknown_robots_are_refused():
     rejected = [e.detail for e in world.events if e.code == "INPUT_REJECTED"]
     assert any("dispatch gate refused" in d for d in rejected)
     assert any("mode wait refused" in d for d in rejected)
+
+
+# ---- Codex 검토: 진행 중 order 연장, 팔 목표 보류 ----
+def test_a_moving_order_is_not_extended_while_its_robot_waits_for_its_mode():
+    from dataclasses import replace
+
+    from fleet_core.common.commands import MoveOrderCmd
+    from fleet_core.common.params import load_params
+
+    world = Harness(starts={"pode1": "W", "pode2": "O", "pode3": "P-3"},
+                    params=replace(load_params(), use_order_model=True))
+    world.report()
+    world.call("OUTBOUND", "pode2")
+    call = world.call("OUTBOUND", "pode1")
+    assert world.run_until(lambda: "BASE_END_WAIT" in world.codes("pode1"), 60.0)
+    sent = len(world.sent(MoveOrderCmd, "pode1"))
+    world.traffic.set_mode_wait("pode1", True)
+    world.traffic.on_release("pode2")  # 출고 도크가 비었지만 모드가 맞기 전에는 늘리지 않는다
+    world.run(30.0)
+    assert len(world.sent(MoveOrderCmd, "pode1")) == sent
+    assert "ORDER_UPDATED" not in world.codes("pode1") and troubles(world) == []
+    world.traffic.set_mode_wait("pode1", False)
+    assert world.run_until(lambda: world.result_of(call) is not None, 120.0)
+    assert world.result_of(call).success
+
+
+def test_the_arm_jobs_hold_a_swap_goal_too():
+    from fleet_core.arm.jobs import ArmJobs
+    from fleet_core.common.commands import ArmSwapCmd
+    from fleet_core.common.params import load_params
+    from stations import STATIONS
+
+    jobs = ArmJobs(STATIONS, load_params(), ["r1"], lambda: 0.0)
+    jobs.on_command(ArmSwapCmd("r1", "OUTBOUND", "O-001", take_full=True, put_empty=True))
+    [swap] = jobs.take_output()
+    assert jobs.holds(swap.goal_id)
+
+
+def test_a_held_arm_goal_does_not_time_out_and_its_clock_starts_when_it_is_sent():
+    from fleet_core.arm.jobs import ArmJobs
+    from fleet_core.common.commands import ArmSwapCmd, EventOut
+    from fleet_core.common.params import load_params
+    from stations import STATIONS
+
+    params, now = load_params(), [0.0]
+    jobs = ArmJobs(STATIONS, params, ["r1"], lambda: now[0])
+    jobs.on_command(ArmSwapCmd("r1", "OUTBOUND", "O-001", take_full=True, put_empty=True))
+    [swap] = jobs.take_output()
+    jobs.hold_goal(swap.goal_id, True)
+    now[0] = params.swap_timeout_s * 3
+    jobs.check_timeouts(now[0])
+
+    def timeouts():
+        return [o for o in jobs.take_output() if isinstance(o, EventOut)
+                and o.code == "ROBOT_TIMEOUT"]
+
+    assert timeouts() == [], "a goal that waits for the arm mode was never sent"
+    jobs.hold_goal(swap.goal_id, False)
+    assert jobs.sent_at("r1") == now[0]
+    jobs.check_timeouts(now[0] + params.swap_timeout_s - 1.0)
+    assert timeouts() == []
+    jobs.check_timeouts(now[0] + params.swap_timeout_s + 1.0)
+    assert len(timeouts()) == 1
+
+
+def test_the_manager_records_an_arm_goal_held_and_released():
+    lines = []
+    world = Harness(tick_order="manager", manager_inputs=True)
+    core = world.manager
+    core._write = lines.append
+    core.on_arm_goal_held(5, True)
+    core.on_arm_goal_held(5, False)
+    inputs = [(e["in"], e["args"]) for e in map(json.loads, lines)
+              if e.get("in") == "on_arm_goal_held"]
+    assert inputs == [("on_arm_goal_held", [5, True]), ("on_arm_goal_held", [5, False])]

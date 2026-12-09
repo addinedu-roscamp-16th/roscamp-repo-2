@@ -111,6 +111,8 @@ class MoveOrders:
                 if route.stale:
                     self._drop_route(m)
             return
+        if m.mode_wait:
+            return  # 모드가 맞기 전에는 order를 늘리지 않는다. base 끝에서 기다린다 (RQ-F2)
         p = self.params
         end = m.goal.edges
         if end < route.granted:

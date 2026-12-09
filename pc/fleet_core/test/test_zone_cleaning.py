@@ -751,3 +751,29 @@ def test_off_home_the_cleaner_says_not_home_with_or_without_the_first_order_wait
     wait = _off_home_world(clean_wait_first_order=True)
     assert len(wait.events("CLEAN_NOT_HOME")) == 1
     assert not wait.events("CLEAN_WAIT_ORDER") and not wait.events("CLEAN_LAP_START")
+
+
+# ---- 모드가 맞기 전(RQ-F2): 막혀도 우회 goal을 내지 않고 기다린다. 모드가 맞으면 우회한다 ----
+def test_a_blocked_cleaner_waiting_for_its_mode_does_not_detour_until_it_matches():
+    w = World()
+    k, a, b, line = w.to_line()
+    w.pos[CLEANER_NAME] = w.at(a, b, 0.1)
+    seen = w.at(a, b, 0.25)
+    assert w.t.set_mode_wait(CLEANER_NAME, True)
+    _blocked(w, 5.0, obstacle=(*seen, "unknown"))
+    assert not [o for o in w.out if isinstance(o, CancelCmd)]
+    assert w.moves("nav_goal") == [] and not w.events("CLEAN_DETOUR")
+    w.t.set_mode_wait(CLEANER_NAME, False)
+    _blocked(w, 0.5, obstacle=(*seen, "unknown"))
+    assert len(w.moves("nav_goal")) == 1 and w.events("CLEAN_DETOUR")
+
+
+def test_a_cleaner_waiting_for_its_mode_gets_no_cleaning_goal():
+    w = World()
+    w.t.set_mode_wait(CLEANER_NAME, True)
+    for _ in range(50):
+        w.step()
+    assert w.moves() == []
+    w.t.set_mode_wait(CLEANER_NAME, False)
+    w.step()
+    assert len(w.moves()) == 1

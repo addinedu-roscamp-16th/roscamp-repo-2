@@ -1387,6 +1387,8 @@ class Cleaning:
 
     # ---- 보내기 ----
     def _clean_send(self, m, job, leg) -> None:
+        if m.mode_wait:
+            return  # 모드가 맞기 전에는 청소 goal을 내지 않는다. 맞은 뒤 다음 차례에 다시 고른다 (RQ-F2)
         goal_id = self._next_goal_id()
         self._tuck_drop(job)
         if leg.kind in (BAY_IN, EDGE_BACK) or leg.target == BACKUP:
@@ -1592,8 +1594,8 @@ class Cleaning:
             # 보고만 잠시 남은 것(hold): 진행점이 나아갔으니 기다림을 끝낸다
             job.blocked_since, job.blocked_at = now, s
             return
-        if now - job.blocked_since < self.params.clean_blocked_s:
-            return
+        if now - job.blocked_since < self.params.clean_blocked_s or m.mode_wait:
+            return  # 모드가 맞기 전에는 우회 goal을 내지 않고 그대로 기다린다 (RQ-F2)
         self._clean_cancel(m, job)
         why = f"blocked for {self.params.clean_blocked_s:.0f} s"
         if leg.kind == LINE:

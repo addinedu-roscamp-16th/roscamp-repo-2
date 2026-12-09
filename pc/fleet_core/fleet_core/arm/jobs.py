@@ -58,6 +58,7 @@ class _Job:
     unlocked_holding: str = ""  # 쥔 채 락이 풀린 팔: 목표가 끝나면 보류
     paused_s: float = 0.0  # 작업대 팔이 PAUSED였던 누적 시간 (담기 시간 초과에서 뺌)
     paused_since: float | None = None
+    held: bool = False  # 노드가 팔의 모드 보고를 기다리며 아직 보내지 않음: 시간 초과를 세지 않는다 (RQ-F2)
 
 
 # 목표 items 앞에서부터 n개
@@ -412,7 +413,7 @@ class ArmJobs:
     def check_timeouts(self, now: float) -> None:
         for r in self._robots.values():
             job = r.job
-            if not job:
+            if not job or job.held:
                 continue
             limit = (self.params.fill_timeout_s if job.kind == FILL
                      else self.params.swap_timeout_by_arm.get(job.server,
@@ -544,8 +545,17 @@ class ArmJobs:
         return not cleared and now >= r.retry_at and not r.blocked
 
     def holds(self, goal_id: int) -> bool:
-        """이 담기 목표를 아직 맡고 있는지. 포기하거나 잊은 목표는 보내지 않는다."""
-        return self._job_owner(goal_id, FILL) is not None
+        """이 담기 · 교환 목표를 아직 맡고 있는지. 포기하거나 잊은 목표는 보내지 않는다."""
+        return any(self._job_owner(goal_id, kind) is not None for kind in (FILL, SWAP))
+
+    def hold_goal(self, goal_id: int, held: bool) -> None:
+        """노드가 목표를 들고 있는 동안은 시간 초과를 세지 않고, 보낼 때 시계를 새로 시작한다 (RQ-F2)."""
+        for r in self._robots.values():
+            job = r.job
+            if job and job.goal_id == goal_id and job.held != held:
+                job.held = held
+                if not held:
+                    job.sent_at = self._clock()
 
     def _job_owner(self, goal_id: int, kind: str) -> _Robot | None:
         for r in self._robots.values():

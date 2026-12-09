@@ -201,6 +201,23 @@ def test_a_swap_waits_until_the_outbound_arm_reports_the_system_mode():
         stop()
 
 
+def test_the_core_hears_when_an_arm_goal_is_held_and_when_it_goes():
+    """들고 있는 동안 코어가 시간 초과를 세지 않게 알린다 (RQ-F2, Codex 검토)."""
+    fms, sent, _, _, stop = node_with_spied_sends()
+    held = []
+    fms.core.on_arm_goal_held = lambda goal_id, on: held.append((goal_id, on))
+    try:
+        fms._mode_sync.on_system_mode("TEST")
+        fms._dispatch(SWAP, time.monotonic())
+        fms._release_arm_goals()
+        assert held == [(9, True)] and sent == []
+        fms._mode_sync.on_state("arm_ship", "TEST", "b-ship", time.monotonic())
+        fms._release_arm_goals()
+        assert held == [(9, True), (9, False)] and sent == [("arm_ship", 9)]
+    finally:
+        stop()
+
+
 def test_a_held_swap_that_is_canceled_ends_as_canceled_and_is_never_sent():
     fms, sent, _, _, stop = node_with_spied_sends()
     swaps = []

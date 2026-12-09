@@ -368,6 +368,14 @@ class FleetManager(ManagerRoute, ManagerViews, ManagerRecord):
         if self.traffic.set_mode_wait(text(robot), bool(waiting)):
             self._pump()
 
+    # ---- 노드가 팔 목표를 모드 보고까지 들고 있음 · 보냄: 들고 있는 동안 시간 초과를 세지 않는다 (RQ-F2) ----
+    def on_arm_goal_held(self, goal_id, held) -> None:
+        self._input("on_arm_goal_held", goal_id, held)
+        if not isinstance(goal_id, int) or isinstance(goal_id, bool):
+            self._reject(f"arm goal hold refused: goal id {goal_id!r} is not a number")
+            return
+        self.arm.hold_goal(goal_id, bool(held))
+
     # ---- 운영 모드가 다른 Pode는 새 운반 건에서 뺀다 (IR-73) ----
     def set_mode_blocked(self, robot, blocked, detail="") -> None:
         self._input("set_mode_blocked", robot, blocked, detail)

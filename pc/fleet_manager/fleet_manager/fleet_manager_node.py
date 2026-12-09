@@ -955,6 +955,7 @@ class FleetManagerNode(Node):
             self._send_arm_goal(command)
             return
         self._held_arm_goals.append(command)
+        self.core.on_arm_goal_held(command.goal_id, True)  # 들고 있는 동안 시간 초과를 세지 않는다
         kind = "swap" if isinstance(command, SwapCmd) else "fill"
         self.get_logger().info(
             f"{kind} goal {command.goal_id} waits until {', '.join(waiting)} report mode "
@@ -972,6 +973,7 @@ class FleetManagerNode(Node):
         ready = [c for c in live if not self._arms_waiting(c)]
         self._held_arm_goals = [c for c in live if all(c is not r for r in ready)]
         for command in ready:
+            self.core.on_arm_goal_held(command.goal_id, False)
             self._send_arm_goal(command)
 
     def _send_arm_goal(self, command) -> None:
