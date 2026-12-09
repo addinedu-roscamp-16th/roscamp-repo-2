@@ -32,7 +32,7 @@ SWAP_STEPS = ("TAKE_FULL", "PUT_EMPTY")
 
 
 def _count(value: str) -> bool:
-    return value.isdigit() and int(value) >= 1
+    return value.isascii() and value.isdigit() and int(value) >= 1
 
 
 # ---- 강제 입력 키 표: key -> (kind, 값 검사) ----

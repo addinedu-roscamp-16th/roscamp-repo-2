@@ -150,6 +150,24 @@ def test_a_forced_arm_error_cancels_the_fill_holding_and_stays_until_resolved(ha
     assert not seen["arm_left"][-1].holding
 
 
+def test_an_arm_waiting_for_the_basket_space_also_stops_holding(harness, tmp_path):
+    cell = Cell(harness, tmp_path, arm={"seconds_per_item": 2.0, "swap_seconds": 0.4,
+                                        "fail_rate": 0.0})
+    seen = arm_states(cell)
+    for arm in ("arm_left", "arm_right"):
+        assert set_mode(cell.probe, arm, "TEST").accepted
+    handle, _ = cell.send(A=1, C=1)  # 두 팔이 함께 집고, 한 팔이 놓는 동안 다른 팔은 기다린다
+    assert handle.accepted
+    assert wait_until(lambda: "PLACING" in (now(seen, "arm_left").state,
+                                            now(seen, "arm_right").state), 10.0)
+    assert force(cell.probe, "arm_left", "STATE", "ERROR", "test").accepted
+    result = fill_result(handle)
+    assert (result.success, result.reason) == (False, "CANCELED")
+    assert result.placed == [] and counts(result.uncertain) == {"A": 1, "C": 1}
+    assert wait_until(lambda: now(seen, "arm_left").holding and now(seen, "arm_right").holding,
+                      5.0)
+
+
 # ---- 출고 팔 ----
 
 def ship_states(harness):

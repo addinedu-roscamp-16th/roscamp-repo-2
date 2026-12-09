@@ -333,12 +333,12 @@ class FakeWorkcellNode(Node):
             worker.start()
         for worker in workers:
             worker.join()
-        self._run = None
-        if run.halt.is_set():
-            time.sleep(ERROR_FIRST_S)  # ERROR를 본 관제에는 늦은 결과다
         if handle.is_cancel_requested and self._cancel_at is not None:
             # 실제 팔은 멈추는 데 시간이 걸리고 그동안 서버는 바쁘다.
             self._sc.sleep_until(self._cancel_at + self._cfg.cancel_seconds, self._running)
+        self._run = None  # 이 뒤에 온 강제 ERROR는 끝난 목표 뒤의 일이다
+        if run.halt.is_set():
+            time.sleep(ERROR_FIRST_S)  # ERROR를 본 관제에는 늦은 결과다
 
         planned = sum(len(u) for u in units.values())
         complete = sum(run.placed.values()) == planned
@@ -349,8 +349,9 @@ class FakeWorkcellNode(Node):
             success = False
         elif run.fault.is_set():
             reason = REASON_ARM_FAULT
-        elif not complete:
-            reason = REASON_CANCELED
+        elif not complete or run.halt.is_set():
+            reason = REASON_CANCELED  # 강제 ERROR로 멈춘 목표도 취소다
+            success = False
         # `missing`은 서버가 시도를 마쳤을 때만 확정이다. 재시도하면 다시 계산한다.
         result = FillBasket.Result(
             success=success, placed=order_items(run.placed),
@@ -398,6 +399,11 @@ class FakeWorkcellNode(Node):
                 run.abort.set()
                 break
             if not self._enter_basket_space(run):
+                if run.halt.is_set():
+                    self._holding[arm] = True  # 바구니 공간을 기다리다 강제 ERROR: 쥔 채 멈춘다
+                    with run.lock:
+                        run.uncertain[kind] += 1
+                    return
                 self._change_stock(arm, kind, +1)  # 바구니에 못 닿았으니 선반으로 되돌린다
                 break
             try:

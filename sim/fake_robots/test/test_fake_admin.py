@@ -93,6 +93,7 @@ def test_a_keyed_admin_refuses_an_unknown_key_or_value_and_keeps_forced():
     for rid, kind, key, value in (("f2", "CONDITION", "battery", "20"),
                                   ("f3", "CONDITION", "nav_fail", "0"),
                                   ("f4", "CONDITION", "nav_fail", "two"),
+                                  ("f8", "CONDITION", "nav_fail", "²"),
                                   ("f5", "STATE", "nav_fail", "2"),
                                   ("f6", "CONDITION", "ERROR", "x"),
                                   ("f7", "TOGGLE", "ERROR", "x")):
