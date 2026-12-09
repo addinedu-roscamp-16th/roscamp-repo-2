@@ -36,6 +36,6 @@ def robot_from_namespace(namespace: str, pode_names) -> str:
     """노드 이름 공간 '/pode1' → 'pode1'. 계약의 pode 목록에 없으면 ValueError."""
     robot = namespace.strip("/")
     if robot not in pode_names:
-        raise ValueError(f"namespace {namespace!r} is not a pode in the contract {list(pode_names)}:"
-                         " launch with robot:=podeN")
+        raise ValueError(f"namespace {namespace!r} is not a pode in the contract"
+                         f" {list(pode_names)}: launch with robot:=podeN")
     return robot

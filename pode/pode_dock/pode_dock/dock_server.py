@@ -1,6 +1,7 @@
 # ---- 도킹 노드: /<podeN>/dock(Dock) 액션 서버 ----
 # 단계 S1(뼈대): 서버를 열고 파라미터를 읽기만 한다. 목표는 아직 받지 않는다(REJECT).
-# 목표 실행(R1 · R2 · R9 ~ R12)은 S4에서 fsm.py에 이어 붙인다. 그 전까지 cmd_vel은 만들지도 내지도 않는다(R11).
+# 목표 실행(R1 · R2 · R9 ~ R12)은 S4에서 fsm.py에 이어 붙인다.
+# 그 전까지 cmd_vel은 만들지도 내지도 않는다(R11).
 from __future__ import annotations
 
 import rclpy
@@ -22,7 +23,8 @@ class DockServer(Node):
         self.params = self._read_params()
         contract_file = self.declare_parameter("contract_file", "").value
         contract = load_contract(contract_file or default_contract_path())
-        self.robot = robot_from_namespace(self.get_namespace(), contract.placeholders.get("pode", []))
+        pods = contract.placeholders.get("pode", [])
+        self.robot = robot_from_namespace(self.get_namespace(), pods)
         name = contract.name("dock", pode=self.robot)
         self._server = ActionServer(
             self, Dock, name,
@@ -31,9 +33,11 @@ class DockServer(Node):
             cancel_callback=lambda _h: CancelResponse.ACCEPT,  # R10: rclpy 기본값은 취소 거절
             callback_group=ReentrantCallbackGroup())
         self.get_logger().info(
-            f"dock_server for {self.robot}: action {name}, side_approach={self.params.side_approach},"
+            f"dock_server for {self.robot}: action {name},"
+            f" side_approach={self.params.side_approach},"
             f" dock_markers={list(self.params.dock_markers)}")
-        self.get_logger().warn("S1 skeleton: Dock goals are rejected until the docking FSM is wired (S4)")
+        self.get_logger().warn(
+            "S1 skeleton: Dock goals are rejected until the docking FSM is wired (S4)")
 
     # ---- 파라미터: params.py 표 그대로 선언하고 DockParams로 검사 ----
     def _read_params(self) -> DockParams:

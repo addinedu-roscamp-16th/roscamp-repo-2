@@ -1,5 +1,6 @@
 # ---- 도킹 파라미터 표 (ROS 없음) ----
-# 기본값은 도킹 문서 4.3과 지금 도킹 코드(podeamr/aruco_parking_integrated.py, dev 55862ea)의 값이다.
+# 기본값은 도킹 문서 4.3과
+# 지금 도킹 코드(podeamr/aruco_parking_integrated.py, dev 55862ea)의 값이다.
 # config/dock.yaml과 같은 이름 · 같은 형이어야 한다(test_params가 본다).
 from __future__ import annotations
 
@@ -33,7 +34,8 @@ class DockParams:
     max_angular_side: float = 0.15            # ID1Controller.MAX_ANGULAR
     min_angular: float = 0.05
     odom_move_tol_m: float = 0.002            # ID1Controller.MOVE_TOL
-    odom_rotate_tol_deg: float = 1.0          # ROTATE_TOL · ROTATE_TOLERANCE · FINAL_ROTATE_TOLERANCE
+    # ROTATE_TOL · ROTATE_TOLERANCE · FINAL_ROTATE_TOLERANCE
+    odom_rotate_tol_deg: float = 1.0
     odom_timeout_s: float = 0.5
     image_timeout_s: float = 0.3              # FRAME_TIMEOUT · MARKER_TIMEOUT
     goal_timeout_s: float = 120.0
@@ -81,7 +83,8 @@ class DockParams:
 
     def __post_init__(self):
         if self.side_approach not in SIDE_APPROACHES:
-            raise ValueError(f"side_approach must be one of {SIDE_APPROACHES}: {self.side_approach!r}")
+            raise ValueError(f"side_approach must be one of {SIDE_APPROACHES}:"
+                             f" {self.side_approach!r}")
         if self.side_approach == "stop_measure":
             # R5b는 개선 단계(S6b)에서 만든다
             raise ValueError("side_approach 'stop_measure' is not implemented yet (S6b)")
@@ -111,7 +114,8 @@ def parse_dock_markers(entries) -> dict[str, int]:
         dock_id, sep, marker = text.partition(":")
         dock_id, marker = dock_id.strip(), marker.strip()
         if not sep or not dock_id or not marker.isdigit() or int(marker) not in MARKER_IDS:
-            raise ValueError(f"dock_markers entry must look like 'WORK:1' with id in {MARKER_IDS}: {raw!r}")
+            raise ValueError(f"dock_markers entry must look like 'WORK:1' with id in"
+                             f" {MARKER_IDS}: {raw!r}")
         if dock_id in out:
             raise ValueError(f"dock_markers has {dock_id!r} twice")
         out[dock_id] = int(marker)
