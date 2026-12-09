@@ -507,6 +507,14 @@ class ScanApp(base.MultiApp):
         self.multi_capture_time = scan['capture_time']
         if self.fleet_goal is not None:
             self.fleet_goal['captured'] = True
+            # 12-09 H-7: a zone that could not be captured (no frame, cameras not LIVE, perception
+            # error) is a capture failure, not "not on the table". A move failure stays a skip.
+            camera = {zone: why for zone, why in scan['failed'].items()
+                      if not str(why).startswith('move:')}
+            if camera:
+                self.fleet_goal['error'] = True
+                self.fleet_goal['error_text'] = '; '.join(f'{zone} {why}' for zone, why in camera.items())
+                return
         self._queue_objects(objects)
 
     def _queue_objects(self, objects):
@@ -579,6 +587,11 @@ class ScanApp(base.MultiApp):
 
     def _fleet_recapture(self):
         super()._fleet_recapture()
+        self._hold_capture()
+
+    def _fleet_short_recapture(self):
+        # 12-09 H-7: the capture-again path (RQ-H6 / H-7) also scans; wait for _scan_finish.
+        super()._fleet_short_recapture()
         self._hold_capture()
 
 

@@ -602,7 +602,8 @@ class AppFillTests(unittest.TestCase):
         cases = [
             ({}, {}, (True, two, '')),
             ({'found': 1}, {}, (False, two, 'RECOGNITION_ERROR')),   # 11-27 contract: success=false
-            ({'error': True}, {}, (False, two, 'RECOGNITION_ERROR')),
+            # 12-09 H-7: capture failed again after the one retry -> CANCELED (+ ERROR state)
+            ({'error': True, 'capture_retries': 1}, {}, (False, two, 'CANCELED')),
             ({'canceled': True}, {'operator_paused': True,
                                   'fleet_last_pause': ('fleet canceled', None, False)},
              (False, two, 'CANCELED')),
@@ -625,6 +626,20 @@ class AppFillTests(unittest.TestCase):
             app._fleet_check_goal_end()
             self.assertEqual(app.fleet.finished, [(7,) + expected], (goal_change, app_change))
             self.assertIsNone(app.fleet_goal)
+
+    def test_capture_failure_retries_once_then_error(self):
+        # 12-09 H-7: first failure -> capture again (no end); second -> ERROR + CANCELED
+        app = self._app()
+        self._goal(app, error=True, error_text='cameras not LIVE or no measured poses')
+        app._fleet_short_recapture = lambda: None   # the capture itself is not run here
+        app._fleet_check_goal_end()
+        self.assertEqual(app.fleet.finished, [])
+        self.assertTrue(app.fleet_goal['capture_retry'])
+        self.assertEqual(app.fleet_goal['capture_retries'], 1)
+        app.fleet_goal.update(capture_retry=False, error=True, error_text='right no new camera frame')
+        app._fleet_check_goal_end()
+        self.assertEqual(app.fleet.finished[0][3], 'CANCELED')
+        self.assertEqual(app.fleet_capture_error, 'capture failed: right no new camera frame')
 
     def _two_kinds(self, app, **change):
         self._goal(app, **dict({'classes': {'mentos', 'chocolate_bar'}, 'requested': 3,
@@ -1488,6 +1503,17 @@ class AdminCommandTests(unittest.TestCase):
         self.assertEqual(calls, [True])  # same request_id: not called again
         self.assertEqual(link.pop_commands(),
                          [{'type': 'gate_reset', 'ok': True, 'message': 'PC fault latch cleared'}])
+
+    def test_capture_error_is_error_until_fault_resolved(self):
+        # 12-09 H-7: capture failed twice -> both arms ERROR; fault_resolved clears it
+        link = FleetLink()
+        snap = dict(IDLE_SNAPSHOT, capture_error='capture failed: right no new camera frame')
+        for arm in ('arm_left', 'arm_right'):
+            self.assertEqual(arm_state_fields(snap, arm),
+                             ('ERROR', 'capture failed: right no new camera frame'))
+        link.snapshot.write(snap)
+        self.assertEqual(link.fault_resolved('arm_left', 'c1'), (True, '', 'capture error cleared'))
+        self.assertEqual(link.pop_commands(), [{'type': 'capture_error_clear'}])
 
     def test_latched_detail(self):
         snap = {'arms': {'left': 'idle', 'right': 'paused'}, 'reasons': {'right': 'operator pressed P'},

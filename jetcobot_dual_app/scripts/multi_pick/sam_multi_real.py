@@ -137,6 +137,7 @@ MULTI = parse_multi_args()
 if MULTI.fleet:
     MULTI.auto_execute = True  # 사용자 결정(11-26): fleet 모드는 항상 자동 실행
 PLACE_STAGES = ('STAGE2_ENTER', 'STAGE3_PLACE', 'STAGE2_RETURN')
+FLEET_CAPTURE_RETRIES = 1     # 12-09 H-7: capture-itself failure -> capture once more, then ERROR
 EXEC_STALE_WAIT_SEC = 30.0   # 11-27 user decision (same as the gate's fresh-state wait)
 SELF_RECOVERY_MAX = 2        # 11-27 user decision: Phody tries U by itself twice, then reports
 GATE_RESET_SERVICE = '/jetcobot_dual/reset_execution_fault'
@@ -194,6 +195,7 @@ class MultiApp(sam.SAMYawApp):
     fleet_spares = ()         # recognised bars of the requested class that were not queued
     fleet_gate_latched = False  # 11-27: sent motion canceled -> gate fault latch (fault_resolved clears)
     fleet_last_error = ''     # 11-27: last worker error line for the fleet detail
+    fleet_capture_error = ''  # 12-09 H-7: capture itself failed twice -> both arms ERROR until fault_resolved
     place_next = None         # 12-03: prestarted B worker waiting for its turn (go file)
     place_next_count = 0
     exec_retry = None         # 11-27: {'deadline', 'next'} while waiting for fresh joints
@@ -1408,6 +1410,10 @@ class MultiApp(sam.SAMYawApp):
                 self.fleet_heartbeat_lost = bool(command.get('lost'))
                 print('FLEET: /fleet/heartbeat ' + ('LOST for 30 s; work continues' if
                       self.fleet_heartbeat_lost else 'back'), flush=True)
+            elif command.get('type') == 'capture_error_clear':
+                # 12-09 H-7: fault_resolved after a capture failure ERROR.
+                print(f'FLEET: capture error cleared ({self.fleet_capture_error})', flush=True)
+                self.fleet_capture_error = ''
             elif command.get('type') == 'gate_reset':
                 # 11-27 (가): fleet fault_resolved -> gate reset_execution_fault result.
                 print(f'FLEET: gate reset {"OK" if command.get("ok") else "FAILED"}: '
@@ -1571,6 +1577,7 @@ class MultiApp(sam.SAMYawApp):
         if self.motion_child is not None or getattr(self, '_scanning', lambda: False)():
             return
         goal['short_recapture'] = False
+        goal['capture_retry'] = False     # 12-09 H-7 uses the same capture-again path
         if self.reset() is False:
             goal.update(captured=True, error=True)
             return
@@ -1586,15 +1593,28 @@ class MultiApp(sam.SAMYawApp):
 
     def _fleet_check_goal_end(self):
         goal = self.fleet_goal
-        if goal.get('short_recapture'):
+        if goal.get('short_recapture') or goal.get('capture_retry'):
             self._fleet_short_recapture()
             return
         if not goal['captured']:
             return
         placed = self.fleet_placed - goal['placed_start']
         if goal['error']:
-            # TODO(미정, 11-26): camera not LIVE / perception error. Proposed RECOGNITION_ERROR.
-            self._fleet_end(False, placed, 'RECOGNITION_ERROR')
+            # 12-09 H-7 (user: 제안대로 구현): capture itself failed (cameras not LIVE, no frame,
+            # perception error) -> capture once more; still failing -> both arms ERROR
+            # ('capture failed: ...') and the goal ends CANCELED like a forced ERROR. Before: RECOGNITION_ERROR.
+            text = str(goal.get('error_text') or self.status or 'cameras not LIVE or no measured poses')
+            if goal.get('capture_retries', 0) < FLEET_CAPTURE_RETRIES:
+                goal['capture_retries'] = goal.get('capture_retries', 0) + 1
+                goal['capture_retry'] = True
+                goal['error_text'] = ''
+                print(f'FLEET CAPTURE FAILED ({text}); capture again '
+                      f'({goal["capture_retries"]}/{FLEET_CAPTURE_RETRIES}).', flush=True)
+                return
+            self.fleet_capture_error = f'capture failed: {text}'
+            print(f'FLEET CAPTURE FAILED again ({text}) -> both arms ERROR, goal ended CANCELED; '
+                  'fault_resolved clears it.', flush=True)
+            self._fleet_end(False, placed, 'CANCELED')
         elif goal['canceled'] and self.operator_paused:
             self._fleet_end(False, placed, 'CANCELED')
         elif goal.get('returned'):
@@ -1927,6 +1947,7 @@ class MultiApp(sam.SAMYawApp):
             'held_arms': [job['arm'] for job in self.held_jobs if not job.get('fleet_released')],
             'gate_latched': self.fleet_gate_latched,
             'last_error': self.fleet_last_error if self.operator_paused else '',
+            'capture_error': self.fleet_capture_error,   # 12-09 H-7 (fleet_link: ERROR)
             'motion_busy': self.motion_child is not None,
             'place_busy': self.place_child is not None,
             'fleet_goal': None if goal is None else {

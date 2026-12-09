@@ -76,6 +76,8 @@ def arm_state_fields(snapshot, arm):
     reasons = snapshot.get('reasons') or {}
     if any(state == 'error' for state in arms.values()):
         return 'ERROR', reasons.get('service') or reasons.get(side) or ''
+    if snapshot.get('capture_error'):  # 12-09 H-7: capture failed twice -> ERROR until fault_resolved
+        return 'ERROR', snapshot['capture_error']
     recovering = snapshot.get('self_recovery')
     if recovering:  # 11-27: Phody's own U retry -> the work state + "self-recovery n/2"
         state = recovering['state'] if arms[side] == 'paused' else APP_TO_ARM_STATE[arms[side]]
@@ -615,10 +617,15 @@ class FleetLink:
                 if 'ERROR' in self.forced:
                     return (False, NOT_READY, 'forced ERROR; clear first')
                 forced_latched = self.forced_latched is not None
-            if forced_latched and not self.read_snapshot().get('gate_latched'):
+            snapshot = self.read_snapshot()
+            capture_error = bool(snapshot.get('capture_error'))
+            if capture_error:  # 12-09 H-7: 찍기 실패 ERROR도 fault_resolved로 푼다
+                self.push_command({'type': 'capture_error_clear'})
+            if (forced_latched or capture_error) and not snapshot.get('gate_latched'):
                 with self._state_lock:
                     self.forced_latched = None
-                return (True, '', 'forced ERROR cleared')
+                return (True, '', 'capture error cleared' if capture_error and not forced_latched
+                        else 'forced ERROR cleared')
             client = self._gate_reset
             if client is None or not client.service_is_ready():
                 return (False, NOT_READY, f'{GATE_RESET_SERVICE} not found')
