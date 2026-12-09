@@ -14,6 +14,7 @@ import uuid
 from collections import Counter
 
 import rclpy
+from fleet_core.common.commands import REJECT_NOT_READY
 from fleet_core.common.contract import to_ros_qos
 from fleet_interfaces.action import FillBasket
 from fleet_interfaces.msg import ArmState, OrderItem
@@ -206,6 +207,15 @@ class FakeWorkcellNode(Node):
                 self._state[arm] = STATE_ERROR
 
     def _on_fault_resolved(self, arm, request, response):
+        response.request_id = request.request_id
+        with self._admin_lock:
+            forced = ERROR in self._admin[arm].forced_values
+        if forced:
+            # 실물 Phody처럼 강제 ERROR 키가 남아 있으면 풀지 않고 팔 상태도 그대로 둔다(F-25)
+            response.accepted = False
+            response.reason = REJECT_NOT_READY
+            response.detail = "forced ERROR; clear first"
+            return response
         with self._state_lock:
             self._resolved_n[arm] += 1
             self._error_until[arm] = 0.0

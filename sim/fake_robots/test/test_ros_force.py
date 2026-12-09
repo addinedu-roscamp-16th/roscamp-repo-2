@@ -151,6 +151,35 @@ def test_a_forced_arm_error_cancels_the_fill_holding_and_stays_until_resolved(ha
     assert not seen["arm_left"][-1].holding
 
 
+def fault_resolved(node, arm, request_id):
+    client = node.create_client(RobotCommand, C.name("arm_fault_resolved", arm=arm))
+    assert client.wait_for_service(5.0)
+    fut = client.call_async(RobotCommand.Request(request_id=request_id, robot_id=arm))
+    assert wait_until(fut.done, 5.0)
+    return fut.result()
+
+
+def test_fault_resolved_is_refused_while_the_forced_error_key_is_still_set(harness, tmp_path):
+    """F-25 ①: 실물 Phody처럼 강제 ERROR 키가 남아 있으면 NOT_READY로 거절하고 팔은 그대로."""
+    cell = Cell(harness, tmp_path)
+    seen = arm_states(cell)
+    for arm in ("arm_left", "arm_right"):
+        assert set_mode(cell.probe, arm, "TEST").accepted
+    assert force(cell.probe, "arm_left", "STATE", "ERROR", "test").accepted
+    for arm in ("arm_left", "arm_right"):
+        assert wait_until(lambda a=arm: now(seen, a).state == "ERROR", 5.0)
+    res = fault_resolved(cell.probe, "arm_left", "r1")
+    assert (res.accepted, res.reason, res.detail, res.request_id) == (
+        False, "NOT_READY", "forced ERROR; clear first", "r1")
+    assert not wait_until(lambda: now(seen, "arm_left").state != "ERROR", 1.0)
+    assert list(now(seen, "arm_left").forced) == ["ERROR"]
+    assert force(cell.probe, "arm_left", "CLEAR", "ERROR").accepted
+    assert wait_until(lambda: list(now(seen, "arm_left").forced) == [], 5.0)
+    assert fault_resolved(cell.probe, "arm_left", "r2").accepted
+    assert wait_until(lambda: now(seen, "arm_left").state == "IDLE", 5.0)
+    assert now(seen, "arm_right").state == "ERROR", "the other arm waits for its own resolve"
+
+
 def test_an_arm_waiting_for_the_basket_space_also_stops_holding(harness, tmp_path):
     cell = Cell(harness, tmp_path, arm={"seconds_per_item": 2.0, "swap_seconds": 0.4,
                                         "fail_rate": 0.0})
