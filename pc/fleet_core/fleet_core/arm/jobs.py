@@ -153,10 +153,10 @@ class ArmJobs:
 
     def on_swap_result(self, goal_id, success, took_full, put_empty_done, reason="") -> None:
         self._forget_cleared_job(goal_id)
+        r = self._unexpired_owner(goal_id, SWAP)
         for lost in self._robots.values():
             if lost.lost_swap and lost.lost_swap[1] == goal_id:
                 lost.lost_swap = None  # 놓은 목표가 끝났다
-        r = self._unexpired_owner(goal_id, SWAP)
         if r is None:
             self._out.append(ArmLate(goal_id, SWAP, took_full=took_full,
                                      put_empty_done=put_empty_done))

@@ -64,7 +64,7 @@ class ManagerRoute:
             self._note("inside", item)
             # 앞선 건의 늦은 명령은 버린다(받을 때 건이 없었으면 건을 보지 않음)
             order = self._manual_order.get(item.robot, "")
-            stale = not order and item.order_id == self._manual_done.get(item.robot)
+            stale = not order and item.order_id in self._manual_done.get(item.robot, ())
             if self.arm.in_manual_ship(item.robot) and order in ("", item.order_id) and not stale:
                 self._manual_waiting[item.robot] = item
         elif isinstance(item, RobotFaultCmd):
@@ -94,7 +94,8 @@ class ManagerRoute:
                 continue
             del self._manual_waiting[robot]
             self._manual_order.pop(robot, None)
-            self._manual_done[robot] = item.order_id
+            if item.order_id:
+                self._manual_done.setdefault(robot, set()).add(item.order_id)
             self.arm.end_manual_ship(robot)
             self._route(ArmResetCmd(robot))
             self.traffic.on_release(robot)

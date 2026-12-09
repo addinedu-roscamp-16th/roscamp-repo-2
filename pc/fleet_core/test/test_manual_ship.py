@@ -334,3 +334,35 @@ def _recorded_at_outbound(lines):
     core.on_fill_result(cmds(out, "FillCmd")[0].goal_id, True, {"A": 1}, {}, "")
     out = drive(core, "r1", lambda: core.arm.swap_running("r1"))
     return core, cmds(out, "SwapCmd")[-1].goal_id
+
+
+def test_a_result_landing_right_after_the_wait_ends_still_ends_the_swap():
+    core, now, goal = _at_outbound()
+    now[0] += core.params.swap_timeout_s + 1.0
+    core.tick()  # 시간 초과: 취소하고 결과를 기다린다
+    now[0] += core.params.robot_timeout_settle_s + 1.0
+    core.on_swap_result(goal, False, False, False, "CANCELED")  # 틱보다 먼저 온 결과
+    assert not core.arm.swap_running("r1")
+
+
+def test_late_releases_of_any_earlier_trip_are_dropped_but_empty_ids_are_not():
+    core, _, goal = _at_outbound()
+    _handler(core)
+    trip = ["O-001"]
+    core.orchestrator.order_of = lambda robot: trip[0]
+    core.on_arm_state("arm_ship", "ERROR", "E", False, "s1", True)
+    core.on_swap_result(goal, False, False, False, "ABORTED")
+    for done in ("O-001", "O-002"):
+        trip[0] = done
+        assert core.on_manual_ship("r1")[0]
+        core._route(ManualShipReleaseCmd("r1", done, "SHIPPED"))
+        assert codes(core.tick()).count(MANUAL_SHIP_DONE) == 1
+    trip[0] = ""
+    assert core.on_manual_ship("r1")[0]
+    core._route(ManualShipReleaseCmd("r1", "O-001", "SHIPPED"))
+    assert MANUAL_SHIP_DONE not in codes(core.tick())
+    core._route(ManualShipReleaseCmd("r1", "", "SHIPPED"))
+    assert codes(core.tick()).count(MANUAL_SHIP_DONE) == 1
+    assert core.on_manual_ship("r1")[0]
+    core._route(ManualShipReleaseCmd("r1", "", "SHIPPED"))
+    assert codes(core.tick()).count(MANUAL_SHIP_DONE) == 1
