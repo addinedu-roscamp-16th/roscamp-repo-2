@@ -555,7 +555,11 @@ class ArmJobs:
             if job and job.goal_id == goal_id and job.held != held:
                 job.held = held
                 if not held:
-                    job.sent_at = self._clock()
+                    # 보낸 때부터 센다. 들고 있던 동안의 PAUSED 시간도 버린다
+                    now = self._clock()
+                    job.sent_at, job.paused_s = now, 0.0
+                    if job.paused_since is not None:
+                        job.paused_since = now
 
     def _job_owner(self, goal_id: int, kind: str) -> _Robot | None:
         for r in self._robots.values():

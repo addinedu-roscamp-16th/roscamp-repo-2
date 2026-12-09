@@ -193,3 +193,27 @@ def test_the_manager_records_an_arm_goal_held_and_released():
     inputs = [(e["in"], e["args"]) for e in map(json.loads, lines)
               if e.get("in") == "on_arm_goal_held"]
     assert inputs == [("on_arm_goal_held", [5, True]), ("on_arm_goal_held", [5, False])]
+
+
+def test_paused_time_while_a_fill_was_held_is_not_taken_off_after_it_is_sent():
+    """Codex 검토 2회차: 들고 있던 동안의 PAUSED 시간은 보낸 뒤 기한에서 빼지 않는다."""
+    from fleet_core.arm.jobs import ArmJobs
+    from fleet_core.common.commands import ArmFillCmd, EventOut
+    from fleet_core.common.params import load_params
+    from stations import STATIONS
+
+    params, now = load_params(), [0.0]
+    jobs = ArmJobs(STATIONS, params, ["r1"], lambda: now[0])
+    jobs.on_command(ArmFillCmd("r1", "WORK", "O-001", {"A": 1}))
+    [fill] = jobs.take_output()
+    jobs.hold_goal(fill.goal_id, True)
+    jobs.on_arm_state("arm_left", "PAUSED", "", True)
+    now[0] = 100.0
+    jobs.on_arm_state("arm_left", "IDLE", "", True)  # 들고 있는 동안 100초 PAUSED였다
+    now[0] = 200.0
+    jobs.hold_goal(fill.goal_id, False)
+    jobs.take_output()
+    jobs.check_timeouts(200.0 + params.fill_timeout_s + 1.0)
+    timeouts = [o for o in jobs.take_output() if isinstance(o, EventOut)
+                and o.code == "ROBOT_TIMEOUT"]
+    assert len(timeouts) == 1
