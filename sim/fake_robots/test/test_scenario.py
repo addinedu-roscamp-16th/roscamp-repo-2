@@ -20,9 +20,12 @@ SIX = {"basic_orders", "order_burst", "shared_lane_failure", "stock_shortage", "
        "real_two_orders", "real_three_orders", "arm_fault", "operator_abort",
        # 강제 입력 키마다 하나(RQ-F4)
        "force_nav_fail_2", "force_nav_fail_3", "force_pode_error", "force_arm_error",
-       "force_swap_fail", "force_unknown_key"}
-# 시간 초과로 끝나는 시나리오: 돌아오지 않는 로봇, 격리된 채 서 있는 Pode, 출고 도크에 남는 Pode
-TIMED_OUT = {"stuck_robot", "force_pode_error", "force_swap_fail"}
+       "force_swap_fail", "force_unknown_key",
+       # Dock 실패(S7-6): 재시도로 회복, 세 번 실패로 격리
+       "dock_fail_retry", "dock_fail_isolation"}
+# 시간 초과로 끝나는 시나리오: 돌아오지 않는 로봇, 격리된 채 서 있는 Pode, 출고 도크에 남는 Pode,
+# 운영자 결정을 기다리는 보류 주문
+TIMED_OUT = {"stuck_robot", "force_pode_error", "force_swap_fail", "dock_fail_isolation"}
 
 
 @pytest.fixture(scope="module")
@@ -51,6 +54,17 @@ def test_defaults_are_filled(site):
     assert sc.expect.orders_shipped is None and sc.expect.orders_shipped_min == 0
     assert sc.expect.fifo_violations == 0
     assert sc.robots["pode1"].report_delay_s == 0.0 and sc.robots["pode1"].stop_error_m == 0.0
+
+
+def test_a_robot_can_fail_its_first_dockings_at_a_station(site):
+    """S7-6: dock.fails = 로봇 · 스테이션마다 처음 몇 번의 도킹을 success=false로 끝낼지. 기본은 없다."""
+    assert parse_scenario(minimal(), site).dock.fails == {}
+    sc = parse_scenario(minimal(dock={"fails": {"pode1": {"OUTBOUND": 3, "WORK": 0}}}), site)
+    assert sc.dock.fails == {"pode1": {"OUTBOUND": 3, "WORK": 0}} and sc.dock.duration_s == 3.0
+    for bad in ({"pode9": {"WORK": 1}}, {"pode1": {"WORK": -1}}, {"pode1": {"WORK": 1.5}},
+                {"pode1": {"HALL": 1}}, {"pode1": 2}, ["pode1"]):
+        with pytest.raises(ScenarioError):
+            parse_scenario(minimal(dock={"fails": bad}), site)
 
 
 def test_a_robot_can_report_late_and_stop_off_target(site):

@@ -60,6 +60,8 @@ class FakePodeNode(PodeGoals, PodeOrder, PodeRetreat, PodeReport, Node):
         scenario = load_scenario_param(self, site)
         cfg = scenario.robots[self.robot_id]
         self._cfg, self._dock_cfg = cfg, scenario.dock
+        # 스테이션(dock_id)마다 처음 실패할 도킹 수
+        self._dock_fails_left = dict(scenario.dock.fails.get(self.robot_id, {}))
         self._rng = random.Random(f"{scenario.seed}-{self.robot_id}")
         self._faults = FaultSchedule(scenario.faults, self.robot_id)
         # 충전 자리는 주차 지점이다. low_battery가 없으면 늘 90
@@ -242,7 +244,10 @@ class FakePodeNode(PodeGoals, PodeOrder, PodeRetreat, PodeReport, Node):
                 e = self._dock_cfg.error_cm
                 goal.error = (self._rng.gauss(e, 0.1 * e), self._rng.gauss(e, 0.1 * e),
                               self._rng.gauss(0.5, 0.1))
-                self._end(goal, True)
+                fails = self._dock_fails_left.get(goal.target_id, 0) > 0
+                if fails:
+                    self._dock_fails_left[goal.target_id] -= 1
+                self._end(goal, not fails)
 
     def _move_step(self, t: float, dt: float, goal: _Goal):
         """이동 한 틱. 끝나면 (성공, 이유), 아니면 None. order 조각도 이것으로 달린다."""
