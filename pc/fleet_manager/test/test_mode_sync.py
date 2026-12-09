@@ -430,3 +430,17 @@ def test_mode_waits_go_out_once_per_change_and_only_for_podes():
     s.on_state("pode1", "UNKNOWN", "b2", 0.1)  # 재시작해 모드를 잃었다
     s.on_state("pode2", "TEST", "b1", 0.1)
     assert s.wait_changes() == [("pode1", True), ("pode2", False)]
+
+
+def test_every_pode_is_settled_only_when_each_one_reports_the_mode_and_is_still_heard():
+    """RQ-F2 배정 열기: 모든 Pode가 상태를 보내며 시스템 모드를 보고해야 한다. 팔은 세지 않는다."""
+    sync = ModeSync(["pode1", "pode2"], ["arm_left"])
+    assert not sync.pods_settled(0.0), "no system mode yet"
+    sync.on_system_mode("TEST")
+    sync.on_state("pode1", "TEST", "b1", 0.0)
+    assert not sync.pods_settled(0.0), "pode2 has not been heard"
+    sync.on_state("pode2", "UNKNOWN", "b2", 0.1)
+    assert not sync.pods_settled(0.1), "pode2 reports another mode"
+    sync.on_state("pode2", "TEST", "b2", 0.2)
+    assert sync.pods_settled(0.2), "the arm does not count"
+    assert not sync.pods_settled(0.1 + RECONNECT_GAP_S + 0.05), "pode1 went quiet"

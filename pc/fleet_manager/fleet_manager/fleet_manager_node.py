@@ -106,6 +106,7 @@ from fleet_manager.robot_calls import (
 SLOW_TICK_WARN_S = 5.0  # 느린 틱 경고 사이 최소 간격
 GATE_MODE = "mode"  # 배정을 닫는 이유: /system/mode를 아직 못 받음 (RQ-F2)
 MODE_WAIT_LOG_S = 5.0  # 모드를 받기 전 MODE_WAIT 로그 간격
+MODE_SETTLE_S = 2.0  # 모드를 받은 뒤 Pode가 모두 맞추길 기다리는 한도. 지나면 배정을 연다 (RQ-F2)
 COMMAND_REPORTS_KEPT = 100  # 최근 관리 명령 결과를 기억하는 수(시험 · 확인용). 브리지 송신은 보고 대기열이 맡음
 POD_MOVING = (RobotState.STATE_MOVING, RobotState.STATE_DOCKING, RobotState.STATE_RECOVERING)
 ARM_STOPPED = (ArmState.STATE_IDLE, ArmState.STATE_PAUSED, ArmState.STATE_ERROR)
@@ -299,6 +300,7 @@ class FleetManagerNode(Node):
         self.core.set_dispatch_gate(self._gate)
         self._push_mode_waits()
         self._mode_wait_logged_at: float | None = None
+        self._mode_came_at: float | None = None  # 모드를 받은 뒤 처음 본 때 (배정 열기 기다림)
         self._held_arm_goals: list[FillCmd | SwapCmd] = []  # 팔의 모드 보고를 기다리는 담기 · 교환 목표
         self._set_mode = {r: self.create_client(SetMode, name("robot_set_mode", robot=r),
                                                 callback_group=inbox)
@@ -398,6 +400,7 @@ class FleetManagerNode(Node):
                                      adapters.robot_report_id(msg),
                                      *adapters.robot_obstacle(msg),
                                      adapters.robot_local_yield(msg))
+            self._open_after_settle(time.monotonic())  # 마지막 Pode가 맞춘 보고에서 바로 연다
             # 같은 사유는 3 s 동안 실려 오므로 바뀔 때 한 번만 넘긴다
             note = adapters.robot_lost_note(msg)
             if note and note != self._lost_notes.get(robot):
@@ -457,12 +460,27 @@ class FleetManagerNode(Node):
     def _on_system_mode(self, msg: SystemMode) -> None:
         if self._mode_sync.on_system_mode(msg.mode):
             self.get_logger().info(f"system mode {msg.mode}, telling the robots")
-        if self._mode_sync.system_mode is not None and GATE_MODE in self._gate:
-            self._gate.discard(GATE_MODE)
-            self.core.set_dispatch_gate(self._gate)
-            state = f"closed by {', '.join(sorted(self._gate))}" if self._gate else "opens"
-            self.get_logger().info(f"system mode {msg.mode} came, dispatch {state}")
         self._push_mode_waits()
+
+    def _open_after_settle(self, now: float) -> None:
+        """모드를 받은 뒤 Pode가 모두 그 모드를 보고하거나 MODE_SETTLE_S가 지나면 배정을 연다.
+
+        먼저 맞춘 로봇이 첫 건을 다 가져가지 않게, 시작 배정은 모두가 맞춘 뒤에 한다 (RQ-F2).
+        """
+        mode = self._mode_sync.system_mode
+        if mode is None or GATE_MODE not in self._gate:
+            return
+        if self._mode_came_at is None:
+            self._mode_came_at = now
+        settled = self._mode_sync.pods_settled(now)
+        if not settled and now - self._mode_came_at < MODE_SETTLE_S:
+            return
+        self._gate.discard(GATE_MODE)
+        self.core.set_dispatch_gate(self._gate)
+        state = f"closed by {', '.join(sorted(self._gate))}" if self._gate else "opens"
+        why = ("every Pode reports it" if settled
+               else f"not every Pode reports it after {MODE_SETTLE_S:.0f} s")
+        self.get_logger().info(f"system mode {mode} came, dispatch {state} ({why})")
 
     def _push_mode_waits(self) -> None:
         for robot, waiting in self._mode_sync.wait_changes():
@@ -782,6 +800,7 @@ class FleetManagerNode(Node):
             self.get_logger().info("MODE_WAIT no /system/mode yet: dispatch closed, "
                                    "no goals to the robots (IR-73)")
         self._push_mode_waits()
+        self._open_after_settle(now)
         missing = set(self._mode_sync.no_server)
         ready = lambda r: self._set_mode[r].service_is_ready()  # noqa: E731
         calls = self._mode_sync.due(now, ready)

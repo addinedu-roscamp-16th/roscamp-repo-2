@@ -513,7 +513,8 @@ def test_a_command_loss_note_reaches_the_core_once_per_new_code():
     node = SimpleNamespace(core=core, silent=lambda: False, _reachable=lambda _r: True,
                            _pode_states={}, _lost_notes={},
                            _mode_sync=SimpleNamespace(on_state=lambda *a: None),
-                           _observe_lock=lambda *a: None, _push_mode_waits=lambda: None)
+                           _observe_lock=lambda *a: None, _push_mode_waits=lambda: None,
+                           _open_after_settle=lambda now: None)
     for detail in ("", "NAV_CMD_LOST H2 seq=7", "NAV_CMD_LOST H2 seq=7", "",
                    "NAV_CMD_LOST H1 seq=9", "LOW_BATTERY"):
         FleetManagerNode._on_robot_state(node, "pode1", RobotState(robot_id="pode1",

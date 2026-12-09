@@ -85,6 +85,11 @@ class ModeSync:
             return True
         return self.system_mode is not None and r.mode == self.system_mode
 
+    def pods_settled(self, now: float) -> bool:
+        """모든 Pode가 상태를 보내며 시스템 모드를 보고했다. 팔은 세지 않는다 (RQ-F2 배정 열기)."""
+        return all(r.seen_at is not None and now - r.seen_at <= self._gap_s and self.settled(name)
+                   for name, r in self._robots.items() if r.blockable)
+
     # ---- 출력: 지금 부를 로봇, 배정 제외가 바뀐 Pode ----
     def due(self, now: float, ready: Callable[[str], bool]) -> list[tuple[str, str]]:
         """(로봇, request_id). 서버가 없으면 부르지 않고, NO_SERVER_S 넘게 없으면 뺀다."""

@@ -301,15 +301,43 @@ def test_dispatch_is_closed_until_the_system_mode_comes_and_pode_waits_follow_th
             fms._sync_modes(t + 0.5 * step)
         assert sum(text.startswith("MODE_WAIT") for text in logged) == 3
         fms._on_system_mode(SystemMode(mode="TEST"))
-        assert fms.core.dispatch_gate == frozenset()
-        assert fms.core.traffic._dispatch_open is True
+        fms._sync_modes(t + 10.5)
+        assert fms.core.dispatch_gate == frozenset({"mode"}), "pode1 has not matched the mode yet"
         assert fms.core.traffic._robots["pode1"].mode_wait is True, "pode1 still reports no mode"
         fms._mode_sync.on_state("pode1", "TEST", "b1", t + 11.0)
         fms._sync_modes(t + 11.0)
         assert fms.core.traffic._robots["pode1"].mode_wait is False
+        assert fms.core.dispatch_gate == frozenset(), "every Pode matched: dispatch opens"
+        assert fms.core.traffic._dispatch_open is True
+        assert any("dispatch opens (every Pode reports it)" in text for text in logged)
         assert waits == [("pode1", False)], "only the change goes to the core"
         logged.clear()
         fms._sync_modes(t + 40.0)
         assert not any(text.startswith("MODE_WAIT") for text in logged)
+    finally:
+        stop()
+
+
+def test_dispatch_opens_two_seconds_after_the_mode_when_a_pode_never_matches_it():
+    """RQ-F2 (가): 먼저 맞춘 로봇이 첫 건을 다 가져가지 않게 모두 맞출 때까지 닫되, 2초가 지나면 연다."""
+    from fleet_manager.fleet_manager_node import MODE_SETTLE_S
+    fms, _, _, _, stop = node_with_spied_sends()
+    logged = []
+    fms.get_logger().info = lambda text, *a, **k: logged.append(text)
+    try:
+        assert MODE_SETTLE_S == 2.0
+        t = 1000.0
+        fms._on_system_mode(SystemMode(mode="TEST"))
+        fms._sync_modes(t)
+        fms._mode_sync.on_state("pode1", "UNKNOWN", "b1", t + 1.0)
+        fms._sync_modes(t + 1.5)
+        assert fms.core.dispatch_gate == frozenset({"mode"})
+        fms._mode_sync.on_state("pode1", "UNKNOWN", "b1", t + 1.9)
+        fms._sync_modes(t + 1.95)
+        assert fms.core.dispatch_gate == frozenset({"mode"})
+        fms._sync_modes(t + 2.0)
+        assert fms.core.dispatch_gate == frozenset()
+        assert fms.core.traffic._robots["pode1"].mode_wait is True, "pode1 itself still waits"
+        assert any("not every Pode reports it after 2 s" in text for text in logged)
     finally:
         stop()
