@@ -34,6 +34,15 @@ def test_a_robot_reporting_error_is_isolated_once_with_robot_error():
     assert world.view("pode2")["state"] == "ERROR"
 
 
+def test_a_robot_whose_first_report_is_error_is_isolated_by_that_report():
+    """처음 보고로 지도에 오르면서 ERROR면 그 보고에서 바로 격리한다."""
+    world = Harness()
+    erroring(world, "pode3")
+    world.step()
+    assert world.view("pode3")["on_map"]
+    assert isolations(world, "pode3") == [RobotIsolated("pode3", "ROBOT_ERROR")]
+
+
 def test_the_robot_detail_goes_into_the_isolation_event():
     world = Harness()
     world.step()
