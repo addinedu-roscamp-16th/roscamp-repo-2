@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 from fleet_core.arm.fill_outcome import ABORT, HOLD, PAUSE, RETRY, next_after_fill
 from fleet_core.common.commands import (
     FILL,
+    REJECT_NOT_READY,
+    REJECT_UNKNOWN_TARGET,
     RESUME_REFILL,
     RESUME_SET_PAUSE_OFF,
     SWAP,
@@ -80,6 +82,8 @@ class _Robot:
     attempts: int = 0
     last: tuple[_Job, str] | None = None
     blocked: str = ""  # 담기 일시 중지 · 보류 뒤 주문 쪽이 초기화할 때까지 새 목표를 막는 사유
+    swap_failed: bool = False  # 교환이 ArmFault(SWAP)로 끝남. 리셋까지 남음
+    manual: bool = False  # 수동 출고 중: 새 교환 없음, 교환 결과는 버림 (RQ-F8)
 
 
 # ---- ArmJobs 생성과 실행 모드 처리 ----
@@ -98,6 +102,7 @@ class ArmJobs:
         self._server_of = {arm: s.server for s in stations.values() for arm in s.arms}
         self._arm_errors: set[str] = set()
         self._arm_paused: set[str] = set()
+        self._arm_unlocked: set[str] = set()  # 락이 풀렸다고 보고한 팔
         # 상태가 끊긴 팔, 팔별 boot_id · 쥐고 있음, 작업대 막힘 사유, 재시작으로 버린 목표
         self._arm_unknown: set[str] = set()
         self._arm_mode_off: set[str] = set()  # 시스템 모드와 다른 모드를 보고한 팔 (D-14 ③)
@@ -151,6 +156,14 @@ class ArmJobs:
         if r is None:
             self._out.append(ArmLate(goal_id, SWAP, took_full=took_full,
                                      put_empty_done=put_empty_done))
+            return
+        if r.manual:
+            # 수동 출고 중: 끝난 주문 · 새 배정의 바구니를 덮어쓰지 않게 주문 쪽에 넘기지 않는다
+            r.job = r.last = None
+            self._event("WARN", "ARM_LATE_RESULT",
+                        f"goal {goal_id} swap result (took_full {took_full}, put_empty_done "
+                        f"{put_empty_done}, {reason or 'no reason'}) during manual ship: dropped",
+                        r.name)
             return
         r.last, r.job = (r.job, reason), None
         self._out.append(ArmSwapResult(r.name, took_full, put_empty_done))
@@ -272,6 +285,10 @@ class ArmJobs:
         if boot_id:
             self._boot[arm] = boot_id
         self._holding[arm] = holding
+        if lock:
+            self._arm_unlocked.discard(arm)
+        else:
+            self._arm_unlocked.add(arm)
         # 직전 상태의 holding은 같은 담기 목표 안에서 본 것만 쓴다
         owner = self._fill_owner(server)
         goal = owner.job.goal_id if owner is not None else None
@@ -314,9 +331,13 @@ class ArmJobs:
             return
         job, r.job = r.job, None
         reason = f"{arm} ERROR {detail} during {server} goal {job.goal_id}"
+        if r.manual:
+            self._event("ERROR", "ARM_ERROR", f"{reason}{held}, swap stopped for manual ship",
+                        arm)
+            return
         # 결과를 잃은 작업으로 남겨, 나중에 온 결과는 늦은 결과로 한 번만 처리된다
         self._out.append(ArmLost(r.name, job.goal_id, job.server, job.kind))
-        self._out.append(ArmFault(r.name, job.kind, job.server, reason))
+        self._fault(r, job.kind, job.server, reason)
         self._event("ERROR", "ARM_ERROR", f"{reason}{held}, {r.name} job given up", arm)
 
     # ---- 담기 중 쥔 채 락 해제: 담기는 PAUSED로 [복구]를 기다리고, 목표가 끝나면 보류 (팔 관제 합의 ⑤) ----
@@ -445,9 +466,14 @@ class ArmJobs:
 
     def _give_up(self, r: _Robot, job: _Job) -> None:
         r.job = None
-        self._out.append(ArmLost(r.name, job.goal_id, job.server, job.kind))
         reason = f"{job.server} goal {job.goal_id} never reported"
-        self._out.append(ArmFault(r.name, job.kind, job.server, reason))
+        if r.manual:
+            # 수동 출고 중 취소한 교환: 주문 쪽에 넘기지 않고 끝난 것으로 본다
+            self._event("ERROR", "ARM_NO_RESULT",
+                        f"{reason} within {self._wait_of(job):.0f} s, manual ship goes on", r.name)
+            return
+        self._out.append(ArmLost(r.name, job.goal_id, job.server, job.kind))
+        self._fault(r, job.kind, job.server, reason)
         self._event("ERROR", "ARM_NO_RESULT", f"{reason} within {self._wait_of(job):.0f} s",
                     r.name)
 
@@ -482,8 +508,48 @@ class ArmJobs:
                 if command.forget:
                     self._robots[r.name] = _Robot(r.name)
                 else:
-                    r.attempts, r.blocked = 0, ""
+                    r.attempts, r.blocked, r.swap_failed = 0, "", False
         self._update_stations()
+
+    # ---- 팔 고장 보고: 교환 고장은 수동 출고 조건으로 남김 ----
+    def _fault(self, r: _Robot, kind: str, server: str, reason: str) -> None:
+        if kind == SWAP:
+            r.swap_failed = True
+        self._out.append(ArmFault(r.name, kind, server, reason))
+
+    # ---- 수동 출고 (RQ-F8): 판단, 교환 멈춤, 끝 ----
+    def manual_ship_refusal(self, robot) -> tuple[str, str]:
+        """(거절 코드, 까닭). 받으면 둘 다 빈 값. 위치는 FleetManager가 본다."""
+        r = self._robots.get(robot)
+        if r is None:
+            return REJECT_UNKNOWN_TARGET, f"{robot!r} is not a transport robot"
+        if r.manual:
+            return REJECT_NOT_READY, f"{robot} is already in a manual ship"
+        arms = [a for s in self._stations.values() if s.action == SWAP for a in s.arms]
+        if r.swap_failed or any(a in self._arm_errors or a in self._arm_unlocked for a in arms):
+            return "", ""
+        return REJECT_NOT_READY, (f"{', '.join(arms)} can still move: not ERROR, lock held, "
+                                  f"no failed swap of {robot}")
+
+    def stop_swap(self, robot) -> None:
+        """새 교환과 재시도를 막고, 진행 중 교환은 취소해 결과나 취소 확인을 기다린다."""
+        r = self._robots[robot]
+        r.manual, r.last = True, None
+        if r.job and r.job.kind == SWAP and r.job.canceled_at is None:
+            self._cancel(r)
+
+    def in_manual_ship(self, robot) -> bool:
+        r = self._robots.get(robot)
+        return r is not None and r.manual
+
+    def swap_running(self, robot) -> bool:
+        r = self._robots.get(robot)
+        return r is not None and r.job is not None and r.job.kind == SWAP
+
+    def end_manual_ship(self, robot) -> None:
+        r = self._robots.get(robot)
+        if r is not None:
+            r.manual = False
 
     # ---- 출력과 조회 ----
     def take_output(self) -> list:
@@ -531,7 +597,7 @@ class ArmJobs:
                 del self._resume_wait[server]
 
     def _goal_allowed(self, r: _Robot, server: str) -> bool:
-        if server in self._resume_wait:
+        if r.manual or server in self._resume_wait:
             return False
         if any(self._station_block.get(s.id) for s in self._stations.values()
                if s.server == server):
@@ -621,7 +687,7 @@ class ArmJobs:
         r.retry_at = self._clock() + self.params.arm_retry_wait_s
         if r.attempts > self.params.move_retry_limit:
             detail = f"{job.server}: {reason}"
-            self._out.append(ArmFault(r.name, job.kind, job.server, detail))
+            self._fault(r, job.kind, job.server, detail)
             self._event("ERROR", failed_code, detail, r.name)
         else:
             self._event("WARN", retry_code,

@@ -74,6 +74,7 @@ class FleetManager(ManagerRoute, ManagerViews, ManagerRecord):
         self.last_clear_code = ""
         self.last_reinstate_reason = ""
         self.last_reinstate_code = ""
+        self._manual_waiting: dict = {}  # 로봇 -> 교환이 끝나길 기다리는 Pode 풀기 명령
 
     # ---- 읽기 전용 속성 ----
     @property
@@ -371,6 +372,42 @@ class FleetManager(ManagerRoute, ManagerViews, ManagerRecord):
             self._reject(f"force_ship refused: {text(order_id)} {reason}")
         self._pump()
         return accepted, reason
+
+    # ---- 관리자 [수동 출고 완료] (RQ-F8): (받음, 거절 코드, 까닭) ----
+    def on_manual_ship(self, robot) -> tuple[bool, str, str]:
+        """출고 쪽 Pode의 건을 주문 쪽에 넘기고 그 Pode의 교환을 멈춘다.
+
+        Pode 풀기는 주문 쪽이 끝 보고 승인 뒤 ManualShipReleaseCmd로 알린다(manager_route).
+        주문 쪽에 on_manual_ship이 없으면 NOT_IMPLEMENTED.
+        """
+        self._input("on_manual_ship", robot)
+        code, detail = self._manual_ship_problem(robot)
+        if code == FORCE_NOT_IMPLEMENTED:
+            return False, code, detail
+        if code:
+            self._reject(f"manual_ship refused: {detail}", robot)
+            return False, code, detail
+        name = text(robot)
+        accepted, reason, detail = self.orchestrator.on_manual_ship(name)
+        if not accepted:
+            self._reject(f"manual_ship refused: {name} {reason} {detail}", robot)
+            self._pump()
+            return False, reason, detail
+        self.arm.stop_swap(name)
+        self._pump()
+        return True, "", detail
+
+    def _manual_ship_problem(self, robot) -> tuple[str, str]:
+        if checked(robot_problem, robot, self.traffic.robots) or text(robot) in self.cleaners:
+            return REJECT_UNKNOWN_TARGET, f"{robot!r} is not a transport robot"
+        if getattr(self.orchestrator, "on_manual_ship", None) is None:
+            return FORCE_NOT_IMPLEMENTED, "주문 쪽 미구현"
+        name, station = text(robot), self.site.stations[self._outbound]
+        node = self.traffic.robot_view(name).get("node") or ""
+        if node not in (station.dock, *station.queue):
+            return REJECT_ORDER_STATE, (f"{name} is at {node or 'no node'}, not at the "
+                                        f"{self._outbound} dock or queue")
+        return self.arm.manual_ship_refusal(name)
 
     # ---- 운영자 조작: 운반 건 명령 (resume_fill 등). 판단은 주문 쪽 몫 ----
     def on_trip_command(self, command, trip_id, mark_missing=None) -> tuple[bool, str, str]:
