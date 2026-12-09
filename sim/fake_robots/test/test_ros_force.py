@@ -104,7 +104,7 @@ def test_an_unknown_key_is_not_found_and_normal_clears_everything(harness, tmp_p
 # ---- 양팔 ----
 
 def test_the_pair_takes_a_forced_key_only_when_both_arms_are_in_test(harness, tmp_path):
-    cell = Cell(harness, tmp_path)
+    cell = Cell(harness, tmp_path, mode=None)  # 다른 팔은 켜질 때의 UNKNOWN
     seen = arm_states(cell)
     assert set_mode(cell.probe, "arm_left", "TEST").accepted
     assert force(cell.probe, "arm_left", "STATE", "ERROR", "x", "e1").reason == "NOT_TEST_MODE"

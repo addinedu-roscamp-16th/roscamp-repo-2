@@ -75,9 +75,9 @@ class _Run:
 class FakeWorkcellNode(Node):
     def __init__(self, parameter_overrides=None, **kwargs):
         super().__init__("fake_workcell", parameter_overrides=parameter_overrides, **kwargs)
-        # true면 실물 Phody처럼 두 팔 모드가 UNKNOWN이거나 서로 다를 때 담기를 MODE_MISMATCH로 끝낸다.
-        # 가짜 실행에는 /system/mode를 내는 브리지가 없어 기본은 false
-        self.declare_parameter("mode_gate", False)
+        # true면 실물 Phody처럼 두 팔 모드가 UNKNOWN이거나 서로 다를 때
+        # 담기를 MODE_MISMATCH로 끝낸다(IR-72)
+        self.declare_parameter("mode_gate", True)
         self._mode_gate = bool(self.get_parameter("mode_gate").value)
         contract = load_contract_param(self)
         site = load_site_param(self)

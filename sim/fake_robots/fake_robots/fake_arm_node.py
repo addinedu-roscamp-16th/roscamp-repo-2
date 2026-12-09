@@ -11,6 +11,7 @@ from fleet_core.common.contract import to_ros_qos
 from fleet_interfaces.action import SwapBasket
 from fleet_interfaces.msg import ArmState
 from fleet_interfaces.srv import SetMode
+from pode_fsm.admin import BOOT_MODE, MODE_MISMATCH
 from rclpy.action import ActionServer, CancelResponse, GoalResponse
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
@@ -126,6 +127,17 @@ class FakeArmNode(Node):
             gripper=ArmState.GRIPPER_OPEN, order_id=self._order_id, mode=mode,
             last_request_id=last_id, forced=forced, stamp=self.get_clock().now().to_msg()))
 
+    def _mode_mismatch(self, handle):
+        """모드를 받기 전 교환 목표는 팔을 움직이지 않고 MODE_MISMATCH로 끝낸다(IR-72)."""
+        with self._lock:
+            self._busy = False
+        if self._running():
+            handle.abort()
+        else:
+            abort_at_shutdown(handle)
+        return SwapBasket.Result(success=False, took_full=False, put_empty_done=False,
+                                 reason=MODE_MISMATCH)
+
     def _failure_step(self, steps: list[str]) -> tuple[str | None, str]:
         """이 목표에서 실패할 단계와 이유. swap_partial은 항상 빈 바구니 단계를 친다."""
         with self._lock:
@@ -139,6 +151,10 @@ class FakeArmNode(Node):
         return None, ""
 
     def _execute(self, handle):
+        with self._lock:
+            unknown = self._admin.mode == BOOT_MODE
+        if unknown:
+            return self._mode_mismatch(handle)
         req = handle.request
         self._order_id = req.order_id
         steps = (["TAKE_FULL"] if req.take_full else []) + (["PUT_EMPTY"] if req.put_empty else [])

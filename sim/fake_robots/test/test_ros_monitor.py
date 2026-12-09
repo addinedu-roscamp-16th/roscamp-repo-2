@@ -11,7 +11,7 @@ from conftest import CONTRACT, wait_until, write_scenario  # noqa: E402
 from fleet_core.common.contract import load_contract, to_ros_qos  # noqa: E402
 from fleet_interfaces.action import FillBasket, SwapBasket  # noqa: E402
 from fleet_interfaces.msg import FleetEvent, OrderItem, ZoneState, ZoneStateArray  # noqa: E402
-from fleet_interfaces.srv import ConfirmClear, Reinstate, ReportOrder  # noqa: E402
+from fleet_interfaces.srv import ConfirmClear, Reinstate, ReportOrder, SetMode  # noqa: E402
 from rclpy.action import ActionClient  # noqa: E402
 
 C = load_contract(CONTRACT)
@@ -36,6 +36,12 @@ def start(harness, tmp_path, **scenario):
     monitor = harness.add(ScenarioMonitorNode(parameter_overrides=harness.params(
         scenario_file=scn, result_dir=str(tmp_path / "result"))))
     probe = harness.add(rclpy.node.Node("fleet_stand_in"))
+    # 관제처럼 목표 전에 로봇마다 운영 모드를 보낸다(IR-72)
+    for robot in ("pode1", "arm_left", "arm_right", "arm_ship"):
+        client = probe.create_client(SetMode, C.name("robot_set_mode", robot=robot))
+        assert client.wait_for_service(10.0)
+        fut = client.call_async(SetMode.Request(request_id=f"start-mode-{robot}", mode="NORMAL"))
+        assert wait_until(fut.done, 5.0) and fut.result().accepted
     return monitor, probe
 
 

@@ -6,6 +6,7 @@ import time
 
 from fleet_interfaces.action import Dock, MoveTo, Retreat
 from fleet_interfaces.msg import RobotState
+from pode_fsm.admin import BOOT_MODE, MODE_MISMATCH
 from rclpy.action import CancelResponse, GoalResponse
 
 from fake_robots.ahead import PathWatch
@@ -53,6 +54,13 @@ class PodeGoals:
         cmd = order_cmd(key, handle.request) if kind == "move" else None
         with self._lock:
             t = self._sc.now()
+            if kind != "retreat" and self._admin.mode == BOOT_MODE:
+                # 모드를 받기 전 업무 목표(주행 · 도킹)는 하던 일을 건드리지 않고 거절한다(IR-72)
+                goal.start_at = t
+                goal.finish(False, MODE_MISMATCH)
+                self._goals[key] = goal
+                handle.execute()
+                return
             if cmd is not None and cmd.update_id > 0:
                 # order update: 하던 goal을 끝내지 않고 붙이거나 거절한다
                 goal.start_at = t

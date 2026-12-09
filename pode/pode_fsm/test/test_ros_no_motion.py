@@ -20,7 +20,7 @@ from conftest import CONTRACT, Harness, wait_until  # noqa: E402
 from fleet_core.traffic.site import load_site  # noqa: E402
 from fleet_interfaces.action import Dock, MoveTo, Retreat  # noqa: E402
 from fleet_interfaces.msg import RobotState, Segment  # noqa: E402
-from fleet_interfaces.srv import CheckClear  # noqa: E402
+from fleet_interfaces.srv import CheckClear, SetMode  # noqa: E402
 from geometry_msgs.msg import Point, Pose, Pose2D, PoseStamped  # noqa: E402
 from pode_fsm.contract import load_contract, to_ros_qos  # noqa: E402
 from rclpy.action import ActionClient  # noqa: E402
@@ -130,6 +130,7 @@ class Fleet(Node):
         self.dock = ActionClient(self, Dock, C.name("dock", pode="pode1"))
         self.retreat = ActionClient(self, Retreat, C.name("retreat", pode="pode1"))
         self.check = self.create_client(CheckClear, C.name("check_clear", pode="pode1"))
+        self._mode = self.create_client(SetMode, C.name("robot_set_mode", robot="pode1"))
         self._beat = self.create_publisher(Header, C.name("heartbeat"),
                                            to_ros_qos(C.qos("heartbeat")))
         self.beating = beat_hz > 0
@@ -157,6 +158,13 @@ class Fleet(Node):
 
     def ready(self):
         return all(c.wait_for_server(10.0) for c in (self.move, self.dock, self.retreat))
+
+    def set_mode(self, mode):
+        """관제처럼 목표 전에 운영 모드를 보낸다(IR-72). 받았는지 돌려준다."""
+        assert self._mode.wait_for_service(10.0)
+        fut = self._mode.call_async(SetMode.Request(request_id=f"probe-{mode}", mode=mode))
+        assert wait_until(fut.done, 5.0)
+        return fut.result().accepted
 
     def send(self, goal, client=None):
         """보내고 (핸들, 피드백 목록, 보내기 직전 시각)."""
@@ -280,6 +288,7 @@ def run(rclpy_session, tmp_path, make, steps, heartbeat_timeout_s=0.0, beat_hz=0
         make(harness, tmp_path, heartbeat_timeout_s, **over)
         fleet = harness.add(Fleet(beat_hz))
         assert fleet.ready()
+        assert fleet.set_mode("NORMAL")
         assert wait_until(lambda: (s := fleet.last()) is not None
                           and s.state == RobotState.STATE_IDLE, 10.0)
         return steps(fleet)

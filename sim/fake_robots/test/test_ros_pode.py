@@ -7,6 +7,7 @@ import pytest
 pytest.importorskip("rclpy")
 pytest.importorskip("fleet_interfaces.msg")
 
+from action_msgs.msg import GoalStatus  # noqa: E402
 from conftest import CONTRACT, wait_until, write_scenario  # noqa: E402
 from fake_robots.nav_speed import nav_speed_mps  # noqa: E402
 from fake_robots.pode_retreat import REVERSE_SPEED_MPS  # noqa: E402
@@ -66,10 +67,12 @@ class Probe:
         return fut.result()
 
 
-def start(harness, tmp_path, heartbeat_timeout_s=0.0, node=None, clock=1.0, **scenario):
+def start(harness, tmp_path, heartbeat_timeout_s=0.0, node=None, clock=1.0, mode="NORMAL",
+          **scenario):
     """여기엔 FMS가 없으니 기본적으로 로봇은 FMS 소식을 기다리지 않는다. node: 노드 파라미터.
 
     clock이 1이 아니면 /clock을 그 배율로 내고 로봇은 시뮬 시간을 쓴다(하트비트는 실제 시간).
+    mode: 관제처럼 목표 전에 보낼 운영 모드(IR-72). None이면 보내지 않는다.
     """
     from fake_robots.fake_pode_node import FakePodeNode
     # 시험 좌표는 d2(SITE)라 지도도 d2로 준다. 기본 배치는 v7이다
@@ -82,7 +85,10 @@ def start(harness, tmp_path, heartbeat_timeout_s=0.0, node=None, clock=1.0, **sc
             speed_factor=clock, rate_hz=400.0)))
         values["use_sim_time"] = True
     harness.add(FakePodeNode(parameter_overrides=harness.params(**values)))
-    return Probe(harness)
+    probe = Probe(harness)
+    if mode is not None:
+        assert _set_mode(probe, mode, "start-mode").accepted
+    return probe
 
 
 def result_of(handle, timeout=15.0):
@@ -1254,7 +1260,7 @@ def _set_mode(p, mode, request_id=""):
 
 
 def test_mode_starts_unknown_and_set_mode_normal_shows_in_state(harness, tmp_path):
-    p = start(harness, tmp_path)
+    p = start(harness, tmp_path, mode=None)
     assert wait_until(lambda: p.states, 5.0)
     assert p.states[-1][1].mode == "UNKNOWN"
     res = _set_mode(p, "NORMAL", "r1")
@@ -1263,7 +1269,7 @@ def test_mode_starts_unknown_and_set_mode_normal_shows_in_state(harness, tmp_pat
 
 
 def test_set_mode_rejects_an_unknown_mode(harness, tmp_path):
-    p = start(harness, tmp_path)
+    p = start(harness, tmp_path, mode=None)
     res = _set_mode(p, "FAST", "r2")
     assert not res.accepted and res.reason == "MODE_MISMATCH" and "FAST" in res.detail
     assert wait_until(lambda: p.states, 5.0)
@@ -1271,16 +1277,37 @@ def test_set_mode_rejects_an_unknown_mode(harness, tmp_path):
 
 
 def test_set_mode_answers_a_repeated_request_id_the_same(harness, tmp_path):
-    p = start(harness, tmp_path)
+    p = start(harness, tmp_path, mode=None)
     first = _set_mode(p, "TEST", "same")
     again = _set_mode(p, "BOGUS", "same")
     assert first.accepted and again.accepted and again.reason == first.reason
     assert wait_until(lambda: p.states and p.states[-1][1].mode == "TEST", 5.0)
 
 
+def test_a_move_or_dock_before_set_mode_ends_with_mode_mismatch_in_place(harness, tmp_path):
+    """IR-72: 모드를 받기 전 주행 · 도킹 목표는 움직이지 않고 MODE_MISMATCH로 끝낸다."""
+    p = start(harness, tmp_path, mode=None)
+    assert wait_until(lambda: p.states, 5.0)
+    handle = p.goal("O_Q")
+    assert handle.accepted
+    out = result_of(handle, 5.0)
+    assert out.status == GoalStatus.STATUS_ABORTED
+    assert (out.result.success, out.result.reason) == (False, "MODE_MISMATCH")
+    fut = p.dock.send_goal_async(Dock.Goal(dock_id="WORK"))
+    assert wait_until(fut.done, 5.0)
+    out = result_of(fut.result(), 5.0)
+    assert out.status == GoalStatus.STATUS_ABORTED and out.result.success is False
+    assert {s.state for _, s in p.states} == {RobotState.STATE_IDLE}
+    last = p.states[-1][1]
+    assert math.dist((last.pose.x, last.pose.y), SITE.node_pose("P-1")) < 1e-3
+    assert _set_mode(p, "NORMAL", "m1").accepted
+    assert p.goal("O_Q").accepted
+    assert wait_until(lambda: p.states[-1][1].state == RobotState.STATE_MOVING, 5.0)
+
+
 def test_state_carries_the_admin_fields_like_pode_fsm(harness, tmp_path):
     """실물 pode_fsm처럼 켜질 때 만든 boot_id, 잠김, 강제 없음, 마지막으로 받은 요청 번호를 싣는다."""
-    p = start(harness, tmp_path)
+    p = start(harness, tmp_path, mode=None)
     assert wait_until(lambda: p.states, 5.0)
     first = p.states[-1][1]
     assert len(first.boot_id) == 36 and first.lock and list(first.forced) == []
