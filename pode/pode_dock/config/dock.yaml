@@ -1,0 +1,89 @@
+# 도킹 노드 파라미터 기본값 (도킹 문서 4.3, 지금 도킹 코드 dev 55862ea의 값)
+# 이름 · 형은 pode_dock/params.py의 DockParams와 같아야 한다(test_params가 본다).
+# 실수 값은 꼭 소수점을 붙인다(ROS는 30과 30.0을 다른 형으로 본다).
+# 안전 장치 값(속도 상한, 시간 제한, 끊김 판정)은 느슨하게 바꾸지 않는다.
+/**:
+  ros__parameters:
+    # ---- 도크와 마커 ----
+    # dock_id와 마커 ID의 짝. 예: ["WORK:1", "OUTBOUND:3"]
+    # 비어 있거나 목록에 없는 dock_id면 ID 1 · 2 · 3 중 가장 정면의 마커를 쓴다(R3).
+    # TODO(5.1): 도크별 마커 배치표가 정해지면 채운다
+    dock_markers: []
+    marker_length_m: 0.05
+
+    # ---- 목표 거리와 허용 오차 ----
+    target_forward_side_m: 0.10      # ID 1 측면 도킹 다가가기 끝 거리
+    target_forward_park_m: 0.15      # ID 2 주차 목표 거리
+    approach_forward_front_m: 0.10   # ID 3 전면 주차에서 옆 위치를 재는 거리
+    target_forward_front_m: 0.18     # ID 3 전면 주차 끝 거리
+    front_side_skip_tol_m: 0.005     # ID 3 옆 이동 건너뛰기
+    forward_tol_m: 0.005
+    lateral_tol_m: 0.005
+
+    # ---- ID 1 다가가기 방식 ----
+    side_approach: "visual"          # visual = 지금 코드 그대로(R5). stop_measure(R5b)는 S6b에서 만든다
+
+    # ---- 멈춰서 재기(R5b · dry_run 용) ----
+    settle_s: 0.4
+    measure_frames: 8
+    measure_min_frames: 5
+    measure_timeout_s: 2.0
+    max_cycles: 6
+
+    # ---- 속도 상한 · 하한 (올리지 않는다) ----
+    max_linear: 0.03
+    min_linear: 0.01
+    max_angular_side: 0.15           # ID 1 회전 상한
+    max_angular_park: 0.25           # ID 2 · ID 3 회전 상한
+    min_angular: 0.05
+
+    # ---- 오도메트리 이동 허용 오차 ----
+    odom_move_tol_m: 0.002           # ID 1 MOVE_WALL · MOVE_SIDE
+    move_tolerance_m: 0.003          # ID 2 · ID 3 MOVE_LATERAL · REVERSE_PARKING
+    odom_rotate_tol_deg: 1.0
+
+    # ---- 끊김 판정 · 시간 제한 (느슨하게 바꾸지 않는다) ----
+    odom_timeout_s: 0.5
+    image_timeout_s: 0.3
+    goal_timeout_s: 120.0
+    rotate_timeout_s: 30.0
+    move_timeout_s: 30.0
+    final_align_timeout_s: 15.0
+    forward_timeout_s: 30.0
+    approach_timeout_s: 60.0
+    reverse_timeout_s: 40.0
+    id1_phase_timeout_s: 40.0
+
+    # ---- 기타 ----
+    camera_offset_x_m: 0.0           # 로봇 회전 중심에서 카메라까지 앞 거리(자로 재서 넣음)
+    control_hz: 20.0
+    debug_image: false
+    dry_run: false
+
+    # ---- ID 2 · ID 3 제어 값 (지금 코드 그대로) ----
+    kp_heading: 0.7
+    kp_rotate: 1.2
+    kp_linear: 1.0
+    kp_move_heading: 1.0
+    ema_alpha: 0.3
+    final_heading_tolerance_deg: 3.0
+    align_time_s: 0.5
+    final_align_time_s: 0.5
+    forward_align_time_s: 0.5
+    rotate_settle_time_s: 0.3
+    final_rotate_offset_deg: 0.0
+    reverse_enabled: true
+    reverse_distance_m: 0.08
+    reverse_speed: 0.03
+    initial_search_speed: 0.10
+    initial_search_first_time_s: 10.0
+    initial_search_total_time_s: 30.0
+    search_speed: 0.10
+    search_first_time_s: 3.0
+    search_total_time_s: 9.0
+
+    # ---- ID 1 제어 값 (지금 코드 그대로) ----
+    id1_wall_gap_m: 0.06
+    id1_stable_time_s: 0.5
+    id1_search_first_time_s: 3.0
+    id1_search_reverse_time_s: 6.0
