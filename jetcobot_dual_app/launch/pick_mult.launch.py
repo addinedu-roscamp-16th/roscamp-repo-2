@@ -42,6 +42,9 @@ def _app(context):
         if get('script') not in APPS:
             raise ValueError('fleet requires sam_multi_real, sam_multi_scan or sam_multi_lane')
         cmd.append('--fleet')
+    # 12-09 RQ-H6: short -> pick none (off until the order/ops side is in)
+    if get('fleet_short_no_pick').lower() == 'true':
+        cmd.append('--fleet-short-no-pick')
     # realpath: with --symlink-install the script resolves to the source tree,
     # so captures land in scripts/sam_yaw_output (git-ignored).
     root = os.path.dirname(os.path.realpath(os.path.join(share, 'scripts', 'left_detail.py')))
@@ -58,6 +61,8 @@ def generate_launch_description():
                               choices=['true', 'false'], description='pair pick and place stages'),
         DeclareLaunchArgument('fine_moveit_planning', default_value='true',
                               choices=['true', 'false'], description='plan camera fine corrections in MoveIt'),
+        DeclareLaunchArgument('fleet_short_no_pick', default_value='false', choices=['true', 'false'],
+                              description='fleet goal: fewer seen than ordered -> pick none (RQ-H6)'),
         DeclareLaunchArgument('fleet', default_value='false', choices=['true', 'false'],
                               description='team fleet link (auto execute)'),
         DeclareLaunchArgument('args', default_value='--stereo-fixed-see-center --yolo-classes chocolate_bar mentos',  # 12-01 mentos

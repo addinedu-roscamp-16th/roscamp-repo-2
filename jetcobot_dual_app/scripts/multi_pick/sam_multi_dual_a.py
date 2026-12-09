@@ -200,6 +200,22 @@ class _LaneState:
         print(f'DUAL A LANE: {self._lane} -> {arm}', flush=True)
         self._lane = arm
 
+    def reset(self, *args, **kwargs):
+        # 12-09 fix: R cleared only the current arm's bundle; the other arm kept its last
+        # active_object, so a later P / set_pause(true) / forced PAUSED while idle wrote
+        # recovery.json into multi_folder=None and the app died. Clear the other arm's object
+        # too (not while its worker still runs).
+        result = super().reset(*args, **kwargs)
+        if result is not False and not getattr(self, '_keep_queue', False):
+            for arm, lane in self._lanes.items():
+                child = lane.get('motion_child')
+                if arm == self._lane or (child is not None and child.poll() is None):
+                    continue
+                for name in ('active_object', 'active_arm', 'exec_retry', 'auto_execute_pending'):
+                    if name in lane:
+                        lane[name] = self.FRESH[name]
+        return result
+
     def start_next_object(self):
         if self.queue:
             self._use_lane(self.queue[0].get('assigned_arm'))

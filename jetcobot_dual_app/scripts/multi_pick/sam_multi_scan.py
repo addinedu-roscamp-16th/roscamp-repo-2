@@ -512,6 +512,8 @@ class ScanApp(base.MultiApp):
     def _queue_objects(self, objects):
         """Second half of MultiApp._run_multi (queue), unchanged except the input list."""
         folder = self.multi_folder
+        if self.fleet_short_stop(objects):   # 12-09 RQ-H6 (off unless --fleet-short-no-pick)
+            return
         if not objects:
             self.status = 'NO CONFIRMED OBJECT - R RECAPTURE'
             print('No object passed the stereo association in any zone. R to recapture.', flush=True)

@@ -42,6 +42,10 @@ class _Base:
     def _adopt_background(self):
         self.started_on.append(self._lane)
 
+    def reset(self):
+        self.active_object = None     # like MultiApp.reset: the current lane only
+        return getattr(self, 'reset_result', None)
+
 
 class _App(d._LaneState, _Base):
     pass
@@ -53,6 +57,25 @@ def make():
 
 
 class LaneTests(unittest.TestCase):
+    def test_reset_clears_the_other_arms_object(self):
+        # 12-09: a stale right-lane object crashed P / forced PAUSED while idle (multi_folder None)
+        app = make()
+        app._lanes['right'] = {'active_object': {'id': 'object_2'}, 'active_arm': 'right',
+                               'motion_child': None, 'exec_retry': None, 'auto_execute_pending': True}
+        app.active_object = {'id': 'object_1'}
+        app.reset()
+        self.assertIsNone(app.active_object)
+        self.assertEqual((app._lanes['right']['active_object'], app._lanes['right']['active_arm'],
+                          app._lanes['right']['auto_execute_pending']), (None, None, False))
+        # the other arm's worker still runs -> left alone; a refused reset changes nothing
+        app._lanes['right'].update(active_object={'id': 'x'}, motion_child=_Child(running=True))
+        app.reset()
+        self.assertEqual(app._lanes['right']['active_object'], {'id': 'x'})
+        app._lanes['right']['motion_child'] = None
+        app.reset_result = False
+        app.reset()
+        self.assertEqual(app._lanes['right']['active_object'], {'id': 'x'})
+
     def test_initial_values_and_class_default(self):
         app = make()
         self.assertEqual(app._lane, 'left')

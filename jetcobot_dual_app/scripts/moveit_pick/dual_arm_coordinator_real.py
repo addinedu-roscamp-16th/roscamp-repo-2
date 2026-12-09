@@ -4,7 +4,7 @@ Single target: nearest feasible arm plus minimum-cost peer yielding.
 Two targets: evaluate both task assignments and plan both arms together.
 Objects are not added to the collision scene; robot self/inter-arm checks stay on.
 """
-import copy,itertools,json,math,os,signal,time
+import copy,itertools,json,math,os,signal,sys,time
 from pathlib import Path
 import numpy as np
 from motion_math import ALL_JOINTS,JOINTS,SIDES,sampled_positions
@@ -132,7 +132,11 @@ class DualArmCoordinator:
         while not future.done() and time.monotonic()<end:
             self.spin()
             if stoppable and self.stop:raise StopRequested()
-        if not future.done():raise RuntimeError('ROS service/action timed out')
+        if not future.done():
+            # 12-09: name the call that timed out (scan move worker log had only this line)
+            caller=sys._getframe(1)
+            raise RuntimeError(f'ROS service/action timed out after {timeout:g} s '
+                               f'({caller.f_code.co_name}:{caller.f_lineno})')
         result=future.result()
         if result is None:raise RuntimeError('ROS request returned no result')
         return result

@@ -13,6 +13,8 @@
     resume [left|right]          이어서 하기 (Phody: U와 같음, 기본 left)
     lock off|on [left|right]     락 해제 / 잠금 (해제 = 두 팔 see_center + 그리퍼 열기, 기본 left)
     fault [left|right]           장애 처리 완료 (기본 left)
+    force left|right KIND [KEY [VALUE]]  12-09 시험 모드 강제 입력(ForceInput). KIND = STATE · CONDITION · CLEAR
+                                 예: force left STATE ERROR test / force left CLEAR ERROR / force left CLEAR
     hb off | hb on               관제 신호(/fleet/heartbeat, 0.5초마다) 멈추기 / 다시 보내기
     state                        두 팔 상태 한 번 출력
     quit
@@ -26,7 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fleet_link import ARMS, PENDING_NAMES, _load_yaml, contract_path, qos_from_contract  # noqa: E402
 
 HELP = ('commands: mode NORMAL|TEST, fill N [kind] [N kind ...], cancel, resume [arm], lock off|on [arm], '
-        'fault [arm], hb off|on, state, quit')
+        'fault [arm], force left|right KIND [KEY [VALUE]], hb off|on, state, quit')
 SIDES = ('left', 'right')
 DEFAULT_KIND = 'choco_bar'  # 팀 상품 코드 (PH-01)
 SENDING = object()  # goal sent, handle not back yet (ClientGoalHandle == str raises)
@@ -60,6 +62,12 @@ def parse_command(line):
     if (cmd == 'lock' and len(args) in (1, 2) and args[0].lower() in ('off', 'on') and
             (len(args) == 1 or args[1].lower() in SIDES)):
         return ('lock', args[0].lower() == 'on', f'arm_{args[1].lower() if len(args) == 2 else "left"}')
+    if cmd == 'force' and 2 <= len(args) and args[0].lower() in SIDES:
+        # 12-09 RQ-H1: force <arm> <kind> [key] [value ...] (value는 띄어쓰기 포함 나머지 전부)
+        key = args[2] if len(args) > 2 else ''
+        if key.upper() in ('ERROR', 'PAUSED'):   # 12-09: 'clear error'도 받게 (fleet은 대문자 key)
+            key = key.upper()
+        return ('force', f'arm_{args[0].lower()}', args[1].upper(), key, ' '.join(args[3:]))
     if cmd == 'hb' and len(args) == 1 and args[0].lower() in ('off', 'on'):
         return ('hb', args[0].lower() == 'on')
     if cmd in ('cancel', 'state', 'quit', 'exit', 'help') and not args:
@@ -95,7 +103,7 @@ class FakeFleet:
         import rclpy
         from fleet_interfaces.action import FillBasket
         from fleet_interfaces.msg import ArmState
-        from fleet_interfaces.srv import RobotCommand, SetLock, SetMode, SetPause
+        from fleet_interfaces.srv import ForceInput, RobotCommand, SetLock, SetMode, SetPause
         from rclpy.action import ActionClient
         from rclpy.executors import MultiThreadedExecutor
 
@@ -120,6 +128,8 @@ class FakeFleet:
                 RobotCommand, services['arm_fault_resolved'].replace('{arm}', arm))
             self._admin_clients[('resume', arm)] = self._node.create_client(   # 12-02: contract 1.3
                 SetPause, services['arm_set_pause'].replace('{arm}', arm))
+            self._admin_clients[('force', arm)] = self._node.create_client(    # 12-09 RQ-H1
+                ForceInput, services['robot_force'].replace('{robot}', arm))
         for arm in ARMS:
             self._node.create_subscription(ArmState, state_entry['name'].replace('{arm}', arm),
                                            self._on_state, qos)
@@ -167,8 +177,8 @@ class FakeFleet:
         text = 'accepted' if reply.accepted else f'rejected {reply.reason} {reply.detail}'.rstrip()
         self.out(f'[MODE ] {arm} {text}')
 
-    def send_admin(self, name, arm, locked=None):
-        from fleet_interfaces.srv import RobotCommand, SetLock, SetPause
+    def send_admin(self, name, arm, locked=None, force=None):
+        from fleet_interfaces.srv import ForceInput, RobotCommand, SetLock, SetPause
 
         client = self._admin_clients[(name, arm)]
         if not client.service_is_ready():
@@ -179,6 +189,10 @@ class FakeFleet:
             # 가짜 관제라 관리자 확인(confirm_drop)은 늘 한 것으로 보낸다.
             request = SetLock.Request(request_id=rid, robot_id=arm, locked=locked, confirm_drop=True)
             label = 'lock ' + ('on' if locked else 'off')
+        elif name == 'force':
+            kind, key, value = force
+            request = ForceInput.Request(request_id=rid, robot_id=arm, kind=kind, key=key, value=value)
+            label = f'force {kind} {key} {value}'.rstrip()
         elif name == 'resume':
             request = SetPause.Request(request_id=rid, paused=False)   # [복구] (12-02, contract 1.3)
             label = name
@@ -264,7 +278,7 @@ class FakeFleet:
         handle.cancel_goal_async()
 
     def _on_state(self, msg):
-        key = (msg.state, msg.detail, msg.mode, msg.lock, msg.holding)
+        key = (msg.state, msg.detail, msg.mode, msg.lock, msg.holding, tuple(msg.forced))
         with self._lock:
             old_boot = self._boot.get(msg.arm_id)
             self._boot[msg.arm_id] = msg.boot_id
@@ -279,7 +293,8 @@ class FakeFleet:
         self.out(f'[STATE] {arm_label(msg.arm_id).strip()}={msg.state}'
                  + (f' ({msg.detail})' if msg.detail else '')
                  + f' mode={msg.mode or "-"} lock={"on" if msg.lock else "OFF"}'
-                 + (' holding' if msg.holding else ''))
+                 + (' holding' if msg.holding else '')
+                 + (f' forced={list(msg.forced)}' if msg.forced else ''))
 
     def print_state(self):
         with self._lock:
@@ -318,6 +333,8 @@ def main():
                 fleet.send_admin(name, command[1])
             elif name == 'lock':
                 fleet.send_admin('lock', command[2], locked=command[1])
+            elif name == 'force':
+                fleet.send_admin('force', command[1], force=command[2:])
             elif name == 'hb':
                 fleet.heartbeat_on = command[1]
                 print(f'[HB   ] heartbeat {"on" if command[1] else "OFF (Phody shows HEARTBEAT_LOST after 30 s)"}',

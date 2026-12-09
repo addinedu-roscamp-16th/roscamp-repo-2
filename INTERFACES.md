@@ -231,7 +231,8 @@
 | `holding` | 상품을 쥐고 B · C에 있는 팔(바구니에 놓은 뒤에는 false) |
 | `order_id` · `placed_total` | 하던 담기 목표의 주문 번호 · 이 목표에서 두 팔이 담은 수 |
 | `last_request_id` | 마지막으로 받아들인 관리 명령 |
-| `gripper` · `forced` | 아직 비움 |
+| `forced` | 강제 입력 중인 key 목록(정렬). 두 팔 공용이라 두 팔 같은 값(12-09, 시험 모드 요청 RQ-H3) |
+| `gripper` | 아직 비움 |
 
 **`FillBasket`**
 
@@ -240,7 +241,7 @@
 | goal | `station_id`는 `WORK`, `items[].kind`는 팀 상품 코드(`choco_bar` → Phody 클래스 `chocolate_bar`). 모르는 작업대 · 상품이면 `UNKNOWN_TARGET` |
 | feedback | `arm_id`(캡처 중에는 빈 값), `phase` = `CAPTURING` · `PICKING` · `TO_BASKET` · `PLACING` · `RETURNING`, `placed_total`, `placed`(1.5: 종류별 담은 수, 팀 상품 코드, 두 팔 합 누적, 0인 종류는 빼고 매번 전체 목록, 합 = `placed_total`). 0.5초마다, 움직이는 팔마다, 담은 수가 바뀌면 바로 한 번, 결과 직전에 한 번 더 |
 | result | `success`(다 처리했는지), `placed` = `placed_confirmed`(바구니 위에서 그리퍼를 연 수), `missing`, `uncertain`(끝날 때 쥐고 있었거나 떨어뜨린 상품, 집는 중(하강 시작) 물건 포함), `reason`. 모두 종류별(12-04), `missing` = 요청 − placed − uncertain |
-| reason | `''`(성공), `RECOGNITION_ERROR`(요청보다 적게 보임 · 캡처 실패, success=false; 12-07 "모자라면 안 집고 관리자 결정" 안을 관제에 제안함, 답 대기: [설계안](docs/설계안_재고_불일치_처리_사람용_2026-12-07.md)), `CANCELED`(관제 취소, Pi 브리지 재시작), `NOT_READY`(다른 일 중), `MODE_MISMATCH`, `LOCK_RELEASED`, `UNKNOWN_TARGET`, `OPERATOR_ABORT`(개발자 강제 종료, 아래). `PICK_FAILED` · `ARM_FAULT`는 당분간 보내지 않음(Pode 관제와 합의) |
+| reason | `''`(성공), `RECOGNITION_ERROR`(요청보다 적게 보임 · 캡처 실패, success=false; 12-09 RQ-H6: launch `fleet_short_no_pick:=true`이면 찍은 뒤 종류별로 모자랄 때 한 번 더 찍고, 그래도 모자라면 하나도 집지 않고 끝냄. `missing` = 이번 차례 모자란 수. 기본 끔, 관제가 알려 주면 켬), `CANCELED`(관제 취소, Pi 브리지 재시작), `NOT_READY`(다른 일 중), `MODE_MISMATCH`, `LOCK_RELEASED`, `UNKNOWN_TARGET`, `OPERATOR_ABORT`(개발자 강제 종료, 아래). `PICK_FAILED` · `ARM_FAULT`는 당분간 보내지 않음(Pode 관제와 합의) |
 
 - 멈춰도(사람 P, 스스로 멈춤, 락 해제) **목표는 끝내지 않고** `PAUSED`로 [복구]를 기다린다.
 - **예외: 개발자 강제 종료(엔터, 12-02, 로드맵 #8 · D-05 ~ D-09).** 앱 콘솔에서 P로 멈춘 뒤 엔터를 누르면(팔이 B · C에 있어도) 두 팔 see_center → 그리퍼 열기(쥔 상품은 떨어뜨림) → 목표를 `success=false`, `reason=OPERATOR_ABORT`로 끝낸다. `placed`는 그때까지 바구니 위에서 그리퍼를 연 수, 떨어뜨린 상품은 `uncertain`. 끝나면 첫 화면으로 자동 리셋(IDLE). see_center 복귀가 실패하면 목표를 끝내지 않음(관제 스크립트 D-05f로 끝냄). `pick.launch.py` · `pick_mult.launch.py` 둘 다.
@@ -249,9 +250,10 @@
 
 | 서비스 | Phody 동작 | 거절 |
 | --- | --- | --- |
-| `set_mode` | `NORMAL` · `TEST` 저장 | 그 밖의 값 `MODE_MISMATCH` |
+| `set_mode` | `NORMAL` · `TEST` 저장. `NORMAL`을 받으면 강제 입력 값을 모두 지움(같은 `request_id` 재요청은 다시 지우지 않음, RQ-H4) | 그 밖의 값 `MODE_MISMATCH` |
 | `set_lock` | 해제(`locked=false`) = 멈춤 → 두 팔 see_center + 그리퍼 열기(힘 유지), 목표는 PAUSED. 잠금은 값만 | 없음 |
 | `fault_resolved` | PC 게이트 `/jetcobot_dual/reset_execution_fault`(data=true) 호출. 받았다고 먼저 답하고 결과는 `detail`의 잠금 문구가 사라지는 것으로 보임 | 게이트 서비스 없음 `NOT_READY` |
+| `force` (12-09, `ForceInput`, RQ-H1) | 시험 모드 강제 입력. 어느 팔 서버로 받아도 두 팔 공용. `CLEAR`는 key 검사 없이 그 key(빈 값이면 전부)를 지움. 받는 key: `STATE` `ERROR` · `PAUSED`, `CONDITION` `hide_kind`(값 = 팀 상품 코드). **`ERROR`**(RQ-H2): 쥔 채 멈추고 목표를 `CANCELED`로 끝냄(쥔 상품 `uncertain`, 이어서 담지 않음), 상태 `ERROR` · `FORCED <값>`. 강제 값을 지운 뒤 `fault_resolved`(게이트는 잠겼을 때만 부름) → PAUSED → [복구]. **`PAUSED`**: P와 같이 멈춤, 목표 유지, `detail` 앞에 `FORCED`. 강제 값이 남아 있으면 `fault_resolved` · [복구]는 `NOT_READY`. `hide_kind`(RQ-H5)는 아직 `NOT_IMPLEMENTED`(`fleet_link.py` `FORCE_APPLIED`) | 다른 팔 이름 `UNKNOWN_TARGET`, 두 팔이 모두 `TEST`가 아님 `NOT_TEST_MODE`, 모르는 kind · key · 상품 `NOT_FOUND`, 반영 없음 `NOT_IMPLEMENTED` |
 | `set_pause` (12-02, 임시 `resume_arm` 대신) | `paused=true` = P(멈춤). `paused=false` = [복구] = C로 see_center(C가 안 되면 두 팔 see_center + 그리퍼 열기) → 다시 캡처 → 남은 상품만 담기. 두 팔에 2초 안에 오면 한 번만 | (`false`만) 앱이 안 멈춤 `NOT_STOPPED`, 락 풀림 `LOCK_RELEASED`, 게이트 잠금 `NOT_READY` |
 
 ### Phody가 받는 것

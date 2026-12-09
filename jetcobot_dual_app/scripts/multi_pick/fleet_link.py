@@ -22,6 +22,15 @@ MODES = ('NORMAL', 'TEST')  # set_mode가 받는 값 (팀 pode_fsm/admin.py와 �
 MODE_MISMATCH = 'MODE_MISMATCH'
 NOT_READY = 'NOT_READY'
 UNKNOWN_TARGET = 'UNKNOWN_TARGET'
+NOT_TEST_MODE = 'NOT_TEST_MODE'     # 12-09 시험 모드 요청 RQ-H1: 강제 입력은 두 팔 TEST일 때만(IR-63)
+NOT_FOUND = 'NOT_FOUND'
+NOT_IMPLEMENTED = 'NOT_IMPLEMENTED'
+# 12-09 RQ-H1: ForceInput kind -> 받는 key. 값 뜻은 요청서 2-2절(STATE: ERROR · PAUSED, CONDITION: hide_kind)
+FORCE_KEYS = {'STATE': ('ERROR', 'PAUSED'), 'CONDITION': ('hide_kind',)}
+FORCE_CLEAR = 'CLEAR'
+# 앱에 반영이 들어간 key만 받는다. 아직 없는 key는 NOT_IMPLEMENTED로 거절(받아 놓고 아무 일도 안 하면
+# 관리자 화면에 '강제 중'만 보이고 팔은 그대로라서). 12-09 RQ-H2: ERROR · PAUSED. hide_kind(RQ-H5)는 시험 뒤.
+FORCE_APPLIED = frozenset({'ERROR', 'PAUSED'})
 LOCK_RELEASED = 'LOCK_RELEASED'   # 락이 풀린 동안 담기 거절 (팀 통합 절차 3.1)
 NOT_STOPPED = 'NOT_STOPPED'       # 이어서 하기: 앱이 멈춰 있지 않음 (U와 같은 조건)
 RESUME_SAME_PRESS_SEC = 2.0       # 두 팔에 온 이어서 하기를 한 번의 [재개]로 보는 간격
@@ -237,7 +246,7 @@ class FleetLink:
         self.mode_requests = {arm: RequestMemory() for arm in ARMS}  # set_mode: 팔마다 따로 (IR-21)
         # 관리 명령도 서비스 · 팔마다 따로 기억한다 (IR-21)
         self.admin_requests = {(name, arm): RequestMemory()
-                               for name in ('set_lock', 'fault_resolved', 'resume_arm', 'set_pause_true')
+                               for name in ('set_lock', 'fault_resolved', 'resume_arm', 'set_pause_true', 'force')
                                for arm in ARMS}
         self.last_request_id = {arm: '' for arm in ARMS}  # ArmState.last_request_id
         self._last_resume_at = float('-inf')
@@ -248,6 +257,10 @@ class FleetLink:
         self.boot_id = str(uuid.uuid4())
         self.mode = {arm: MODE_UNKNOWN for arm in ARMS}
         self.lock = {arm: True for arm in ARMS}  # 켜질 때 잠김(IR-72). set_lock으로 바뀜
+        # 12-09 RQ-H1 · H3 · H4: 강제 입력 key -> value. 두 팔 공용(H-1). 켜질 때 비어 있음(앱 재시작 = 새 FleetLink).
+        self.forced = {}
+        # 12-09 RQ-H2: 강제 ERROR로 들어간 멈춤. 강제 값을 지워도 남고 fault_resolved로 푼다(값 = detail 사유).
+        self.forced_latched = None
         self._state_lock = threading.Lock()
         self._context = None
         self._node = None
@@ -389,7 +402,7 @@ class FleetLink:
                 return
             msg = ArmState()
             msg.arm_id = arm
-            msg.state, msg.detail = fields
+            msg.state, msg.detail = self._forced_fields(fields, snapshot)
             if lost:  # 작업은 계속하고 사유만 싣는다
                 msg.detail = f'{HEARTBEAT_LOST}; {msg.detail}' if msg.detail else HEARTBEAT_LOST
             # 11-27 PH-07 · PH-11 (contract 0.9 ArmState 칸)
@@ -398,11 +411,30 @@ class FleetLink:
                 msg.mode = self.mode[arm]
                 msg.lock = self.lock[arm]
                 msg.last_request_id = self.last_request_id[arm]
+                msg.forced = sorted(self.forced)   # 12-09 RQ-H3: 두 팔 모두 같은 목록
             msg.holding = ARM_SIDE[arm] in held        # B · C 동안 상품을 쥔 팔(앱 held_jobs)
             msg.order_id = str(goal.get('order_id') or '')
             msg.placed_total = int(goal.get('placed', 0))  # 이번 담기 목표에서 담은 수(두 팔 합)
             msg.stamp = stamp
             pub.publish(msg)
+
+    def _forced_fields(self, fields, snapshot):
+        """12-09 RQ-H2: 강제 값을 (state, detail)에 반영. 실제 error가 먼저(실제 장애 우선)."""
+        state, detail = fields
+        with self._state_lock:
+            latched = self.forced_latched
+            paused = self.forced.get('PAUSED') if 'PAUSED' in self.forced else None
+        if state == 'ERROR':
+            return state, detail
+        if latched is not None:
+            text = f'FORCED {latched}'.rstrip()
+            if snapshot.get('gate_latched'):
+                text = f'{text}; {GATE_LATCHED_DETAIL}'
+            return 'ERROR', text
+        if paused is not None and state == 'PAUSED':
+            text = f'FORCED {paused}'.rstrip()
+            return state, f'{text}; {detail}' if detail else text
+        return state, detail
 
     # ---- 단계 5: set_mode ----
     def _make_mode_servers(self):
@@ -428,6 +460,8 @@ class FleetLink:
         if mode in MODES:
             with self._state_lock:
                 self.mode[arm] = mode
+                if mode == 'NORMAL':
+                    self.forced.clear()   # 12-09 RQ-H4 · C-1: 같은 request_id 재요청은 위에서 돌아가 다시 지우지 않음
             reply = (True, '', '')
             if request_id:
                 with self._state_lock:
@@ -457,7 +491,7 @@ class FleetLink:
 
     # ---- 11-27: 관리 명령 (set_lock · fault_resolved · set_pause) ----
     def _make_admin_servers(self):
-        from fleet_interfaces.srv import RobotCommand, SetLock, SetPause
+        from fleet_interfaces.srv import ForceInput, RobotCommand, SetLock, SetPause
         from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
         from std_srvs.srv import SetBool
 
@@ -484,6 +518,12 @@ class FleetLink:
                 lambda rq, rs, arm=arm: self._answer(rs, rq.request_id, self.set_pause(
                     arm, rq.request_id, rq.paused)),
                 callback_group=group)
+            # 12-09 RQ-H1: /{robot}/force (ForceInput, contract robot_force)
+            self._node.create_service(
+                ForceInput, services['robot_force'].replace('{robot}', arm),
+                lambda rq, rs, arm=arm: self._answer(rs, rq.request_id, self.force(
+                    arm, rq.request_id, rq.robot_id, rq.kind, rq.key, rq.value)),
+                callback_group=group)
 
     @staticmethod
     def _answer(response, request_id, reply):
@@ -505,6 +545,45 @@ class FleetLink:
                 with self._state_lock:
                     self.last_request_id[arm] = request_id
         return reply
+
+    def force(self, arm, request_id, robot_id, kind, key, value):
+        """12-09 RQ-H1: 시험 모드 강제 입력. 어느 팔 서버로 받아도 두 팔 공용(H-1).
+
+        거절: 다른 팔 이름 UNKNOWN_TARGET, 두 팔이 모두 TEST가 아님 NOT_TEST_MODE,
+        모르는 kind · key · 값 NOT_FOUND, 앱 반영이 아직 없는 key NOT_IMPLEMENTED(FORCE_APPLIED).
+        CLEAR는 key 검사 없이 그 key(빈 값이면 전부)를 지운다.
+        """
+        def decide():
+            if robot_id != arm:
+                return (False, UNKNOWN_TARGET, f'this is {arm}')
+            with self._state_lock:
+                modes = dict(self.mode)
+            if any(mode != 'TEST' for mode in modes.values()):
+                return (False, NOT_TEST_MODE, 'both arms must be TEST')
+            if kind == FORCE_CLEAR:
+                with self._state_lock:
+                    if key:
+                        self.forced.pop(key, None)
+                    else:
+                        self.forced.clear()
+                return (True, '', '')
+            if kind not in FORCE_KEYS or key not in FORCE_KEYS[kind]:
+                return (False, NOT_FOUND, f'unknown {kind} key {key!r}')
+            if key == 'hide_kind' and value not in self.kinds:
+                return (False, NOT_FOUND, f'unknown kind {value!r}')
+            if key not in FORCE_APPLIED:
+                return (False, NOT_IMPLEMENTED, f'{key} not applied in the app yet')
+            with self._state_lock:
+                self.forced[key] = value
+                if key == 'ERROR':
+                    self.forced_latched = value
+            # 12-09 RQ-H2: 사유를 'fleet '로 시작해 앱이 스스로 풀지 않게(self-recovery 안 함)
+            if key == 'ERROR':
+                self.push_command({'type': 'forced_error', 'reason': f'fleet forced ERROR: {value}'})
+            else:
+                self.push_command({'type': 'pause', 'reason': f'fleet forced PAUSED: {value}'})
+            return (True, '', '')
+        return self._admin('force', arm, request_id, decide)
 
     def set_lock(self, arm, request_id, locked, confirm_drop=False):
         """락 (11-27 회의: 우리 안). 해제 = 두 팔 see_center + 그리퍼 열기, 모터 힘 유지.
@@ -531,9 +610,20 @@ class FleetLink:
         """
         def decide():
             from std_srvs.srv import SetBool
+            # 12-09 RQ-H2: 강제 ERROR는 강제 값을 지운 뒤에만 푼다. 게이트는 잠겼을 때만 부른다.
+            with self._state_lock:
+                if 'ERROR' in self.forced:
+                    return (False, NOT_READY, 'forced ERROR; clear first')
+                forced_latched = self.forced_latched is not None
+            if forced_latched and not self.read_snapshot().get('gate_latched'):
+                with self._state_lock:
+                    self.forced_latched = None
+                return (True, '', 'forced ERROR cleared')
             client = self._gate_reset
             if client is None or not client.service_is_ready():
                 return (False, NOT_READY, f'{GATE_RESET_SERVICE} not found')
+            with self._state_lock:
+                self.forced_latched = None
             future = client.call_async(SetBool.Request(data=True))
             future.add_done_callback(self._on_gate_reset)
             return (True, '', 'gate reset requested')
@@ -563,6 +653,13 @@ class FleetLink:
         U처럼 앱이 멈춰 있을 때만 받는다. 실제 복구 성공 여부는 팔 상태(PAUSED를 벗어남)로 보인다.
         """
         def decide():
+            with self._state_lock:
+                forced_paused = 'PAUSED' in self.forced
+                forced_error = self.forced_latched is not None
+            if forced_paused:  # 12-09 RQ-H2
+                return (False, NOT_READY, 'forced PAUSED; clear first')
+            if forced_error:
+                return (False, NOT_READY, 'forced ERROR; clear it, then fault_resolved')
             snapshot = self.read_snapshot()
             if not snapshot.get('paused'):
                 return (False, NOT_STOPPED, 'app is not paused')
@@ -620,7 +717,7 @@ class FleetLink:
             return UNKNOWN_TARGET
         return None
 
-    def finish_fill(self, goal_id, success, placed, reason, uncertain=0):
+    def finish_fill(self, goal_id, success, placed, reason, uncertain=0, missing=None):
         """앱 메인 스레드가 부른다: 목표 결과를 넘기고 끝낸다(기다리지 않음).
 
         uncertain = 끝날 때 쥐고 있던 상품 수(PH-09).
@@ -635,10 +732,11 @@ class FleetLink:
             placed, uncertain = dict(placed), dict(uncertain or {})
         else:
             placed, uncertain = int(placed), int(uncertain)
-        slot['result'] = (bool(success), placed, str(reason), uncertain)
+        # 12-09 RQ-H6: missing {kind: n}을 주면 그 값(이번 차례 모자란 수)을 싣는다
+        slot['result'] = (bool(success), placed, str(reason), uncertain, missing)
         slot['done'].set()
 
-    def _fill_result(self, goal, success, placed, reason, uncertain=0):
+    def _fill_result(self, goal, success, placed, reason, uncertain=0, missing_by=None):
         from fleet_interfaces.action import FillBasket
         from fleet_interfaces.msg import OrderItem
 
@@ -650,6 +748,8 @@ class FleetLink:
             done, rest = split_placed(items, placed)
             # PH-09: 쥐고 있던 상품은 못 담은 것(missing)에서 빼서 uncertain으로 싣는다(겹쳐 세지 않음).
             held, missing = split_placed(rest, uncertain)
+        if missing_by is not None:
+            missing = [(kind, int(n)) for kind, n in missing_by.items() if n]
         result = FillBasket.Result()
         result.success = success
         result.placed = [OrderItem(kind=kind, count=n) for kind, n in done]
@@ -714,7 +814,7 @@ class FleetLink:
         if slot['result'] is None:  # 노드를 끄는 중
             handle.abort()
             return self._fill_result(goal, False, 0, NOT_READY)
-        success, placed, reason, uncertain = slot['result']
+        success, placed, reason, uncertain, missing_by = slot['result']
         if isinstance(placed, dict):
             # 12-04 관제 K-I5-7: 결과 직전에 한 번 더 — 마지막 feedback placed = 결과 placed.
             # 팔은 마지막으로 보낸 feedback의 팔 · phase(움직이는 팔이 없으면 빈 값).
@@ -727,7 +827,7 @@ class FleetLink:
             handle.canceled()
         else:
             handle.abort()
-        return self._fill_result(goal, success, placed, reason, uncertain)
+        return self._fill_result(goal, success, placed, reason, uncertain, missing_by)
 
     def stop(self):
         self._stopping.set()

@@ -441,7 +441,11 @@ class ExecutionGate(Node):
             future.cancel()
             self.get_logger().warning('Combined validity reply missing; resending')
         if not future.done() or future.result() is None:
-            raise ValueError('Combined collision check timed out or failed')
+            # 2026-12-09 user: say which (no reply vs. call failed); a collision is not this path.
+            raise ValueError(
+                'Combined collision check: no MoveIt reply after 4 x 2 s (timed out; state not checked)'
+                if not future.done() else
+                'Combined collision check: MoveIt call failed (empty result; state not checked)')
         response = future.result()
         if not response.valid:
             contacts = [(item.contact_body_1, item.contact_body_2)
@@ -499,7 +503,12 @@ class ExecutionGate(Node):
             ok = True
             for key, future in futures:
                 if not future.done() or future.result() is None:
-                    raise ValueError('Combined collision check timed out or failed')
+                    # 2026-12-09 user: say which (no reply vs. call failed); a collision is not this path.
+                    raise ValueError(
+                        f'Combined collision check: no MoveIt reply after 2 x 6 s for {len(futures)} '
+                        'batched states (timed out; states not checked)'
+                        if not future.done() else
+                        'Combined collision check: MoveIt call failed (empty result; states not checked)')
                 response = future.result()
                 cache[key] = bool(response.valid)
                 if not response.valid:

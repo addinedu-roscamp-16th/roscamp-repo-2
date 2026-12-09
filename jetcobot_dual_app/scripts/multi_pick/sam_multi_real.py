@@ -89,6 +89,12 @@ def parse_multi_args():
     ap.add_argument('--auto-execute', action='store_true')
     ap.add_argument('--fleet', action='store_true',
                     help='team fleet link (docs/worklog/2026-11-26_fleet연결_작업지시.md)')
+    # 12-09 시험 모드 요청 RQ-H6 (Phody 재고 부족 설계안 수용): 찍은 뒤 종류별로 모자라면 하나도 집지 않고
+    # RECOGNITION_ERROR로 끝낸다. 관제 쪽(0개면 Pode 풀기 · [담기 재개])이 들어간 뒤 켠다 -> 기본 끔.
+    ap.add_argument('--fleet-short-no-pick', action='store_true',
+                    help='fleet goal: if fewer of a kind are seen than needed, pick none (RQ-H6)')
+    ap.add_argument('--fleet-short-recaptures', type=int, default=1,
+                    help='with --fleet-short-no-pick: capture again this many times before ending')
     ap.add_argument('--order-ids', nargs='+', metavar='OBJECT_ID',
                     help='Pick only these matched ROI IDs (for example object_1 object_3)')
     ap.add_argument('--first-arm', choices=('left', 'right'), default='left',
@@ -1373,8 +1379,19 @@ class MultiApp(sam.SAMYawApp):
                     self.fleet_recover_pending = goal is not None
                     self.fleet_after_stop = 'recover'
             elif command.get('type') == 'pause':
-                # 11-27 Pode fleet: set_pause(true) = P.
-                self.pause_motion('fleet set_pause(true)')
+                # 11-27 Pode fleet: set_pause(true) = P. 12-09 RQ-H2: forced PAUSED is the same P.
+                self.pause_motion(command.get('reason') or 'fleet set_pause(true)')
+            elif command.get('type') == 'forced_error':
+                # 12-09 RQ-H2 (test mode): stop holding the item, like a Pi bridge restart, and end
+                # the goal CANCELED; held items go to uncertain (_fleet_end, H-10) and are not
+                # picked on. The arm state shows ERROR until clear + fault_resolved (fleet_link).
+                print(f'FLEET: {command.get("reason")} -> stopping, goal ended CANCELED.', flush=True)
+                if (self.operator_paused or self.motion_child is not None or
+                        self.place_child is not None or self.queue_started):
+                    self.pause_motion(command.get('reason'))
+                if self.fleet_goal is not None:
+                    goal = self.fleet_goal
+                    self._fleet_end(False, self.fleet_placed - goal['placed_start'], 'CANCELED')
             elif command.get('type') == 'bridge_restart':
                 # 11-27 user decision: a Pi bridge restart is a restart ([초기화]) like an app
                 # restart: new boot_id (fleet_link), stop, and drop the goal (the fleet sends a
@@ -1521,8 +1538,57 @@ class MultiApp(sam.SAMYawApp):
             out[kind] = out.get(kind, 0) + n
         return out
 
+    def fleet_short_stop(self, objects):
+        """12-09 RQ-H6: before the queue. True = do not queue (capture again, or end short).
+
+        found_by vs need_by per class; short -> capture again up to --fleet-short-recaptures,
+        then the goal ends RECOGNITION_ERROR with missing = this round's shortfall.
+        """
+        goal = self.fleet_goal
+        if goal is None or not MULTI.fleet_short_no_pick:
+            return False
+        self._fleet_candidates(objects)
+        found_by = goal['found_by']
+        short = {cls: n - found_by.get(cls, 0) for cls, n in goal['need_by'].items()
+                 if found_by.get(cls, 0) < n}
+        print(f'FLEET SHORT CHECK: found_by={found_by} need_by={goal["need_by"]} '
+              f'short={short or "none"}', flush=True)
+        if not short:
+            return False
+        if goal.get('short_recaptures', 0) < MULTI.fleet_short_recaptures:
+            goal['short_recaptures'] = goal.get('short_recaptures', 0) + 1
+            goal['short_recapture'] = True    # _fleet_check_goal_end starts it (main loop)
+            print(f'FLEET SHORT: capture again ({goal["short_recaptures"]}/'
+                  f'{MULTI.fleet_short_recaptures}); picking none.', flush=True)
+        else:
+            goal['short_missing'] = short
+            print('FLEET SHORT: picking none; goal ends RECOGNITION_ERROR.', flush=True)
+        return True
+
+    def _fleet_short_recapture(self):
+        """12-09 RQ-H6: the arms are back at see_center (scan finished) -> R + capture again."""
+        goal = self.fleet_goal
+        if self.motion_child is not None or getattr(self, '_scanning', lambda: False)():
+            return
+        goal['short_recapture'] = False
+        if self.reset() is False:
+            goal.update(captured=True, error=True)
+            return
+        goal.update(captured=False, found=None, found_by={})
+        self._fleet_write_snapshot()
+        if self._freeze():
+            self.run()
+            failed = goal['found'] is None and 'FAILED' in str(self.status)
+        else:
+            failed = True
+        goal['captured'] = True
+        goal['error'] = failed
+
     def _fleet_check_goal_end(self):
         goal = self.fleet_goal
+        if goal.get('short_recapture'):
+            self._fleet_short_recapture()
+            return
         if not goal['captured']:
             return
         placed = self.fleet_placed - goal['placed_start']
@@ -1546,9 +1612,10 @@ class MultiApp(sam.SAMYawApp):
             short = any(found_by.get(cls, 0) < n for cls, n in goal['need_by'].items())
             # 11-27 fleet note: out of stock or not recognised is unknown -> RECOGNITION_ERROR.
             # 11-27 arm-fleet contract 2nd ed.: success = every item of the goal was handled.
-            self._fleet_end(not short, placed, 'RECOGNITION_ERROR' if short else '')
+            self._fleet_end(not short, placed, 'RECOGNITION_ERROR' if short else '',
+                            missing_by=goal.get('short_missing'))
 
-    def _fleet_end(self, success, placed, reason):
+    def _fleet_end(self, success, placed, reason, missing_by=None):
         goal, self.fleet_goal = self.fleet_goal, None
         self.fleet_spares = []
         print(f'FLEET GOAL {goal["order_id"]} END: success={success} placed={placed} '
@@ -1560,8 +1627,11 @@ class MultiApp(sam.SAMYawApp):
         # 12-04 (관제 K-S4 · K-I6): 담은 수 · 쥔 수를 팀 상품 코드별로 넘긴다.
         uncertain_by = dict(goal['dropped_by'])
         self._fleet_count(uncertain_by, self._fleet_held_classes())
+        extra = {}
+        if missing_by is not None:   # 12-09 RQ-H6: this round's shortfall, not request - placed
+            extra['missing'] = self._fleet_kinds(goal, missing_by)
         self.fleet.finish_fill(goal['goal'], success, self._fleet_kinds(goal, goal['placed_by']),
-                               reason, uncertain=self._fleet_kinds(goal, uncertain_by))
+                               reason, uncertain=self._fleet_kinds(goal, uncertain_by), **extra)
 
     def _fleet_recapture(self):
         """11-27: [재개] after a see_center return -> capture again for the remaining items."""
@@ -1570,7 +1640,8 @@ class MultiApp(sam.SAMYawApp):
         goal['need_by'] = {cls: max(0, n - goal['placed_by'].get(cls, 0) - goal['dropped_by'].get(cls, 0))
                            for cls, n in goal['requested_by'].items()}
         goal['need'] = sum(goal['need_by'].values())
-        goal.update(returned=False, captured=False, found=None, found_by={}, error=False)
+        goal.update(returned=False, captured=False, found=None, found_by={}, error=False,
+                    short_recaptures=0, short_recapture=False, short_missing=None)  # 12-09 RQ-H6
         self.fleet_spares = []
         self.fleet_last_error = ''
         print(f'FLEET GOAL {goal["order_id"]}: recapture for {goal["need"]} remaining', flush=True)
