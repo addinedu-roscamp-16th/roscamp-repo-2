@@ -203,6 +203,20 @@ def test_a_swap_lost_to_an_arm_error_before_the_command_is_still_waited_for():
     assert codes(core.tick()).count(MANUAL_SHIP_DONE) == 1
 
 
+def test_a_held_swap_lost_to_an_arm_error_is_not_waited_for_since_it_was_never_sent():
+    """RQ-F2 · RQ-F8: 노드가 들고 있던(팔에 보낸 적 없는) 교환은 결과가 올 수 없으니 기다리지 않는다."""
+    core, _, goal = _at_outbound()
+    _handler(core)
+    core.on_arm_goal_held(goal, True)  # 출고 팔이 모드를 보고하기 전이라 노드가 들고 있다
+    core.on_arm_state("arm_ship", "ERROR", "E", False, "s1", True)
+    assert not core.arm.swap_running("r1")
+    assert core.on_manual_ship("r1")[0]
+    out = core.tick()
+    assert goal not in [c.goal_id for c in cmds(out, "CancelCmd")], "nothing was sent to cancel"
+    core._route(ManualShipReleaseCmd("r1", "O-001", "SHIPPED"))
+    assert codes(core.tick()).count(MANUAL_SHIP_DONE) == 1
+
+
 def test_a_swap_lost_to_an_arm_error_ends_with_an_arm_restart():
     core, _, _ = _at_outbound()
     _handler(core)

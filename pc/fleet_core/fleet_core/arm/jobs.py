@@ -527,10 +527,11 @@ class ArmJobs:
                     r.attempts, r.blocked, r.swap_failed = 0, "", False
         self._update_stations()
 
-    # 결과 없이 놓은 교환 목표: 수동 출고가 그 끝을 기다린다
+    # 결과 없이 놓은 교환 목표: 수동 출고가 그 끝을 기다린다.
+    # 노드가 들고 있던 목표는 팔에 간 적이 없어 결과가 올 수 없으니 남기지 않는다 (RQ-F2)
     @staticmethod
     def _note_lost(r: _Robot, job: _Job) -> None:
-        if job.kind == SWAP:
+        if job.kind == SWAP and not job.held:
             r.lost_swap = (job.server, job.goal_id)
 
     # ---- 팔 고장 보고: 교환 고장은 수동 출고 조건으로 남김 ----
