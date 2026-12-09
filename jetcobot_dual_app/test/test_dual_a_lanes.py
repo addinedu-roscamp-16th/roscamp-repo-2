@@ -205,6 +205,18 @@ class PairQueueTests(unittest.TestCase):
             d.reach_of = old
         self.assertEqual((pair[0]['id'], pair[1]['id']), ('l1', 'r1'))
 
+    def test_reach_from_pair_ik(self):
+        # 12-09 user (가): pair check found no left IK -> right takes it; both none -> unchanged
+        app = make3()
+        app.pair_checker = types.SimpleNamespace(_ik_cache={
+            ('left', 'a'): [], ('right', 'a'): [('q', 'q')],
+            ('left', 'b'): [], ('right', 'b'): [],
+            ('left', 'c'): [('q', 'q')]})
+        objs = [{'id': i, 'reach': {'left': True, 'right': True}} for i in 'abcd']
+        app._reach_from_pair_ik(objs)
+        self.assertEqual([o['reach'] for o in objs],
+                         [{'left': False, 'right': True}] + [{'left': True, 'right': True}] * 3)
+
     def test_find_pair_any_zone(self):
         # 12-07 17:30: centre bars pair too; the same bar is never both arms'.
         app = make3()

@@ -330,6 +330,8 @@ class DualAApp(_LaneState, LaneApp):
         except Exception as exc:  # noqa: BLE001 (no pair check -> the queue as before)
             print(f'PAIR CHECK skipped: {type(exc).__name__}: {exc}', flush=True)
             pair = None
+        else:
+            self._reach_from_pair_ik(objects)
         if pair is None:
             return super()._order_by_side(objects, assignments)
         ids = {pair[0]['id'], pair[1]['id']}
@@ -352,6 +354,21 @@ class DualAApp(_LaneState, LaneApp):
         print(f'DUAL A QUEUE: pair L={pair[0]["id"]} R={pair[1]["id"]} first, then '
               f'{[o["id"] for o in queue[2:]]}', flush=True)
         return queue
+
+    def _reach_from_pair_ik(self, objects):
+        """12-09 user (가): an arm the pair check found no IK for (cached, nothing new solved)
+        does not take that object when the other arm reaches it (16:37 left took object_2 with
+        a 272 deg move and grazed the right gripper). Both arms without IK: unchanged."""
+        cache = getattr(self.pair_checker, '_ik_cache', None) or {}
+        for obj in objects:
+            none = {side for side in ('left', 'right') if cache.get((side, obj['id'])) == []}
+            if len(none) != 1:
+                continue
+            reach = reach_of(obj)
+            for side, other in (('left', 'right'), ('right', 'left')):
+                if none == {side} and reach[side] and reach[other]:
+                    reach[side] = False
+                    print(f'REACH {obj["id"]}: {other} only (pair check: {side} IK none).', flush=True)
 
     def _pair_checker(self):
         if self.pair_checker is None:
