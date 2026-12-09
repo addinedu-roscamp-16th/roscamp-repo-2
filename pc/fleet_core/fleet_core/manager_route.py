@@ -62,7 +62,9 @@ class ManagerRoute:
             self.traffic.on_release(item.robot)
         elif isinstance(item, ManualShipReleaseCmd):
             self._note("inside", item)
-            if self.arm.in_manual_ship(item.robot):
+            # 앞선 건의 늦은 명령은 버린다(받을 때 건이 없었으면 건을 보지 않음)
+            order = self._manual_order.get(item.robot, "")
+            if self.arm.in_manual_ship(item.robot) and order in ("", item.order_id):
                 self._manual_waiting[item.robot] = item
         elif isinstance(item, RobotFaultCmd):
             self._note("inside", item)
@@ -90,6 +92,7 @@ class ManagerRoute:
             if self.arm.swap_running(robot):
                 continue
             del self._manual_waiting[robot]
+            self._manual_order.pop(robot, None)
             self.arm.end_manual_ship(robot)
             self._route(ArmResetCmd(robot))
             self.traffic.on_release(robot)

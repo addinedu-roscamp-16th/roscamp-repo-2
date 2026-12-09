@@ -169,7 +169,7 @@ def test_the_running_swap_is_canceled_no_new_swap_and_its_late_result_is_dropped
         assert not cmds(out, "SwapCmd") and "SWAP_RETRY" not in codes(out)
 
 
-def test_a_cancel_never_confirmed_ends_without_an_arm_fault():
+def test_a_cancel_never_confirmed_keeps_the_pode_until_the_arm_restarts():
     core, now, _ = _at_outbound()
     seen = _spy(core)
     _handler(core)
@@ -177,12 +177,36 @@ def test_a_cancel_never_confirmed_ends_without_an_arm_fault():
     assert core.on_manual_ship("r1")[0]
     core.tick()
     core._route(ManualShipReleaseCmd("r1", "O-001", "SHIPPED"))
+    now[0] += core.params.arm_cancel_wait_s + core.params.robot_timeout_settle_s + 1.0
     assert MANUAL_SHIP_DONE not in codes(core.tick())
-    now[0] += core.params.arm_cancel_wait_s + 0.1
+    assert core.arm.swap_running("r1"), "확인 없이 시간만으로는 끝내지 않는다"
+    core.on_arm_state("arm_ship", "ERROR", "E", False, "s1", False)
+    assert MANUAL_SHIP_DONE not in codes(core.tick()) and core.arm.swap_running("r1")
+    assert not [r for r in seen if isinstance(r, ArmFault)]
+    # 팔 재시작(boot_id 바뀜)은 목표가 사라졌다는 확인이다
+    core.on_arm_state("arm_ship", "IDLE", "", False, "s2", True)
     out = core.tick()
     assert not core.arm.swap_running("r1")
-    assert not [r for r in seen if isinstance(r, ArmFault)]
     assert codes(out).count(MANUAL_SHIP_DONE) == 1
+
+
+def test_a_stale_release_of_an_earlier_trip_does_not_free_a_later_manual_ship():
+    core, _, _ = _at_outbound()
+    _handler(core)
+    trip = ["O-001"]
+    core.orchestrator.order_of = lambda robot: trip[0]
+    core.on_arm_state("arm_ship", "ERROR", "E", False, "s1", True)
+    assert core.on_manual_ship("r1")[0]
+    core.tick()
+    core._route(ManualShipReleaseCmd("r1", "O-001", "SHIPPED"))
+    assert codes(core.tick()).count(MANUAL_SHIP_DONE) == 1
+    trip[0] = "O-002"
+    assert core.on_manual_ship("r1")[0]
+    core._route(ManualShipReleaseCmd("r1", "O-001", "SHIPPED"))
+    assert MANUAL_SHIP_DONE not in codes(core.tick()) and core.arm.in_manual_ship("r1")
+    core._route(ManualShipReleaseCmd("r1", "O-002", "PARTIAL"))
+    done = [e for e in cmds(core.tick(), "EventOut") if e.code == MANUAL_SHIP_DONE]
+    assert [e.detail for e in done] == ["O-002 PARTIAL"]
 
 
 # ---- Pode 풀기 ----

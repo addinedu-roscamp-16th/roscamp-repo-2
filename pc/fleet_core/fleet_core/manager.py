@@ -75,6 +75,7 @@ class FleetManager(ManagerRoute, ManagerViews, ManagerRecord):
         self.last_reinstate_reason = ""
         self.last_reinstate_code = ""
         self._manual_waiting: dict = {}  # 로봇 -> 교환이 끝나길 기다리는 Pode 풀기 명령
+        self._manual_order: dict = {}  # 로봇 -> 수동 출고를 받을 때 묶여 있던 건
 
     # ---- 읽기 전용 속성 ----
     @property
@@ -388,11 +389,13 @@ class FleetManager(ManagerRoute, ManagerViews, ManagerRecord):
             self._reject(f"manual_ship refused: {detail}", robot)
             return False, code, detail
         name = text(robot)
+        order = self.orchestrator.order_of(name)
         accepted, reason, detail = self.orchestrator.on_manual_ship(name)
         if not accepted:
             self._reject(f"manual_ship refused: {name} {reason} {detail}", robot)
             self._pump()
             return False, reason, detail
+        self._manual_order[name] = order
         self.arm.stop_swap(name)
         self._pump()
         return True, "", detail
