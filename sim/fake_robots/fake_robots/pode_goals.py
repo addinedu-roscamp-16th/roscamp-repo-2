@@ -12,7 +12,7 @@ from fake_robots.ahead import PathWatch
 from fake_robots.motion import abort_at_shutdown, drifted, finish_action, noisy_pose, path_gap
 from fake_robots.nav_goal_drive import NavGoalDrive
 from fake_robots.pode_goal import NAV_ABORT_DELAY_S, _Goal
-from fake_robots.pode_order import order_cmd
+from fake_robots.pode_order import FOLLOW_PATH, NAV_GOAL, order_cmd
 
 FEEDBACK_PERIOD_S = 0.2  # 시뮬 초
 RETREAT_REASONS = (Retreat.Result.REASON_OBSTACLE_BEHIND, Retreat.Result.REASON_TIMEOUT,
@@ -64,7 +64,11 @@ class PodeGoals:
             self._active = goal
             self._last_beat = time.monotonic()  # 목표가 왔으면 누군가 있다는 뜻
             goal.start_at = t
-            if cmd is not None:
+            if kind == "move" and self._moves(cmd) and self._admin.take_nav_fail():
+                # 강제 nav_fail: 움직이지 않고 그 자리에서 Nav2 중단으로 끝낸다
+                self._motion.clear_target()
+                self._end(goal, False, MoveTo.Result.REASON_NAV_ABORTED)
+            elif cmd is not None:
                 self._start_order(goal, cmd)
             elif kind == "move":
                 pose = handle.request.target_pose
@@ -96,6 +100,11 @@ class PodeGoals:
                 goal.end_at = t + self._dock_cfg.duration_s
             self._goals[key] = goal
         handle.execute()
+
+    @staticmethod
+    def _moves(cmd) -> bool:
+        """nav_fail이 세는 이동 목표인가: 보통 이동이거나 이동 조각이 있는 order."""
+        return cmd is None or any(seg.mode in (FOLLOW_PATH, NAV_GOAL) for seg in cmd.base)
 
     def _nothing_ahead(self, goal: _Goal, t: float, step: float, others) -> bool:
         """다른 로봇이 바로 앞에 있으면 이번 틱은 나아가지 않는다. 후진은 뒤를 따로 본다."""

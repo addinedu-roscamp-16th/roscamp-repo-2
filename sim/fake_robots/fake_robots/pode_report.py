@@ -4,6 +4,7 @@ from __future__ import annotations
 from fleet_interfaces.msg import RobotState
 from geometry_msgs.msg import Pose2D
 
+from fake_robots.fake_admin import ERROR
 from fake_robots.motion import drifted, noisy_pose
 from fake_robots.pode_goal import _Goal
 
@@ -35,7 +36,10 @@ class PodeReport:
             self._state_pub.publish(msg)
 
     def _push_report(self, t: float, goal: _Goal | None, busy: bool, battery: float) -> None:
-        if busy and goal.kind == "move" and self._recovery.recovering:
+        error = self._admin.forced_values.get(ERROR)
+        if error is not None:
+            state = RobotState.STATE_ERROR  # 강제 ERROR: 지우면 풀린다
+        elif busy and goal.kind == "move" and self._recovery.recovering:
             state = RobotState.STATE_RECOVERING  # 명세 8번: LOCALIZING 다음
         elif self._recovery.blocked or (busy and goal.blocked(t)):
             state = RobotState.STATE_BLOCKED
@@ -49,6 +53,7 @@ class PodeReport:
             robot_id=self.robot_id, pose=Pose2D(x=x, y=y, theta=self._motion.yaw),
             battery=battery, state=state,
             current_goal=goal.target_id if busy else "", **self._admin_fields(),
+            detail=f"FORCED {error}" if error is not None else "",
             stamp=self.get_clock().now().to_msg()))
 
     def _admin_fields(self) -> dict:

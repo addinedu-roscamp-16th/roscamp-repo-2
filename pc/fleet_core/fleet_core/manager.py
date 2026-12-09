@@ -75,6 +75,9 @@ class FleetManager(ManagerRoute, ManagerViews, ManagerRecord):
         self.last_clear_code = ""
         self.last_reinstate_reason = ""
         self.last_reinstate_code = ""
+        self._manual_waiting: dict = {}  # 로봇 -> 교환이 끝나길 기다리는 Pode 풀기 명령
+        self._manual_order: dict = {}  # 로봇 -> 수동 출고를 받을 때 묶여 있던 건
+        self._manual_done: dict = {}  # 로봇 -> 풀어 준 수동 출고의 건들
 
     # ---- 읽기 전용 속성 ----
     @property
@@ -88,15 +91,18 @@ class FleetManager(ManagerRoute, ManagerViews, ManagerRecord):
     # ---- 로봇 상태 입력 검사 후 교통 코어에 전달 ----
     def on_robot_state(self, robot, x, y, yaw, state, battery=0.0, robot_id="",
                        obstacle_x=math.nan, obstacle_y=math.nan, obstacle_kind="",
-                       local_yield="") -> None:
+                       local_yield="", detail="") -> None:
         no_id = isinstance(robot_id, str) and text(robot_id) == ""
         seen = [obstacle_x, obstacle_y, obstacle_kind]
         no_obstacle = all(isinstance(v, float) and math.isnan(v) for v in seen[:2]) and (
             isinstance(obstacle_kind, str) and text(obstacle_kind) == "")
         no_step = isinstance(local_yield, str) and text(local_yield) == ""
-        tail = [] if no_obstacle and no_step else [robot_id, *seen]
-        if not no_step:
+        no_detail = isinstance(detail, str) and text(detail) == ""
+        tail = [] if no_obstacle and no_step and no_detail else [robot_id, *seen]
+        if not (no_step and no_detail):
             tail.append(local_yield)
+        if not no_detail:
+            tail.append(detail)
         self._input("on_robot_state", robot, x, y, yaw, state, battery,
                     *(tail or ([] if no_id else [robot_id])))
         localizing = isinstance(state, str) and text(state) == LOCALIZING
@@ -113,8 +119,9 @@ class FleetManager(ManagerRoute, ManagerViews, ManagerRecord):
         except Exception:
             obstacle = None
         step = text(local_yield) if isinstance(local_yield, str) else ""
+        note = text(detail) if isinstance(detail, str) else ""
         self.traffic.on_robot_state(robot, x, y, yaw, text(state), battery, obstacle,
-                                    step if step in LOCAL_YIELD_STEPS else "")
+                                    step if step in LOCAL_YIELD_STEPS else "", note)
         self._pump()
 
     # ---- 막힘 지점 확인 답, 주문판, 이동, 도킹 등 외부 입력을 받아 코어에 전달 ----
@@ -403,6 +410,44 @@ class FleetManager(ManagerRoute, ManagerViews, ManagerRecord):
             self._reject(f"force_ship refused: {text(order_id)} {reason}")
         self._pump()
         return accepted, reason
+
+    # ---- 관리자 [수동 출고 완료] (RQ-F8): (받음, 거절 코드, 까닭) ----
+    def on_manual_ship(self, robot) -> tuple[bool, str, str]:
+        """출고 쪽 Pode의 건을 주문 쪽에 넘기고 그 Pode의 교환을 멈춘다.
+
+        Pode 풀기는 주문 쪽이 끝 보고 승인 뒤 ManualShipReleaseCmd로 알린다(manager_route).
+        주문 쪽에 on_manual_ship이 없으면 NOT_IMPLEMENTED.
+        """
+        self._input("on_manual_ship", robot)
+        code, detail = self._manual_ship_problem(robot)
+        if code == FORCE_NOT_IMPLEMENTED:
+            return False, code, detail
+        if code:
+            self._reject(f"manual_ship refused: {detail}", robot)
+            return False, code, detail
+        name = text(robot)
+        order = self.orchestrator.order_of(name)
+        accepted, reason, detail = self.orchestrator.on_manual_ship(name)
+        if not accepted:
+            self._reject(f"manual_ship refused: {name} {reason} {detail}", robot)
+            self._pump()
+            return False, reason, detail
+        self._manual_order[name] = order
+        self.arm.stop_swap(name)
+        self._pump()
+        return True, "", detail
+
+    def _manual_ship_problem(self, robot) -> tuple[str, str]:
+        if checked(robot_problem, robot, self.traffic.robots) or text(robot) in self.cleaners:
+            return REJECT_UNKNOWN_TARGET, f"{robot!r} is not a transport robot"
+        if getattr(self.orchestrator, "on_manual_ship", None) is None:
+            return FORCE_NOT_IMPLEMENTED, "주문 쪽 미구현"
+        name, station = text(robot), self.site.stations[self._outbound]
+        node = self.traffic.robot_view(name).get("node") or ""
+        if node not in (station.dock, *station.queue):
+            return REJECT_ORDER_STATE, (f"{name} is at {node or 'no node'}, not at the "
+                                        f"{self._outbound} dock or queue")
+        return self.arm.manual_ship_refusal(name)
 
     # ---- 운영자 조작: 운반 건 명령 (resume_fill 등). 판단은 주문 쪽 몫 ----
     def on_trip_command(self, command, trip_id, mark_missing=None) -> tuple[bool, str, str]:

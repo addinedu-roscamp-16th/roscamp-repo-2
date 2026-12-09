@@ -244,6 +244,29 @@ class RobotFaultCmd:
     reason: str
 
 
+# ---- 수동 출고 완료 (RQ-F8, Q-11 · F-15) ----
+MANUAL_SHIP_DONE = "MANUAL_SHIP_DONE"  # 계약 reason_codes.event
+
+
+@dataclass(frozen=True)
+class ManualShipReleaseCmd:
+    """수동 출고 뒤 Pode 풀기. 주문 코어가 내고 FleetManager가 받는다.
+
+    주문 코어가 내는 때: FleetManager.on_manual_ship이 넘긴 건(orchestrator.on_manual_ship)의
+    끝 보고 승인을 받은 뒤 한 번. 승인은 브리지 답 APPLIED, 앞선 보고가 이미 반영돼 같은
+    (epoch, n)으로 다시 보낸 보고의 accepted=true · DUPLICATE, 또는 이미 끝난 건이다.
+    승인 전 · 실패(DB_ERROR 등) · 불확실이면 내지 않고 다시 확인한다.
+    주문 코어가 이 명령과 함께 할 일: 바구니 EMPTY, 단계 · 보류 · 팔 물음 비우기
+    (fleet은 주문 코어 상태를 바꾸지 않는다). ReleaseCmd는 따로 내지 않는다.
+    fleet이 하는 일: 진행 중 교환이 끝나길 기다린 뒤 팔 작업 리셋, 교통 층 on_release,
+    사건 MANUAL_SHIP_DONE 한 번. 수동 출고 중이 아닌 Pode에 온 것은 버린다.
+    order_id: 건 id, result: 출고 결과(SHIPPED · PARTIAL).
+    """
+    robot: str
+    order_id: str = ""
+    result: str = ""
+
+
 # ---- 팔 작업 종류와 팔 명령 ----
 FILL = "fill"
 SWAP = "swap"

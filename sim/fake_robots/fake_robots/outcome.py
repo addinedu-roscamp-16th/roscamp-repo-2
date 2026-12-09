@@ -79,6 +79,11 @@ class Outcome:
                 "expected": ex.hold_reasons,
                 "ok": all(self.hold_reasons.get(o) == r for o, r in ex.hold_reasons.items())},
             "events_include": {"missing": missing, "ok": not missing},
+            "forced_keys_seen": {
+                "value": {r: sorted(self.forced_seen.get(r, ())) for r in ex.forced_keys_seen},
+                "expected": ex.forced_keys_seen,
+                "ok": all(sorted(self.forced_seen.get(r, ())) == sorted(keys)
+                          for r, keys in ex.forced_keys_seen.items())},
             "event_counts": {
                 "value": {c: self.event_counts.get(c, 0) for c in ex.event_counts},
                 "expected": ex.event_counts,

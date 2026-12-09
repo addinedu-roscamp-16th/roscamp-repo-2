@@ -373,6 +373,8 @@ class FleetManagerNode(Node):
                             callback_group=core)
         self.create_service(RobotCommand, name("resume_arm"), self._on_resume_arm,
                             callback_group=core)
+        self.create_service(RobotCommand, name("manual_ship"), self._on_manual_ship,
+                            callback_group=core)
 
     def _command(self, key, **fields) -> str:
         """ReportCommand의 command: 계약 서비스 이름의 끝 (예: set_lock)."""
@@ -399,7 +401,8 @@ class FleetManagerNode(Node):
             self.core.on_robot_state(robot, *adapters.robot_report(msg),
                                      adapters.robot_report_id(msg),
                                      *adapters.robot_obstacle(msg),
-                                     adapters.robot_local_yield(msg))
+                                     adapters.robot_local_yield(msg),
+                                     adapters.robot_error_detail(msg))
             self._open_after_settle(time.monotonic())  # 마지막 Pode가 맞춘 보고에서 바로 연다
             # 같은 사유는 3 s 동안 실려 오므로 바뀔 때 한 번만 넘긴다
             note = adapters.robot_lost_note(msg)
@@ -618,6 +621,18 @@ class FleetManagerNode(Node):
                 # 남은 상품의 새 담기 목표는 코어가 이미 냈다
                 self.report_command(rid, command, target, ACCEPTED, "", f"{how[0]} queued")
         return _answer(response, rid, self._admin.robot(command, rid, target, judge, send))
+
+    @_core_callback
+    def _on_manual_ship(self, request, response):
+        """관리자 [수동 출고 완료] (RQ-F8): 접수 판단만 곧바로 ReportCommand. 완료는 MANUAL_SHIP_DONE."""
+        self._drain()
+        rid, robot = _request_id(request), request.robot_id
+
+        def apply():
+            accepted, reason, detail = self.core.on_manual_ship(robot)
+            return Reply(accepted, "" if accepted else reason, detail)
+        return _answer(response, rid, self._admin.local(
+            self._command("manual_ship"), rid, robot, apply))
 
     def _send_set_pause_off(self, rid, target) -> None:
         """두 팔에 set_pause(false). 같은 번호의 끝 상태는 한 번이라 두 결과를 모아 알린다."""

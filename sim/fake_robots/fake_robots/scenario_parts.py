@@ -9,6 +9,7 @@ from fake_robots.scenario_cfg import (
     AFTER_EVENT_FAULTS,
     EXPECT_DEFAULTS,
     FAULT_TYPES,
+    FORCE_KINDS,
     HOLD_REASONS,
     LOW_BATTERY_KEYS,
     OBJECT_KEYS,
@@ -111,6 +112,11 @@ def _parse_fault(raw: dict, robots: dict, site) -> Fault:
     if kind in ("arm_fail", "operator_fault_resolved", "operator_abort") and raw.get("arm") not in _arms_with(
             site, "fill"):
         raise ScenarioError(f"{kind} needs a workspace arm in {raw}")
+    if kind == "operator_force":
+        targets = list(robots) + [arm for s in site.stations.values() for arm in s.arms]
+        if raw.get("robot") not in targets or raw.get("kind") not in FORCE_KINDS:
+            raise ScenarioError(f"operator_force needs a robot or arm and a kind of "
+                                f"{FORCE_KINDS}: {raw}")
     if "at_s" not in raw:
         raise ScenarioError(f"fault has no at_s: {raw}")
     if kind == "blocked":
@@ -154,7 +160,9 @@ def _parse_fault(raw: dict, robots: dict, site) -> Fault:
                  start=start, basket=basket, target=target,
                  offset_m=float(raw.get("offset_m", 0.0)),
                  distance_m=float(raw.get("distance_m", 0.0)), x=x, y=y, radius_m=radius,
-                 after_event=after, after_detail=detail, until_event=until)
+                 after_event=after, after_detail=detail, until_event=until,
+                 kind=str(raw.get("kind", "")), key=str(raw.get("key", "")),
+                 value=str(raw.get("value", "")))
 
 
 def _object_place(raw: dict, site) -> tuple[float, float, float]:

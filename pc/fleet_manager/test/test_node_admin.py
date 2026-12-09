@@ -343,6 +343,30 @@ def test_trip_commands_report_once_and_unknown_ones_are_not_implemented(graph):
     assert results(graph, "T-abort_trip") == ["REJECTED"]
 
 
+# ---- [수동 출고 완료] (RQ-F8): 접수 판단만 ReportCommand, 같은 번호는 한 번 ----
+def test_manual_ship_is_not_implemented_until_the_order_side_takes_it(graph):
+    reply = call(graph, RobotCommand, "manual_ship", request_id="M-1", robot_id="pode1")
+    assert (reply.accepted, reply.reason, reply.request_id) == (False, "NOT_IMPLEMENTED", "M-1")
+    assert reports(graph, "M-1") == [("M-1", "manual_ship", "pode1", "REJECTED",
+                                      "NOT_IMPLEMENTED", "주문 쪽 미구현")]
+
+
+def test_manual_ship_judges_the_place_and_answers_a_repeat_the_same(graph):
+    asked = []
+    graph.fms.core.orchestrator.on_manual_ship = lambda robot: asked.append(robot) or (
+        True, "", "")
+    reply = call(graph, RobotCommand, "manual_ship", request_id="M-2", robot_id="pode1")
+    assert (reply.accepted, reply.reason) == (False, "ORDER_STATE")
+    again = call(graph, RobotCommand, "manual_ship", request_id="M-2", robot_id="pode1")
+    assert (again.accepted, again.reason, again.detail) == (False, "ORDER_STATE", reply.detail)
+    assert results(graph, "M-2") == ["REJECTED"] and asked == []
+    graph.fms.core.on_manual_ship = lambda robot: asked.append(robot) or (True, "", "")
+    first = call(graph, RobotCommand, "manual_ship", request_id="M-3", robot_id="pode1")
+    second = call(graph, RobotCommand, "manual_ship", request_id="M-3", robot_id="pode1")
+    assert first.accepted and second.accepted and asked == ["pode1"]
+    assert results(graph, "M-3") == ["ACCEPTED"]
+
+
 def test_fault_resolved_on_an_arm_not_in_error_is_not_confirmed_by_its_state(graph):
     graph.answer = "late"
     graph.late_s = 5.0

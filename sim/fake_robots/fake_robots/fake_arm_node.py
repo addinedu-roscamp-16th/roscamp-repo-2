@@ -11,7 +11,6 @@ from fleet_core.common.contract import to_ros_qos
 from fleet_interfaces.action import SwapBasket
 from fleet_interfaces.msg import ArmState
 from fleet_interfaces.srv import SetMode
-from pode_fsm.admin import AdminState
 from rclpy.action import ActionServer, CancelResponse, GoalResponse
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
@@ -25,6 +24,7 @@ from fake_robots.common import (
     node_name,
     station_with_action,
 )
+from fake_robots.fake_admin import SHIP_ARM_KEYS, SWAP_FAIL, FakeAdmin, mount_force
 from fake_robots.motion import ArmFaults, abort_at_shutdown, finish_action
 
 ERROR_HOLD_S = 2.0
@@ -34,6 +34,8 @@ REASON_CANCELED = "CANCELED"
 STATE_IDLE = "IDLE"
 STATE_SWAPPING = "SWAPPING"
 STATE_ERROR = "ERROR"
+# 강제 swap_fail의 단계별 사유(요청서 2-2)
+FORCED_REASONS = {"TAKE_FULL": "PICK_FAILED", "PUT_EMPTY": "RECOGNITION_ERROR"}
 STATE_PERIOD_S = 0.2  # IR-34: 초당 5번
 RESULT_FIRST_S = 0.1  # 실제 초. 고장 결과가 관제에 먼저 닿은 뒤 ERROR를 보인다
 
@@ -59,10 +61,11 @@ class FakeArmNode(Node):
         self._state, self._error_until = STATE_IDLE, 0.0
         self._boot_id = str(uuid.uuid4())
         self._order_id = ""
-        # pode_fsm과 같은 규칙의 운영 모드와 요청 번호 기억(IR-72)
-        self._admin = AdminState(self.arm_id, self._boot_id)
+        # pode_fsm과 같은 규칙의 운영 모드와 요청 번호 기억(IR-72), 강제 입력 swap_fail
+        self._admin = FakeAdmin(self.arm_id, self._boot_id, keys=SHIP_ARM_KEYS)
         self.create_service(SetMode, contract.name("robot_set_mode", robot=self.arm_id),
                             self._on_set_mode)
+        mount_force(self, contract, self._admin, self._lock)
         self._state_pub = self.create_publisher(
             ArmState, contract.name("arm_state", arm=self.arm_id),
             to_ros_qos(contract.qos("arm_state")))
@@ -115,15 +118,20 @@ class FakeArmNode(Node):
         # Phony는 락이 없어 lock은 늘 true, 모드는 set_mode 전까지 UNKNOWN(IR-72)
         state = self._state
         with self._lock:
-            mode, last_id = self._admin.mode, self._admin.last_request_id
+            a = self._admin
+            mode, last_id, forced = a.mode, a.last_request_id, a.forced
         self._state_pub.publish(ArmState(
             arm_id=self.arm_id, boot_id=self._boot_id, state=state,
             detail=REASON_ARM_FAULT if state == STATE_ERROR else "", lock=True,
             gripper=ArmState.GRIPPER_OPEN, order_id=self._order_id, mode=mode,
-            last_request_id=last_id, stamp=self.get_clock().now().to_msg()))
+            last_request_id=last_id, forced=forced, stamp=self.get_clock().now().to_msg()))
 
     def _failure_step(self, steps: list[str]) -> tuple[str | None, str]:
         """이 목표에서 실패할 단계와 이유. swap_partial은 항상 빈 바구니 단계를 친다."""
+        with self._lock:
+            forced = self._admin.forced_values.get(SWAP_FAIL)
+        if forced in steps:
+            return forced, FORCED_REASONS[forced]  # 지울 때까지 매번 실패
         if "PUT_EMPTY" in steps and self._faults.take_swap_partial(self._sc.now()):
             return "PUT_EMPTY", REASON_PUT_EMPTY
         if steps and self._rng.random() < self._cfg.fail_rate:
@@ -141,9 +149,13 @@ class FakeArmNode(Node):
         def keep_going():
             return self._running() and not handle.is_cancel_requested
 
+        forced = failing is not None and fail_reason == FORCED_REASONS.get(failing)
         for step in steps:
             if not keep_going():
                 reason = REASON_CANCELED
+                break
+            if forced and step == failing == "TAKE_FULL":
+                reason = fail_reason  # 강제 TAKE_FULL: 팔이 움직이지 않는다
                 break
             self._state = STATE_SWAPPING
             handle.publish_feedback(SwapBasket.Feedback(phase=step))
@@ -166,7 +178,7 @@ class FakeArmNode(Node):
             finish_action(handle, success)
         else:
             abort_at_shutdown(handle)
-        if failing is not None and reason == fail_reason:
+        if failing is not None and reason == fail_reason and not forced:
             # 재시도할 고장으로 받도록 결과가 나간 뒤 ERROR를 보인다
             timer = threading.Timer(RESULT_FIRST_S, self._show_error)
             timer.daemon = True

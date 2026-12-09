@@ -17,7 +17,12 @@ SCENARIOS = Path(__file__).parents[1] / "scenarios"
 SIX = {"basic_orders", "order_burst", "shared_lane_failure", "stock_shortage", "stuck_robot",
        "operator_recovery", "blocked_lane", "auto_isolation", "reinstate",
        # real_*: 실물 두/세 대 시험, 가짜 로봇 없이
-       "real_two_orders", "real_three_orders", "arm_fault", "operator_abort"}
+       "real_two_orders", "real_three_orders", "arm_fault", "operator_abort",
+       # 강제 입력 키마다 하나(RQ-F4)
+       "force_nav_fail_2", "force_nav_fail_3", "force_pode_error", "force_arm_error",
+       "force_swap_fail", "force_unknown_key"}
+# 시간 초과로 끝나는 시나리오: 돌아오지 않는 로봇, 격리된 채 서 있는 Pode, 출고 도크에 남는 Pode
+TIMED_OUT = {"stuck_robot", "force_pode_error", "force_swap_fail"}
 
 
 @pytest.fixture(scope="module")
@@ -451,7 +456,7 @@ def test_stock_shortage_results_are_tied_to_each_order(site):
 def test_only_the_stuck_scenario_may_run_out_of_time(site):
     declared = {path.stem for path in SCENARIOS.glob("*.yaml")
                 if load_scenario(path, site_of(path, site)).expect.timed_out}
-    assert declared == {"stuck_robot"}
+    assert declared == TIMED_OUT
 
 
 def test_order_results_must_name_a_scenario_order_and_a_known_result(site):
@@ -773,4 +778,4 @@ def test_exactly_these_scenarios_are_shipped(site):
 def test_only_the_stuck_robot_scenario_expects_to_run_out_of_time(site):
     declared = {path.stem for path in SCENARIOS.glob("*.yaml")
                 if load_scenario(path, site_of(path, site)).expect.timed_out}
-    assert declared == {"stuck_robot"}
+    assert declared == TIMED_OUT

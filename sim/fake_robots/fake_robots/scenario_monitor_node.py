@@ -1,7 +1,7 @@
 """ScenarioMonitor: 토픽 데이터를 심판에 넘기고 결과 파일을 쓰며 0 또는 1로 끝난다.
 
 운영자 역할도 한다: 치워진 로봇의 구역은 confirm_clear로, 다시 놓인 로봇은 reinstate로 부른다.
-판단은 operator_clear.py에 있다.
+판단은 operator_clear.py에 있다. 강제 입력(operator_force)은 /fleet/force_input으로 넣는다.
 """
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from fleet_interfaces.msg import (
     RobotStatusArray,
     ZoneStateArray,
 )
-from fleet_interfaces.srv import ConfirmClear, Reinstate, RobotCommand
+from fleet_interfaces.srv import ConfirmClear, ForceInput, Reinstate, RobotCommand
 from rclpy.node import Node
 
 from fake_robots.common import (
@@ -37,6 +37,7 @@ from fake_robots.judge import ScenarioJudge
 from fake_robots.motion import FaultSchedule
 from fake_robots.operator_clear import OperatorClear
 from fake_robots.safety_meter import SafetyMeter
+from fake_robots.scenario_parts import _arms_with
 
 
 def _write_csv(path: Path, header: list[str], rows) -> None:
@@ -84,6 +85,14 @@ class ScenarioMonitorNode(Node):
         self._resolve_at: dict[int, float] = {id(f): f.at_s for f in self._resolves
                                               if not f.after_event}
         self._fault_resolved = self.create_client(RobotCommand, contract.name("fault_resolved"))
+        # 강제 입력: 시각이나 그 로봇의 사건 뒤, 대상 로봇이 TEST를 보고하면 한 번 넣는다
+        self._forces = [f for f in scenario.faults if f.type == "operator_force"]
+        self._force_times = {f.robot: FaultSchedule(scenario.faults, f.robot)
+                             for f in self._forces}
+        self._force = self.create_client(ForceInput, contract.name("force_input"))
+        self._fill_arms = sorted(self.judge.fill_arms)
+        self._modes: dict[str, str] = {}  # 로봇 -> 상태의 mode
+        self._forced: dict[str, list[str]] = {}  # 로봇 -> 상태의 forced
         self._operator = OperatorClear()
 
         def sub(msg_type, key, callback, **names):
@@ -97,9 +106,10 @@ class ScenarioMonitorNode(Node):
                 to_ros_qos(contract.qos("robot_state")))
         sub(ZoneStateArray, "zones", self._on_zones)
         # 작업대 팔 상태는 토픽에서 바로 본다(상태판은 배차보다 늦게 바뀔 수 있음)
-        for arm in sorted(self.judge.fill_arms):
-            sub(ArmState, "arm_state",
-                lambda msg, a=arm: self.judge.on_arm_state(a, msg.state, self._sc.now()), arm=arm)
+        for arm in self._fill_arms:
+            sub(ArmState, "arm_state", lambda msg, a=arm: self._on_arm(a, msg), arm=arm)
+        for arm in _arms_with(site, "swap"):
+            sub(ArmState, "arm_state", lambda msg, a=arm: self._on_admin(a, msg), arm=arm)
         sub(FleetEvent, "events", self._on_event)
         sub(AssignmentArray, "assignments", self._on_assignments)
         sub(RobotStatusArray, "robots", self._on_robots)
@@ -112,7 +122,21 @@ class ScenarioMonitorNode(Node):
         self._seen[key] = value
         return True
 
+    def _on_arm(self, arm: str, msg: ArmState) -> None:
+        self.judge.on_arm_state(arm, msg.state, self._sc.now())
+        self._on_admin(arm, msg)
+
+    def _on_admin(self, robot: str, msg) -> None:
+        """상태의 mode와 forced. forced가 바뀌면 NOTE 한 줄."""
+        self._modes[robot] = msg.mode
+        forced = list(msg.forced)
+        if self._forced.get(robot, []) != forced:
+            self.judge.note(self._sc.now(), robot, "FORCED", " ".join(forced))
+        self._forced[robot] = forced
+        self.judge.on_forced(robot, forced)
+
     def _on_robot(self, msg: RobotState) -> None:
+        self._on_admin(msg.robot_id, msg)
         self.judge.on_robot_state(self._sc.now(), msg.robot_id, msg.pose.x, msg.pose.y,
                                   msg.state)
 
@@ -129,6 +153,8 @@ class ScenarioMonitorNode(Node):
         self.judge.on_event(self._sc.now(), msg.level, msg.source, msg.code, msg.detail)
         self._operator.on_event(msg.source, msg.code, msg.detail)
         for schedule in self._removal_times.values():
+            schedule.on_event(self._sc.now(), msg.source, msg.code, msg.detail)
+        for schedule in self._force_times.values():
             schedule.on_event(self._sc.now(), msg.source, msg.code, msg.detail)
         for f in self._resolves:
             if (f.after_event and id(f) not in self._resolve_at and msg.code == f.after_event
@@ -214,6 +240,32 @@ class ScenarioMonitorNode(Node):
         self.judge.note(self._sc.now(), arm, "FAULT_RESOLVED_ANSWER",
                         f"accepted={response.accepted} {response.reason}".strip())
 
+    def _send_forces(self, t: float) -> None:
+        """운영자의 강제 입력: 때가 되고 대상이 TEST면 /fleet/force_input을 한 번 부른다.
+
+        양팔은 두 팔 모두 TEST여야 받으므로 두 팔을 다 본다.
+        """
+        if not self._forces or not self._force.service_is_ready():
+            return
+        waiting = []
+        for f in self._forces:
+            need = self._fill_arms if f.robot in self._fill_arms else [f.robot]
+            if (self._force_times[f.robot].start_of(f) > t
+                    or any(self._modes.get(r) != "TEST" for r in need)):
+                waiting.append(f)
+                continue
+            self.judge.note(t, f.robot, "OPERATOR_FORCE", f"{f.kind} {f.key}={f.value}")
+            future = self._force.call_async(ForceInput.Request(
+                request_id=str(uuid.uuid4()), robot_id=f.robot, kind=f.kind, key=f.key,
+                value=f.value))
+            future.add_done_callback(lambda fu, r=f.robot: self._on_forced_answer(r, fu))
+        self._forces = waiting
+
+    def _on_forced_answer(self, robot: str, future) -> None:
+        response = future.result()
+        self.judge.note(self._sc.now(), robot, "FORCE_INPUT_ANSWER",
+                        f"accepted={response.accepted} {response.reason}".strip())
+
     def _reinstate_put_back_robots(self, t: float) -> None:
         """앞선 치우기가 받아들여지고 로봇이 코스에 다시 보일 때 부른다.
 
@@ -249,6 +301,7 @@ class ScenarioMonitorNode(Node):
         self._clear_removed_robots(t)
         self._reinstate_put_back_robots(t)
         self._resolve_arm_faults(t)
+        self._send_forces(t)
         if self.judge.finished(t):
             self._finish(t)
 
