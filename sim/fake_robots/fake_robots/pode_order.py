@@ -158,7 +158,7 @@ class PodeOrder:
         goal.nav = goal.line = None
         goal.aborting = False  # 앞 조각의 Nav2 중단 복구는 조각과 함께 끝난다
         goal.seg_mode, goal.seg = seg.mode, seg
-        goal.end_yaw = seg.yaw if seg.mode == NAV_GOAL else None
+        goal.end_yaw = seg.yaw if seg.mode in (NAV_GOAL, FOLLOW_PATH) else None
         target = (seg.x, seg.y)
         if final:
             target = noisy_pose(seg.x, seg.y, self._cfg.stop_error_m, self._rng)

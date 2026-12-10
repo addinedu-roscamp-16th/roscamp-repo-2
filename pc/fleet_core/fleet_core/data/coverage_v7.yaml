@@ -8,7 +8,7 @@ params: {grid_m: 0.025, robot_radius_m: 0.083, margin_m: 0.01, solid_margin_m: 0
   edge_dip_m: 0.08, min_edge_m: 0.2}
 home:
   node: P-1
-  pose: [0.12, 0.1]
+  pose: [0.12, 0.103]
   start: [0.1375, 0.2875]
   moved_to_nearest_free: true
 summary: {regions: 3, cells: 4, lines: 14, line_length_m: 6.9, transit_length_m: 3.205, lap_time_s: 84.2,

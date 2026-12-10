@@ -100,6 +100,11 @@ class Progress:
     def _still_needed(self, m) -> tuple[set, set]:
         route = m.route
         zones, nodes = set(), set()
+        if m.docking_to:  # 앞 자리에서 도킹하는 동안 도크 노드와 구역 (S7-2)
+            nodes.add(m.docking_to)
+            zone = self.site.nodes[m.docking_to].zone
+            if zone is not None:
+                zones.add(zone)
         if route is None:
             return zones, nodes
         edges = route.edges[route.done:route.granted]

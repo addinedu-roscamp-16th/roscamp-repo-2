@@ -34,7 +34,7 @@ Nav2 goal을 모는 컨트롤러(FollowPathGoal)의 속도는 `nav2_params.yaml`
 
 1. PC에서 `tools/real_pode/deploy.sh pinky@<로봇 주소>` (커밋된 것만 간다).
 2. 로봇에서 `cd ~/nav2fleet_ws && colcon build`.
-3. 로봇을 아는 자리에 놓는다. 예: P-1 = (0.12, 0.10), 북쪽(yaw 1.5708).
+3. 로봇을 아는 자리에 놓는다. 예: P-1 = (0.12, 0.103), 북쪽(yaw 1.5708). 주차 마커 도킹이 끝나는 자리다(관제 지도 v7 `dock_markers`).
 4. 로봇 옆에 들어 올릴 사람을 둔다.
 5. PC에서 디스커버리 서버를 먼저 켜 둔다(`tools/real_pode/discovery_server.sh`). 기본 설정의 `start.sh`는 서버에 붙으므로 서버가 없으면 로봇과 PC가 서로 못 찾는다. 서버를 안 쓰려면 로봇과 PC 양쪽 모두 `DISCOVERY_SERVER=off`로 한다. 자세한 것은 아래 "디스커버리 서버 (기본)".
 6. 먼저 bag을 켠다: `~/nav2fleet_real/bag_record.sh start pode1 <판 이름>`(새 토픽을 잡는 데 몇 초 걸린다). 그다음

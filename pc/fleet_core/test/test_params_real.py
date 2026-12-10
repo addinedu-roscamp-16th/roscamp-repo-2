@@ -5,7 +5,9 @@ from fleet_core.common.params import DEFAULT_PARAMS, load_params
 
 REAL = DEFAULT_PARAMS.with_name("fleet_params_real.yaml")
 # 실물 제안으로 바꾼 키. 늘리거나 줄이면 README(results/2026-12-06/fleet_config)도 고친다
-CHANGED = {"battery_low_pct": 20.0, "swap_timeout_by_arm": {"arm_ship": 120.0}}
+# dock_front: 실물 도킹 노드를 붙이기 전까지 도크 자리까지 몰고 간다(S7-2)
+CHANGED = {"battery_low_pct": 20.0, "swap_timeout_by_arm": {"arm_ship": 120.0},
+           "dock_front": False}
 
 
 def test_the_real_file_differs_from_the_default_only_in_the_proposed_keys():

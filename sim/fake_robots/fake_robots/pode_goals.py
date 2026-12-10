@@ -95,8 +95,9 @@ class PodeGoals:
                     # 따라가지 않고 실패한다. 이전 목표는 위에서 끝났으니 선다(R6)
                     self._end(goal, False, MoveTo.Result.REASON_PATH_NOT_CONNECTED)
                 else:
-                    # path: 첫 점은 로봇 자리라 건너뛰고, 끝 점은 target_pose다
+                    # path: 첫 점은 로봇 자리라 건너뛰고, 끝 점은 target_pose다. 끝에서 그 방향으로 돈다(RPP)
                     goal.line = PathWatch(self._recovery.p.robot_radius_m)
+                    goal.end_yaw = pose.theta
                     self._motion.set_target(*noisy_pose(pose.x, pose.y, self._cfg.stop_error_m,
                                                         self._rng), via=path[1:-1],
                                             start=path[0] if path else None)
@@ -107,6 +108,7 @@ class PodeGoals:
                 goal.target_id = handle.request.dock_id
                 self._motion.clear_target()
                 goal.end_at = t + self._dock_cfg.duration_s
+                goal.dock_from, goal.dock_to, goal.dock_blind = self._dock_way(goal.target_id)
             self._goals[key] = goal
         handle.execute()
 

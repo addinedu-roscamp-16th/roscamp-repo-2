@@ -16,7 +16,8 @@ from .checks import (
     zone_side_warnings,
 )
 from .geometry import inside, overlap_area, point_rect_distance
-from .model import WAITING_KINDS, Edge, FleetMapError
+from .markers import check_fronts, read_dock_markers
+from .model import DOCK_IN, WAITING_KINDS, Edge, FleetMapError
 from .parse import (
     read_clean_regions,
     read_edges,
@@ -27,6 +28,8 @@ from .parse import (
     read_splits,
     read_stations,
     read_zones,
+    zone_under,
+    zones_along,
 )
 
 # ---- 레이아웃 이름과 검사 기준 상수 ----
@@ -55,7 +58,11 @@ class FleetMap:
         self.keepout_extra = read_keepout_extra(data.get("keepout_extra"), self._bounds)
         self.clean_regions = read_clean_regions(data.get("clean_regions"), self._bounds)
         self.zones = read_zones(data.get("zones"), self._bounds)
-        self.nodes = read_nodes(data.get("nodes"), self.zones)
+        # 도킹 마커 표: 도크 자리와 앞 자리를 계산해 nodes에 더한다 (S7-2 · 3 · 4)
+        markers = data.get("dock_markers")
+        made, self.fronts = read_dock_markers(markers, self._bounds, self._zone_kind)
+        self.nodes = read_nodes(_with_made(data.get("nodes"), made), self.zones)
+        check_fronts(self.fronts, self.nodes, markers)
         self._edges = read_edges(data.get("paths"), data.get("nav"), self.nodes, self.zones)
         self._all_edges = tuple(self._edges.values())
         self._from: dict[str, tuple[Edge, ...]] = {
@@ -64,6 +71,7 @@ class FleetMap:
         self.stations = read_stations(data.get("stations"), self.nodes)
         self.parking = read_parking(data.get("parking"), self.nodes)
         self.docks = {station.dock for station in self.stations.values()}
+        self._read_dock_ins()
         self.splits = read_splits(data.get("splits"), self.nodes, self._edges, self._bounds)
         check_lane_waits(self)
         check_clearance(self, float(data.get("clearance_m", BODY_CLEARANCE_M)))
@@ -75,6 +83,32 @@ class FleetMap:
         self.side_warnings = tuple(zone_side_warnings(self, BODY_RADIUS_M))
         for warning in self.warnings + self.side_warnings:
             _log.warning("fleet map %s: %s", self.name, warning)
+
+    def _zone_kind(self, x: float, y: float) -> tuple[str, str]:
+        under = zone_under(self.zones, x, y)
+        return (under[0], self.zones[under[0]].kind) if len(under) == 1 else ("", "")
+
+    # ---- 도크 앞 자리에서 도크로 가는 이음(Dock 액션)과 Dock 목표 이름 ----
+    def _read_dock_ins(self) -> None:
+        self.dock_ids: dict[str, str] = {}
+        self.dock_ins: dict[str, Edge] = {}
+        self.front_only = frozenset(f.node for f in self.fronts.values() if f.made)
+        if not self.fronts:
+            return
+        self.dock_ids = {station.dock: station.id for station in self.stations.values()}
+        self.dock_ids.update({spot: spot for spot in self.parking})
+        missing = sorted(set(self.dock_ids) - set(self.fronts))
+        extra = sorted(set(self.fronts) - set(self.dock_ids))
+        if missing or extra:
+            raise FleetMapError(f"dock_markers must list every station dock and parking spot: "
+                                f"missing {missing}, not a dock {extra}")
+        for dock, front in self.fronts.items():
+            a, b = self.nodes[front.node], self.nodes[dock]
+            points = ((a.x, a.y), (b.x, b.y))
+            crossed = zones_along(self.zones, points)
+            zones = tuple(dict.fromkeys((a.zone, *crossed, b.zone)))
+            self.dock_ins[dock] = Edge(front.node, dock, DOCK_IN, "", points, zones,
+                                       math.dist(*points))
 
     def _read_sim_shelves(self, data: dict) -> tuple:
         """sim_shelves를 읽는다. 사각형마다 같은 순서의 shelves와 가장 많이 겹쳐야 한다."""
@@ -144,6 +178,16 @@ class FleetMap:
         if radius is not None and best_gap > radius:
             return None
         return best
+
+
+# ---- 마커 표가 만든 노드를 nodes에 더하기(같은 이름을 두 곳에 쓰지 않는다) ----
+def _with_made(raw, made: dict) -> dict:
+    nodes = dict(raw or {})
+    twice = sorted(set(nodes) & set(made))
+    if twice:
+        raise FleetMapError(f"nodes {twice} come from dock_markers; do not write them in nodes")
+    nodes.update(made)
+    return nodes
 
 
 # ---- 지도 파일 불러오기 ----

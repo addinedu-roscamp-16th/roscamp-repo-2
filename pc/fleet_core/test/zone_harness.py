@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import os
+from dataclasses import replace
 from typing import NamedTuple
 
 from fleet_core.common.commands import (
@@ -82,9 +83,12 @@ class Bot:
 
 class Harness:
     def __init__(self, layout="d2", starts=None, params=None, speed=0.12, site=None,
-                 tick_order=None, manager_inputs=False):
+                 tick_order=None, manager_inputs=False, dock_front=False):
         self.site = site or load_fleet_map(layout)  # site: 시험에서 고친 지도
         self.params = params or load_params()
+        if dock_front is not None:
+            # 기존 시험은 도크 자리까지 몰고 가는 흐름(되돌림)을 본다. 앞 자리 흐름은 dock_front=True (S7-2)
+            self.params = replace(self.params, dock_front=dock_front)
         self.now = 0.0
         starts = dict(STARTS if starts is None else starts)
         self.tick_order = tick_order or TICK_ORDER
@@ -286,8 +290,10 @@ class Harness:
             cmd, until = bot.dock
             if self.now >= until:
                 bot.dock = None
-                self.inputs.on_dock_result(bot.name, cmd.goal_id, bot.name not in self.dock_fails,
-                                           0.4, 0.3, 0.5)
+                ok = bot.name not in self.dock_fails
+                if ok:
+                    self._dock_into(bot, cmd.dock_id)
+                self.inputs.on_dock_result(bot.name, cmd.goal_id, ok, 0.4, 0.3, 0.5)
             return
         bot.stuck = False
         if bot.run is not None:
@@ -304,6 +310,15 @@ class Harness:
             else:
                 bot.yaw = cmd.yaw
                 self.inputs.on_move_result(bot.name, cmd.goal_id, True, "")
+
+    # 도킹 노드처럼: 마커 도크의 앞 자리에 섰으면 도크 자리로 옮긴다 (S7-2)
+    def _dock_into(self, bot: Bot, dock_id: str) -> None:
+        site = self.site
+        node = site.stations[dock_id].dock if dock_id in site.stations else dock_id
+        front = getattr(site, "fronts", {}).get(node)
+        if front is not None and math.dist((bot.x, bot.y), site.node_pose(front.node)) <= 0.05:
+            bot.x, bot.y = site.node_pose(node)
+            bot.yaw = site.nodes[node].yaw
 
     @staticmethod
     def _detail(item) -> str:

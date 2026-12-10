@@ -22,7 +22,9 @@ SIX = {"basic_orders", "order_burst", "shared_lane_failure", "stock_shortage", "
        "force_nav_fail_2", "force_nav_fail_3", "force_pode_error", "force_arm_error",
        "force_swap_fail", "force_unknown_key",
        # Dock 실패(S7-6): 재시도로 회복, 세 번 실패로 격리
-       "dock_fail_retry", "dock_fail_isolation"}
+       "dock_fail_retry", "dock_fail_isolation",
+       # 도크 앞 자리 도킹(S7-2 · 4): 성공, 작업대 · 출고 · 주차 실패 한 번씩
+       "dock_front_orders", "dock_front_fail_retry"}
 # 시간 초과로 끝나는 시나리오: 돌아오지 않는 로봇, 격리된 채 서 있는 Pode, 출고 도크에 남는 Pode,
 # 운영자 결정을 기다리는 보류 주문
 TIMED_OUT = {"stuck_robot", "force_pode_error", "force_swap_fail", "dock_fail_isolation"}
@@ -62,6 +64,9 @@ def test_a_robot_can_fail_its_first_dockings_at_a_station(site):
     assert parse_scenario(minimal(dock={"fails": None}), site).dock.fails == {}
     sc = parse_scenario(minimal(dock={"fails": {"pode1": {"OUTBOUND": 3, "WORK": 0}}}), site)
     assert sc.dock.fails == {"pode1": {"OUTBOUND": 3, "WORK": 0}} and sc.dock.duration_s == 3.0
+    # 주차 칸도 dock_id다(주차 마커 도킹, S7-4)
+    assert parse_scenario(minimal(dock={"fails": {"pode1": {"P-2": 1}}}), site).dock.fails == {
+        "pode1": {"P-2": 1}}
     for bad in ({"pode9": {"WORK": 1}}, {"pode1": {"WORK": -1}}, {"pode1": {"WORK": 1.5}},
                 {"pode1": {"HALL": 1}}, {"pode1": 2}, ["pode1"], [], False, 0):
         with pytest.raises(ScenarioError):

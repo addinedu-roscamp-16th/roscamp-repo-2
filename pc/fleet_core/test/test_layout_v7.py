@@ -35,6 +35,11 @@ EXPRESS_ARC = [(1.78, 0.8606), (1.7547, 0.8724), (1.7278, 0.8796), (1.7, LANE_Y)
 BODY_HALF_M = 0.056          # local footprint 반폭(nav2_params)
 RELEASE_GAP_M = 0.135  # footprint_radius_m 0.085 + release_margin_m 0.05
 NODE_CLEAR_M = 0.20
+# 도크 자리는 도킹 마커 표(dock_markers)에서 나온 도킹 끝 자리다(S7-3). 고정 경로 줄은 그대로 둔다
+W_LINE_X = 1.86        # W로 드나드는 고정 경로의 남북 줄
+DOCK_W = (1.887, 0.495)
+DOCK_O = (0.285, 0.887)  # 급행 줄(LANE_Y)보다 5 mm 북쪽
+PARK_Y = 0.103
 
 
 @pytest.fixture(scope="module")
@@ -77,8 +82,8 @@ def test_v7_sim_shelves_are_the_measured_shelves(site):
 
 
 def test_v7_sim_wheel_spheres_clear_shelf_a_on_the_express_lane(site):
-    lane_y = site.nodes["O"].y
-    assert lane_y == site.nodes["O_X"].y == 0.882
+    lane_y = site.nodes["O_X"].y
+    assert lane_y == 0.882 and site.nodes["O"].y == DOCK_O[1]
     clearance = lane_y - SIM_WHEEL_OUTER_M - site.sim_shelves[0][3]
     assert clearance >= 0.005, clearance
 
@@ -86,16 +91,16 @@ def test_v7_sim_wheel_spheres_clear_shelf_a_on_the_express_lane(site):
 def test_v7_divider_3_is_gone_and_p3_opens_to_the_east(site):
     """3번 칸막이가 없어 P-3 동쪽에는 진열대도 칸막이도 keepout도 없다."""
     assert site.parking == ("P-1", "P-2", "P-3")
-    assert site.node_pose("P-3") == pytest.approx((0.64, 0.10))
+    assert site.node_pose("P-3") == pytest.approx((0.64, PARK_Y))
     ex0, ey0, ex1, ey1 = 0.66, 0.0, 1.0, 0.30
     for x0, y0, x1, y1 in list(site.shelves) + list(site.keepout_extra):
         assert x1 <= ex0 or x0 >= ex1 or y1 <= ey0 or y0 >= ey1, (x0, y0, x1, y1)
 
 
 def test_v7_docks_and_parking(site):
-    # W는 동쪽 벽에서, O는 북쪽 벽에서 2 cm 안쪽이다
-    assert site.node_pose("W") == (1.86, 0.495)
-    assert site.node_pose("O") == (0.285, LANE_Y)
+    # W와 O는 측면 도킹이 끝나는 자리다: 벽에서 0.093(카메라~벽 0.06 + 카메라 0.033)
+    assert site.node_pose("W") == DOCK_W
+    assert site.node_pose("O") == DOCK_O
     assert math.degrees(site.nodes["W"].yaw) == pytest.approx(90.0)  # 남쪽에서 들어간다
     assert math.degrees(site.nodes["O"].yaw) == pytest.approx(180.0)  # 급행 서쪽 끝
     assert site.stations["WORK"].dock == "W" and site.stations["OUTBOUND"].dock == "O"
@@ -103,13 +108,14 @@ def test_v7_docks_and_parking(site):
     for name, x in (("P-1", 0.12), ("P-2", 0.38), ("P-3", 0.64)):
         assert site.nodes[name].x == pytest.approx(x)
         # 후진 충돌 검사를 켠 채 닿는 가장 깊은 자리다
-        assert site.nodes[name].y == pytest.approx(0.10)
+        # 주차 도킹이 끝나는 자리(카메라~마커 0.15 + 카메라 0.033 - 후진 0.08)
+        assert site.nodes[name].y == pytest.approx(PARK_Y)
         assert 0.025 < site.nodes[name].y - REAR_M < 0.03
-    # 칸 입구는 주차 자리에서 0.14 북쪽이다
+    # 칸 입구는 주차 자리에서 0.137 북쪽이다
     for name, x in (("E-1", 0.12), ("E-2", 0.38), ("E-3", 0.64)):
         assert site.node_pose(name) == pytest.approx((x, 0.24))
         spot = site.node_pose("P-" + name.removeprefix("E-"))
-        assert math.dist(site.node_pose(name), spot) == pytest.approx(0.14)
+        assert math.dist(site.node_pose(name), spot) == pytest.approx(0.24 - PARK_Y)
 
 
 def test_v7_work_queue_is_two_spots_entered_at_q2(site):
@@ -159,8 +165,9 @@ def test_v7_standing_nodes_keep_clear_of_other_zones(site):
         node = site.nodes[name]
         gap = site.distance_to_zone(node.x, node.y, "OUT_DOCK")
         assert RELEASE_GAP_M + 0.005 <= gap <= RELEASE_GAP_M + 0.02, (name, gap)
-    # 충전 칸과 그 입구는 짝이다
+    # 충전 칸과 그 입구, 도크와 그 앞 자리는 짝이다
     pairs = {tuple(sorted((spot, _bay_door(spot)))) for spot in site.parking}
+    pairs |= {tuple(sorted((dock, front.node))) for dock, front in site.fronts.items()}
     names = list(site.nodes)
     for i, a in enumerate(names):
         for b in names[i + 1:]:
@@ -297,12 +304,13 @@ def test_v7_routes(site):
     assert min(x for x, _ in out.points) - BODY_CIRCLE_M >= 0.05, "clear of the west wall"
     # O_OUT은 벽에서 0.18, 마지막 구간이 곧게 남쪽이다
     assert o_out[0] == pytest.approx(0.18) and out.points[-2][0] == pytest.approx(o_out[0])
-    assert out.points[-2][1] == pytest.approx(o[1] - 0.028), (
-        "꺾는 점은 O보다 0.028 아래(옛 0.888 -> 0.86과 같다)")
+    assert out.points[-2][1] == pytest.approx(LANE_Y - 0.028), (
+        "꺾는 점은 급행 줄보다 0.028 아래(옛 0.888 -> 0.86과 같다)")
     # 나가는 점으로 들어오는 길도, 들어오는 점에서 나가는 길도 없다
     fixed = [edge for edge in site.edges() if edge.mode != NAV_GOAL]
-    assert [edge.a for edge in fixed if edge.b == "O_OUT"] == ["O"]
-    assert [edge.b for edge in fixed if edge.a == "O_IN"] == ["O"]
+    # 도크 앞 자리 O_F(S7-2)는 O와 같은 쪽으로 드나든다
+    assert sorted(edge.a for edge in fixed if edge.b == "O_OUT") == ["O", "O_F"]
+    assert sorted(edge.b for edge in fixed if edge.a == "O_IN") == ["O", "O_F"]
     # 출고가 바쁘면 O_IN이나 O_X에서 기다린다
     assert site.stations["OUTBOUND"].queue == ("O_IN", "O_X")
     # 마당 지점끼리는 Nav2 goal로 오가고 HALL만 잡는다
@@ -361,7 +369,8 @@ def test_v7_queue_is_entered_at_q2_and_flows_one_way(site):
     doors.append("GAP_S")  # 해결안 B의 중간 지점
     assert touching == sorted([(door, "Q2", NAV_GOAL) for door in doors]
                               + [("Q2", door, NAV_GOAL) for door in doors]
-                              + [("Q1", "W", FOLLOW_PATH), ("Q2", "Q1", FOLLOW_PATH)])
+                              + [("Q1", "W", FOLLOW_PATH), ("Q2", "Q1", FOLLOW_PATH),
+                                 ("Q1", "W_F", FOLLOW_PATH)])
     # Q2는 도착 방향(동쪽)을 본다
     assert math.degrees(site.nodes["Q2"].yaw) == pytest.approx(0.0)
     # 앞자리는 W로 드는 원호 방향을 본다(원호 시험)
@@ -376,10 +385,11 @@ def test_v7_w_entry_is_one_wide_arc_through_q1(site):
     q_step, work_in = site.edge("Q2", "Q1"), site.edge("Q1", "W")
     q2, q1, w = site.node_pose("Q2"), site.node_pose("Q1"), site.node_pose("W")
     route_ = list(q_step.points) + list(work_in.points[1:])
-    centre = (w[0] - W_ENTRY_R, q2[1] + W_ENTRY_R)
-    # Q2에서 원호 시작까지 동쪽으로, 원호 끝에서 W까지 북쪽으로 곧게
+    centre = (W_LINE_X - W_ENTRY_R, q2[1] + W_ENTRY_R)
+    # Q2에서 원호 시작까지 동쪽으로, 원호 끝에서 남북 줄로 곧게. W는 그 줄 끝에서 도킹 끝 자리만큼 동쪽이다
     assert route_[1] == pytest.approx((centre[0], q2[1]), abs=1e-4), route_[1]
-    assert route_[-2] == pytest.approx((w[0], centre[1]), abs=1e-4), route_[-2]
+    assert route_[-2] == pytest.approx((W_LINE_X, centre[1]), abs=1e-4), route_[-2]
+    assert 0.0 < w[0] - W_LINE_X <= 0.03 and route_[-1] == w
     arc = route_[1:-1]
     for p in arc:
         assert math.dist(p, centre) == pytest.approx(W_ENTRY_R, abs=1e-3), p
@@ -396,9 +406,12 @@ def test_v7_w_entry_is_one_wide_arc_through_q1(site):
     at = math.atan2(q1[1] - centre[1], q1[0] - centre[0]) - 0.02 / W_ENTRY_R
     short = (centre[0] + W_ENTRY_R * math.cos(at), centre[1] + W_ENTRY_R * math.sin(at))
     assert math.dist(short, q2) >= load_params().node_clear_m, short
-    # 몸과 AMCL 동쪽 벽의 최소 거리는 원호 80도 근처다
-    east, _, _ = _body_gaps(route_, 1.60)
+    # 몸과 AMCL 동쪽 벽의 최소 거리는 원호 80도 근처다(남북 줄 끝까지)
+    east, _, _ = _body_gaps(route_[:-1], 1.60)
     assert east >= 0.045, east
+    # W(도킹 끝 자리, 북쪽 보기)에서는 도킹 노드가 정한 카메라~벽 0.06만큼 남는다
+    east, _, _ = _body_gaps([w, (w[0], w[1] + 0.001)], 1.60)
+    assert east >= 0.03, east
     assert site.warnings == (), site.warnings
 
 
@@ -424,13 +437,17 @@ def test_v7_robots_standing_in_line_or_at_a_fork_leave_every_other_way_open(site
             if gap < 0.175:
                 low[frozenset((edge.a, edge.b)), spot] = round(gap, 3)
     assert min(low.values()) >= FRONT_M + HALF_WIDTH_M + 0.03, low
-    # 입구 줄과 E-3 -> Q2는 주차한 로봇에서 약 0.14를 지난다
-    assert min(low.values()) == pytest.approx(0.139, abs=1e-3)
+    # 입구 줄과 E-3 -> Q2는 주차한 로봇에서 약 0.136을 지난다(주차 도킹 끝 자리 y 0.103)
+    assert min(low.values()) == pytest.approx(0.136, abs=1e-3)
     standing = ["W", "O", "Q1", "Q2", "O_IN", "O_OUT", "M_E", "O_X"]
     for name in standing:
         here = site.node_pose(name)
         for edge in site.edges():
             if name in (edge.a, edge.b):
+                continue
+            # 도크 구역은 한 대만 쥐므로 같은 도크 구역 안의 길(도크 앞 자리로 가는 길)은 보지 않는다
+            zone = site.nodes[name].zone
+            if site.zones[zone].kind == "dock" and zone in edge.zones:
                 continue
             gap = min(point_segment_distance(here, a, b) for a, b in pairwise(edge.points))
             assert gap >= BODY_CIRCLE_M + HALF_WIDTH_M, (name, edge.a, edge.b, round(gap, 3))
@@ -477,7 +494,9 @@ def test_v7_outbound_waits_at_the_west_end_of_the_express_too(site):
     assert site.distance_to_zone(spot.x, spot.y, "HALL") > 0.085
     assert "HALL" not in site.edge("W_X", "O_X").zones
     # 나가는 길은 출고 하나, 들어오는 길은 급행 하나
-    assert [(k.b, k.mode) for k in site.edges() if k.a == "O_X"] == [("O", FOLLOW_PATH)]
+    # 도크 앞 자리를 켜면 O 대신 앞 자리 O_F로 간다(S7-2)
+    assert [(k.b, k.mode) for k in site.edges() if k.a == "O_X"] == [("O", FOLLOW_PATH),
+                                                                    ("O_F", FOLLOW_PATH)]
     assert [k.a for k in site.edges() if k.b == "O_X"] == ["W_X"]
     assert site.edge("O_X", "W_X") is None and site.edge("O", "O_X") is None
     # out_in과 out_out은 O_X에 선 로봇을 몸 둘 + 0.01 넘게 비켜 간다
@@ -522,7 +541,7 @@ def test_v7_global_costmap_keeps_a_way_between_the_south_shelf_end_and_work(site
 def test_v7_north_wall_is_the_slam_measurement_and_the_express_stays_open(site):
     """북쪽 벽에 붙은 구역은 지도 벽 0.98까지고 급행 줄 경로 점은 모두 띠 안쪽이다."""
     assert site.bounds()[3] == NORTH_WALL_Y
-    assert site.node_pose("O") == (0.285, LANE_Y) and site.node_pose("O_X") == (0.71, LANE_Y)
+    assert site.node_pose("O") == DOCK_O and site.node_pose("O_X") == (0.71, LANE_Y)
     # 줄은 실측 띠 가운데보다 1 cm 안쪽으로 남쪽이다
     middle = (REAL_NORTH_WALL_Y + SHELVES[0][3]) / 2
     assert middle == pytest.approx(0.887) and 0 < middle - LANE_Y < 0.01
@@ -564,15 +583,17 @@ def test_v7_express_runs_straight_on_the_lane_from_the_arc_to_o(site):
     """O_X와 O의 방향, 급행 두 edge의 점, 원호 끝부터 O까지 곧은 줄을 본다."""
     into, out = site.edge("W_X", "O_X"), site.edge("O_X", "O")
     w_x, o_x, o = site.node_pose("W_X"), site.node_pose("O_X"), site.node_pose("O")
-    assert w_x == (1.8028, 0.8446) and o_x == (0.71, LANE_Y) and o == (0.285, LANE_Y)
+    assert w_x == (1.8028, 0.8446) and o_x == (0.71, LANE_Y) and o == DOCK_O
     assert math.degrees(site.nodes["O_X"].yaw) == pytest.approx(180.0)
     assert math.degrees(site.nodes["O"].yaw) == pytest.approx(180.0)
     assert list(into.points) == [w_x, *EXPRESS_ARC, o_x]
     assert list(out.points) == [o_x, o]
     route_ = list(into.points) + list(out.points[1:])
-    for x in (EXPRESS_ARC[-1][0], SHELVES[0][2], 1.40, 1.20, 1.00, 0.80, SHELVES[0][0], o_x[0],
-              0.50, 0.40, o[0]):
+    for x in (EXPRESS_ARC[-1][0], SHELVES[0][2], 1.40, 1.20, 1.00, 0.80, o_x[0]):
         assert _y_at(route_, x) == pytest.approx(LANE_Y), x
+    # O_X에서 O(도킹 끝 자리)까지는 5 mm만 북쪽으로 비낀다
+    for x in (SHELVES[0][0], 0.50, 0.40, o[0]):
+        assert LANE_Y <= _y_at(route_, x) <= o[1] + 1e-9, x
 
 
 # local footprint(nav2_params.yaml의 local_costmap footprint)
@@ -611,12 +632,14 @@ def test_v7_express_turn_is_a_tangent_arc_from_a_lower_w_x(site):
     out, express = site.edge("W", "W_X"), site.edge("W_X", "O_X")
     w, exit_ = site.node_pose("W"), site.nodes["W_X"]
     assert exit_.zone == "J_E" and site.zone_at(exit_.x, exit_.y) == "J_E"
-    assert out.points[:2] == (w, (w[0], 0.722)), "W에서 원호 시작까지는 곧게 북쪽"
+    assert out.points[:2] == (w, (W_LINE_X, 0.722)), "W에서 원호 시작까지는 남북 줄로"
+    first = math.degrees(math.atan2(0.722 - w[1], W_LINE_X - w[0]))
+    assert 90.0 < first <= 98.0, first  # W가 줄보다 동쪽이라 거의 북쪽으로 비껴 오른다
     route_ = list(out.points[1:]) + list(express.points[1:])
     last = next(i for i, p in enumerate(route_) if p[1] == pytest.approx(LANE_Y))
     arc = route_[:last + 1]
     centre = (arc[-1][0], arc[0][1])
-    radius = w[0] - centre[0]
+    radius = W_LINE_X - centre[0]
     assert LANE_Y - centre[1] == pytest.approx(radius, abs=1e-3)
     # 원호 반지름 0.16: 더 크면 원호 끝이 진열대 끝 검사(0.15)에 걸린다
     assert radius == pytest.approx(0.16, abs=1e-3)
@@ -631,9 +654,12 @@ def test_v7_express_turn_is_a_tangent_arc_from_a_lower_w_x(site):
     assert out.zones == ("WORK_DOCK", "HALL", "J_E")
     assert express.zones[0] == "J_E" and "HALL" not in express.zones
     # 몸 여유: 동쪽 벽, 실측 북쪽 벽, 진열대 A
-    points = list(out.points) + list(express.points[1:])
+    points = list(out.points[1:]) + list(express.points[1:])
     east, north, shelf = _body_gaps(points, 1.40)
     assert east >= 0.045 and north >= 0.035 and shelf >= 0.005, (east, north, shelf)
+    # W(도킹 끝 자리)에서 남북 줄로 비껴 오르는 첫 구간은 도킹 노드가 남긴 0.03을 지킨다
+    east, _, _ = _body_gaps(list(out.points[:2]), 1.40)
+    assert east >= 0.03, east
 
 
 def test_v7_pass_node_shortcut_cannot_release_a_dock_early(site):

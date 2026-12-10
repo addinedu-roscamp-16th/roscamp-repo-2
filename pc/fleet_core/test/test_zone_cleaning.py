@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 import math
 from types import SimpleNamespace
 
@@ -25,7 +26,8 @@ class World:
     def __init__(self, starts=None, params=None):
         self.now = 0.0
         self.site = load_fleet_map("v7")
-        self.params = params or load_params()
+        # 운반 로봇은 도크 자리까지 몰고 가는 흐름(되돌림)으로 둔다 (S7-2)
+        self.params = replace(params or load_params(), dock_front=False)
         self.starts = starts or {CLEANER_NAME: "P-1"}
         self.t = ZoneTraffic(self.site, self.params, list(self.starts), lambda: self.now,
                              cleaners=(CLEANER_NAME,))

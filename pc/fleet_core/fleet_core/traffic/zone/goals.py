@@ -19,9 +19,14 @@ class Goals:
     def _cost(self, m):
         now, p, site, grants = self._clock(), self.params, self.site, self.grants
         barred = m.name in self._cleaners
+        front_only = getattr(site, "front_only", frozenset())
 
         def cost(edge) -> float:
             if self._blocked.get((edge.a, edge.b), 0.0) > now:
+                return math.inf
+            # 도킹 전용 앞 자리는 지나가지 않는다: 서 있던 로봇만 빠져나가고, 끄면 들어가지도 않는다 (S7-2)
+            if (edge.a in front_only and edge.a != m.node) or (
+                    edge.b in front_only and not p.dock_front):
                 return math.inf
             # 청소 로봇에는 dock·lane 구역을 지나는 edge가 없다
             if barred and any(site.zones[zone].kind != SHARED for zone in edge.zones):
@@ -100,9 +105,22 @@ class Goals:
             return None
         return [free_edge(site, m.x, m.y, via, zones), second]
 
-    # ---- 노드에서 짠 길: 나눌 대상으로 끝나는 nav_goal 사슬(through로 합쳐짐)의 출발 노드가 사각형 안이면 ----
+    # ---- 도크 앞 자리(S7-2): 켜져 있고 goal이 마커 도크면 그 앞 자리 ----
+    def _front(self, goal: str) -> str:
+        front = getattr(self.site, "fronts", {}).get(goal) if self.params.dock_front else None
+        return front.node if front is not None else ""
+
+    # ---- 길: 마커 도크로 가면 앞 자리까지 짜고 끝에 도킹 구간(Dock 액션)을 붙인다 ----
     def _path(self, m, start: str, goal: str, cost=None):
         cost = cost or self._cost(m)
+        front = self._front(goal)
+        if not front or start == goal:
+            return self._map_path(m, start, goal, cost)
+        head = self._map_path(m, start, front, cost) if start != front else []
+        return None if head is None else [*head, self.site.dock_ins[goal]]
+
+    # ---- 노드에서 짠 길: 나눌 대상으로 끝나는 nav_goal 사슬(through로 합쳐짐)의 출발 노드가 사각형 안이면 ----
+    def _map_path(self, m, start: str, goal: str, cost):
         edges = shortest_path(self.site, start, goal, cost)
         if not edges or not self.params.plan_split:
             return edges

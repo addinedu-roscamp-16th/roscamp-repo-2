@@ -22,6 +22,7 @@ WAITING_KINDS = (AT_DOCK, WAIT, PARKING)
 NAV_GOAL = "nav_goal"
 FOLLOW_PATH = "follow_path"
 RETREAT = "retreat"
+DOCK_IN = "dock_in"  # 도크 앞 자리에서 도크로: 지도 이음이 아니고 Dock 액션으로 간다 (S7-2)
 
 FILL = "fill"
 SWAP = "swap"

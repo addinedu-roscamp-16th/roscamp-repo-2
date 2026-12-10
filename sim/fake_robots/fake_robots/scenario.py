@@ -119,7 +119,7 @@ def parse_scenario(data: dict, site, seed: int | None = None) -> Scenario:
 
 
 def _dock_fails(raw, robots, site) -> dict:
-    """dock.fails: {로봇: {스테이션: 처음 실패할 도킹 수}}. 스테이션 이름 = Dock의 dock_id."""
+    """dock.fails: {로봇: {dock_id: 처음 실패할 도킹 수}}. dock_id는 스테이션 이름이나 주차 칸."""
     if raw is None:
         return {}
     if not isinstance(raw, dict):
@@ -130,8 +130,9 @@ def _dock_fails(raw, robots, site) -> dict:
         if not isinstance(per, dict):
             raise ScenarioError(f"dock.fails of {robot} must map stations to counts, got {per!r}")
         for station, count in per.items():
-            if station not in site.stations:
-                raise ScenarioError(f"dock.fails of {robot} names {station}, not a station")
+            if station not in site.stations and station not in site.parking:
+                raise ScenarioError(f"dock.fails of {robot} names {station}, not a station or "
+                                    "a parking spot")
             if isinstance(count, bool) or not isinstance(count, int) or count < 0:
                 raise ScenarioError(f"dock.fails of {robot} at {station} must be a whole number "
                                     f">= 0, got {count!r}")

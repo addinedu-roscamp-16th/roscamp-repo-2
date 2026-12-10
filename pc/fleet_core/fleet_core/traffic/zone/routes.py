@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from itertools import pairwise
 
 from fleet_core.common.commands import MoveCmd, RetreatCmd
-from fleet_core.fleet_map import FOLLOW_PATH, NAV_GOAL, RETREAT, SHARED, Edge, distance
+from fleet_core.fleet_map import DOCK_IN, FOLLOW_PATH, NAV_GOAL, RETREAT, SHARED, Edge, distance
 
 ON_NODE_M = 0.03
 # Nav2 goal 끝 보정 종류
@@ -134,11 +134,21 @@ def _line(edges, x: float, y: float) -> tuple[list, list]:
 
 
 # ---- 이동 명령과 물러나기 명령 만들기 ----
+# 다음이 도킹 구간이면 앞 자리에서 마커를 보는 방향 (S7-2)
+def front_yaw(site, after) -> float | None:
+    if after is None or after.mode != DOCK_IN:
+        return None
+    return site.fronts[after.b].yaw
+
+
 def move_command(site, robot: str, goal_id: int, edges, x: float, y: float,
                  after=None, priority: int = -1) -> MoveCmd:
     node = site.nodes[edges[-1].b]
+    facing = front_yaw(site, after)
     if edges[0].mode == NAV_GOAL:
-        if node.yaw is not None:
+        if facing is not None:
+            yaw = facing
+        elif node.yaw is not None:
             yaw = node.yaw
         elif after is not None and after.mode == FOLLOW_PATH:
             yaw = heading(*_pieces(after)[0])
@@ -148,7 +158,7 @@ def move_command(site, robot: str, goal_id: int, edges, x: float, y: float,
         return MoveCmd(robot, goal_id, node.id, node.x, node.y, yaw, (), True, NAV_GOAL,
                        priority)
     points, yaws = _line(edges, x, y)
-    end_yaw = node.yaw if node.yaw is not None else yaws[-1]
+    end_yaw = facing if facing is not None else node.yaw if node.yaw is not None else yaws[-1]
     path = tuple((px, py, yaw) for (px, py), yaw in zip(points, [*yaws, end_yaw], strict=True))
     return MoveCmd(robot, goal_id, node.id, node.x, node.y, end_yaw, path, True, FOLLOW_PATH,
                    priority)
@@ -230,7 +240,9 @@ def nav_end_s(params, site, edges, end: int, x: float, y: float, yaw: float,
         return 0.0
     node = site.nodes[edges[end - 1].b]
     approach = heading(edges[end - 1].points[0], (node.x, node.y))
-    if node.yaw is not None:
+    if front_yaw(site, after) is not None:
+        end_yaw = front_yaw(site, after)
+    elif node.yaw is not None:
         end_yaw = node.yaw
     elif after is not None and after.mode == FOLLOW_PATH:
         end_yaw = heading(*_pieces(after)[0])

@@ -12,6 +12,7 @@ from .graph import distance, shortest_path
 from .model import (
     AT_DOCK,
     DOCK,
+    DOCK_IN,
     FILL,
     FOLLOW_PATH,
     FORK,
@@ -29,10 +30,11 @@ from .model import (
     Station,
     Zone,
 )
+from .markers import Front
 
 __all__ = [
-    "AT_DOCK", "DEFAULT_LAYOUT", "DOCK", "FILL", "FOLLOW_PATH", "FORK", "KNOWN_LAYOUTS", "LANE",
+    "AT_DOCK", "DEFAULT_LAYOUT", "DOCK", "DOCK_IN", "FILL", "FOLLOW_PATH", "FORK", "KNOWN_LAYOUTS", "LANE",
     "LAYOUTS", "NAV_GOAL", "PARKING", "PASS", "RETREAT", "SHARED", "SWAP", "TEST_LAYOUTS", "WAIT",
-    "Edge", "FleetMap", "FleetMapError", "Node", "Station", "Zone", "fleet_map_from_text",
+    "Edge", "FleetMap", "FleetMapError", "Front", "Node", "Station", "Zone", "fleet_map_from_text",
     "distance", "load_fleet_map", "shortest_path",
 ]

@@ -8,7 +8,7 @@
 #  0.765+------+        |    |          진열대 A          |     W_X  |  (1.803, 0.845) 원호 위, 급행 들머리
 # 0.754 |                    +============================+          |
 #       | O_OUT    O_IN            가운데 통로                   M_E    |  y 0.62 출고의 두 점, M_E y 0.55
-#       |                                                         [W]|  WORK (1.86, 0.495), 북쪽 보기
+#       |                                                         [W]|  WORK (1.887, 0.495), 북쪽 보기
 # 0.404 |                +===========+   틈   +===========+          |  진열대 y 0.364~0.404, x 0.704~1.014, 1.264~1.574
 #       | E-1   E-2   E-3          남쪽 통로                       Q1 |  y 0.24~0.26, 칸 입구와 줄 앞자리
 #       | P-1 | P-2 | P-3                                  Q2  -^    |  y 0.10 충전 칸, y 0.15 줄 입구
@@ -58,10 +58,29 @@ zones:
   J_E: {kind: dock, rects: [[1.574, 0.77, 1.98, 0.98]]}             # 급행 동쪽 입구, 한 대
   EXPRESS: {kind: lane, capacity: 2, rects: [[0.50, 0.794, 1.574, 0.98]]}
   OUT_DOCK: {kind: dock, rects: [[0.0, 0.765, 0.50, 0.98]]}
+# 도킹 마커(S7-2 · 3 · 4). 마커 자리와 거리 숫자는 여기서만 고친다.
+# 도크 자리(W · O · P-n)는 도킹이 끝나는 자리이고, 앞 자리(front)는 로봇이 서서 마커를 정면으로 보는 자리다.
+# 둘 다 이 표로 계산해 nodes에 더한다(nodes에는 적지 않는다). 관제는 앞 자리까지 가서 마커 쪽으로 돈 뒤 Dock을 부른다.
+# 거리는 도킹 노드(pode_dock dock.yaml) 기본값이다. 도킹 노드 값이 바뀌면 여기를 같이 고친다.
+dock_markers:
+  camera_m: 0.033       # 카메라가 회전 중심보다 앞선 거리(pinky_description: 0.020 + 0.015 cos 8° - 0.0121 sin 8°)
+  side:                 # ID 1 측면 도킹: 끝은 벽에서 wall_m + camera_m, 왼쪽으로 돌아 step_m 간 자리
+    wall_m: 0.06        # 카메라~벽 (id1_wall_gap_m)
+    step_m: 0.03        # 마지막 옆 이동 (ID1_SIDE_EXTRA_M)
+    approach_m: 0.10    # 다가가기 끝 카메라~마커 (target_forward_side_m). 앞 자리는 이보다 멀어야 한다
+  park:                 # ID 2 주차: 끝은 벽에서 camera_m + camera_m(위) - reverse_m, 벽 반대쪽을 본다
+    camera_m: 0.15      # 다가가기 끝 카메라~마커 (target_forward_park_m)
+    reverse_m: 0.08     # 180° 돈 뒤 후진 (reverse_distance_m)
+  # wall: 마커를 붙인 벽, at: 그 벽을 따라 잰 마커 중심, front_m: 앞 자리 로봇 중심~벽(없으면 front 노드를 그대로 쓴다)
+  docks:
+    W: {id: 1, kind: dock, wall: east, at: 0.465, front: W_F, front_m: 0.15}       # WORK: 북쪽으로 오다 우회전
+    O: {id: 1, kind: dock, wall: north, at: 0.315, front: O_F, front_m: 0.15}      # OUTBOUND: 서쪽으로 오다 우회전
+    P-1: {id: 2, kind: parking, wall: south, at: 0.12, front: E-1}                 # 충전 칸: 입구에서 남쪽을 본다
+    P-2: {id: 2, kind: parking, wall: south, at: 0.38, front: E-2}
+    P-3: {id: 2, kind: parking, wall: south, at: 0.64, front: E-3}
 nodes:
   # 고정 경로와 도크는 벽에서 2 cm 안쪽이다. 급행 줄은 진열대 A 북쪽 면에서 0.088, 북쪽 벽에서 0.098 떨어진다(띠 가운데 0.887보다 0.5 cm 남쪽).
-  W: {x: 1.86, y: 0.495, kind: dock, yaw_deg: 90}      # WORK, 남쪽에서 들어가 북쪽을 본다
-  O: {x: 0.285, y: 0.882, kind: dock, yaw_deg: 180}     # OUTBOUND, 급행 서쪽 끝, 서쪽을 본다
+  # W (1.887, 0.495) 북쪽 보기, O (0.285, 0.887) 서쪽 보기, P-n (x, 0.103) 북쪽 보기, 앞 자리 W_F (1.83, 0.465) · O_F (0.315, 0.83)는 dock_markers가 만든다
   # 급행 들머리: W에서 북쪽으로 나와 도는 원호의 50도 점. WORK_DOCK에서 0.2 이상 떨어진다.
   W_X: {x: 1.8028, y: 0.8446, kind: pass}
   # 출고로 들어가는 점(O_IN)과 나가는 점(O_OUT). 도크 keepout 밖이고 OUT_DOCK에서 0.135 이상이다.
@@ -77,10 +96,8 @@ nodes:
   # WORK 대기 줄: 앞자리 Q1(W로 드는 원호 위), 줄 입구 Q2(남동 구석). 흐름은 Q2 -> Q1 -> W 한 방향이다.
   Q1: {x: 1.8491, y: 0.26, kind: wait, yaw_deg: 69.3}
   Q2: {x: 1.66, y: 0.15, kind: wait, yaw_deg: 0}
-  # 충전 칸. 입구 E에서 북쪽을 보고 곧게 후진해 들어가고 앞으로 곧게 나온다
-  P-1: {x: 0.12, y: 0.10, kind: parking, yaw_deg: 90}
-  P-2: {x: 0.38, y: 0.10, kind: parking, yaw_deg: 90}
-  P-3: {x: 0.64, y: 0.10, kind: parking, yaw_deg: 90}
+  # 충전 칸(P-n)은 dock_markers가 만든다. 주차 마커 도킹으로 들어가고(입구 E가 앞 자리), 앞으로 곧게 나온다.
+  # 도크 앞 자리를 끄면(dock_front: false) 입구 E에서 북쪽을 보고 곧게 후진해 들어간다
   # 칸 입구. through: 이어진 Nav2 goal을 이 지점을 거쳐 한 goal로 합친다
   E-1: {x: 0.12, y: 0.24, kind: fork, yaw_deg: 90, through: true}
   E-2: {x: 0.38, y: 0.24, kind: fork, yaw_deg: 90, through: true}
@@ -89,7 +106,10 @@ paths:  # 고정 경로(FollowPath 선). [x, y]는 꺾는 점
   # 줄 입구에서 W로: Q2 줄과 W 줄에 접하는 원호(반지름 0.17)
   q_step: {points: [Q2, [1.69, 0.15], [1.7195, 0.1526], [1.7481, 0.1603], [1.775, 0.1728],
                     [1.7993, 0.1898], [1.8202, 0.2107], [1.8372, 0.235], Q1]}
-  work_in: {points: [Q1, [1.8572, 0.2895], [1.86, 0.32], W]}  # 원호 끝에서 W까지 북쪽으로 곧게
+  work_in: {points: [Q1, [1.8572, 0.2895], [1.86, 0.32], W]}  # 원호 끝에서 W까지 북쪽으로 곧게(도크 앞 자리를 끈 때)
+  # 도크 앞 자리(S7-2): 북쪽으로 오다 W_F에서 동쪽 벽 마커 쪽으로 우회전해 Dock을 부른다
+  work_front: {points: [Q1, [1.835, 0.33], [1.822, 0.40], W_F]}
+  front_out_w: {points: [W_F, M_E]}                    # 앞 자리에서 도킹하지 않고 떠날 때만
   # 급행으로 나가기: 북쪽으로 곧게 원호 앞까지 간 뒤 W_X로
   work_out: {points: [W, [1.86, 0.722], [1.8576, 0.7498], [1.8504, 0.7767], [1.8386, 0.802], [1.8226, 0.8248],
                       W_X]}
@@ -97,9 +117,13 @@ paths:  # 고정 경로(FollowPath 선). [x, y]는 꺾는 점
   express: {points: [W_X, [1.78, 0.8606], [1.7547, 0.8724], [1.7278, 0.8796], [1.7, 0.882], O_X, O]}
   # 넓은 곳에서 출고로(급행으로 오지 않는 로봇). 꺾는 점은 OUT_DOCK 안이다
   out_in: {points: [O_IN, [0.40, 0.882], O]}
+  # 도크 앞 자리(S7-2): 서쪽으로 오다 O_F에서 북쪽 벽 마커 쪽으로 우회전해 Dock을 부른다
+  express_front: {points: [O_X, [0.50, 0.882], [0.42, 0.845], O_F]}
+  out_front: {points: [O_IN, [0.42, 0.78], O_F]}
+  front_out_o: {points: [O_F, O_OUT]}                  # 앞 자리에서 도킹하지 않고 떠날 때만
   # 출고에서 나오기: 후진 없이 서쪽으로 갔다가 남쪽으로 꺾어 O_OUT으로
   out_out: {points: [O, [0.18, 0.854], O_OUT]}
-  bay_in_1: {points: [E-1, P-1], reverse: true}        # 충전 칸: 후진으로 들어가 북쪽을 보고 선다
+  bay_in_1: {points: [E-1, P-1], reverse: true}        # 충전 칸: 후진으로 들어가 북쪽을 보고 선다(도크 앞 자리를 끈 때)
   bay_in_2: {points: [E-2, P-2], reverse: true}
   bay_in_3: {points: [E-3, P-3], reverse: true}
   bay_out_1: {points: [P-1, E-1]}                      # 앞으로 곧게 나온다

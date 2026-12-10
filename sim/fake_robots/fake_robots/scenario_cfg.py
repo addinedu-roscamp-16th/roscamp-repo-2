@@ -85,7 +85,7 @@ class ArmCfg:
 class DockCfg:
     duration_s: float = 3.0
     error_cm: float = 1.0
-    fails: dict = field(default_factory=dict)  # 로봇 -> {스테이션: 처음 실패할 도킹 수} (S7-6)
+    fails: dict = field(default_factory=dict)  # 로봇 -> {dock_id: 처음 실패할 도킹 수} (S7-6)
 
 
 @dataclass(frozen=True)

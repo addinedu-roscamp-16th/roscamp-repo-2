@@ -165,6 +165,7 @@ class Robot:
     base_until: float = 0.0
     attempts: int = 0
     dock_tries: int = 0
+    docking_to: str = ""  # 도크 앞 자리에서 Dock으로 들어갈 도크(지도 노드). 그동안 그 노드와 구역을 쥔다 (S7-2)
     retry_at: float = 0.0
     settle_until: float = 0.0
     arrival_by: float | None = None

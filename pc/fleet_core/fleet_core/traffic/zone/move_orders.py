@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from fleet_core.common.commands import MoveOrderCmd, SegmentOut
-from fleet_core.fleet_map import FOLLOW_PATH, NAV_GOAL, RETREAT, SHARED
+from fleet_core.fleet_map import DOCK_IN, FOLLOW_PATH, NAV_GOAL, RETREAT, SHARED
 from fleet_core.traffic.mission import MOVE, TO_PARK
 
 from .robots import ORDER, Goal, MoveOrder
@@ -20,6 +20,8 @@ class MoveOrders:
         while index < len(route.edges):
             stop = stretch_end(self.site, route.edges, index)
             while index < stop:
+                if route.edges[index].mode == DOCK_IN:
+                    return cuts  # 도크 앞 자리에서 도크로는 Dock 액션이 간다 (S7-2)
                 end = segment_end(self.site, route.edges, index, stop)
                 cuts.append((seq, index, end))
                 seq, index = seq + 1, end
@@ -115,7 +117,7 @@ class MoveOrders:
             return  # 모드가 맞기 전에는 order를 늘리지 않는다. base 끝에서 기다린다 (RQ-F2)
         p = self.params
         end = m.goal.edges
-        if end < route.granted:
+        if end < route.granted and route.edges[end].mode != DOCK_IN:
             left = self._eta_left_s(m, route, end)
             if mo.waiting or left <= p.standby_lookahead_s:
                 self._send_update(m, (m.goal.id, end), self._fresh_base(m, route))

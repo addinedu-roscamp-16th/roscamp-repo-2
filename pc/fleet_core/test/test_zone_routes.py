@@ -230,10 +230,11 @@ def test_time_left_on_a_run_joined_at_a_node_that_is_not_through_counts_the_same
 def test_time_left_on_a_fixed_path_or_a_retreat_is_unchanged():
     fixed = v7_way("Q2", "W")
     assert [edge.mode for edge in fixed] == [FOLLOW_PATH, FOLLOW_PATH]
-    assert routes.left_s(PARAMS, fixed, 1.75, 0.16) == pytest.approx(3.1736922120633286)
+    # W가 측면 도킹 끝 자리(x 1.887)라 마지막 구간이 0.0038 m 길다(S7-3)
+    assert routes.left_s(PARAMS, fixed, 1.75, 0.16) == pytest.approx(3.190947273612224)
     back = [V7.edge("E-3", "P-3")]
     assert back[0].mode == RETREAT
-    assert routes.left_s(PARAMS, back, 0.64, 0.18) == pytest.approx(1.6)
+    assert routes.left_s(PARAMS, back, 0.64, 0.18) == pytest.approx(1.54)  # P-3 y 0.103
     to_out = way("W", "O")
     assert routes.left_s(PARAMS, to_out, 0.25, 0.90) == pytest.approx(19.98639360218584)
 

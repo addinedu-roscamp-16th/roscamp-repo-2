@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from fleet_core.common.commands import DockCmd
-from fleet_core.fleet_map import NAV_GOAL, RETREAT
+from fleet_core.fleet_map import DOCK_IN, NAV_GOAL, RETREAT
 from fleet_core.traffic.mission import (
     DOCK,
     DOCKING,
@@ -54,9 +54,29 @@ class Drive:
         elif m.phase == DOCKING:
             if m.watch.redock.key and self._reapproach(m):
                 return
-            goal_id = self._next_goal_id()
-            self._set_goal(m, Goal(DOCK, goal_id))
-            self._out.append(DockCmd(m.name, goal_id, m.dest))
+            self._send_dock(m, m.dest)
+
+    def _send_dock(self, m, dock_id: str) -> None:
+        goal_id = self._next_goal_id()
+        self._set_goal(m, Goal(DOCK, goal_id))
+        self._out.append(DockCmd(m.name, goal_id, dock_id))
+
+    # ---- 도크 앞 자리에 섰다: 마커 쪽으로 돈 채 Dock을 부른다 (S7-2) ----
+    def _dock_from_front(self, m) -> None:
+        route = m.route
+        dock = route.edges[route.sent].b
+        self._drop_route(m)
+        if not self._on_node(m):
+            return  # 앞 자리에 서지 못했다: 다음 차례에 다시 짠다
+        self._stop_wanting(m)
+        m.docking_to = dock
+        self._event("INFO", "DOCK_FRONT", f"faces the marker at {m.node}, docks into {dock}",
+                    m.name)
+        if dock in self.site.parking:
+            # 주차, 또는 스테이션이 빌 때까지 기다리러 칸에 들어간다(standby). 마커 도킹 (S7-4)
+            self._send_dock(m, self.site.dock_ids[dock])
+        else:
+            self._arrive(m)
 
     # ---- route 따라 주행하고 새 route로 바꾸기 ----
     def _drive(self, m) -> None:
@@ -138,6 +158,9 @@ class Drive:
 
     # ---- 다음 구간을 이동 또는 물러나기 명령으로 보내기 ----
     def _send(self, m) -> None:
+        if m.route.edges[m.route.sent].mode == DOCK_IN:
+            self._dock_from_front(m)
+            return
         if self.params.use_order_model:
             self._send_order(m)
             return

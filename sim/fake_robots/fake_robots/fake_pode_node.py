@@ -5,6 +5,7 @@ MoveTo mode가 nav_goal이면 path 없이 스스로 길을 짠다(nav_goal_drive
 """
 from __future__ import annotations
 
+import math
 import random
 import threading
 import time
@@ -46,6 +47,10 @@ from fake_robots.world.free_space import FreeSpace
 
 OFF_COURSE_M = 1.0  # 운영자가 치운 로봇이 가는 곳(지도 모서리 밖)
 CONTROL_RATE_HZ = 20.0
+# 도킹 마커 표가 있는 도크(S7-2): 도크 자리 · 앞 자리에 섰다고 보는 거리, 마커가 보이는 방향 차이
+DOCK_AT_M = 0.05
+FRONT_AT_M = 0.05
+MARKER_SEEN_RAD = math.radians(15.0)
 
 
 class FakePodeNode(PodeGoals, PodeOrder, PodeRetreat, PodeReport, Node):
@@ -242,15 +247,42 @@ class FakePodeNode(PodeGoals, PodeOrder, PodeRetreat, PodeReport, Node):
                     self._end(goal, *out)
             elif goal.kind == "retreat":
                 self._retreat_step(t, dt, goal)
-            elif t >= goal.end_at and not goal.handle.is_cancel_requested:
-                # 취소를 받은 도킹은 실행 쪽이 CANCELED로 끝낸다(실패 수를 쓰지 않음)
-                e = self._dock_cfg.error_cm
-                goal.error = (self._rng.gauss(e, 0.1 * e), self._rng.gauss(e, 0.1 * e),
-                              self._rng.gauss(0.5, 0.1))
-                fails = self._dock_fails_left.get(goal.target_id, 0) > 0
-                if fails:
-                    self._dock_fails_left[goal.target_id] -= 1
-                self._end(goal, not fails)
+            else:
+                self._dock_step(t, goal)
+
+    # ---- 도킹: 앞 자리에서 마커를 봤으면 도크 자리로 옮기고, 끝날 때 성공 여부 ----
+    def _dock_way(self, dock_id: str):
+        """(시작 자세, 끝 자세, 마커 못 봄). 마커 표가 없거나 이미 도크 자리면 옮기지 않는다."""
+        site, m = self._site, self._motion
+        node = site.stations[dock_id].dock if dock_id in site.stations else dock_id
+        front = getattr(site, "fronts", {}).get(node)
+        if front is None:
+            return None, None, False
+        dock, spot = site.nodes[node], site.nodes[front.node]
+        if math.dist((m.x, m.y), (dock.x, dock.y)) <= DOCK_AT_M:
+            return None, None, False  # 도크 앞 자리를 끈 관제가 도크 자리까지 몰고 왔다
+        seen = (math.dist((m.x, m.y), (spot.x, spot.y)) <= FRONT_AT_M
+                and abs(math.remainder(m.yaw - front.yaw, math.tau)) <= MARKER_SEEN_RAD)
+        if not seen:
+            return None, None, True
+        return (m.x, m.y, m.yaw), (dock.x, dock.y, dock.yaw), False
+
+    def _dock_step(self, t: float, goal) -> None:
+        fails = self._dock_fails_left.get(goal.target_id, 0) > 0
+        if goal.dock_to is not None and not fails and not goal.handle.is_cancel_requested:
+            share = min(1.0, (t - goal.start_at) / max(self._dock_cfg.duration_s, 1e-6))
+            (x0, y0, a0), (x1, y1, a1) = goal.dock_from, goal.dock_to
+            m = self._motion
+            m.x, m.y = x0 + (x1 - x0) * share, y0 + (y1 - y0) * share
+            m.yaw = a0 + math.remainder(a1 - a0, math.tau) * share
+        if t < goal.end_at or goal.handle.is_cancel_requested:
+            return  # 취소를 받은 도킹은 실행 쪽이 CANCELED로 끝낸다(실패 수를 쓰지 않음)
+        e = self._dock_cfg.error_cm
+        goal.error = (self._rng.gauss(e, 0.1 * e), self._rng.gauss(e, 0.1 * e),
+                      self._rng.gauss(0.5, 0.1))
+        if fails:
+            self._dock_fails_left[goal.target_id] -= 1
+        self._end(goal, not fails and not goal.dock_blind)
 
     def _move_step(self, t: float, dt: float, goal: _Goal):
         """이동 한 틱. 끝나면 (성공, 이유), 아니면 None. order 조각도 이것으로 달린다."""
@@ -271,7 +303,10 @@ class FakePodeNode(PodeGoals, PodeOrder, PodeRetreat, PodeReport, Node):
         self._recovery.drive(t, dt, self._motion, self._cfg.speed_mps if clear else 0.0,
                              others, self._faults.behind(t))
         if not self._motion.moving and (goal.nav is None or goal.nav.has_way):
-            if (goal.nav is not None and goal.end_yaw is not None and self._turn_rps > 0.0
+            # Nav2 goal 끝, 그리고 다음 조각이 없는 고정 경로 끝에서 끝 방향으로 돈다(RPP)
+            ends = goal.nav is not None or (goal.line is not None and not (
+                goal.order is not None and goal.order.queue))
+            if (ends and goal.end_yaw is not None and self._turn_rps > 0.0
                     and not self._motion.turn(goal.end_yaw, self._turn_rps, dt)):
                 return None
             self._recovery.succeeded()

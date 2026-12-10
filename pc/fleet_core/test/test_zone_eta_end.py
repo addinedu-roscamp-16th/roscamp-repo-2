@@ -72,12 +72,13 @@ def test_at_the_end_only_the_turn_still_left_counts():
 
 
 def test_the_end_of_the_route_turns_only_to_a_fixed_end_heading():
-    free = Edge("", "P-1", NAV_GOAL, "", ((0.40, 0.10), (0.12, 0.10)), (), 0.28)
-    assert nav_end_s(P, SITE, [free], 1, 0.40, 0.10, math.pi) == pytest.approx(
+    y = SITE.nodes["P-1"].y
+    free = Edge("", "P-1", NAV_GOAL, "", ((0.40, y), (0.12, y)), (), 0.28)
+    assert nav_end_s(P, SITE, [free], 1, 0.40, y, math.pi) == pytest.approx(
         abs(math.remainder(SITE.nodes["P-1"].yaw - math.pi, math.tau)) / P.nav_turn_rps)
     loose = replace(SITE.nodes["P-1"], yaw=None)
     site = SimpleNamespace(nodes={**SITE.nodes, "P-1": loose})
-    assert nav_end_s(P, site, [free], 1, 0.40, 0.10, math.pi) == pytest.approx(0.0)
+    assert nav_end_s(P, site, [free], 1, 0.40, y, math.pi) == pytest.approx(0.0)
 
 
 # ---- 끄기와 옛 기록 ----

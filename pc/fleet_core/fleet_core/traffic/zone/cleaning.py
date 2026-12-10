@@ -654,8 +654,10 @@ class Cleaning:
             if math.dist(out[-1], p) > 1e-6:
                 out.append(tuple(p))
         reach = self.params.clean_reach_m
-        nodes = tuple(name for name in self.site.nodes
-                      if _path_gap(self.site.node_pose(name), out) <= reach)
+        # 만든 도크 앞 자리(W_F 등)는 뺀다: 공유 지점(Q1 등)으로만 들어가고, 거기 선 로봇은 옆 로봇 검사가 본다 (S7-2)
+        made = getattr(self.site, "front_only", frozenset())
+        nodes = tuple(name for name in self.site.nodes if name not in made
+                      and _path_gap(self.site.node_pose(name), out) <= reach)
         return Leg(kind, target, tuple(out), nodes, end_yaw, line)
 
     # ---- 겹침 검사와 쥐기: 볼 대상이 아닌 남의 지점은 다리에서 빼고 쥐지 않는다 ----

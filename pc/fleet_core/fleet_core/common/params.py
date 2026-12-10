@@ -108,6 +108,7 @@ class FleetParams:
     lost_dock_yaw_deg: float = 15.0
     retreat_clear_m: float = 0.20
     use_order_model: bool = True
+    dock_front: bool = True  # 도크 앞 자리에서 마커를 보고 Dock (S7-2). 끄면 도크 자리까지 몰고 간다
     lookahead_s: float = 2.0
     standby_lookahead_s: float = 0.5
     comm_base_hold_extra_s: float = 3.0

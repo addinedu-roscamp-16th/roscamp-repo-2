@@ -1,0 +1,179 @@
+"""도크 앞 자리(S7-2 · 4): 마커 도크(W · O · 주차 칸)로 가면 앞 자리에서 마커를 보고 서서 Dock을 부른다.
+도킹 노드가 도크 자리까지 옮긴다(하네스는 앞 자리에 선 로봇만 옮긴다). 스위치(dock_front)를 끄면 예전처럼
+도크 자리까지 몰고 가고 주차는 후진으로 들어간다."""
+import math
+from dataclasses import replace
+
+import pytest
+from fleet_core.common.commands import DockCmd, RetreatCmd
+from fleet_core.common.params import load_params
+from fleet_core.fleet_map import DOCK_IN, load_fleet_map
+from zone_harness import Harness
+
+ORDER_MODEL = pytest.mark.parametrize("order_model", [False, True])
+STATIONS = pytest.mark.parametrize("station, dock, front, yaw_deg", [
+    ("WORK", "W", "W_F", 0.0), ("OUTBOUND", "O", "O_F", 90.0)])
+
+
+def front_world(order_model=False, starts=None, dock_front=True):
+    world = Harness(layout="v7", starts=starts or {"pode1": "P-1"},
+                    params=replace(load_params(), use_order_model=order_model),
+                    dock_front=dock_front)
+    world.report()
+    return world
+
+
+def last_leg_before(world, robot, goal_id):
+    return [leg for leg in world.legs(robot) if leg.goal_id < goal_id][-1]
+
+
+def parked(world, robot):
+    return world.phase(robot) == "PARKED"
+
+
+# ---- 지도: 앞 자리와 도킹 구간 ----
+
+def test_the_v7_map_gives_each_marker_dock_a_front_and_a_dock_id():
+    site = load_fleet_map("v7")
+    assert {dock: front.node for dock, front in site.fronts.items()} == {
+        "W": "W_F", "O": "O_F", "P-1": "E-1", "P-2": "E-2", "P-3": "E-3"}
+    assert site.dock_ids == {"W": "WORK", "O": "OUTBOUND", "P-1": "P-1", "P-2": "P-2",
+                             "P-3": "P-3"}
+    assert site.front_only == {"W_F", "O_F"}
+    for dock, edge in site.dock_ins.items():
+        assert (edge.a, edge.b, edge.mode) == (site.fronts[dock].node, dock, DOCK_IN)
+        assert edge not in list(site.edges()), "도킹 구간은 지도의 길이 아니다"
+    # 앞 자리에서 오른쪽으로 돌면(마커 쪽) 측면 마커를 정면에 본다: 작업대는 동쪽, 출고는 북쪽
+    assert math.degrees(site.fronts["W"].yaw) == pytest.approx(0.0)
+    assert math.degrees(site.fronts["O"].yaw) == pytest.approx(90.0)
+    for spot in site.parking:
+        assert math.degrees(site.fronts[spot].yaw) == pytest.approx(-90.0), "주차 마커는 남쪽 벽"
+
+
+def test_a_map_without_markers_has_no_fronts():
+    site = load_fleet_map("d2")
+    assert site.fronts == {} and site.dock_ins == {} and site.front_only == frozenset()
+
+
+# ---- 스테이션: 앞 자리에서 Dock ----
+
+@ORDER_MODEL
+@STATIONS
+def test_a_call_stops_at_the_front_facing_the_marker_then_docks(order_model, station, dock,
+                                                                front, yaw_deg):
+    world = front_world(order_model)
+    goal = world.call(station, "pode1")
+    assert world.run_until(lambda: world.result_of(goal), 120.0), world.log[-30:]
+    assert world.result_of(goal).success
+    docks = world.sent(DockCmd, "pode1")
+    assert [c.dock_id for c in docks] == [station]
+    last = last_leg_before(world, "pode1", docks[0].goal_id)
+    assert last.target_id == front and math.degrees(last.yaw) == pytest.approx(yaw_deg)
+    assert dock not in [leg.target_id for leg in world.legs("pode1")], "도크 자리로는 몰지 않는다"
+    assert world.view("pode1")["node"] == dock
+    assert world.codes("pode1").count("DOCK_FRONT") == 1
+    assert not world.problems
+
+
+@STATIONS
+def test_the_robot_holds_the_dock_while_it_docks_from_the_front(station, dock, front, yaw_deg):
+    world = front_world()
+    world.call(station, "pode1")
+    assert world.run_until(lambda: world.sent(DockCmd, "pode1"), 120.0), world.log[-30:]
+    grants = world.traffic.grants
+    assert grants.node_holder(dock) == "pode1" and grants.node_holder(front) == "pode1"
+    assert grants.holders(world.site.nodes[dock].zone) == ("pode1",)
+    world.run(1.0)  # 하네스 도킹은 끝나기 전이다
+    assert grants.node_holder(dock) == "pode1", "도킹하는 동안 도크 노드를 놓지 않는다"
+
+
+@STATIONS
+def test_a_failed_dock_at_the_front_docks_again_from_there(station, dock, front, yaw_deg):
+    world = front_world()
+    world.dock_fails.add("pode1")
+    goal = world.call(station, "pode1")
+    assert world.run_until(lambda: "GOAL_RETRY" in world.codes("pode1"), 120.0), world.log[-30:]
+    world.dock_fails.clear()
+    assert world.run_until(lambda: world.result_of(goal), 60.0), world.log[-30:]
+    assert world.result_of(goal).success
+    assert [c.dock_id for c in world.sent(DockCmd, "pode1")] == [station, station]
+    assert not world.retreats("pode1"), "물러났다 다시 들어오기(DOCK_REAPPROACH)는 하지 않는다"
+    assert "DOCK_REAPPROACH" not in world.codes("pode1")
+    assert world.view("pode1")["node"] == dock
+
+
+# ---- 주차: 앞 자리(칸 입구)에서 마커 도킹 ----
+
+@ORDER_MODEL
+def test_parking_docks_into_the_bay_from_its_entrance_without_backing_in(order_model):
+    world = front_world(order_model, starts={"pode1": "W"})
+    world.traffic.on_release("pode1")
+    assert world.run_until(lambda: parked(world, "pode1"), 120.0), world.log[-30:]
+    docks = world.sent(DockCmd, "pode1")
+    assert len(docks) == 1 and docks[0].dock_id in world.site.parking
+    spot = docks[0].dock_id
+    last = last_leg_before(world, "pode1", docks[0].goal_id)
+    assert last.target_id == world.site.fronts[spot].node
+    assert math.degrees(last.yaw) == pytest.approx(-90.0), "칸 입구에서 남쪽 벽 마커를 본다"
+    assert not world.retreats("pode1") and not world.sent(RetreatCmd, "pode1")
+    assert world.view("pode1")["node"] == spot
+    assert not world.problems
+
+
+def test_a_failed_parking_dock_docks_again_from_the_entrance():
+    world = front_world(starts={"pode1": "W"})
+    world.dock_fails.add("pode1")
+    world.traffic.on_release("pode1")
+    assert world.run_until(lambda: "GOAL_RETRY" in world.codes("pode1"), 120.0), world.log[-30:]
+    world.dock_fails.clear()
+    assert world.run_until(lambda: parked(world, "pode1"), 60.0), world.log[-30:]
+    spots = [c.dock_id for c in world.sent(DockCmd, "pode1")]
+    assert len(spots) == 2 and spots[0] == spots[1]
+    assert world.view("pode1")["node"] == spots[0]
+
+
+def test_three_failed_parking_docks_isolate_the_robot():
+    """Q-28 기록대로: 재시도 한도를 넘으면 스테이션 도킹처럼 격리한다."""
+    world = front_world(starts={"pode1": "W"})
+    world.dock_fails.add("pode1")
+    world.traffic.on_release("pode1")
+    assert world.run_until(lambda: "GOAL_FAILED" in world.codes("pode1"), 180.0), world.log[-30:]
+    limit = world.params.move_retry_limit
+    assert len(world.sent(DockCmd, "pode1")) == limit + 1
+    assert world.phase("pode1") != "PARKED"
+
+
+# ---- 스위치를 끄면 예전 흐름 ----
+
+def test_with_the_switch_off_the_robot_drives_to_the_dock_and_backs_into_the_bay():
+    world = front_world(dock_front=False)
+    goal = world.call("WORK", "pode1")
+    assert world.run_until(lambda: world.result_of(goal), 120.0), world.log[-30:]
+    targets = [leg.target_id for leg in world.legs("pode1")]
+    assert "W" in targets and not set(targets) & world.site.front_only
+    assert "DOCK_FRONT" not in world.codes("pode1")
+    world.traffic.on_release("pode1")
+    assert world.run_until(lambda: parked(world, "pode1"), 120.0), world.log[-30:]
+    assert world.retreats("pode1"), "주차는 후진(bay_in)으로 들어간다"
+    assert [c.dock_id for c in world.sent(DockCmd, "pode1")] == ["WORK"]
+
+
+# ---- 줄이 차서 칸에서 기다리기(standby) ----
+
+def test_a_robot_waiting_in_a_bay_for_the_line_docks_in_and_keeps_its_call():
+    """대기 자리가 모두 차면 칸으로 기다리러 간다: 칸 입구에서 마커 도킹으로 들어가고, 부름은 그대로다."""
+    world = Harness(layout="v7", starts={"pode1": "O", "pode2": "W", "pode3": "P-3"},
+                    dock_front=True)
+    world.report()
+    at_work, at_out = world.call("WORK", "pode2"), world.call("OUTBOUND", "pode1")
+    assert world.run_until(lambda: world.result_of(at_work) and world.result_of(at_out), 60.0)
+    for _ in range(3):
+        world.call("WORK")
+    assert world.run_until(lambda: world.traffic.grants.node_holder("Q2") == "pode3", 60.0)
+    world.traffic.on_release("pode1")
+    assert world.run_until(lambda: any(c.dock_id in world.site.parking
+                                       for c in world.sent(DockCmd, "pode1")), 120.0), \
+        world.log[-30:]
+    assert world.run_until(lambda: world.view("pode1")["node"] in world.site.parking, 30.0)
+    assert world.phase("pode1") == "TO_WORK", "칸에 들어가도 작업대 부름을 놓지 않는다"
+    assert not world.problems

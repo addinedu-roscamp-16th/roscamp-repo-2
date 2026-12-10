@@ -640,7 +640,9 @@ def test_d2_warns_of_the_eight_paths_beside_a_dock_they_do_not_list():
     assert len(site.warnings) == 4, "kept apart from the shelf-end warnings"
 
 
-def test_v7_warns_of_two_paths_beside_a_zone_they_do_not_list():
+def test_v7_warns_of_four_paths_beside_a_zone_they_do_not_list():
     site = load_fleet_map("v7")
-    assert _sides(site) == [("O_IN", "O", "EXPRESS"), ("W_X", "O_X", "HALL")]
+    # 도크 앞 자리로 가는 두 길(S7-2)은 옆 길(out_in, express)과 같은 경고를 받는다
+    assert _sides(site) == [("O_IN", "O", "EXPRESS"), ("O_IN", "O_F", "EXPRESS"),
+                            ("O_X", "O_F", "HALL"), ("W_X", "O_X", "HALL")]
     assert site.warnings == ()
