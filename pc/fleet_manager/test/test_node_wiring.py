@@ -74,6 +74,7 @@ class World(Node):
         group = ReentrantCallbackGroup()
         self.site = site
         self.pose = site.node_pose(node)
+        self.yaw = 0.0  # 목표 방향을 따른다(도크 앞 자리에서 마커 쪽을 보는지 관제가 본다)
         self.mode = ""
         self.fills = []
         self.swaps = []
@@ -148,6 +149,7 @@ class World(Node):
         msg = RobotState(robot_id=self.robot, state=RobotState.STATE_IDLE, mode=self.mode,
                          boot_id="w1")
         msg.pose.x, msg.pose.y = self.pose
+        msg.pose.theta = self.yaw
         self.state.publish(msg)
 
     def _publish_arms(self):
@@ -158,6 +160,7 @@ class World(Node):
 
     def _on_move(self, handle):
         self.pose = (handle.request.target_pose.x, handle.request.target_pose.y)
+        self.yaw = handle.request.target_pose.theta
         handle.succeed()
         return MoveTo.Result(success=True)
 
@@ -171,6 +174,11 @@ class World(Node):
     def _on_dock(self, handle):
         for phase in ("SEARCH", "SETTLE"):
             handle.publish_feedback(Dock.Feedback(phase=phase))
+        # 도킹 노드처럼 도크 앞 자리에서 도크 자리로 옮긴다 (S7-2)
+        dock_id = handle.request.dock_id
+        node = self.site.stations[dock_id].dock if dock_id in self.site.stations else dock_id
+        if node in getattr(self.site, "fronts", {}):
+            self.pose, self.yaw = self.site.node_pose(node), self.site.nodes[node].yaw
         handle.succeed()
         return Dock.Result(success=True)
 

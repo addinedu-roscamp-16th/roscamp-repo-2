@@ -56,7 +56,8 @@ class Laps:
             if robot in self.scenario.gone_robots:
                 continue
             pose = self.poses.get(robot)
-            if pose is None or pose[2] != "IDLE":
+            # 주차 마커 도킹(S7-4) 뒤에는 DOCKED로 쉰다
+            if pose is None or pose[2] not in ("IDLE", "DOCKED"):
                 return False
             if not self._parked_at(*self._position(robot)):
                 return False

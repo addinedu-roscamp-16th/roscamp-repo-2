@@ -820,6 +820,15 @@ def test_a_docked_robot_is_not_parked():
     assert not j.finished(2.0)
 
 
+def test_a_robot_that_docked_into_its_parking_spot_is_parked():
+    """주차 마커 도킹(S7-4) 뒤에는 Dock 성공으로 DOCKED 상태로 쉰다."""
+    j = judge()
+    put(j, 1.0, "pode1", WAITING[0], "DOCKED")
+    put(j, 1.0, "pode2", WAITING[1], "IDLE")
+    ship(j, "O-1", "O-2", "O-3")
+    assert j.finished(2.0)
+
+
 def test_timeout_finishes_and_fails_when_finishing_was_expected():
     j = judge()
     assert j.finished(100.0)

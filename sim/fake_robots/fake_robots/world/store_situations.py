@@ -42,7 +42,8 @@ def _corridor(layout, site):
 
 def _dock_door(site):
     dock = site.node_pose(site.stations["WORK"].dock)
-    doors = [n for n in site.nodes.values() if n.kind == PASS]
+    made = getattr(site, "front_only", frozenset())  # 도킹 전용 앞 자리(W_F)는 지나가는 점이 아니다
+    doors = [n for n in site.nodes.values() if n.kind == PASS and n.id not in made]
     door = min(doors, key=lambda n: math.dist((n.x, n.y), dock))
     return (door.x, door.y)
 

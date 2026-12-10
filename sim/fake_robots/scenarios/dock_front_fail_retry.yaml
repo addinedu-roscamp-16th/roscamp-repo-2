@@ -1,7 +1,9 @@
-# 도크 앞 자리 도킹 실패 한 번씩 (S7-2 · 4 · 6): v7, pode1 한 대. 작업대(WORK) · 출고(OUTBOUND) · 주차 칸의
-# 첫 도킹이 success=false로 끝난다(가짜 Dock은 움직이지 않는다). 관제는 실패마다 GOAL_RETRY를 내고 앞 자리에서
-# 그대로 Dock을 다시 부른다(물러났다 다시 들어오기 없음). 재시도 한도(2) 안이라 격리 없이 출고와 주차를 마친다.
-# 주차 칸은 셋 모두 실패를 걸어 두었다: 한 대가 마지막에 한 번만 주차하므로 주차 실패는 한 번이다.
+# 도크 앞 자리 도킹 실패 한 번씩 (S7-2 · 4 · 6): v7, 세 대가 P-1~P-3에서 출발하고 주문은 하나다.
+# 주문을 맡은 로봇의 작업대(WORK) · 출고(OUTBOUND) · 주차 칸 첫 도킹이 success=false로 끝난다(가짜 Dock은
+# 움직이지 않는다). 관제는 실패마다 GOAL_RETRY를 내고 앞 자리에서 그대로 Dock을 다시 부른다(물러났다 다시
+# 들어오기 없음). 재시도 한도(2) 안이라 격리 없이 출고와 주차를 마친다.
+# 어느 로봇이 맡을지와 어느 칸에 주차할지 정해 두지 않으므로 세 대 · 세 칸 모두에 실패를 걸었다.
+# 나머지 두 대는 움직이지 않으므로 실패는 세 번이다.
 map: v7
 seed: 13
 speed_factor: 5.0
@@ -9,17 +11,23 @@ timeout_s: 900
 stock: {arm_left: {A: 6, B: 6}, arm_right: {C: 6, D: 6}}
 orders:
   - {at_s: 0, id: O-001, items: {A: 1, C: 1}}
-  - {at_s: 0, id: O-002, items: {B: 1}}
 robots:
   pode1: {start: P-1, speed_scale: 1.0, pose_noise_m: 0.0}
+  pode2: {start: P-2, speed_scale: 1.0, pose_noise_m: 0.0}
+  pode3: {start: P-3, speed_scale: 1.0, pose_noise_m: 0.0}
 arm: {seconds_per_item: 4.0, swap_seconds: 8.0, fail_rate: 0.0}
-dock: {duration_s: 3.0, error_cm: 1.0,
-       fails: {pode1: {WORK: 1, OUTBOUND: 1, P-1: 1, P-2: 1, P-3: 1}}}
+dock:
+  duration_s: 3.0
+  error_cm: 1.0
+  fails:
+    pode1: {WORK: 1, OUTBOUND: 1, P-1: 1, P-2: 1, P-3: 1}
+    pode2: {WORK: 1, OUTBOUND: 1, P-1: 1, P-2: 1, P-3: 1}
+    pode3: {WORK: 1, OUTBOUND: 1, P-1: 1, P-2: 1, P-3: 1}
 faults: []
 expect:
   robot_idle: 0
   all_orders_finished: true
-  orders_shipped: 2
+  orders_shipped: 1
   orders_partial: 0
   orders_held: 0
   robots_isolated: 0
@@ -29,4 +37,4 @@ expect:
   unheld_zone_pose: 0
   events_include: [DOCK_FRONT, DOCKED]
   event_counts: {GOAL_RETRY: 3, DOCK_REAPPROACH: 0, RETREAT_START: 0, GOAL_FAILED: 0, ROBOT_ISOLATED: 0}
-  order_results: {O-001: SHIPPED, O-002: SHIPPED}
+  order_results: {O-001: SHIPPED}
