@@ -10,6 +10,8 @@ from .base import HERE
 from .lane_policy import Want
 from .routes import ARRIVE, Route, back_edge, free_edge, needs, segment_end, speed, stretch_end
 
+FRONT_FACING_RAD = math.radians(15.0)  # 앞 자리에서 마커 쪽과 이보다 틀어져 섰으면 먼저 돈다
+
 TRANSIT_WAIT_S = 6.0
 STANDING_WAIT_S = 300.0
 
@@ -116,7 +118,13 @@ class Goals:
         front = self._front(goal)
         if not front or start == goal:
             return self._map_path(m, start, goal, cost)
-        head = self._map_path(m, start, front, cost) if start != front else []
+        if start != front:
+            head = self._map_path(m, start, front, cost)
+        elif m.node == front and abs(math.remainder(
+                m.yaw - self.site.fronts[goal].yaw, math.tau)) > FRONT_FACING_RAD:
+            head = [free_edge(self.site, m.x, m.y, front)]  # 선 자리에서 마커 쪽으로 돈다
+        else:
+            head = []
         return None if head is None else [*head, self.site.dock_ins[goal]]
 
     # ---- 노드에서 짠 길: 나눌 대상으로 끝나는 nav_goal 사슬(through로 합쳐짐)의 출발 노드가 사각형 안이면 ----

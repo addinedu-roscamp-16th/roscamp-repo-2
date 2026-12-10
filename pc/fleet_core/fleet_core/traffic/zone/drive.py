@@ -161,6 +161,7 @@ class Drive:
         if m.route.edges[m.route.sent].mode == DOCK_IN:
             self._dock_from_front(m)
             return
+        m.docking_to = ""  # 앞 자리를 떠난다
         if self.params.use_order_model:
             self._send_order(m)
             return

@@ -38,7 +38,7 @@ class Seg:
     x: float
     y: float
     controller_id: str = ""
-    yaw: float | None = None  # nav_goal: 목표 방향
+    yaw: float | None = None  # 끝 방향: nav_goal은 목표 자세, 고정 경로는 마지막 path 점
 
 
 @dataclass(frozen=True)
@@ -51,15 +51,20 @@ class OrderCmd:
     horizon: tuple[Seg, ...]
 
 
+def _yaw(q) -> float:
+    return math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+
+
 def segment(msg) -> Seg:
     path = tuple((p.pose.position.x, p.pose.position.y) for p in msg.path.poses)
     yaw = None
     if msg.mode == NAV_GOAL:
         x, y = msg.target_pose.pose.position.x, msg.target_pose.pose.position.y
-        q = msg.target_pose.pose.orientation
-        yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+        yaw = _yaw(msg.target_pose.pose.orientation)
     else:
         x, y = path[-1] if path else (math.nan, math.nan)
+        if msg.mode == FOLLOW_PATH and msg.path.poses:
+            yaw = _yaw(msg.path.poses[-1].pose.orientation)  # 실물 RPP가 서서 도는 방향
     return Seg(int(msg.seq_id), msg.mode, msg.end_node_id, path, x, y, msg.controller_id, yaw)
 
 

@@ -200,3 +200,41 @@ def test_a_parking_dock_that_lost_its_result_settles_from_the_bay_pose(in_bay):
         assert world.run_until(lambda: "GOAL_RETRY" in world.codes("pode1"), 30.0), \
             world.log[-30:]
         assert world.phase("pode1") == "TO_PARK"
+
+
+# ---- 도킹 중에 단계가 바뀜, 칸 입구에 다른 방향으로 선 로봇 ----
+
+def test_a_call_during_a_parking_dock_keeps_the_bay_and_leaves_from_it():
+    """주차 Dock이 도는 동안 부름이 와도 칸을 쥐고, 성공하면 칸에 선 것으로 보고 거기서 작업대로 간다."""
+    world = front_world(starts={"pode1": "W"})
+    world.traffic.on_release("pode1")
+    assert world.run_until(lambda: world.sent(DockCmd, "pode1"), 120.0), world.log[-30:]
+    spot = world.sent(DockCmd, "pode1")[0].dock_id
+    goal = world.call("WORK")
+    world.step()
+    assert world.phase("pode1") == "TO_WORK"
+    assert world.traffic.grants.node_holder(spot) == "pode1", "도킹하는 동안 칸을 놓지 않는다"
+    assert world.run_until(lambda: world.bots["pode1"].dock is None, 30.0)
+    world.step()
+    assert world.view("pode1")["node"] == spot and world.phase("pode1") == "TO_WORK"
+    assert world.result_of(goal) is None, "칸 도킹을 작업대 도착으로 보지 않는다"
+    assert world.run_until(lambda: world.result_of(goal), 120.0), world.log[-30:]
+    assert [c.dock_id for c in world.sent(DockCmd, "pode1")] == [spot, "WORK"]
+    assert not world.problems
+
+
+def test_a_robot_at_a_bay_entrance_facing_away_turns_to_the_marker_before_docking():
+    world = front_world(starts={"pode1": "E-1"})  # 하네스 로봇은 동쪽(yaw 0)을 본다
+    assert world.run_until(lambda: parked(world, "pode1"), 60.0), world.log[-30:]
+    docks = world.sent(DockCmd, "pode1")
+    assert [c.dock_id for c in docks] == ["P-1"]
+    turn = last_leg_before(world, "pode1", docks[0].goal_id)
+    assert turn.target_id == "E-1" and math.degrees(turn.yaw) == pytest.approx(-90.0)
+
+
+def test_a_robot_at_a_bay_entrance_already_facing_the_marker_docks_at_once():
+    world = Harness(layout="v7", starts={"pode1": "E-1"}, dock_front=True)
+    world.bots["pode1"].yaw = -math.pi / 2
+    world.report()
+    assert world.run_until(lambda: parked(world, "pode1"), 60.0), world.log[-30:]
+    assert not world.legs("pode1") and len(world.sent(DockCmd, "pode1")) == 1

@@ -179,7 +179,8 @@ class Calls:
         m.asked_at = self._clock() if station_id else None
         m.asked_gap = self._metres_to_dock(m, station_id) if station_id else 0.0
         m.attempts = m.dock_tries = 0
-        m.docking_to = ""
+        if m.goal is None or m.goal.kind != DOCK:
+            m.docking_to = ""  # 도는 Dock이 있으면 결과까지 그 도크를 쥔다 (S7-2)
         m.watch.redock.clear()
         m.avoid.behind_since = None
         self._stop_wanting(m)

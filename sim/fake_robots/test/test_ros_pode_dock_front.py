@@ -107,3 +107,23 @@ def test_a_path_move_turns_to_its_target_heading_at_the_end(harness, tmp_path):
     x, y, yaw = pose(node)
     assert (x, y) == pytest.approx((x1, y1), abs=1e-3)
     assert abs(math.remainder(yaw, math.tau)) < 1e-6, "마커 쪽(동쪽)으로 돌아 끝난다"
+
+
+def test_a_follow_path_segment_ends_at_the_heading_of_its_last_pose():
+    """관제는 고정 경로 조각의 끝 방향을 마지막 path 점에 담는다(실물 RPP가 그 방향으로 돈다)."""
+    from fake_robots.pode_order import segment
+    from fleet_interfaces.msg import Segment
+    from geometry_msgs.msg import PoseStamped
+    from nav_msgs.msg import Path
+    msg = Segment(seq_id=1, mode=Segment.MODE_FOLLOW_PATH, end_node_id="W_F")
+    poses = []
+    for x, y, yaw in ((1.835, 0.33, 1.5), (1.83, 0.465, 0.0)):
+        stamped = PoseStamped()
+        stamped.pose.position.x, stamped.pose.position.y = x, y
+        stamped.pose.orientation.z = math.sin(yaw / 2)
+        stamped.pose.orientation.w = math.cos(yaw / 2)
+        poses.append(stamped)
+    msg.path = Path(poses=poses)
+    seg = segment(msg)
+    assert (seg.x, seg.y) == pytest.approx((1.83, 0.465))
+    assert seg.yaw == pytest.approx(0.0, abs=1e-9)
