@@ -6,6 +6,7 @@ import math
 # 경기 종료 때 이 안에 선 로봇은 주차한 것이다. 관제의 arrival_tolerance_m와 같다(더 좁으면 경기가 안 끝난다)
 PARK_NEAR_M = 0.15
 DOCKED_NEAR_M = 0.05  # 주차 마커 도킹으로 칸에 붙었다(칸 입구 E-n은 0.137 떨어져 있다)
+BAY_DOOR_M = 0.05  # 칸 입구 노드 위(끝 판정에서만 주차가 아니다)
 # 바퀴 추적에서 주차 자리에 들어섰다고 보는 거리. 지나가기만 한 로봇을 세지 않게 더 좁다
 LAP_PARK_M = 0.10
 ON_THE_WAY = ("TO_WORK", "TO_OUTBOUND")  # 스테이션으로 가는 중이거나 그 줄에 선 로봇의 task_type
@@ -13,9 +14,11 @@ ON_THE_WAY = ("TO_WORK", "TO_OUTBOUND")  # 스테이션으로 가는 중이거�
 
 class Laps:
     def _parked_at(self, x: float, y: float, near: float = PARK_NEAR_M) -> bool:
-        gap = min((math.dist((x, y), spot) for spot in self._parking), default=math.inf)
-        door = min((math.dist((x, y), d) for d in self._bay_doors), default=math.inf)
-        return gap <= near and gap < door  # 칸 입구에 더 가까우면 아직 칸에 들지 않았다
+        return any(math.dist((x, y), spot) <= near for spot in self._parking)
+
+    def _at_bay_door(self, x: float, y: float) -> bool:
+        """칸 입구 노드(도크 앞 자리, S7-4) 위: Dock 전에 서는 자리라 아직 칸에 들지 않았다."""
+        return any(math.dist((x, y), door) <= BAY_DOOR_M for door in self._bay_doors)
 
 
     def _place(self, x: float, y: float, zone) -> str:
@@ -63,6 +66,7 @@ class Laps:
             if pose is None or pose[2] not in ("IDLE", "DOCKED"):
                 return False
             near = DOCKED_NEAR_M if pose[2] == "DOCKED" else PARK_NEAR_M
-            if not self._parked_at(*self._position(robot), near):
+            x, y = self._position(robot)
+            if not self._parked_at(x, y, near) or self._at_bay_door(x, y):
                 return False
         return True
