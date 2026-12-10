@@ -238,3 +238,18 @@ def test_a_robot_at_a_bay_entrance_already_facing_the_marker_docks_at_once():
     world.report()
     assert world.run_until(lambda: parked(world, "pode1"), 60.0), world.log[-30:]
     assert not world.legs("pode1") and len(world.sent(DockCmd, "pode1")) == 1
+
+
+def test_a_failed_turn_at_the_front_is_not_taken_for_facing_the_marker():
+    """선 자리 회전이 실패해 노드 위에서 '도착한 셈'이 되어도, 틀어진 채로는 Dock을 부르지 않고 다시 돈다."""
+    from fleet_core.common.commands import MoveCmd
+    world = front_world(starts={"pode1": "E-1"})  # 동쪽(yaw 0)을 본다
+    assert world.run_until(lambda: world.sent(MoveCmd, "pode1"), 10.0), world.log[-30:]
+    turn = world.sent(MoveCmd, "pode1")[0]
+    world.bots["pode1"].cmd = None  # 돌지 못하고 중단된다
+    world.inputs.on_move_result("pode1", turn.goal_id, False, "NAV_ABORTED")
+    world.run(0.5)
+    assert not world.sent(DockCmd, "pode1"), "틀어진 채 Dock을 부르지 않는다"
+    assert "GOAL_RETRY" in world.codes("pode1")
+    assert world.run_until(lambda: parked(world, "pode1"), 60.0), world.log[-30:]
+    assert len(world.sent(MoveCmd, "pode1")) == 2 and len(world.sent(DockCmd, "pode1")) == 1

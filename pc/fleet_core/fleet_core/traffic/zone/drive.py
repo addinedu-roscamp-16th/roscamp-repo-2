@@ -1,6 +1,8 @@
 # ---- 로봇 단계 진행과 이동, 도킹 명령 믹스인 ----
 from __future__ import annotations
 
+import math
+
 from fleet_core.common.commands import DockCmd
 from fleet_core.fleet_map import DOCK_IN, NAV_GOAL, RETREAT
 from fleet_core.traffic.mission import (
@@ -13,6 +15,7 @@ from fleet_core.traffic.mission import (
     TO_WORK,
 )
 
+from .goals import FRONT_FACING_RAD
 from .robots import ORDER, Goal
 from .routes import move_command, retreat_command, segment_end
 
@@ -68,6 +71,9 @@ class Drive:
         self._drop_route(m)
         if not self._on_node(m):
             return  # 앞 자리에 서지 못했다: 다음 차례에 다시 짠다
+        if abs(math.remainder(m.yaw - self.site.fronts[dock].yaw, math.tau)) > FRONT_FACING_RAD:
+            self._goal_failed(m, "NOT_FACING_MARKER")  # 다음 차례에 선 자리에서 다시 돈다
+            return
         self._stop_wanting(m)
         m.docking_to = dock
         self._event("INFO", "DOCK_FRONT", f"faces the marker at {m.node}, docks into {dock}",
