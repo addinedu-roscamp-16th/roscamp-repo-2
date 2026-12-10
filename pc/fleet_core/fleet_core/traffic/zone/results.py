@@ -177,7 +177,9 @@ class Results:
 
     # ---- 보고 자세가 도크 자세 허용치 안이면 (x cm, y cm, 방향 deg) 오차, 밖이면 None ----
     def _dock_pose_error(self, m):
-        spec, p = self.site.nodes[self.site.stations[m.dest].dock], self.params
+        # 앞 자리에서 들어가던 도크(주차 칸 포함)가 있으면 그 자리로 본다 (S7-2)
+        dock = m.docking_to or self.site.stations[m.dest].dock
+        spec, p = self.site.nodes[dock], self.params
         if spec.yaw is None:
             return None  # 지도에 도크 방향이 없으면 자세로 정하지 않는다
         ex, ey = m.x - spec.x, m.y - spec.y

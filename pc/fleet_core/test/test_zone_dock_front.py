@@ -177,3 +177,26 @@ def test_a_robot_waiting_in_a_bay_for_the_line_docks_in_and_keeps_its_call():
     assert world.run_until(lambda: world.view("pode1")["node"] in world.site.parking, 30.0)
     assert world.phase("pode1") == "TO_WORK", "칸에 들어가도 작업대 부름을 놓지 않는다"
     assert not world.problems
+
+
+# ---- 결과 모름: 보고 자세가 들어갈 도크(주차 칸)면 성공 ----
+
+@pytest.mark.parametrize("in_bay", [True, False])
+def test_a_parking_dock_that_lost_its_result_settles_from_the_bay_pose(in_bay):
+    world = front_world(starts={"pode1": "W"})
+    world.traffic.on_release("pode1")
+    assert world.run_until(lambda: world.sent(DockCmd, "pode1"), 120.0), world.log[-30:]
+    cmd = world.sent(DockCmd, "pode1")[0]
+    bot = world.bots["pode1"]
+    bot.dock = None  # 결과가 오지 않는다
+    if in_bay:
+        bot.x, bot.y = world.site.node_pose(cmd.dock_id)
+        bot.yaw = world.site.nodes[cmd.dock_id].yaw
+    world.traffic.on_goal_lost("pode1", cmd.goal_id)
+    if in_bay:
+        assert world.run_until(lambda: parked(world, "pode1"), 30.0), world.log[-30:]
+        assert world.view("pode1")["node"] == cmd.dock_id
+    else:
+        assert world.run_until(lambda: "GOAL_RETRY" in world.codes("pode1"), 30.0), \
+            world.log[-30:]
+        assert world.phase("pode1") == "TO_PARK"
