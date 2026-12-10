@@ -5,6 +5,7 @@ import math
 
 # 경기 종료 때 이 안에 선 로봇은 주차한 것이다. 관제의 arrival_tolerance_m와 같다(더 좁으면 경기가 안 끝난다)
 PARK_NEAR_M = 0.15
+DOCKED_NEAR_M = 0.05  # 주차 마커 도킹으로 칸에 붙었다(칸 입구 E-n은 0.137 떨어져 있다)
 # 바퀴 추적에서 주차 자리에 들어섰다고 보는 거리. 지나가기만 한 로봇을 세지 않게 더 좁다
 LAP_PARK_M = 0.10
 ON_THE_WAY = ("TO_WORK", "TO_OUTBOUND")  # 스테이션으로 가는 중이거나 그 줄에 선 로봇의 task_type
@@ -56,9 +57,10 @@ class Laps:
             if robot in self.scenario.gone_robots:
                 continue
             pose = self.poses.get(robot)
-            # 주차 마커 도킹(S7-4) 뒤에는 DOCKED로 쉰다
+            # 주차 마커 도킹(S7-4) 뒤에는 DOCKED로 쉰다. 그때는 칸에 붙어 있어야 한다
             if pose is None or pose[2] not in ("IDLE", "DOCKED"):
                 return False
-            if not self._parked_at(*self._position(robot)):
+            near = DOCKED_NEAR_M if pose[2] == "DOCKED" else PARK_NEAR_M
+            if not self._parked_at(*self._position(robot), near):
                 return False
         return True
