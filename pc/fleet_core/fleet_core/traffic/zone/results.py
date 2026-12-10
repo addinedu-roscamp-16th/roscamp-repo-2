@@ -220,6 +220,7 @@ class Results:
         if m.off_node is None or goal.mode != NAV_GOAL:
             m.attempts = 0
         m.not_sent_warned = False
+        m.heard_since_success = False  # 끝난 뒤 새 보고를 따로 본다(도크 앞 자리 방향)
         m.node, m.off_node = goal.end, None
         m.avoid.behind_since = None
         if m.route is not None:

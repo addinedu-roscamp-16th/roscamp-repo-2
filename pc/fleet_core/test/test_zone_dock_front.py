@@ -253,3 +253,55 @@ def test_a_failed_turn_at_the_front_is_not_taken_for_facing_the_marker():
     assert "GOAL_RETRY" in world.codes("pode1")
     assert world.run_until(lambda: parked(world, "pode1"), 60.0), world.log[-30:]
     assert len(world.sent(MoveCmd, "pode1")) == 2 and len(world.sent(DockCmd, "pode1")) == 1
+
+
+def turns(world, robot):
+    """보낸 이동 명령(조각 하나씩, 또는 order의 첫 update)."""
+    from fleet_core.common.commands import MoveCmd, MoveOrderCmd
+    return [c for c in world.sent((MoveCmd, MoveOrderCmd), robot)
+            if not isinstance(c, MoveOrderCmd) or c.update_id == 0]
+
+
+def hold(world, robot):
+    """하네스 로봇이 받은 이동을 하지 않는다."""
+    bot = world.bots[robot]
+    bot.cmd = bot.run = None
+    bot.points = []
+
+
+@pytest.mark.parametrize("order_model", [False, True])
+def test_a_turn_at_the_front_that_keeps_failing_ends_in_goal_failed(order_model):
+    """회전이 실패해 노드 위에서 '도착한 셈'이 되어 시도 수가 지워져도, 이어서 세어 한도에서 멈춘다."""
+    world = front_world(order_model, starts={"pode1": "E-1"})  # 동쪽(yaw 0)을 본다
+    aborted = set()
+
+    def abort_turns():
+        for cmd in turns(world, "pode1"):
+            if cmd.goal_id not in aborted:
+                aborted.add(cmd.goal_id)
+                hold(world, "pode1")  # 돌지 못하고 중단된다
+                world.inputs.on_move_result("pode1", cmd.goal_id, False, "NAV_ABORTED")
+        return "GOAL_FAILED" in world.codes("pode1")
+
+    assert world.run_until(abort_turns, 60.0), world.log[-30:]
+    limit = world.traffic.params.move_retry_limit
+    assert world.codes("pode1").count("GOAL_RETRY") == limit
+    assert len(aborted) == limit + 1 and not world.sent(DockCmd, "pode1")
+
+
+@pytest.mark.parametrize("order_model", [False, True])
+def test_a_turn_reported_done_before_a_fresh_state_waits_for_one(order_model):
+    """회전 성공 결과가 마지막 상태 보고보다 먼저 와도, 회전 전 방향으로 실패를 세지 않고 새 보고를 기다린다."""
+    world = front_world(order_model, starts={"pode1": "E-1"})  # 동쪽(yaw 0)을 본다
+    world.silent.add("pode1")  # 명령을 받아도 움직이지 않고, 결과 뒤 보고도 아직 오지 않았다
+    assert world.run_until(lambda: turns(world, "pode1"), 10.0), world.log[-30:]
+    turn = turns(world, "pode1")[0]
+    hold(world, "pode1")
+    world.inputs.on_move_result("pode1", turn.goal_id, True, "", 1)
+    world.step()
+    assert "GOAL_RETRY" not in world.codes("pode1") and not world.sent(DockCmd, "pode1")
+    world.bots["pode1"].yaw = -math.pi / 2  # 실제로는 돌았다
+    world.silent.discard("pode1")
+    world.step()
+    assert [c.dock_id for c in world.sent(DockCmd, "pode1")] == ["P-1"]
+    assert "GOAL_RETRY" not in world.codes("pode1")

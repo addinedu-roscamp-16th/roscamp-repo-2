@@ -68,12 +68,18 @@ class Drive:
     def _dock_from_front(self, m) -> None:
         route = m.route
         dock = route.edges[route.sent].b
+        off = abs(math.remainder(m.yaw - self.site.fronts[dock].yaw, math.tau)) > FRONT_FACING_RAD
+        if off and not m.heard_since_success:
+            return  # 선 뒤 보고를 한 번 더 듣고 정한다(회전 전 방향일 수 있다)
         self._drop_route(m)
         if not self._on_node(m):
             return  # 앞 자리에 서지 못했다: 다음 차례에 다시 짠다
-        if abs(math.remainder(m.yaw - self.site.fronts[dock].yaw, math.tau)) > FRONT_FACING_RAD:
+        if off:
+            m.attempts = m.front_misses  # 회전이 '도착한 셈'으로 끝나 지워진 시도 수를 잇는다
             self._goal_failed(m, "NOT_FACING_MARKER")  # 다음 차례에 선 자리에서 다시 돈다
+            m.front_misses = m.attempts if m.attempts <= self.params.move_retry_limit else 0
             return
+        m.front_misses = 0
         self._stop_wanting(m)
         m.docking_to = dock
         self._event("INFO", "DOCK_FRONT", f"faces the marker at {m.node}, docks into {dock}",
@@ -168,6 +174,8 @@ class Drive:
             self._dock_from_front(m)
             return
         m.docking_to = ""  # 앞 자리를 떠난다
+        if m.route.edges[m.route.sent].b != m.node:
+            m.front_misses = 0  # 다른 자리로 간다(선 자리 회전만 이어 센다)
         if self.params.use_order_model:
             self._send_order(m)
             return
