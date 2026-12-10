@@ -109,6 +109,8 @@ class ScenarioJudge(ZoneChecks, Laps, OrderChecks, Outcome):
         self._work_zones = self._station_zones("fill")
         self._out_zones = self._station_zones("swap")
         self._parking = [site.node_pose(n) for n in site.parking]
+        fronts = getattr(site, "fronts", {})  # 칸 입구(도크 앞 자리, S7-4)
+        self._bay_doors = [site.node_pose(fronts[n].node) for n in site.parking if n in fronts]
         self._last_zone: dict[str, str] = {}
         self._from_outbound: set[str] = set()
         self.direct_returns = 0

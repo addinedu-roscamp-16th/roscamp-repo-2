@@ -13,7 +13,9 @@ ON_THE_WAY = ("TO_WORK", "TO_OUTBOUND")  # 스테이션으로 가는 중이거�
 
 class Laps:
     def _parked_at(self, x: float, y: float, near: float = PARK_NEAR_M) -> bool:
-        return any(math.dist((x, y), spot) <= near for spot in self._parking)
+        gap = min((math.dist((x, y), spot) for spot in self._parking), default=math.inf)
+        door = min((math.dist((x, y), d) for d in self._bay_doors), default=math.inf)
+        return gap <= near and gap < door  # 칸 입구에 더 가까우면 아직 칸에 들지 않았다
 
 
     def _place(self, x: float, y: float, zone) -> str:
