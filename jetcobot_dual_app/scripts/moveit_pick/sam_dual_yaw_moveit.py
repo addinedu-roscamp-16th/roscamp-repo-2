@@ -719,11 +719,33 @@ def mask_rectangle_world(mask, T_wc, z_plane):
         yaw_deg=normalize_yaw_deg(np.rad2deg(np.arctan2(long[1], long[0]))),
         center_xy=np.array(rect[0], dtype=np.float64),
         length_m=length, width_m=width, aspect=length / width,
-        corners_xy=corners, vertical_cos=cosine)
+        corners_xy=corners, vertical_cos=cosine, plane_xy=plane)
+
+
+def triangle_edge_yaw(plane_xy):
+    """12-10 mnms (tetrahedron): direction of the longest edge of the smallest triangle around
+    the projected silhouette (deg, mod 180). The grip (yaw + 90) is then vertex <-> opposite edge;
+    the other two edges are +-60 deg (the approach planner tries all three)."""
+    points = (np.asarray(plane_xy, dtype=np.float64) * 1000.).astype(np.float32).reshape(-1, 1, 2)
+    _, triangle = cv2.minEnclosingTriangle(points)
+    if triangle is None or len(triangle) != 3:
+        return None
+    corners = triangle.reshape(3, 2).astype(np.float64)
+    edges = [corners[(i + 1) % 3] - corners[i] for i in range(3)]
+    edge = max(edges, key=np.linalg.norm)
+    return normalize_yaw_deg(np.rad2deg(np.arctan2(edge[1], edge[0])))
+
+
+def yaw_difference_60(a, b):
+    """Yaw difference for a 3-fold symmetric (triangle) shape, 0..30 deg."""
+    d = (float(a) - float(b)) % 60.0
+    return min(d, 60.0 - d)
 
 
 def estimate_grasp_preview(masks, T_wc_list, tri, min_points=6, arm='right', yaw_camera='auto',
-                           *, footprint_ranges=None):
+                           *, footprint_ranges=None, triangle=False):
+    """triangle (12-10, mnms): yaw = an edge of the smallest enclosing triangle instead of the
+    rectangle's long side; left/right agreement compared mod 60 deg."""
     points = triangulated_good(tri)
     if len(points) < min_points:
         return None, f'TOO FEW 3D POINTS ({len(points)})'
@@ -741,6 +763,11 @@ def estimate_grasp_preview(masks, T_wc_list, tri, min_points=6, arm='right', yaw
             if not (min_length <= candidate['length_m'] <= max_length
                     and min_width <= candidate['width_m'] <= max_width):
                 continue
+        if triangle:
+            edge_yaw = triangle_edge_yaw(candidate['plane_xy'])
+            if edge_yaw is None:
+                continue
+            candidate['yaw_deg'] = edge_yaw
         candidate['source'] = ('LEFT', 'RIGHT')[index]
         options.append(candidate)
     # A more top-down camera is not necessarily the cleaner silhouette. Compare
@@ -772,11 +799,12 @@ def estimate_grasp_preview(masks, T_wc_list, tri, min_points=6, arm='right', yaw
         return None, 'NO STABLE ORIENTATION'
 
     warnings = []
-    if axis_ratio < 1.3:
+    difference = yaw_difference_60 if triangle else yaw_difference_180
+    if axis_ratio < 1.3 and not triangle:
         warnings.append('NEAR-SYMMETRIC SHAPE: YAW UNSTABLE')
-    if pca is not None and yaw_difference_180(yaw, pca['yaw_deg']) > 30:
+    if pca is not None and not triangle and yaw_difference_180(yaw, pca['yaw_deg']) > 30:
         warnings.append('MASK YAW DIFFERS FROM SPARSE 3D PCA')
-    if len(options) >= 2 and yaw_difference_180(options[0]['yaw_deg'], options[1]['yaw_deg']) > 25:
+    if len(options) >= 2 and difference(options[0]['yaw_deg'], options[1]['yaw_deg']) > (10 if triangle else 25):
         warnings.append('LEFT/RIGHT MASK YAW DISAGREE')
     if not options:
         warnings.append('NO PLANAR MASK FOOTPRINT; PCA IS PRELIMINARY')
@@ -1078,7 +1106,7 @@ class SAMYawApp(AutoFineMixin):
         controls = ('1: chocolate | 2: Mentos | R: recapture | Q: quit'
                     if self.preview_file is not None and self.selected_object_type is None
                     else 'AUTO GRASP + LIFT | S: stop | R: recapture | Q: quit'
-                    if self.args.auto_fine and self.execute_phase in ('fine_x', 'fine_y', 'fine_done')
+                    if self.args.auto_fine and self.execute_phase in ('fine_x', 'fine_y', 'fine_j6', 'fine_done')
                     else 'S: stop | C: return | R: recapture | Q: quit'
                     if self.args.auto_fine and self.execute_phase in ('descend', 'close', 'lift', 'grasp', 'done')
                     else 'E: approach | R: recapture | Q: quit')
@@ -1092,7 +1120,8 @@ class SAMYawApp(AutoFineMixin):
             return
         if self.motion_child is not None and self.motion_child.poll() is None:
             return
-        if np.linalg.norm(self.fine_request['delta_xyz_m'][:2]) < .003:
+        if ('j6_delta_deg' not in self.fine_request and
+                np.linalg.norm(self.fine_request['delta_xyz_m'][:2]) < .003):
             axis = self.fine_request['axis']
             self.execute_phase = 'fine_done'
             self.fine_request = None
@@ -1239,7 +1268,7 @@ class SAMYawApp(AutoFineMixin):
         camera = self.cameras[0 if self.args.arm == 'left' else 1]
         if camera.is_live():
             frame = camera.frame.copy()
-            if self.args.auto_fine and self.execute_phase in ('fine_y', 'fine_x', 'fine_done'):
+            if self.args.auto_fine and self.execute_phase in ('fine_y', 'fine_x', 'fine_j6', 'fine_done'):
                 return self.auto_fine_view(frame)
             return frame
         frame = np.zeros((PANEL_H, PANEL_W, 3), dtype=np.uint8)
@@ -2364,7 +2393,7 @@ def main(*, max_state_change_deg=1.0, pause_key=False):
             elif key in (ord('o'), ord('O')):
                 app.start_open_gripper()
             elif key==ord('e'):
-                if app.execute_phase in ('fine_y', 'fine_x'):
+                if app.execute_phase in ('fine_y', 'fine_x', 'fine_j6'):
                     print('Fine alignment is automatic; E does not start a manual ROI move.', flush=True)
                 elif app.execute_phase == 'fine_done':
                     print('Fine alignment complete. Press G for grasp preview or R to recapture.', flush=True)

@@ -25,10 +25,22 @@ class PerceptionCancelled(Exception):pass
 # mnms = M&M's tetrahedron (edge 65-70 mm, height ~50 mm, pointed top): match / center on a
 # 25 mm plane (near the grip height), +-25 mm height window, top-view 68 x 59 mm footprint,
 # and the approach 30 mm higher (center z + 30 mm; the descent uses the calibrated grasp Z).
+MASK_CENTROID_EPIPOLAR_PX = 25.0   # 12-10 user, mask_centroid_trial only
+
 CLASS_PRIORS = {
     'mnms': {'object_height_mm': 25.0, 'height_tolerance_mm': 25.0,
              'length_range_m': (0.04, 0.11), 'width_range_m': (0.03, 0.09),
-             'approach_extra_mm': 30.0},
+             'approach_extra_mm': 30.0,
+             # 12-09/12-10: tetrahedron, no flat top. The +-2.5 mm top slice gave 20 x 6 mm
+             # (size check failed) or too few points (rectangle failed). Pairing skips the
+             # slice, the rectangle fit and its size check: center = median of the height-valid
+             # matches; yaw and size come from the mask step after pairing (which still checks size).
+             'top_rectangle': False,
+             # 12-10 user (가): grip yaw from the smallest enclosing triangle of the mask (an
+             # edge; grip = vertex <-> opposite edge), not the near-square rectangle.
+             'triangle_yaw': True,
+             # 12-10 user (나): no feature pair -> pair by triangulated mask centroids.
+             'mask_centroid_fallback': True},
 }
 
 
@@ -44,6 +56,36 @@ class MultiROIPerception:
 
     def top_z(self,cls):
         return self.args.floor_z_m+self.prior(cls,'object_height_mm')/1000.
+
+    def mask_centroid_trial(self,i,j,masks,cameras,cls):
+        """12-10 user (나), only when feature matching found no pair: triangulate the two mask
+        centroids (the two cameras often see different faces of a tetrahedron, or one is partly
+        hidden). Same epipolar limit and top-height window as the matches. Position may be a few
+        mm off (different silhouettes); fine alignment corrects it. Yaw comes from the mask step."""
+        centers=[]
+        for mask in (masks[0][i],masks[1][j]):
+            ys,xs=np.nonzero(mask)
+            if len(xs)==0:return None
+            centers.append(np.array([[xs.mean(),ys.mean()]],dtype=float))
+        p0,p1=centers
+        epi=float(epipolar_errors(p0,p1,cameras,self.sam.K,self.sam.DIST)[0])
+        tri=self.sam.triangulate_matches(p0,p1,cameras[0],cameras[1],1e9,0.)
+        xyz=tri['xyz_m'][0]
+        top=self.top_z(cls)
+        # 12-10 user: 25 px (not --epipolar-px 10): the two silhouettes differ, so the two
+        # centroids are not one 3D point (17:31 scan: 11.1 px for a correct pair).
+        if (not np.isfinite(xyz).all() or epi>MASK_CENTROID_EPIPOLAR_PX or
+                abs(xyz[2]-top)>self.prior(cls,'height_tolerance_mm')/1000.):
+            return None
+        tri['valid']=np.array([True])
+        trial={'left_index':i,'right_index':j,'rotation_deg':None,'matches':1,'top_height_used_mm':top*1000,
+               'matching_mode':'mask_centroid','valid_points':1,'valid_ratio':1.0,'pose_fit_points':1,
+               'eligible':True,'reason':'passed (mask centroids)','median_epipolar_px':epi,
+               'centroid_z_mm':float(xyz[2]*1000),'score':1e-3/(1+epi)}
+        preview={'center_xyz_m':np.asarray(xyz,float),'object_long_yaw_deg':0.,'closing_axis_yaw_deg':90.,
+                 'length_m':None,'width_m':None,
+                 'warnings':['POSITION FROM MASK CENTROIDS (no feature match); fine alignment corrects it']}
+        return (trial['score'],trial,preview,p0,p1,tri)
 
     def native_points(self,variant,points):
         if 'plane_patch' not in variant:return restore_points(points,variant['inverse'],variant['origin'])
@@ -194,11 +236,18 @@ class MultiROIPerception:
                             # Whole-body silhouettes projected at top height exaggerate the
                             # footprint. Fit the stereo-confirmed horizontal top instead.
                             median_z=float(np.median(points[:,2]))
-                            refined=valid&(np.abs(tri['xyz_m'][:,2]-median_z)<=.0025)
-                            selected=tri['xyz_m'][refined].copy()
-                            trial['pose_fit_points']=len(selected)
-                            if len(selected):selected[:,2]=median_z
-                            surface=planar_points_rectangle(selected,min_points=self.args.min_valid_points)
+                            top_rectangle=CLASS_PRIORS.get(cls,{}).get('top_rectangle',True)
+                            if top_rectangle:
+                                refined=valid&(np.abs(tri['xyz_m'][:,2]-median_z)<=.0025)
+                                selected=tri['xyz_m'][refined].copy()
+                                trial['pose_fit_points']=len(selected)
+                                if len(selected):selected[:,2]=median_z
+                                surface=planar_points_rectangle(selected,min_points=self.args.min_valid_points)
+                            else:
+                                length,width=sorted(span.tolist(),reverse=True)
+                                surface={'center_xy':np.median(points[:,:2],axis=0),'yaw_deg':0.,
+                                         'length_m':length,'width_m':width}
+                                trial['pose_fit_points']=count
                             preview=None;reason='No stable horizontal top rectangle'
                             if surface is not None:
                                 preview={'center_xyz_m':np.r_[surface['center_xy'],median_z],
@@ -210,8 +259,9 @@ class MultiROIPerception:
                                 length=preview.get('length_m');width=preview.get('width_m')
                                 trial['footprint_mm']=[length*1000,width*1000]
                                 if (length is None or width is None or
+                                        (top_rectangle and (
                                         not self.prior(cls,'length_range_m')[0]<=length<=self.prior(cls,'length_range_m')[1] or
-                                        not self.prior(cls,'width_range_m')[0]<=width<=self.prior(cls,'width_range_m')[1]):
+                                        not self.prior(cls,'width_range_m')[0]<=width<=self.prior(cls,'width_range_m')[1]))):
                                     trial['reason']='unstable or implausible footprint dimensions'
                                 else:
                                     error=float(np.median(np.maximum(tri['reproj_left'][valid],tri['reproj_right'][valid])))
@@ -221,6 +271,11 @@ class MultiROIPerception:
                                     trials.append((score,trial,preview,p0,p1,tri))
                             else:trial['reason']=reason
                     pair_reports.append(trial)
+                if not trials and CLASS_PRIORS.get(cls,{}).get('mask_centroid_fallback'):
+                    trial=self.mask_centroid_trial(i,j,masks,cameras,cls)
+                    pair_reports.append(trial[1] if trial else {'left_index':i,'right_index':j,
+                        'matching_mode':'mask_centroid','eligible':False,'reason':'mask centroids off the epipolar line or height'})
+                    if trial:trials.append(trial)
                 if trials:
                     best=max(trials,key=lambda x:x[0]);scores[i,j]=best[0];candidates[(i,j)]=best
         check()
@@ -266,12 +321,15 @@ class MultiROIPerception:
             # Same triangulation as the single-object UI (only the matching
             # differs): all LightGlue matches of this pair, reprojection /
             # ray-angle limits of the single UI, no epipolar/top-height filter.
-            tri=self.sam.triangulate_matches(p0,p1,cameras[0],cameras[1],
-                                             self.args.single_reproj_px,self.args.single_min_angle_deg)
+            centroid=trial.get('matching_mode')=='mask_centroid'
+            if not centroid:   # 12-10 (나): centroid pairs keep their one checked point
+                tri=self.sam.triangulate_matches(p0,p1,cameras[0],cameras[1],
+                                                 self.args.single_reproj_px,self.args.single_min_angle_deg)
             single,single_msg=self.sam.estimate_grasp_preview([masks[0][i],masks[1][j]],cameras,tri,
-                                                             self.args.single_min_valid_points,
+                                                             1 if centroid else self.args.single_min_valid_points,
                                                              footprint_ranges=(self.prior(cls,'length_range_m'),
-                                                                               self.prior(cls,'width_range_m')))
+                                                                               self.prior(cls,'width_range_m')),
+                                                             triangle=bool(CLASS_PRIORS.get(cls,{}).get('triangle_yaw')))
             yaw_by_side=None;yaw_camera=None
             if single is not None:
                 preview=dict(preview,center_xyz_m=np.asarray(single['center_xyz_m'],float),
@@ -283,6 +341,10 @@ class MultiROIPerception:
                 yaw_by_side=single['yaw_by_side'];yaw_camera=single['selected_yaw_camera']
                 progress(f'#{i+1}: mask footprint {single["length_m"]*1000:.0f} x {single["width_m"]*1000:.0f} mm '
                          f'({single["source"]})')
+            elif not CLASS_PRIORS.get(cls,{}).get('top_rectangle',True):
+                # 12-10 mnms: no rectangle yaw to fall back on -> no grasp direction.
+                progress(f'#{i+1}: mask footprint unavailable ({single_msg}); {cls} has no feature rectangle, skipped')
+                continue
             else:
                 progress(f'#{i+1}: mask footprint unavailable ({single_msg}); using feature rectangle')
             if getattr(self.args,'center_source','stereo')=='left':
@@ -312,6 +374,13 @@ class MultiROIPerception:
                                          warnings=list(preview['warnings'])+[
                                              f'center from left mask on z={top*1000:.0f} mm plane; '
                                              f'stereo center differed by {np.round(shift,1).tolist()} mm'])
+                        elif cls == 'mnms':
+                            # 12-10 user: 20:15 see_center paired an edge piece in the left
+                            # image (27 x 14 mm) with another object's cut corner in the right
+                            # image -> wrong goal. mnms: drop the pair (other zones see it).
+                            progress(f'#{i+1}: left mask footprint {length_mm:.0f} x {width_mm:.0f} mm '
+                                     'outside mnms dimensions; pair skipped')
+                            continue
                         else:
                             warning = (f'left mask footprint {length_mm:.0f} x {width_mm:.0f} mm '
                                        'outside configured dimensions; kept validated center')

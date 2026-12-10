@@ -40,7 +40,11 @@ PICK_FEEDBACK_WAIT_S = 30.0
 # (no extra small move: few-mm follow-up moves fail on this hardware). Chocobar and the
 # right arm are unchanged. Backup: ~/pinky_ws/backups/jetcobot_dual/move_right_sam_yaw.py.before_left_mentos_z_*
 # 12-09 user: mnms is gripped 2-2.5 cm above the floor -> raise the tips 19 mm (3 -> 22 mm).
-GRASP_LOWER_MM = {('left', 'mentos_pair'): 5.0, ('left', 'mnms'): -19.0, ('right', 'mnms'): -19.0}
+# 12-10 user: 1 cm lower than 12-09 (-19 -> -9 mm; tips 3 -> 12 mm above the floor).
+# 12-10: the table lives in held_object.py (the held-object model reads it too; right_place_trial
+# has another move_right_sam_yaw.py, so held_object cannot import it from here).
+from held_object import GRASP_LOWER_MM  # noqa: E402
+import grip_check  # noqa: E402
 
 
 def grasp_tcp_target_z_m(side, object_type=None):
@@ -68,6 +72,8 @@ def fine_request_argv(request_path):
             '--min-valid-points', str(data['min_valid_points']), '--execute']
     if data.get('allow_uncertain_yaw'):
         argv.append('--allow-uncertain-yaw')
+    if data.get('j6_delta_deg') is not None:     # 12-10 mnms J6 step
+        argv.extend(['--fine-j6-deg', str(data['j6_delta_deg'])])
     if data['arm'] in ('right', 'left'):
         # 2026-11-20: right SDK MoveL XY added +3.4 deg rx per move (11.7 deg
         # after 4 moves). Right uses a MoveIt joint goal at a LEVELLED TCP.
@@ -169,7 +175,8 @@ def read_target(path, args):
         yaw = float(d['closing_axis_yaw_deg'])
     if target_xyz.shape != (3,) or not np.isfinite(target_xyz).all() or not np.isfinite(yaw):
         raise ValueError('Bad target XYZ/yaw')
-    if int(d.get('valid_points', 0)) < args.min_valid_points:
+    if (d.get('matching_mode') != 'mask_centroid'     # 12-10 (나): one centroid point by design
+            and int(d.get('valid_points', 0)) < args.min_valid_points):
         raise ValueError('Too few 3D points')
     uncertain_yaw = any(
         p in w for w in d.get('warnings', [])
@@ -239,7 +246,9 @@ def main():
     ap.add_argument('--above-mm', type=float, default=40.)
     ap.add_argument('--align-dx-mm', type=float, default=None)
     ap.add_argument('--align-dy-mm', type=float, default=None)
-    ap.add_argument('--fine-axis', choices=('y', 'x'), default=None)
+    ap.add_argument('--fine-axis', choices=('y', 'x', 'j6'), default=None)
+    ap.add_argument('--fine-j6-deg', type=float, default=None,
+                    help='12-10 mnms: fine step that rotates J6 only by this many degrees')
     ap.add_argument('--fine-joint-goal', action='store_true',
                     help='Use the old joint endpoint fine move instead of SDK Cartesian XY')
     ap.add_argument('--minimal-drag', action='store_true',
@@ -612,6 +621,25 @@ def main():
         first = ('exact', '5 deg about world -y', '2.5 deg about world -y')
         candidates = ([c for name in first for c in candidates if c[0] == name] +
                       [c for c in candidates if c[0] not in first])
+        if target_data.get('object_type') == 'mnms':
+            # 12-10 user (screenshot 18-58-40): mnms only - tilts in the TCP frame. The red
+            # drawing is a rotation ABOUT the red axis (TCP x = closing axis): not allowed.
+            # Only rotations about the other horizontal TCP axis (y) are tried.
+            # 20:40 version rotated about x by mistake (21:0x right arm tilted the red way).
+            # (Replaces the 17:4x world rule "tip not toward the own base".)
+            candidates = [('exact', None, (x, y, z, w))]
+            axis = 'y' if args.tcp_closing_axis == 'x' else 'x'
+            for tilt in DESCENT_TILT_DEG:
+                for sign in (1, -1):
+                    half = math.radians(sign * tilt) / 2.0
+                    s, c = math.sin(half), math.cos(half)
+                    if axis == 'x':     # q * (s, 0, 0, c)
+                        quat = (w*s + x*c, y*c + z*s, z*c - y*s, w*c - x*s)
+                    else:               # q * (0, s, 0, c)
+                        quat = (x*c - z*s, w*s + y*c, z*c + x*s, w*c - y*s)
+                    candidates.append((f'{sign * tilt:+g} deg about TCP {axis}', tilt, quat))
+            print(f'G descent (mnms): tilts only about TCP {axis}; none about the closing axis '
+                  f'({args.tcp_closing_axis}, red).', flush=True)
         best = None
         started = time.monotonic()   # 12-07 user decision: time log only
         for number, (label, tilt, quat) in enumerate(candidates, 1):
@@ -786,6 +814,16 @@ def main():
                 print(f'Fine ROI: using current measured arm pose after {mismatch:.1f} deg change.', flush=True)
             if args.phase in ('descend', 'grasp'):
                 print(f'G descent: using current measured arm pose; last recorded endpoint difference={mismatch:.1f} deg.', flush=True)
+            if args.phase == 'align' and args.fine_axis == 'j6':
+                # 12-10 user (mnms): J6 only, the other joints stay as measured.
+                joint = f'{args.arm}_6_Joint'
+                goal = dict(current)
+                goal[joint] = current[joint] + math.radians(args.fine_j6_deg)
+                fine_command_attempted = True
+                print(f'FINE J6: {math.degrees(current[joint]):.1f} -> '
+                      f'{math.degrees(goal[joint]):.1f} deg', flush=True)
+                run_joint_goal(goal, 'FINE J6 GOAL')
+                return 0
             if args.phase == 'align':
                 delta_mm = np.array([args.align_dx_mm, args.align_dy_mm], dtype=float)
                 if not np.isfinite(delta_mm).all() or not 1. <= np.linalg.norm(delta_mm) <= 80.01:
@@ -1322,7 +1360,26 @@ def main():
                     names=['robot_description_semantic'])), 8.0)
                 center = parse_see_center(response.values[0].string_value)[args.arm]
                 run_joint_goal(ik_goal(lift_pos, quat, current), 'PICK LIFT JOINT GOAL')
+                if target_data.get('grasp_experiment'):
+                    # 12-10 EXPERIMENT ONLY (multi_pick/sam_multi_grasp_experiment.py): stay at
+                    # the lift height for the next manual E / G.
+                    print('EXPERIMENT: lifted 5 cm; staying here (no see_center).', flush=True)
+                    return 0
+                # 12-10 (fleet only; the app writes target 'grip_check'): grip check after the
+                # 5 cm lift (missed) and at see_center (dropped). See grip_check.py.
+                grip = target_data.get('grip_check')
+                spin = lambda t: rclpy.spin_once(node, timeout_sec=t)  # noqa: E731
+                if grip and grip_check.grip_state(node, args.arm, spin, 'after lift') == 'empty':
+                    grip_check.release(node, args.arm, spin, await_future)
+                    if int(grip.get('attempt', 1)) >= 2:   # 2nd/3rd miss: wait at see_center
+                        run_joint_goal(center, 'PICK RETURN TO SEE_CENTER (nothing held)')
+                    print(f'PICK MISSED (attempt {grip.get("attempt", 1)}).', flush=True)
+                    return grip_check.GRIP_EMPTY_EXIT
                 run_joint_goal(center, 'PICK RETURN TO SEE_CENTER')
+                if grip and grip_check.grip_state(node, args.arm, spin, 'at see_center') == 'empty':
+                    grip_check.release(node, args.arm, spin, await_future)
+                    print('PICK DROPPED before see_center.', flush=True)
+                    return grip_check.GRIP_DROPPED_EXIT
                 print('PICK COMPLETE: holding object at see_center.', flush=True)
                 return 0
             try:

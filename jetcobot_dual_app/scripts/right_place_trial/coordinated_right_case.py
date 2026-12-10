@@ -716,6 +716,8 @@ def main():
     parser.add_argument('--checkpoint', type=Path,
                         help='Record completed placement stages for the scheduler')
     parser.add_argument('--transport-stage', choices=('enter', 'return'))
+    parser.add_argument('--grip-check', action='store_true',
+                        help='12-10 fleet: check the gripper at pre_place (enter stage)')
     parser.add_argument('--go-file', type=Path,
                         help='12-03 prestart: connect first, then wait for this file '
                              '(the app writes it when this B stage is due)')
@@ -878,6 +880,15 @@ def main():
             from rclpy.serialization import serialize_message
             args.checkpoint.with_suffix('.cdr').write_bytes(serialize_message(preplace_forward['result']))
             checkpoint('at_pre_place')
+            if args.grip_check:
+                # 12-10 (fleet only): dropped while carrying? (grip_check.py). The checkpoint
+                # above stays, so the app's B return runs as after a placement.
+                import grip_check
+                spin = lambda t: coord.ros.spin_once(coord.node, timeout_sec=t)  # noqa: E731
+                if grip_check.grip_state(coord.node, arm, spin, 'at pre_place') == 'empty':
+                    grip_check.release(coord.node, arm, spin, coord.wait)
+                    print('CARRY DROPPED before pre_place.', flush=True)
+                    return grip_check.GRIP_DROPPED_EXIT
             return 0
         if via_preplace:
             preplace_descend(coord, case_xy, rim_z_mm, arm)

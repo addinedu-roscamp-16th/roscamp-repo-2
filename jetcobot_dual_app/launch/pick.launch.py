@@ -67,7 +67,7 @@ def generate_launch_description():
                               description='fleet goal: fewer seen than ordered -> pick none (RQ-H6)'),
         DeclareLaunchArgument('fleet', default_value='false', choices=['true', 'false'],
                               description='team fleet link (auto execute)'),
-        DeclareLaunchArgument('args', default_value='--stereo-fixed-see-center --yolo-classes chocolate_bar mentos',  # 12-01 mentos
+        DeclareLaunchArgument('args', default_value='--stereo-fixed-see-center --yolo-classes chocolate_bar mentos mnms',  # 12-01 mentos, 12-09 mnms (v8)
                               description='extra arguments, one string'),
         OpaqueFunction(function=_app),
     ])

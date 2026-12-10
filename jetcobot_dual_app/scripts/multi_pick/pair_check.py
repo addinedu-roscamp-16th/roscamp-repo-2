@@ -115,7 +115,10 @@ class PairChecker:
         yaw = float((obj.get('yaw_by_side') or {}).get(side, {}).get(
             'closing_axis_yaw_deg', obj['closing_axis_yaw_deg']))
         found = []
-        for flip in (0.0, 180.0):
+        # 12-10: mnms (tetrahedron) has three grip directions, 60 deg apart (approach tries all).
+        flips = ((0.0, 60.0, 120.0, 180.0, 240.0, 300.0) if obj.get('class_name') == 'mnms'
+                 else (0.0, 180.0))
+        for flip in flips:
             quaternion, _ = closing_axis_to_tcp_orientation(yaw + flip, self.closing_axis,
                                                             self.yaw_offset_deg)
             seed = _see_center()

@@ -4,11 +4,14 @@ chocobar:
   kind: box
   size_mm: [90.0, 35.0, 15.0]
 
-# 12-09 user: M&M's tetrahedron (edge 65-70 mm, height ~50 mm), as its bounding box for now.
+# 12-09 user: M&M's tetrahedron (edge 65-70 mm, height ~50 mm).
 # Local X = one triangle edge (68), Y = vertex <-> opposite edge (59, the gripping direction).
+# 12-10 user (나): two stacked boxes instead of the 68 x 59 x 50 bounding box (too big at the
+# gripper). The cross-section halves at mid-height, so: bottom half the full triangle's box,
+# top half 34 x 30. Symmetric, so it does not depend on which side the triangle vertex is.
 mnms:
-  kind: box
-  size_mm: [68.0, 59.0, 50.0]
+  kind: stacked_boxes
+  boxes_mm: [[68.0, 59.0, 25.0], [34.0, 30.0, 25.0]]   # [X, Y, Z], bottom to top
 
 mentos_pair:
   kind: two_cylinders

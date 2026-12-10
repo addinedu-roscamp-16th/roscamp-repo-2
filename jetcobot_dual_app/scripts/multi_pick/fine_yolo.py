@@ -16,6 +16,31 @@ from left_detail import WrapperDetector
 FINE_CONF = 0.3   # close-up frames scored 0.40 - 0.92 on the 11-30 stop images
 
 
+
+def mnms_triangle(mask):
+    """cv2.minEnclosingTriangle of the largest mask contour, (3, 2) float px; None if empty."""
+    contours, _ = cv2.findContours(mask.astype(np.uint8), cv2.RETR_EXTERNAL,
+                                   cv2.CHAIN_APPROX_SIMPLE)
+    if not contours:
+        return None
+    _, triangle = cv2.minEnclosingTriangle(max(contours, key=cv2.contourArea).astype(np.float32))
+    return triangle.reshape(3, 2)
+
+
+def mnms_edge_tilt_deg(mask):
+    """12-10 user: mnms grips when it looks like a right triangle in the fine camera: one edge
+    from the top vertex runs straight down (screenshots 18-50-21: left edge 0 deg, 19-02-41:
+    right edge 2 deg). Returns that edge's angle from vertical in degrees (the one of the two
+    edges from the top vertex nearer to vertical; + = its lower end lies right of the vertex),
+    from cv2.minEnclosingTriangle of the largest mask contour. None without a contour."""
+    points = mnms_triangle(mask)
+    if points is None:
+        return None
+    top = int(np.argmin(points[:, 1]))
+    tilts = [math.degrees(math.atan2(p[0] - points[top][0], p[1] - points[top][1]))
+             for k, p in enumerate(points) if k != top]
+    return float(min(tilts, key=abs))
+
 class YoloFineDetector(WrapperDetector):
     """Subclass only so auto_fine passes prefer_xy (isinstance check)."""
 
@@ -26,9 +51,9 @@ class YoloFineDetector(WrapperDetector):
         self.conf = conf
         names = {int(k): v for k, v in model.names.items()}
         self.class_ids = [k for k, v in names.items() if v == class_name]
-        # 12-09 user (가): a triangle is not 180 deg symmetric, so the box centre / top row moves
-        # with the vertex direction. mnms uses the mask centroid for both x and y.
-        self.centroid = class_name == 'mnms'
+        # 12-10 user: mnms aims its topmost vertex (topmost mask row, mean x on that row)
+        # at the BEST point (was the mask centroid, 12-09).
+        self.vertex = class_name == 'mnms'
         if not self.class_ids:
             raise ValueError(f'YOLO model has no {class_name} class')
 
@@ -54,12 +79,20 @@ class YoloFineDetector(WrapperDetector):
                 continue
             top_y = min(y for _, y in tops)
             top_clipped = top_y <= 3
-            if self.centroid:
+            if self.vertex:
+                # 12-10 21:15 the enclosing-triangle corner was tried as the vertex and reverted
+                # (21:25 user: the triangle is wrong too often). Topmost mask pixel again; the
+                # triangle is still drawn (J6 tilt uses it).
                 ys, xs = np.nonzero(mask)
-                cx, cy = float(xs.mean()), float(ys.mean())
+                vy = int(ys.min())
+                vx = float(xs[ys == vy].mean())
+                v_clipped = vy <= 3
+                triangle = mnms_triangle(mask)
+                edge_tilt = mnms_edge_tilt_deg(mask)
             candidates.append({
-                'x': cx if self.centroid else (x0 + x1) / 2.0,
-                'y': cy if self.centroid else (0.0 if top_clipped else float(top_y)),
+                'x': vx if self.vertex else (x0 + x1) / 2.0,
+                'y': ((0.0 if v_clipped else float(vy)) if self.vertex
+                      else (0.0 if top_clipped else float(top_y))),
                 'top_x': float(np.mean([x for x, y in tops if y == top_y])),
                 'box': (x0, y0, x1 - x0, y1 - y0),
                 'edge': tops,
@@ -67,6 +100,11 @@ class YoloFineDetector(WrapperDetector):
                 'edge_spread': float(np.percentile([y for _, y in tops], 90) -
                                      np.percentile([y for _, y in tops], 10)),
                 'top_clipped': top_clipped,
+                # 12-10 mnms: mask centre x; vertex left of it = upper-left diagonal
+                'mask_cx': float(np.nonzero(mask)[1].mean()) if self.vertex else None,
+                # 12-10 mnms: tilt of the near-vertical triangle edge (J6 rotation step)
+                'edge_tilt_deg': edge_tilt if self.vertex else None,
+                'triangle': triangle.tolist() if self.vertex else None,   # 12-10: drawn in the view
                 'mask': mask,
             })
         if not candidates:

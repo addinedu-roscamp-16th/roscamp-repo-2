@@ -453,6 +453,12 @@ class ScanApp(base.MultiApp):
 
     def poll_motion(self):
         self._idle_scan_tick()
+        if self.fleet is not None and self.motion_child is None:
+            # 12-10 16:11: a fleet goal started the scan inside the base poll (_fleet_tick); the
+            # adopted see_left worker ended during the centre recognition and the base poll
+            # below took its exit -> the scan never went on. Take the goal here first, so the
+            # scan branch below owns the worker from this same poll.
+            self._fleet_tick()
         if (self.motion_stage == SCAN_STAGE and self.motion_child is not None and
                 not self.operator_paused):
             if self.fleet is not None:

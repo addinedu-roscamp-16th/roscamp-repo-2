@@ -7,5 +7,7 @@
 # 다른 상품은 인식을 켤 때 '코드: 클래스' 줄을 더한다 (mentos · mygummy · choco_ball · bungeo_cake).
 kinds:
   choco_bar: chocolate_bar
+  mentos: mentos        # 12-07 시험에서 쓰던 줄(커밋 안 된 채 12-09 reset으로 사라짐) 12-10 복구
+  mnms: mnms            # 2026-12-10: M&M's 정사면체 (팀 코드 mnms, YOLO v9 클래스 mnms)
 
 # 2026-12-02: 이어서 하기(arm_resume, 임시 /{arm}/resume_arm)는 contract 1.3 /{arm}/set_pause로 바뀌어 지웠다.

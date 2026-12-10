@@ -364,8 +364,8 @@ class DualAApp(_LaneState, LaneApp):
         held = super()._fleet_held_classes()
         base = len([job for job in self.held_jobs if not job.get('fleet_released')])
         for side in ('left', 'right'):
-            if side == current:
-                continue
+            if side == current or not self._lanes[side]:
+                continue    # 12-10: an arm never used since start has no state (AttributeError)
             self._lane = side
             try:
                 held += super()._fleet_held_classes()[base:]
@@ -413,10 +413,11 @@ class DualAApp(_LaneState, LaneApp):
         # zone only, and a bar seen from see_center is 'center' even on the right side.
         # 12-07 17:52 (user): for the pair each arm's own zone first (centre-first is the order
         # without a pair); then the rest in the arm's usual order.
+        # 12-10: finger on a neighbour (finger_clearance) -> after every clear object
         lefts = sorted(self._arm_order([o for o in pool if reach_of(o)['left']], 'left'),
-                       key=lambda o: o.get('zone') != 'left')
+                       key=lambda o: (bool(o.get('finger_blocked')), o.get('zone') != 'left'))
         rights = sorted(self._arm_order([o for o in pool if reach_of(o)['right']], 'right'),
-                        key=lambda o: o.get('zone') != 'right')
+                        key=lambda o: (bool(o.get('finger_blocked')), o.get('zone') != 'right'))
         started = time.monotonic()
         for left in lefts:
             for right in rights:
@@ -608,8 +609,9 @@ class DualAApp(_LaneState, LaneApp):
 
     # ---------------------------------------------- B / background with the pair (3a)
     def _finish_custom(self, child, stage):
-        if (MULTI.concurrent_pick_place and stage == 'STAGE2_ENTER' and child.returncode == 0
-                and self.held_jobs):
+        # 12-10: also when the item was found dropped at pre_place (grip check, B return next)
+        if (MULTI.concurrent_pick_place and stage == 'STAGE2_ENTER' and
+                child.returncode in (0, base.GRIP_DROPPED_EXIT) and self.held_jobs):
             arm = self.held_jobs[0]['arm']
             if arm in self.work.owners and self.work.pick_owner != arm:
                 self.work.release(arm)   # the old check sees the current arm (still in A)
@@ -848,6 +850,12 @@ class DualAApp(_LaneState, LaneApp):
             if self.place_next is not None and self.place_next is not saved:
                 self._drop_place_next('not this C')        # other arm / folder
             self.place_next = saved
+
+    def _grip_drop_c_prestart(self, arm):
+        # 12-10: the C worker prestarted at B enter start sits in c_next here.
+        if self.c_next is not None and self.c_next['arm'] == arm:
+            self._drop_c_next('nothing held at pre_place')
+        super()._grip_drop_c_prestart(arm)
 
     def _drop_c_next(self, why):
         if self.c_next is None:

@@ -78,6 +78,50 @@ class AutoFineMixin:
         return (PRESET_BEST_X, PRESET_BEST_TOP_Y, DEFAULT_X_TOL,
                 DEFAULT_Y_UP, DEFAULT_Y_DOWN)
 
+    def _auto_fine_ok(self, stable):
+        self.execute_phase = 'fine_done'
+        self.fine_request = None
+        self.auto_fine_paused = True
+        self.auto_fine_ok = True
+        self.auto_grasp_ready_at = time.monotonic() + .75
+        self.status = (f'AUTO FINE OK x={stable[0]:.1f} top={stable[1]:.1f}'
+                       ' - AUTO GRASP STARTING')
+        self._fine_wait_print('fine OK')
+        print(self.status, flush=True)
+
+    def auto_fine_j6_deg(self, detection):
+        """12-10 mnms: J6 rotation (deg) to send before the x/y steps; None = no rotation."""
+        return None
+
+    def start_auto_fine_rotate(self, j6_deg, side_index):
+        """12-10 user (mnms): rotate J6 only, then re-detect (same worker as the x/y steps)."""
+        self._fine_wait_print(f'move {self.auto_fine_moves + 1} (J6)')
+        _, joints, _ = self.live_poses.snapshot()
+        self.execute_phase = 'fine_j6'
+        self.fine_request = dict(axis='j6', j6_delta_deg=float(j6_deg), delta_xyz_m=[0., 0., 0.],
+            target_pixel_xy=[0., 0.], roi_xyxy=(0, 0, 0, 0),
+            start_joints_rad=joints[side_index].tolist(), target_file=str(self.preview_file),
+            arm=self.args.arm, group=self.args.group, tip_link=self.args.tip_link,
+            above_mm=self.args.above_mm, yaw_camera=self.args.yaw_camera,
+            move_action=self.args.move_action, execute_action=self.args.execute_action,
+            display_topic=self.args.display_topic,
+            tcp_closing_axis=self.args.tcp_closing_axis,
+            yaw_offset_deg=self.args.yaw_offset_deg,
+            max_joint_change_deg=self.args.max_joint_change_deg,
+            max_state_change_deg=self.args.max_state_change_deg,
+            min_valid_points=self.args.min_valid_points,
+            allow_uncertain_yaw=self.args.allow_uncertain_yaw)
+        self.auto_fine_moves += 1
+        print(f'AUTO FINE J6 move {self.auto_fine_moves}: J6 {j6_deg:+.1f} deg', flush=True)
+        self.start_fine()
+        self.auto_fine_detection = None
+        self.auto_fine_stable = None
+        self.auto_fine_mask = None
+
+    def auto_fine_best_x_choices(self):
+        """12-10: extra BEST X values (the nearest one to the object is used). None = profile."""
+        return ()
+
     def reset_auto_fine(self, clear_moves=False):
         self.auto_fine_filter.reset()
         self.auto_fine_detection = None
@@ -185,21 +229,23 @@ class AutoFineMixin:
 
         # The allowed position of (wrapper center X, top edge Y).
         best_x, best_y, x_tol, y_up, y_down = self.auto_fine_profile()
-        left = round(best_x - x_tol)
-        right = round(best_x + x_tol)
+        # 12-10: mnms accepts mirrored BEST X values -> draw a box for each.
+        best_xs = self.auto_fine_best_x_choices() or (best_x,)
         top = round(best_y - y_up)
         bottom = round(best_y + y_down)
         allowed = (225, 225, 225)  # dashed white
-        for a, b in (((left, top), (right, top)),
-                     ((right, top), (right, bottom)),
-                     ((right, bottom), (left, bottom)),
-                     ((left, bottom), (left, top))):
-            dashed_line(image, a, b, allowed, thickness=2)
-
-        # BEST X and Y are solid blue lines.
         best = (220, 110, 45)
-        cv2.line(image, (round(best_x), 0),
-                 (round(best_x), 479), best, 1, cv2.LINE_AA)
+        for box_x in best_xs:
+            left = round(box_x - x_tol)
+            right = round(box_x + x_tol)
+            for a, b in (((left, top), (right, top)),
+                         ((right, top), (right, bottom)),
+                         ((right, bottom), (left, bottom)),
+                         ((left, bottom), (left, top))):
+                dashed_line(image, a, b, allowed, thickness=2)
+            # BEST X and Y are solid blue lines.
+            cv2.line(image, (round(box_x), 0),
+                     (round(box_x), 479), best, 1, cv2.LINE_AA)
         cv2.line(image, (0, round(best_y)),
                  (639, round(best_y)), best, 1, cv2.LINE_AA)
 
@@ -217,6 +263,10 @@ class AutoFineMixin:
                      current_color, 1, cv2.LINE_AA)
             cv2.line(image, (0, current_y), (639, current_y),
                      current_color, 1, cv2.LINE_AA)
+            if detection.get('triangle'):
+                # 12-10 mnms: enclosing triangle (yellow); its top corner is the judged vertex.
+                cv2.polylines(image, [np.round(np.asarray(detection['triangle'])).astype(np.int32)],
+                              True, (0, 230, 255), 2, cv2.LINE_AA)
             # Detection anchor: wrapper center X and detected top edge Y.
             anchor = (round(detection['x']), round(detection['y']))
             cv2.circle(image, anchor, 5, (0, 0, 220), -1, cv2.LINE_AA)
@@ -236,6 +286,14 @@ class AutoFineMixin:
         direction_sign = self.fine_direction_signs[axis]
         delta = model_delta * direction_sign
         if np.linalg.norm(delta[:2]) < .003:
+            if getattr(self.auto_fine_detector, 'vertex', False) and not search:
+                # 12-10 user (가), mnms only: the narrow y range (202..240) left the vertex a
+                # few px out while the move was under 3 mm -> treat as aligned (the same as
+                # start_fine's 'ALREADY CENTERED') instead of pausing both arms.
+                print(f'AUTO FINE: {axis.upper()} move {(delta[:2]*1000).round(2).tolist()} mm is '
+                      'below 3 mm -> fine OK (mnms).', flush=True)
+                self._auto_fine_ok(self.auto_fine_stable)
+                return
             raise ValueError('calculated fine movement below 3 mm')
         self.execute_phase = f'fine_{axis}'
         self.fine_request = dict(axis=axis, delta_xyz_m=delta.tolist(),
@@ -346,23 +404,34 @@ class AutoFineMixin:
                     self._auto_fine_diag_print()
                     self.pause_auto_fine('selected object not stable within 20 s')
                 return
+            j6_deg = self.auto_fine_j6_deg(detection)
+            if j6_deg is not None:     # 12-10 mnms: make the edge vertical first
+                self.start_auto_fine_rotate(j6_deg, side_index)
+                return
+            choices = self.auto_fine_best_x_choices()
+            if choices:     # 12-10 mnms: mirrored BEST X
+                # 12-10 user: vertex left of the mask centre (upper-left diagonal) -> left
+                # range, right of it -> right range; equal -> the nearer one.
+                mask_cx = detection.get('mask_cx') if detection is not None else None
+                if mask_cx is not None and stable[0] != mask_cx:
+                    best_x = min(choices) if stable[0] < mask_cx else max(choices)
+                else:
+                    best_x = min(choices, key=lambda c: abs(stable[0] - c))
             target = {'x': best_x, 'y': best_y}
             status, ok_x, ok_y = tolerance_status(stable, target,
                 x_tol, y_up, y_down)
             if status == 'OK':
-                self.execute_phase = 'fine_done'
-                self.fine_request = None
-                self.auto_fine_paused = True
-                self.auto_fine_ok = True
-                self.auto_grasp_ready_at = time.monotonic() + .75
-                self.status = (f'AUTO FINE OK x={stable[0]:.1f} top={stable[1]:.1f}'
-                               ' - AUTO GRASP STARTING')
-                self._fine_wait_print('fine OK')
-                print(self.status, flush=True)
+                self._auto_fine_ok(stable)
                 return
             axis = 'y' if not ok_y else 'x'
             x, y, w, h = detection.get('box', detection.get('bbox'))
             roi = (x, y, x + w, y + h)
+            if getattr(self.auto_fine_detector, 'vertex', False):
+                # 12-10 mnms: move the top vertex (the judged point), not the box centre.
+                # 2 x 1 px ROI at the vertex, like the Mentos search's virtual ROI.
+                vx = min(max(round(stable[0]) - 1, 0), 638)
+                vy = min(max(round(stable[1]), 0), 479)
+                roi = (vx, vy, vx + 2, vy + 1)
             self.start_auto_fine_move(axis, roi,
                 np.array([best_x, best_y], dtype=float), side_index)
         except (RuntimeError, ValueError, KeyError, OSError) as exc:

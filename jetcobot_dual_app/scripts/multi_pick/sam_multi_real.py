@@ -66,16 +66,17 @@ import numpy as np  # noqa: E402
 
 import sam_dual_yaw_moveit as sam  # noqa: E402
 from move_right_sam_yaw import FINE_PRE_MOTION_RETRY_EXIT, GRASP_FLOOR_Z_MM  # noqa: E402
+from grip_check import GRIP_DROPPED_EXIT, GRIP_EMPTY_EXIT  # noqa: E402
 from multi_roi_perception import MultiROIPerception  # noqa: E402
 from state_machine import WorkState, alternating_assignments  # noqa: E402
 from stereo_self_correct import correct_right_rotation  # noqa: E402
 
 MAX_ROIS = 12
 TABLE_MARKERS_PATH = HERE.parent / 'moveit_pick' / 'calibration' / 'table_markers.json'
-# Newest model folder that has a best.pt: v5 (11-30, bar_mantos.v5i: scan poses +
-# close-up frames) -> v2 (bar_mantos.v2i) -> v1.
+# Newest model folder that has a best.pt first: v9 (12-10, bar_mantos_v9_merged: v6 scan poses +
+# bar_mantos2.v3i close-ups, chocolate_bar / mentos / mnms) -> v8 -> ... -> v1.
 _YOLO_RELS = [Path('models') / name / 'best.pt'
-              for name in ('bar_mentos_yolo26s_seg_v7', 'bar_mentos_yolo26s_seg_v6', 'bar_mentos_yolo26s_seg_v5', 'bar_mentos_yolo26s_seg_v2',
+              for name in ('bar_mentos_yolo26s_seg_v9', 'bar_mentos_yolo26s_seg_v8', 'bar_mentos_yolo26s_seg_v7', 'bar_mentos_yolo26s_seg_v6', 'bar_mentos_yolo26s_seg_v5', 'bar_mentos_yolo26s_seg_v2',
                            'bar_mentos_yolo26s_seg')]
 DEFAULT_YOLO_WEIGHTS = next(
     (root / rel for rel in _YOLO_RELS
@@ -670,7 +671,8 @@ class MultiApp(sam.SAMYawApp):
             def side_score(obj):
                 xy = np.asarray(obj['center_xyz_mm'][:2], float)
                 return np.linalg.norm(xy - bases[arm]) - np.linalg.norm(xy - bases[other])
-            best = min(remaining, key=side_score)
+            # 12-10: finger on a neighbour (finger_clearance, lane apps) -> last
+            best = min(remaining, key=lambda obj: (bool(obj.get('finger_blocked')), side_score(obj)))
             remaining.remove(best)
             queue.append(dict(best, assigned_arm=arm))
         return queue
@@ -781,6 +783,8 @@ class MultiApp(sam.SAMYawApp):
             'yaw_view_details': {},
             'object_long_yaw_deg': long_yaw,
             'valid_points': int(obj['valid_points']),
+            # 12-10 (나): 'mask_centroid' = one triangulated point, no feature matches
+            'matching_mode': obj.get('matching_mode'),
             'warnings': list(obj.get('warnings', [])) + [
                 'multi-object queue: recognised once at the first capture'],
             'capture_time_unix': time.time(),
@@ -1150,7 +1154,9 @@ class MultiApp(sam.SAMYawApp):
         if stage == 'STAGE2_ENTER':
             return workers / 'coordinated_right_case.py', [
                 '--execute', '--place', '--from-pick', '--transport-stage', 'enter',
-                '--arm', side, '--checkpoint', checkpoint]
+                '--arm', side, '--checkpoint', checkpoint,
+                # 12-10 (fleet only): grip check at pre_place (grip_check.py)
+                *(['--grip-check'] if self.fleet_goal is not None else [])]
         if stage == 'STAGE2_RETURN':
             return workers / 'coordinated_right_case.py', [
                 '--execute', '--transport-stage', 'return', '--arm', side,
@@ -1227,6 +1233,12 @@ class MultiApp(sam.SAMYawApp):
 
     def start_grasp(self, automatic=False):
         before = self.motion_child
+        if self.fleet_goal is not None and self.preview_file is not None:
+            # 12-10 (fleet only): the grasp worker checks the gripper after the 5 cm lift and
+            # at see_center (grip_check.py); attempt = this object's try (misses + 1).
+            target = json.loads(self.preview_file.read_text())
+            target['grip_check'] = {'attempt': int((self.active_object or {}).get('grip_misses', 0)) + 1}
+            self.preview_file.write_text(json.dumps(target, indent=2, ensure_ascii=False))
         super().start_grasp(automatic=automatic)
         if (self.motion_child is not None and self.motion_child is not before and
                 self.active_arm is not None and self.preview_file is not None):
@@ -1271,6 +1283,9 @@ class MultiApp(sam.SAMYawApp):
             self.motion_stage = None
         code = child.returncode
         print(f'STATE {stage} worker exit={code}', flush=True)
+        if code == GRIP_DROPPED_EXIT and stage == 'STAGE2_ENTER' and self.held_jobs:
+            self._grip_dropped_at_pre_place(self.held_jobs[0])
+            return
         if code != 0:
             self.bg_waiting = False
             self.pause_motion(f'{stage} worker exit={code}', stage=stage)
@@ -1635,7 +1650,8 @@ class MultiApp(sam.SAMYawApp):
         elif goal['canceled'] and self.operator_paused:
             self._fleet_end(False, placed, 'CANCELED')
         elif goal.get('returned'):
-            # 11-27 fleet note: PICK_FAILED / ARM_FAULT are not sent for now; wait for [재개].
+            # 11-27 fleet note: ARM_FAULT is not sent; wait for [재개]. (12-10: PICK_FAILED is
+            # sent at the normal goal end after a 3rd miss, see below.)
             return
         elif self.operator_paused:
             # 11-27 user decision (나) + meeting: any pause (P, worker failure, fine failure)
@@ -1649,7 +1665,12 @@ class MultiApp(sam.SAMYawApp):
             short = any(found_by.get(cls, 0) < n for cls, n in goal['need_by'].items())
             # 11-27 fleet note: out of stock or not recognised is unknown -> RECOGNITION_ERROR.
             # 11-27 arm-fleet contract 2nd ed.: success = every item of the goal was handled.
-            self._fleet_end(not short, placed, 'RECOGNITION_ERROR' if short else '',
+            # 12-10 (fleet reply): a drop (uncertain) or a 3rd miss -> success=false;
+            # reason PICK_FAILED when an item was skipped after 3 misses.
+            failed = bool(goal.get('pick_failed'))
+            dropped = bool(goal.get('dropped'))
+            reason = ('PICK_FAILED' if failed else 'RECOGNITION_ERROR' if short else '')
+            self._fleet_end(not (short or failed or dropped), placed, reason,
                             missing_by=goal.get('short_missing'))
 
     def _fleet_end(self, success, placed, reason, missing_by=None):
@@ -1909,6 +1930,25 @@ class MultiApp(sam.SAMYawApp):
         arm, failed = self.active_arm, self.active_object
         if failed is None:
             return False
+        # 12-10 user (가): 20:51 the left plan failed only because a MoveIt service did not
+        # answer in 5 s (both arms planning); the object then went to the right arm, which
+        # cannot reach it -> PAUSED. A timeout plans the same arm once more instead.
+        try:
+            plan_log = (self.preview_file.parent / 'moveit_plan.log').read_text(errors='replace')
+        except (OSError, AttributeError):
+            plan_log = ''
+        if 'ROS service/action timed out' in plan_log and not failed.get('plan_timeout_retried'):
+            failed['plan_timeout_retried'] = True
+            if self.work.pick_owner == arm:
+                self.work.pick_owner = None
+            self.work.arms[arm] = 'idle'
+            self.queue.insert(0, failed)
+            print(f'STATE: {arm} plan for {failed["id"]} timed out (MoveIt service); '
+                  f'planning it with {arm} once more.', flush=True)
+            self.active_object = None
+            self.active_arm = None
+            super().reset()
+            return True
         other = 'right' if arm == 'left' else 'left'
         tried = set(failed.get('plan_failed_arms', ())) | {arm}
         failed['plan_failed_arms'] = sorted(tried)
@@ -1938,6 +1978,92 @@ class MultiApp(sam.SAMYawApp):
         self.active_arm = None
         super().reset()  # per-object UI state only; queue and work state are kept
         return True     # poll_motion starts the next object when its arm is free
+
+    # ------------------------------------------------ 12-10 grip check (fleet only)
+    # Fleet reply 2026-12-10 (회신_Phody_잡기실패_처리): never PAUSED for these; the other arm
+    # keeps working, the goal ends when the queue is done (success=false, see goal end).
+    def _fleet_drop(self, class_name):
+        """A held item was dropped while carrying -> FillBasket.uncertain."""
+        goal = self.fleet_goal
+        if goal is not None:
+            goal['dropped'] = goal.get('dropped', 0) + 1
+            self._fleet_count(goal['dropped_by'], [class_name])
+
+    def _grip_result(self, code):
+        """Grasp worker: nothing held after the 5 cm lift (EMPTY) or at see_center (DROPPED)."""
+        arm, obj = self.active_arm, self.active_object
+        nxt = self.place_next
+        if nxt is not None and nxt['arm'] == arm and nxt['stage'] == 'STAGE2_ENTER':
+            self._drop_place_next('nothing held')
+        if code == GRIP_EMPTY_EXIT:
+            obj['grip_misses'] = misses = int(obj.get('grip_misses', 0)) + 1
+            # The descent marker blocks a new descent and counts the item as held (uncertain).
+            (self.preview_file.parent / 'descend_attempt.json').unlink(missing_ok=True)
+            if misses == 1:
+                # 1st miss: the worker opened the gripper at the lift height -> fine again.
+                print(f'STATE GRIP: {arm} missed {obj["id"]} (1st) -> fine alignment again.',
+                      flush=True)
+                self.auto_grasp_attempted = False      # same resets as U (recover_fine)
+                self.auto_grasp_cancelled = False
+                self.auto_grasp_ready_at = None
+                self.grasp_preview_file = None
+                self._approach_completed()             # -> fine_y, reset_auto_fine
+                return
+            if misses == 2:
+                obj['assigned_arm'] = arm
+                self.queue.append(obj)
+                # 18:16 fix: its next turn gets the same run folder name (number, id); the old
+                # approach_complete.json there refused the new approach. Keep the old folder
+                # under another name.
+                old = self.preview_file.parent
+                old.rename(old.with_name(f'{old.name}_miss{misses}'))
+                print(f'STATE GRIP: {arm} missed {obj["id"]} (2nd) -> end of the queue; '
+                      f'{arm} takes the next object.', flush=True)
+            else:
+                goal = self.fleet_goal
+                if goal is not None:
+                    goal['pick_failed'] = True
+                    self._fleet_count(goal.setdefault('pick_failed_by', {}), [obj.get('class_name')])
+                print(f'STATE GRIP: {arm} missed {obj["id"]} ({misses}th) -> skipped '
+                      '(PICK_FAILED at the goal end).', flush=True)
+        else:
+            self._fleet_drop(obj.get('class_name'))
+            obj['fleet_dropped'] = True
+            print(f'STATE GRIP: {arm} dropped {obj["id"]} before see_center -> uncertain; '
+                  f'{arm} takes the next object.', flush=True)
+        # The arm is at see_center with an open gripper: free it like a plan-only failure.
+        if self.work.pick_owner == arm:
+            self.work.pick_owner = None
+        self.work.arms[arm] = 'idle'
+        self.active_object = None
+        self.active_arm = None
+        super().reset()  # per-object UI state only; queue and work state are kept
+        self._grip_queue_done()
+
+    def _grip_dropped_at_pre_place(self, job):
+        """B enter worker: nothing held at pre_place -> skip C, B return as after a placement."""
+        self._fleet_drop(job.get('class_name'))
+        job['fleet_released'] = True      # counted in dropped_by, not as held
+        job['stage_ok'] = True
+        print(f'STATE GRIP: {job["arm"]} dropped its item before pre_place -> uncertain; '
+              'C skipped, B return.', flush=True)
+        self._grip_drop_c_prestart(job['arm'])
+        self._continue_place(job, 'STAGE2_RETURN')
+
+    def _grip_drop_c_prestart(self, arm):
+        nxt = self.place_next
+        if nxt is not None and nxt['arm'] == arm and nxt['stage'] == 'STAGE3_PLACE':
+            self._drop_place_next('nothing held at pre_place')
+
+    def _grip_queue_done(self):
+        """Same end as after a placement when nothing is left (_finish_custom)."""
+        returns = self._return_runs() if hasattr(self, '_return_runs') else {}   # dual A R1
+        if (self.queue_started and not self.queue and not self.held_jobs and not returns and
+                self.place_child is None and self.motion_child is None):
+            self.queue_started = False
+            self.status = f'ALL {self.queue_total} OBJECTS DONE - R NEW CAPTURE'
+            self.auto_reset_pending = True
+            print(self.status, flush=True)
 
     def _fleet_write_snapshot(self):
         goal = self.fleet_goal
@@ -2117,6 +2243,10 @@ class MultiApp(sam.SAMYawApp):
         if not finished:
             return
         code = child.returncode
+        if (stage == 'EXECUTE' and self.active_arm and self.active_object is not None and
+                code in (GRIP_EMPTY_EXIT, GRIP_DROPPED_EXIT)):
+            self._grip_result(code)
+            return
         if (code != 0 and stage == 'PLAN' and self.active_arm and self.fleet_goal is not None
                 and self.fleet_spares):
             self._fleet_replan_with_spare(code)

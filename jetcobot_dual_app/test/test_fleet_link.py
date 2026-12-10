@@ -479,11 +479,11 @@ class FillGoalCheckTests(unittest.TestCase):
                              'NOT_READY', change)
         self.assertEqual(link.check_fill_goal(fill_goal(station='SHIP'), IDLE_SNAPSHOT),
                          'UNKNOWN_TARGET')
-        self.assertEqual(link.check_fill_goal(fill_goal(items=(('mentos', 1),)), IDLE_SNAPSHOT),
+        self.assertEqual(link.check_fill_goal(fill_goal(items=(('mygummy', 1),)), IDLE_SNAPSHOT),
                          'UNKNOWN_TARGET')
 
     def test_kind_mapping_default(self):
-        self.assertEqual(FleetLink().kinds, {'choco_bar': 'chocolate_bar'})
+        self.assertEqual(FleetLink().kinds, {'choco_bar': 'chocolate_bar', 'mentos': 'mentos', 'mnms': 'mnms'})
 
     def test_app_idle(self):
         self.assertTrue(app_idle(IDLE_SNAPSHOT))

@@ -52,6 +52,10 @@ def held_id(arm):
     return f'{OBJECT_ID}_{arm}'
 TIP_OFFSET_MM = {'left': 40.0, 'right': 25.0}   # closed tip below TCP (GRASP_CLOSED_TIP_OFFSET_MM)
 TIP_ABOVE_BOTTOM_MM = 3.0                         # GRASP_CLOSED_TIP_ABOVE_FLOOR_MM
+# Grasp height change per (arm, object type), + = lower (move_right_sam_yaw imports it).
+# 12-03: left Mentos 5 mm lower. 12-09/12-10 user: mnms gripped higher (-19 -> -9 mm);
+# 12-10 later: left mnms 5 mm lower again (-9 -> -4), right unchanged.
+GRASP_LOWER_MM = {('left', 'mentos_pair'): 5.0, ('left', 'mnms'): -4.0, ('right', 'mnms'): -9.0}
 # Gripper joint value whose fingertip-box inner faces are the object width
 # apart (offline URDF calculation, 2026-11-19). -0.83 = model fully closed
 # (fingers overlap by 5 mm), 0.535 = fully open (45 mm). The real command
@@ -73,9 +77,10 @@ def _qmul(a, b):
             aw*bw - ax*bx - ay*by - az*bz)
 
 
-def _object_to_tcp(x_mm, y_mm, z_from_bottom_mm, arm):
-    """Object-local point (X long, Y short, Z up from bottom) in TCP metres."""
-    bottom_z = TIP_OFFSET_MM[arm] + TIP_ABOVE_BOTTOM_MM
+def _object_to_tcp(x_mm, y_mm, z_from_bottom_mm, arm, raised_mm=0.0):
+    """Object-local point (X long, Y short, Z up from bottom) in TCP metres.
+    raised_mm: the object is gripped this much higher (its bottom further below the tips)."""
+    bottom_z = TIP_OFFSET_MM[arm] + TIP_ABOVE_BOTTOM_MM + raised_mm
     return (y_mm/1000.0, x_mm/1000.0, (bottom_z - z_from_bottom_mm)/1000.0)
 
 
@@ -91,6 +96,9 @@ def attached_object(object_type, arm, inflate_mm=0.0, inflate_long_mm=None):
     if arm not in TIP_OFFSET_MM:
         raise ValueError(f'Invalid arm {arm!r}')
     shape = catalog[object_type]
+    # 12-10 user: an object gripped higher (negative GRASP_LOWER_MM, mnms) has its bottom that
+    # much further below the tips; before, every object sat 3 mm below them (mnms 9 mm too high).
+    raised_mm = max(0.0, -float(GRASP_LOWER_MM.get((arm, object_type), 0.0)))
     obj = CollisionObject()
     obj.id = held_id(arm)
     obj.header.frame_id = f'{arm}_TCP'
@@ -110,7 +118,16 @@ def attached_object(object_type, arm, inflate_mm=0.0, inflate_long_mm=None):
         add(SolidPrimitive(type=SolidPrimitive.BOX,
                            dimensions=[(length+2*long_mm)/1000, (width+2*inflate_mm)/1000,
                                        (height+2*inflate_mm)/1000]),
-            _object_to_tcp(0.0, 0.0, height/2, arm), _Q_OBJECT)
+            _object_to_tcp(0.0, 0.0, height/2, arm, raised_mm), _Q_OBJECT)
+    elif shape['kind'] == 'stacked_boxes':
+        bottom = 0.0
+        for length, width, height in shape['boxes_mm']:
+            length, width, height = float(length), float(width), float(height)
+            add(SolidPrimitive(type=SolidPrimitive.BOX,
+                               dimensions=[(length+2*long_mm)/1000, (width+2*inflate_mm)/1000,
+                                           (height+2*inflate_mm)/1000]),
+                _object_to_tcp(0.0, 0.0, bottom + height/2, arm, raised_mm), _Q_OBJECT)
+            bottom += height
     elif shape['kind'] == 'two_cylinders':
         length = float(shape['cylinder_length_mm'])
         diameter = float(shape['cylinder_diameter_mm'])
@@ -118,7 +135,7 @@ def attached_object(object_type, arm, inflate_mm=0.0, inflate_long_mm=None):
             add(SolidPrimitive(type=SolidPrimitive.CYLINDER,
                                dimensions=[(length+2*long_mm)/1000,
                                            (diameter/2+inflate_mm)/1000]),
-                _object_to_tcp(float(cx), float(cy), diameter/2, arm),
+                _object_to_tcp(float(cx), float(cy), diameter/2, arm, raised_mm),
                 _qmul(_Q_OBJECT, _Q_CYL_AXIS))
     else:
         raise ValueError(f'Unknown object shape {shape["kind"]!r}')

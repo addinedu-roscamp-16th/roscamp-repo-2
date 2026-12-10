@@ -284,6 +284,11 @@ class DualArmCoordinator:
         yaw = target['yaw']
         tolerance = 8.0 if allow_gripper_tilt else 2.0
         angles = (0.0, 180.0)[:self.max_plans]
+        if target.get('data', {}).get('object_type') == 'mnms':
+            # 12-10 user (가): a tetrahedron can be gripped vertex <-> opposite edge three ways
+            # (yaw is one triangle edge); try all three (and their flips). choose() keeps the
+            # least J6 travel (TEMP B7).
+            angles = (0.0, 60.0, 120.0, 180.0, 240.0, 300.0)
         def solve(point, quaternion, *, plan_time=None):
             if not joint_goal:
                 return self.plan_pose_goal(side, state, point, quaternion,

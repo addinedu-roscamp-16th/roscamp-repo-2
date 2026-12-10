@@ -27,10 +27,26 @@ from datetime import datetime
 from pathlib import Path
 
 import sam_multi_scan as scan
+import finger_clearance
 from sam_multi_scan import ScanApp, base, sam, MULTI
 from fine_yolo import YoloFineDetector
 from reach_check import reach_of
 from left_detail import image_to_view
+
+# 12-10: mnms top vertex BEST (px). Earlier today: x 198 / 442 (09-38-51 and its mirror), top y
+# left 198 / right 183 (replaced below at 19:40).
+# 12-10 user (screenshots 18-50-21 / 19-02-41, left arm): left BEST X 132 (left box) / 442
+# (right box); right arm keeps 198 / 442. Both arms: vertex y 207..245 is OK.
+# 12-10 20:00 user: works on the left -> right arm the same.
+# 20:25 user: BEST 107 / 407, then 20:30 corrected to 167 / 467 (+-30 -> 137..197 / 437..497).
+MNMS_BEST_X_CHOICES = {'left': (167.0, 467.0), 'right': (167.0, 467.0)}
+MNMS_X_TOL = 30.0   # 12-10 user: +-65 (chocobar default) too wide -> +-30
+MNMS_Y_RANGE = (216.0, 254.0)   # 12-10 user: 207..245, 202..240, then BEST y 235 (+-19, 20:45)
+# 12-10 user: first rotate J6 until the near-vertical triangle edge is within 2 deg of vertical.
+MNMS_EDGE_VERTICAL_DEG = 2.0
+# J6 degrees per degree of edge tilt. Sign from geometry (J6 axis along the camera's optical
+# axis); NOT confirmed on hardware: if the tilt grows after a J6 step, flip to +1.0.
+MNMS_J6_PER_TILT = -1.0
 
 DATASET = Path.home() / 'camera_code' / 'dataset' / 'auto'
 SCAN_DATASET = Path.home() / 'camera_code' / 'dataset' / 'scan'
@@ -119,6 +135,9 @@ class LaneApp(ScanApp):
     # (reach_check.py grid: TCP straight down at approach and grasp height, real joint limits,
     # J1 <= 180 deg from see_center). Bars no arm reaches are not queued and not spares.
     def _queue_objects(self, objects):
+        # 12-10 (12-09 user): a finger landing on a neighbour -> that object last.
+        # Neighbours = every scanned object, before the reach filter.
+        finger_clearance.mark(objects)
         reachable = [obj for obj in objects if any(reach_of(obj).values())]
         for obj in objects:
             reach = reach_of(obj)
@@ -333,6 +352,17 @@ class LaneApp(ScanApp):
 
 
     # ---------------------------------------------- fine detection (YOLO)
+    def auto_fine_best_x_choices(self):
+        # 12-10 user: both arms accept the vertex at either BEST X (mirror images), y the same.
+        return MNMS_BEST_X_CHOICES[self.args.arm] if self.auto_fine_profile_type == 'mnms' else ()
+
+    def auto_fine_j6_deg(self, detection):
+        tilt = (detection or {}).get('edge_tilt_deg')
+        if self.auto_fine_profile_type != 'mnms' or tilt is None or abs(tilt) <= MNMS_EDGE_VERTICAL_DEG:
+            return None
+        print(f'MNMS EDGE: near-vertical edge {tilt:+.1f} deg from vertical', flush=True)
+        return MNMS_J6_PER_TILT * tilt
+
     def auto_fine_profile(self):
         # chocobar: old BEST (320, top 125); mentos_pair: old Mentos BEST X 320, Y 330,
         # X +-30, Y -40/+40 and StableCoords (left_mentos_detail.py, 11-18).
@@ -340,6 +370,12 @@ class LaneApp(ScanApp):
         # mask top (cap included), so it is off by the cap length. Re-set Y from the first
         # close-up Mentos photos.
         profile = super().auto_fine_profile()
+        if self.auto_fine_profile_type == 'mnms':
+            # 12-10 user: BEST = top vertex (left: screenshot 09-38-51, right: mirrored);
+            # X / Y tolerance the same as chocobar.
+            low, high = MNMS_Y_RANGE     # 12-10 user (가): y range; x tolerance MNMS_X_TOL
+            profile = (MNMS_BEST_X_CHOICES[self.args.arm][0], (low + high) / 2, MNMS_X_TOL,
+                       (high - low) / 2, (high - low) / 2)
         fine_class = {'chocobar': 'chocolate_bar', 'mentos_pair': 'mentos', 'mnms': 'mnms'}.get(
             self.auto_fine_profile_type)
         if (fine_class and self.yolo is not None and
