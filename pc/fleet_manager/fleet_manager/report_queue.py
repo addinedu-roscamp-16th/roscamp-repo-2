@@ -24,6 +24,8 @@ WARN 이상 사건은 ReportEvent (ROS 없음).
 - 실패(답 없음 · 응답 한도 넘김 · 거절)하면 그 뒤부터 1 → 2 → 4 → 8 → 10초(±20%)로
   다시 보내고 포기하지 않는다(IR-40 · IR-41). 성공하면 간격 단계를 처음으로 되돌린다.
 
+모드 전환(RQ-F7): `restart`로 새 `boot_id` Hello. 옛 Hello의 늦은 답은 모르는 번호로 버려짐.
+
 시각은 모두 부르는 쪽이 준 now를 쓴다. 시계 · 스레드가 없으므로 노드는 한 스레드
 (코어 콜백 그룹)에서만 이 객체를 다뤄야 한다.
 """
@@ -276,6 +278,24 @@ class ReportQueue:
         (ASSIGNED · FILLING · FILLING_PAUSE · TRANSPORTING)는 넣지 않는다."""
         out, self._applied = self._applied, []
         return out
+
+    def idle(self) -> bool:
+        """운반 건 보고(TRIP)와 끝 상태 보고(ORDER)가 하나도 없으면 True.
+        HELLO · COMMAND(관리 명령 결과) · EVENT(사건)는 보지 않는다. 사건 하나로 전환이 막히면 안 됨."""
+        return not any(s.kind in (TRIP, ORDER) for s in self._slots.values())
+
+    def restart(self, boot_id: str) -> list[int]:
+        """모드 전환 리셋: epoch를 비우고 새 boot_id로 Hello 칸을 새로 만든다(바로 보낼 수 있음).
+        답을 기다리던 Hello 요청은 지우고 그 번호를 돌려준다(노드가 remove_pending_request).
+        옛 Hello의 늦은 답은 모르는 번호라 answer가 버린다. report_n은 이어 센다(IR-22).
+        COMMAND · EVENT 칸과 그 요청은 그대로 둔다(epoch를 싣지 않아 새 epoch를 받은 뒤 다시 나감).
+        idle()일 때만 부를 것: TRIP · ORDER가 남아 있으면 그 보고를 옛 epoch로 다시 보낸다."""
+        self._epoch = None
+        old = [k for k, r in self._requests.items() if r.slot_id[0] == HELLO]
+        for key in old:
+            del self._requests[key]
+        self._slots[(HELLO, "")] = _Slot(HELLO, sending=boot_id)
+        return old
 
     def _put(self, kind: str, trip_id: str, cmd) -> None:
         slot = self._slots.setdefault((kind, trip_id), _Slot(kind))

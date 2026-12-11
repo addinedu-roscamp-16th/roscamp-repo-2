@@ -1,6 +1,8 @@
 # ---- 브리지 대역(DB 없음): 브리지 없이 central · fleet · 가짜 시나리오를 돌릴 때 쓴다 ----
 #     python -m service_bridge.tools.board_trips_stub [--trips FILE.json] [--run-mode RUN|PAUSE] [--mode TEST|NORMAL]
 #         [--open-trips FILE.json] [--list-delay SEC] [--list-reject N] [--list-no-reply] [--list-wrong-epoch]
+#         [--no-mode] [--switch-mode MODE:SEC ...]
+#         [--fake-central-state [--central-lead SEC] [--central-sync SEC] [--central-stuck]]
 # 하는 일: /system/mode 한 번 발행(기본 TEST, --mode NORMAL),
 #          /bridge/list_board_trips(FILE.json 또는 빈 목록),
 #          /bridge/list_open_trips(fleet 재시작 복구용. hello로 받은 epoch와 같을 때만 --open-trips 파일
@@ -11,7 +13,12 @@
 #          /bridge/report_trip(늘 APPLIED, 한 줄 로그. 진짜 브리지가 거절할 전이면 WARN), /bridge/report_command(늘 accepted),
 #          /bridge/report_event(늘 accepted, 한 줄 로그. 진짜 브리지는 알림 코드만 alert에 씀, C-09a),
 #          /central/state를 보고 새 boot_id마다 /central/set_run_mode를 한 번 보냄(기본 RUN, --run-mode PAUSE.
-#          가짜 central은 /central/state를 내지 않으므로 가짜 시나리오에서는 아무것도 보내지 않는다).
+#          가짜 central은 /central/state를 내지 않으므로 가짜 시나리오에서는 아무것도 보내지 않는다),
+#          모드 전환 시험(C-01 ⑤): --no-mode는 시작 때 /system/mode를 내지 않고, --switch-mode MODE:SEC는
+#            시작 SEC초 뒤 /system/mode를 MODE로 다시 낸다(여러 번 줄 수 있음),
+#          --fake-central-state는 가짜 /central/state를 1초마다 낸다(시작 SYNCING → --central-sync초 뒤
+#            RUNNING, 전환마다 --central-lead초 먼저 SYNCING → RUNNING, --central-stuck이면 전환 뒤 RUNNING 없음).
+#            진짜 · 가짜 central이 이 토픽을 내면 쓰지 말 것(대역은 자기 가짜 상태에는 set_run_mode를 보내지 않음).
 # 주의: 진짜 브리지와 같은 도메인에서 띄우지 말 것. epoch와 보고를 가로채고
 #       /system/mode를 --mode 값으로 덮어쓴다. psycopg를 부르지 않아 venv 없이(시스템 python3)도 돈다.
 # FILE.json: [{"trip_id": "...", "items": {"mentos": 1}, "status": "RECEIVED",
@@ -25,6 +32,7 @@ import argparse
 import json
 import sys
 import time
+import uuid
 from datetime import datetime, timezone
 
 import rclpy
@@ -73,6 +81,32 @@ _KNOWN = frozenset({"RECEIVED", "ASSIGNED", "FILLING", "FILLING_PAUSE", "TRANSPO
                     "SHIPPED", "PARTIAL", "HELD", "CANCELLED"})
 
 
+def parse_switch(text: str) -> tuple[str, float]:
+    """'NORMAL:40' -> ('NORMAL', 40.0). 모드는 TEST · NORMAL만, 초는 0 이상."""
+    mode, sep, sec = text.partition(":")
+    try:
+        at = float(sec)
+    except ValueError:
+        at = -1.0
+    if not sep or mode not in (SystemMode.MODE_TEST, SystemMode.MODE_NORMAL) or not at >= 0:
+        raise argparse.ArgumentTypeError(f"MODE:SECONDS 꼴이어야 함(MODE는 TEST · NORMAL, 초는 0 이상): {text!r}")
+    return mode, at
+
+
+def central_plan(switch_at: list[float], lead_s: float, sync_s: float,
+                 stuck: bool) -> list[tuple[float, str]]:
+    """가짜 central의 (대역 시작부터 잰 초, 상태) 바뀜 목록(시각순).
+    처음 SYNCING → sync_s 뒤 RUNNING, 전환마다 SYNCING을 at - lead_s에, RUNNING을 그 + sync_s에
+    (stuck이면 전환 뒤 RUNNING 없음)."""
+    plan = [(0.0, "SYNCING"), (sync_s, "RUNNING")]
+    for at in sorted(switch_at):
+        start = max(0.0, at - lead_s)
+        plan.append((start, "SYNCING"))
+        if not stuck:
+            plan.append((start + sync_s, "RUNNING"))
+    return sorted(plan, key=lambda p: p[0])
+
+
 def _counts(items) -> dict[str, int]:
     return {i.kind: i.count for i in items}
 
@@ -89,7 +123,10 @@ class BoardTripsStub(Node):
     def __init__(self, trips: list[OpenTrip] | None, run_mode: str = "RUN", mode: str = "TEST",
                  *, open_trips: list[OpenTrip] | None = None, list_delay: float = 0.0,
                  list_reject: int = 0, list_no_reply: bool = False,
-                 list_wrong_epoch: bool = False, **kwargs):
+                 list_wrong_epoch: bool = False, publish_mode: bool = True,
+                 switches: list[tuple[str, float]] = (), fake_central: bool = False,
+                 central_lead: float = 0.0, central_sync: float = 1.0,
+                 central_stuck: bool = False, **kwargs):
         super().__init__("board_trips_stub", **kwargs)
         # 두 파일을 다 주지 않았으면(None) 마지막으로 본 주문판을 열린 건으로 돌려준다(없으면 fleet이
         # 켜질 때 모든 주문을 끝난 건으로 굳혀 배정이 0이 된다). 빈 파일이라도 주면 따라 하지 않는다.
@@ -116,8 +153,22 @@ class BoardTripsStub(Node):
         contract = load_default_contract()
         self._mode_pub = self.create_publisher(
             SystemMode, contract.name("system_mode"), to_ros_qos(contract.qos("system_mode")))
-        self._mode_pub.publish(
-            SystemMode(mode=self._mode, stamp=self.get_clock().now().to_msg()))
+        if publish_mode:
+            self._publish_mode(self._mode)
+        # 모드 전환 · 가짜 central 시험(C-01 ⑤): 0.1초 타이머 하나가 시작부터 지난 시간을 본다
+        self._switches = sorted(switches, key=lambda s: s[1])
+        self._fake_central = fake_central
+        self._fake_boot_id = uuid.uuid4().hex     # _on_central_state가 자기 발행을 가려내는 값
+        self._plan = central_plan([at for _, at in self._switches], central_lead, central_sync,
+                                  central_stuck)
+        self._t0 = time.monotonic()
+        self._fake_last = ("", 0.0)               # 마지막으로 낸 (상태, 낸 시각)
+        if fake_central:
+            self._central_pub = self.create_publisher(
+                CentralState, contract.name("central_state"),
+                to_ros_qos(contract.qos("central_state")))
+        if self._switches or fake_central:
+            self.create_timer(0.1, self._on_schedule)
         if self._mirror_board:
             # 콜백은 기본 그룹. 마지막 주문판만 기억한다
             self.create_subscription(OrderBoard, contract.name("order_board"), self._on_board,
@@ -148,14 +199,42 @@ class BoardTripsStub(Node):
             opts.append("답 없음")
         if list_wrong_epoch:
             opts.append("늘 번호 불일치")
+        if not publish_mode:
+            opts.append("mode 발행 안 함")
+        if self._switches:
+            opts.append("모드 전환 " + " ".join(f"{m}@{at:g}s" for m, at in self._switches))
+        if fake_central:
+            opts.append(f"가짜 /central/state(앞서기 {central_lead:g} s, 동기 {central_sync:g} s"
+                        f"{', 멈춤' if central_stuck else ''})")
         self.get_logger().info(
             f"브리지 대역(DB 없음): list_board_trips {len(trips)}건 · "
             f"{'list_open_trips: 주문판 따라 함' if self._mirror_board else 'list_open_trips ' + str(len(self._open_trips)) + '건'}"
             f"{' (' + ', '.join(opts) + ')' if opts else ''} · hello · report_trip · "
-            f"report_command 서버 열림, mode {self._mode} 발행. 진짜 브리지와 같은 도메인 금지")
+            f"report_command 서버 열림, {'mode ' + self._mode + ' 발행' if publish_mode else 'mode 발행 안 함'}. "
+            "진짜 브리지와 같은 도메인 금지")
+
+    def _publish_mode(self, mode):
+        self._mode_pub.publish(SystemMode(mode=mode, stamp=self.get_clock().now().to_msg()))
+
+    def _on_schedule(self):
+        elapsed = time.monotonic() - self._t0
+        while self._switches and self._switches[0][1] <= elapsed:
+            mode, _ = self._switches.pop(0)
+            self.get_logger().info(f"모드 전환: /system/mode {mode}")
+            self._publish_mode(mode)
+        if not self._fake_central:
+            return
+        state = next(s for t, s in reversed(self._plan) if t <= elapsed)
+        last_state, last_at = self._fake_last
+        if state != last_state or elapsed - last_at >= 1.0:
+            self._fake_last = (state, elapsed)
+            self._central_pub.publish(CentralState(
+                boot_id=self._fake_boot_id, state=state, stamp=self.get_clock().now().to_msg()))
 
     def _on_central_state(self, msg):
         boot_id = msg.boot_id
+        if boot_id == self._fake_boot_id:
+            return   # 대역 자신의 가짜 central 상태
         if not boot_id or boot_id == self._mode_done:
             return
         if self._mode_busy:
@@ -305,6 +384,18 @@ def build_parser() -> argparse.ArgumentParser:
                         help="list_open_trips에 답하지 않음")
     parser.add_argument("--list-wrong-epoch", action="store_true",
                         help="list_open_trips가 늘 INVALID_REQUEST(번호 불일치)로 답함")
+    parser.add_argument("--no-mode", action="store_true",
+                        help="시작 때 /system/mode를 내지 않음(--switch-mode로만 냄)")
+    parser.add_argument("--switch-mode", type=parse_switch, action="append", metavar="MODE:SECONDS",
+                        help="시작 SECONDS초 뒤 /system/mode를 MODE(TEST · NORMAL)로 다시 냄(여러 번 가능)")
+    parser.add_argument("--fake-central-state", action="store_true",
+                        help="가짜 /central/state를 1초마다 냄(진짜 · 가짜 central이 내면 쓰지 말 것)")
+    parser.add_argument("--central-lead", type=float, default=0.0,
+                        help="가짜 central이 전환보다 이 초만큼 먼저 SYNCING (기본 0)")
+    parser.add_argument("--central-sync", type=float, default=1.0,
+                        help="가짜 central의 SYNCING → RUNNING 걸리는 초 (기본 1.0)")
+    parser.add_argument("--central-stuck", action="store_true",
+                        help="가짜 central이 전환 뒤 RUNNING을 내지 않음")
     return parser
 
 
@@ -318,7 +409,10 @@ def main(args=None) -> int:
     node = BoardTripsStub(trips, run_mode=opts.run_mode, mode=opts.mode,
                           open_trips=open_trips, list_delay=opts.list_delay,
                           list_reject=opts.list_reject, list_no_reply=opts.list_no_reply,
-                          list_wrong_epoch=opts.list_wrong_epoch)
+                          list_wrong_epoch=opts.list_wrong_epoch, publish_mode=not opts.no_mode,
+                          switches=opts.switch_mode or [], fake_central=opts.fake_central_state,
+                          central_lead=opts.central_lead, central_sync=opts.central_sync,
+                          central_stuck=opts.central_stuck)
     executor = SingleThreadedExecutor()
     executor.add_node(node)
     try:

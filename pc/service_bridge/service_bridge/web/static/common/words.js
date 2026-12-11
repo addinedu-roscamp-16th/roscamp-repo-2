@@ -270,11 +270,11 @@ export const ALERT_CODE_TEXT = {
   COMMAND_UNCONFIRMED: "관리 명령 결과 모름", NEGATIVE_STOCK: "재고 부족 출고",
   STOCK_SHIP_FAILED: "출고 재고 빼기 실패", LATE_REPORT: "늦은 보고", LATE_COMMAND_RESULT: "늦은 명령 결과",
   DISPATCH_STALLED: "운반 건 넘기기 멈춤", LOW_STOCK: "재고 부족 주문 거절", CENTRAL_RESTART: "central 재시작",
-  // fleet 사건 (ReportEvent, C-09a). 브리지 core/fleet_events.py ALERT_CODES와 같은 9개
+  // fleet 사건 (ReportEvent, C-09a). 브리지 core/fleet_events.py ALERT_CODES와 같은 10개
   SWAP_FAILED: "바구니 교환 실패", FILL_FAILED: "담기 실패", ROBOT_ISOLATED: "Pode 격리",
   ARM_STATE_LOST: "팔 상태 모름", COMM_LOST: "Pode 통신 끊김", ARM_ERROR: "팔 고장",
   RECOGNITION_SHORT: "인식 부족", ROBOT_MODE_MISMATCH: "로봇 모드 다름",
-  MODE_SWITCH_INCOMPLETE: "모드 전환 덜 끝남",
+  MODE_SWITCH_INCOMPLETE: "모드 전환 덜 끝남", RECOVERY_BLOCKED: "관제 재시작 뒤 배정 멈춤",
 };
 
 // 표에 없으면 코드 그대로

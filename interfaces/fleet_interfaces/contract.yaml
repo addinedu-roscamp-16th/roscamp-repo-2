@@ -4,9 +4,14 @@
 #   fake 모드 검사(scripts/check_interfaces.py --mode fake)는 건너뛰고 real 모드는 검사한다.
 # SubmitOrder.srv(0.6 파일)는 쓰지 않는다. SubmitTrip으로 대신한다.
 
-version: 1.8
+version: 1.9
 
 # ---- 변경 이력 (IR-02: 바꾼 구역) ----
+# 1.9 (2026-12-11): 사유 코드 표 event에 C-09a 알림 코드 7개(SWAP_FAILED · FILL_FAILED · ROBOT_ISOLATED · ARM_STATE_LOST · COMM_LOST ·
+#   ARM_ERROR · ROBOT_MODE_MISMATCH)와 RECOVERY_BLOCKED(재시작 · 모드 전환 복구가 막혀 배정이 닫힘, ERROR, C-01), 새 묶음
+#   bridge_reply(DB_ERROR · UNKNOWN_NODE, 브리지 서비스 답 reason). ReportEvent.srv 주석(WARN 이상 + MODE_SWITCHED INFO, source 실제 값),
+#   Hello.srv(모드 전환 리셋 때도 새 boot_id로 다시 Hello) · ListOpenTrips.srv(부르는 쪽 · reason) · TripCommand.srv(abort_trip) ·
+#   RobotStatus.msg(fault_reason) 주석 — 칸 · 타입 변경 없음, fleet_interfaces만 다시 빌드
 # 1.8 (2026-12-10): 사유 코드 표에 late_report(STALE_EPOCH · INVALID_REPORT · NOT_ALLOWED, ReportTrip 답 reason, IR-24 · C-01),
 #   Hello.srv epoch · ReportTrip.srv result 주석을 C-01 동작(F-14 상태별 처리, STALE_EPOCH)에 맞춤,
 #   사유 코드 표에 robot_status(BASKET_CHECK, RobotStatus.fault_reason: 재시작 뒤 바구니 확인 대기, F-18 · C-01, fault가 NONE일 때만),
@@ -62,7 +67,13 @@ reason_codes:
   # BASKET_CHECK: 재시작 · 모드 전환 뒤 바구니 확인 대기(F-18). fault가 NONE일 때만 낸다. fault가 NONE이 아니면 그 fault의 사유가 보인다.
   #   [다시 투입](Reinstate, basket EMPTY · NONE)으로 푼다
   robot_status: [BASKET_CHECK]
-  event: [MANUAL_SHIP_DONE, MODE_SWITCHED, MODE_SWITCH_INCOMPLETE, RECOGNITION_SHORT]  # FleetEvent · ReportEvent code(새로 정한 것만, 기존 fleet 사건 코드는 C-09a)
+  # FleetEvent · ReportEvent code. 관리자 알림으로 띄우는 것은 브리지 core/fleet_events.py ALERT_CODES(명세 2.2).
+  # 이 표 밖의 fleet 사건 코드(LATE_COMMAND_RESULT · INPUT_REJECTED 등)도 그대로 내고 브리지는 로그로만 받는다
+  # ALERT_CODES의 코드는 fleet이 WARN 이상으로 내야 브리지에 닿는다(ReportEvent는 WARN 이상 + MODE_SWITCHED). fleet_core test_contract.py가 대조
+  event: [MANUAL_SHIP_DONE, MODE_SWITCHED, MODE_SWITCH_INCOMPLETE, RECOGNITION_SHORT,
+          SWAP_FAILED, FILL_FAILED, ROBOT_ISOLATED, ARM_STATE_LOST, COMM_LOST, ARM_ERROR, ROBOT_MODE_MISMATCH,
+          RECOVERY_BLOCKED]
+  bridge_reply: [DB_ERROR, UNKNOWN_NODE]  # 브리지 서비스 답 reason: DB를 못 읽거나 씀(다시 부름), Hello의 node가 fleet이 아님
 
 # ---- 토픽 ----
 topics:

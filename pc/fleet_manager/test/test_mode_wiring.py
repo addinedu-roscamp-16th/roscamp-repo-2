@@ -367,13 +367,16 @@ def test_a_new_system_mode_closes_dispatch_again_until_every_pode_reports_it():
         assert fms.core.dispatch_gate == frozenset()
         fms._on_system_mode(SystemMode(mode="NORMAL"))
         t2 = time.monotonic()
-        assert fms.core.dispatch_gate == frozenset({"mode"}), "the new mode closes dispatch"
+        assert "mode" in fms.core.dispatch_gate, "the new mode closes dispatch"
+        # 모드 전환 리셋도 닫는다(C-01 ⑤). 그 열림은 test_mode_switch_node가 봄
+        assert "mode_switch" in fms.core.dispatch_gate
         fms._mode_sync.on_state("pode1", "TEST", "b1", t2 + 0.5)
         fms._sync_modes(t2 + 0.5)
-        assert fms.core.dispatch_gate == frozenset({"mode"}), "pode1 still reports the old mode"
+        assert "mode" in fms.core.dispatch_gate, "pode1 still reports the old mode"
         fms._mode_sync.on_state("pode1", "NORMAL", "b1", t2 + 1.0)
         fms._sync_modes(t2 + 1.0)
-        assert fms.core.dispatch_gate == frozenset()
+        assert "mode" not in fms.core.dispatch_gate
+        assert "mode_switch" in fms.core.dispatch_gate
     finally:
         stop()
 
@@ -387,8 +390,9 @@ def test_a_mode_change_while_waiting_restarts_the_two_seconds():
         fms._on_system_mode(SystemMode(mode="NORMAL"))
         t2 = time.monotonic()
         fms._sync_modes(t2 + 1.5)
-        assert fms.core.dispatch_gate == frozenset({"mode"}), "only 1.5 s since the new mode"
+        assert "mode" in fms.core.dispatch_gate, "only 1.5 s since the new mode"
         fms._sync_modes(t2 + 2.0)
-        assert fms.core.dispatch_gate == frozenset()
+        assert "mode" not in fms.core.dispatch_gate
+        assert "mode_switch" in fms.core.dispatch_gate  # 모드 전환 리셋은 따로 연다(C-01 ⑤)
     finally:
         stop()

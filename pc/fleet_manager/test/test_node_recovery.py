@@ -253,6 +253,11 @@ def texts(world, level):
     return [text for lv, text in world.logged if lv == level]
 
 
+def blocked(world):
+    """/central/events로 나온 RECOVERY_BLOCKED (등급, detail)."""
+    return [(e.level, e.detail) for e in world.bridge.events if e.code == "RECOVERY_BLOCKED"]
+
+
 def gaps(times):
     return [b - a for a, b in zip(times, times[1:], strict=False)]
 
@@ -329,7 +334,11 @@ def test_invalid_request_logs_an_error_and_keeps_asking_without_a_new_hello(grap
     assert len(graph.bridge.hellos) == 1
     assert recovering(graph)
     assert graph.recovered == []
-    # 이 로그는 사건(관리자 알림)으로 내지 않는다
+    # 다시 부를 때마다의 로그는 사건으로 내지 않고, 막혔다는 알림 RECOVERY_BLOCKED(ERROR)만 한 번 낸다
+    assert wait_for(lambda: blocked(graph), 5.0), graph.bridge.events
+    assert wait_for(lambda: len(graph.bridge.list_asked) >= 3, 15.0), graph.bridge.list_asked
+    time.sleep(0.3)  # 세 번째 거절 뒤의 사건이 토픽으로 닿을 틈
+    assert blocked(graph) == [("ERROR", "cause=invalid_request epoch=1")]
     assert not [e for e in graph.bridge.events
                 if "list_open_trips" in e.detail or "INVALID_REQUEST" in e.detail]
 
@@ -352,6 +361,8 @@ def test_recovery_input_goes_in_once(graph):
     assert len(graph.recovered) == 1
     assert len(graph.bridge.list_asked) == 3
     assert not [e for e in graph.bridge.events if "RECOVERY_WAIT" in e.detail]
+    # DB_ERROR로 다시 부른 것은 스스로 풀리는 기다림이라 막힘 알림을 내지 않는다
+    assert blocked(graph) == []
 
 
 # ---- 바구니 확인 대기 (F-18) ----
@@ -487,6 +498,8 @@ def test_refused_open_trips_keep_dispatch_closed_with_an_error_log(graph):
     assert graph.checks == []
     assert len(graph.recovered) == 1 and len(graph.bridge.list_asked) == 1  # 다시 부르지 않는다
     assert not [e for e in graph.bridge.events if "RECOVERY_WAIT" in e.detail]
+    # 5초마다의 ERROR 로그와 달리 관리자 알림 RECOVERY_BLOCKED는 한 번만
+    assert blocked(graph) == [("ERROR", "cause=rejected epoch=1 open_trips=2")]
 
 
 def test_a_refused_board_is_not_used_to_judge_the_list(graph):

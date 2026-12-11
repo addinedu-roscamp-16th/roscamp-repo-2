@@ -13,6 +13,7 @@ import rclpy
 from ament_index_python.packages import get_package_share_directory
 from fleet_core.common.commands import (
     CANCELED,
+    GATE_MODE_SWITCH,
     GATE_RECOVERY,
     HELD,
     NO_ANSWER,
@@ -38,6 +39,7 @@ from fleet_interfaces.action import Dock, FillBasket, MoveTo, Retreat, SwapBaske
 from fleet_interfaces.msg import (
     ArmState,
     AssignmentArray,
+    CentralState,
     FleetEvent,
     MovePlan,
     OrderBoard,
@@ -85,6 +87,7 @@ from fleet_manager.admin import (
 )
 from fleet_manager.goal_tracker import GoalTracker
 from fleet_manager.inbox import Inbox
+from fleet_manager.mode_switch import MODE_SWITCHED, ModeSwitch
 from fleet_manager.mode_sync import ModeSync
 from fleet_manager.open_trips import ListCaller, Recovered, outside_rest_spot
 from fleet_manager.order_goals import apply_overrides
@@ -113,6 +116,8 @@ from fleet_manager.robot_calls import (
 
 SLOW_TICK_WARN_S = 5.0  # 느린 틱 경고 사이 최소 간격
 GATE_MODE = "mode"  # 배정을 닫는 이유: /system/mode를 아직 못 받음 (RQ-F2)
+# 배정을 닫는 이유 GATE_MODE_SWITCH("mode_switch", 코어와 같은 이름): 시스템 모드가 바뀌어 주문 코어를
+# 리셋하고 새 epoch로 열린 운반 건을 다시 받는 중 (C-01 ⑤ RQ-F7). 되살리기 입력이 들어간 뒤 지운다
 MODE_WAIT_LOG_S = 5.0  # 모드를 받기 전 MODE_WAIT 로그 간격
 # 배정을 닫는 또 하나의 이유 GATE_RECOVERY("recovery", 코어와 같은 이름): 켜진 뒤 열린 운반 건을
 # 아직 못 되살림 (RQ-F1). 이때 관리자 버튼은 주문 코어가 NOT_READY로 거절한다(Q-17)
@@ -141,6 +146,13 @@ _REQUEST = {
 # 토픽 말고 ReportEvent로도 브리지에 보내는 사건 등급 (IR-12, 통신 규칙 토픽 표 "WARN 이상", C-09a).
 # 어느 것을 관리자 알림으로 띄울지는 브리지가 코드로 고른다
 EVENT_REPORT_LEVELS = ("WARN", "ERROR")
+# INFO지만 ReportEvent로도 보내는 사건. MODE_SWITCHED는 브리지 모드 전환 절차(C-15)가 끝을 판정하는 근거라
+# 받을 때까지 다시 보내야 한다. /central/events는 기록용이라(명세 3.5, IR-11 · IR-55) 그 판정에 쓰지 않는다
+# (사용자 결정 2026-12-11). 브리지는 알림 줄을 만들지 않고 받는다
+EVENT_REPORT_CODES = (MODE_SWITCHED,)
+# 복구가 막혀 배정이 닫힌 채 남을 때 한 번 내는 사건 (ERROR, 관리자 알림. 사용자 결정 2026-12-11, contract 1.9).
+# 기다리는 동안의 RECOVERY_WAIT 로그는 알림으로 내지 않지만(알림 홍수), 사람이 손대야 풀리는 막힘은 알린다
+RECOVERY_BLOCKED = "RECOVERY_BLOCKED"
 
 
 def _core_callback(method):
@@ -214,6 +226,7 @@ class FleetManagerNode(Node):
         self._list_pending = None  # (ListAsk, future): 답을 기다리는 목록 요청
         self._recovery_found = None  # (Recovered, epoch): 받은 목록을 들고 첫 위치를 기다림 (Ruling F12)
         self._recovery_rejected = False  # 주문 코어가 되살리기를 거절해 배정을 닫아 둠 (Ruling F11)
+        self._recovery_blocked_sent = False  # 이번 복구에서 RECOVERY_BLOCKED를 이미 냈나 (복구 한 번에 한 번)
         self._recovery_wait_logged_at: float | None = None
         self._recovery_wait_kind = ""
         self._first_pose: dict[str, tuple[float, float]] = {}  # 운반 Pode마다 첫 비 LOCALIZING 위치 (F-18)
@@ -230,8 +243,11 @@ class FleetManagerNode(Node):
         self._arm_states = {}
         self._arm_fed = {}
         self._arm_lost = set()  # 상태가 끊겨 코어에 알린 팔
-        # 켜진 시각: 한 번도 상태가 없는 팔, 재시작 복구의 첫 위치 기다림(Ruling F12)이 이때부터 센다
+        # 켜진 시각: 한 번도 상태가 없는 팔이 이때부터 센다
         self._started_at = time.monotonic()
+        # 재시작 복구의 첫 위치 기다림(startup_wait_s)을 세는 시각. 켜진 때, 모드 전환 리셋 뒤에는 리셋한 때
+        # (Ruling M2). _started_at은 팔 쉼 판단에도 쓰여 그대로 둔다
+        self._pose_wait_from = self._started_at
         self._setup_admin(robots)
         # IR-30: 코어 그룹만 코어와 노드 상태를 바꾸고, 받은 편지함 그룹은 큐에 넣기만 한다
         self._core_group = MutuallyExclusiveCallbackGroup()
@@ -335,6 +351,12 @@ class FleetManagerNode(Node):
         # 운영 모드: 브리지가 내면 로봇마다 set_mode, 받기 전에는 아무것도 하지 않는다 (IR-73)
         arms = list(self.contract.placeholders.get("arm", []))
         self._mode_sync = ModeSync(robots, arms)
+        # 모드 전환 리셋 판단(C-01 ⑤ RQ-F7 · F-20). central 운영 단계는 늘 받아 바뀜만 기록한다
+        self._switch = ModeSwitch()
+        self._switch_from: str | None = None  # 이번 전환 앞의 시스템 모드 (로그용)
+        self.create_subscription(CentralState, name("central_state"),
+                                 partial(self._post, self._on_central_state),
+                                 self._qos("central_state"), callback_group=inbox)
         # 모드를 받기 전에는 배정을 닫고, 로봇 모드가 맞기 전에는 그 Pode에 새 goal을 내지 않는다 (RQ-F2).
         # 열린 운반 건을 되살리고 바구니 확인 대기를 걸기 전에도 닫는다 (RQ-F1)
         self._gate = {GATE_MODE, GATE_RECOVERY}
@@ -508,6 +530,7 @@ class FleetManagerNode(Node):
                 self._tell_arm_lost(arm)
 
     def _on_system_mode(self, msg: SystemMode) -> None:
+        prev = self._mode_sync.system_mode
         if self._mode_sync.on_system_mode(msg.mode):
             # 받거나 바뀌면 Pode가 모두 맞출 때까지(최대 MODE_SETTLE_S) 배정을 닫는다
             self._mode_came_at = time.monotonic()
@@ -516,7 +539,93 @@ class FleetManagerNode(Node):
                 self.core.set_dispatch_gate(self._gate)
             self.get_logger().info(f"system mode {msg.mode}, telling the robots; dispatch waits "
                                    f"until every Pode reports it or {MODE_SETTLE_S:.0f} s")
+            if prev is not None:  # 처음 받은 값은 전환이 아니다 (F-13, RQ-F2)
+                self._switch_from = prev
+                self._start_mode_switch(msg.mode)
         self._push_mode_waits()
+
+    # ---- 모드 전환 리셋 (C-01 ⑤ RQ-F7 · F-20) ----
+    # 시스템 모드(TEST ↔ NORMAL)가 바뀌면 central은 주문 DB를 새 모드 쪽으로 다시 맞춘다(SYNCING → RUNNING).
+    # fleet은 프로세스를 다시 켜지 않고 "켜진 직후"와 같은 상태로 돌아가 재시작 복구 길을 한 번 더 탄다.
+    #   1. _start_mode_switch: 배정을 닫는다(GATE_MODE_SWITCH). 보낼 운반 건 · 끝 상태 보고가 남았으면
+    #      경고(MODE_SWITCH_INCOMPLETE "report queue not empty") 하나를 내고 멈춘다. 남은 보고가 DB에
+    #      들어가기 전에 리셋하면 받아 올 목록이 그 보고 앞의 상태이고, 남은 보고는 옛 epoch로 나간다.
+    #   2. _reset_for_switch: 주문 코어 리셋 → 새 boot_id로 Hello → 목록 부르기 · 첫 위치를 처음부터.
+    #      Pode 주행은 그대로 둔다. 팔의 담기 작업은 주문 코어가 취소한다(orders/recovery.on_reset).
+    #   3. 새 epoch를 받으면 재시작 복구(_step_recovery)가 그대로 목록을 부르고 되살린다. 다만 목록에 묶는
+    #      주문판은 이번 전환의 central SYNCING → RUNNING 뒤에 온 것만 쓴다(_on_order_board, F-20).
+    #      켜질 때와 같이 대기 자리 밖에 있던 Pode는 바구니 확인 대기가 된다(설계 5-5 5번).
+    #   4. _step_mode_switch: 되살리기가 들어가면 GATE_MODE_SWITCH를 지우고, 배정이 열리고 켜진 로봇이 모두
+    #      새 모드를 보고하면 MODE_SWITCHED(INFO). 30초 안에 못 끝나면 무엇이 빠졌는지 MODE_SWITCH_INCOMPLETE(WARN) 한 번.
+    # 판단(같은 전환의 central 순환인지, 끝 · 30초)은 ROS를 모르는 ModeSwitch가 하고 노드는 입력과 출력만 잇는다.
+    # 알려진 한계: 5초 안에 모드를 두 번 바꾸면 앞 전환의 central 순환이 뒤 전환의 판단에 쓰일 수 있다(설계 5-6 4번).
+    def _on_central_state(self, msg: CentralState) -> None:
+        # 전환 중이 아니어도 늘 넣는다: 새 모드를 받기 직전 central이 먼저 SYNCING으로 바뀌는 경우를 잡으려고
+        self._switch.on_central_state(msg.state, time.monotonic())
+
+    def _start_mode_switch(self, mode: str) -> None:
+        """배정을 닫고, 보고 대기열(TRIP · ORDER)이 비었으면 바로 리셋한다. 남았으면 경고 하나를 내고
+        멈춘다(대기열이 비는 첫 틱에 _step_mode_switch가 이어서 함)."""
+        self._gate.add(GATE_MODE_SWITCH)
+        self.core.set_dispatch_gate(self._gate)
+        event = self._switch.start(mode, time.monotonic(), self._reports.idle())
+        if event is not None:
+            self._dispatch(event, self._now())
+            return
+        self._reset_for_switch(self._switch_from, mode)
+
+    def _reset_for_switch(self, prev: str | None, mode: str) -> None:
+        """주문 코어 리셋 → 새 boot_id로 Hello → 새 epoch를 받으면 PR 3 복구 길(목록 부르기)로 다시 받는다.
+
+        새 boot_id를 쓰는 까닭: 새 boot_id로 Hello하면 브리지가 새 epoch를 준다. 그 epoch로 부른 목록만
+        리셋 뒤의 DB 상태라고 믿을 수 있다. 옛 Hello · 옛 목록 요청의 늦은 답은 요청 번호가 달라 버려진다.
+        """
+        # 켜진 직후처럼 GATE_RECOVERY도 다시 건다(되살리기가 끝나야 지워짐)
+        self._gate.add(GATE_RECOVERY)
+        self.core.set_dispatch_gate(self._gate)
+        self.core.reset_orders()
+        # 새 boot_id: epoch를 비우고 Hello를 다시 한다. 답을 기다리던 옛 Hello는 버린다(늦은 답은 대기열이 무시)
+        self._fleet_boot_id = str(uuid.uuid4())
+        for key in self._reports.restart(self._fleet_boot_id):
+            pending = self._pending.pop(key, None)
+            if pending is not None:
+                kind, future = pending
+                self._report_clients[kind].remove_pending_request(future)
+        # 목록 부르기를 시작 전으로. 새 epoch의 Hello 답이 _report_answered에서 다시 시작한다.
+        # stop은 보관한 주문판도 지워 리셋 전에 온 판정용 주문판은 버려진다: central이 RUNNING 동안
+        # 1초마다 다시 내므로 최대 1초 늦을 뿐이다(설계 5-6 4번 "리셋 전에 왔어도 씀"과 다른 점, 최종 리뷰)
+        self._open_trips.stop()
+        if self._list_pending is not None:
+            self._list_client.remove_pending_request(self._list_pending[1])
+            self._list_pending = None
+        # 앞 세대 복구 상태와 첫 위치를 버리고, 첫 위치 기다림은 지금부터 센다 (Ruling M2)
+        self._recovery_found = None
+        self._recovery_rejected = False
+        self._recovery_blocked_sent = False
+        self._recovery_wait_logged_at, self._recovery_wait_kind = None, ""
+        self._first_pose.clear()
+        self._pose_wait_from = time.monotonic()
+        self.get_logger().info(
+            f"MODE_SWITCH {prev or '-'}→{mode}: orders reset, hello with new boot_id "
+            f"{self._fleet_boot_id}, dispatch closed until the open trips are back")
+
+    def _step_mode_switch(self, now: float) -> None:
+        """틱마다: 멈춘 전환 이어 하기 → 되살렸으면 mode_switch 지우기 → 끝 · 30초 판단."""
+        # 보고 대기열이 비기를 기다리던 전환: 비는 첫 틱에 이어 하고 30초는 이때부터 다시 센다
+        if self._switch.waiting_queue and self._reports.idle():
+            self._switch.resume(now)
+            self.get_logger().info(
+                f"MODE_SWITCH report queue is empty now, going on with the switch to {self._switch.mode}")
+            self._reset_for_switch(self._switch_from, self._switch.mode)
+        if self._switch.recovered and GATE_MODE_SWITCH in self._gate:
+            self._gate.discard(GATE_MODE_SWITCH)
+            self.core.set_dispatch_gate(self._gate)
+        # 꺼진 로봇은 끝을 막지 않고 MODE_SWITCHED의 offline에 이름만 적는다. 켜진 채 새 모드를 보고하지 않은
+        # 로봇은 끝을 막고, 30초가 지나면 MODE_SWITCH_INCOMPLETE의 missing에 이름이 들어간다
+        unsettled, offline = self._mode_sync.switch_gaps(now)
+        event = self._switch.check(now, not self.core.dispatch_gate, unsettled, offline)
+        if event is not None:
+            self._dispatch(event, self._now())
 
     def _open_after_settle(self, now: float) -> None:
         """모드를 받은 뒤 Pode가 모두 그 모드를 보고하거나 MODE_SETTLE_S가 지나면 배정을 연다.
@@ -576,9 +685,13 @@ class FleetManagerNode(Node):
 
     def _on_order_board(self, msg: OrderBoard) -> None:
         # 판정용 주문판(F-1)은 주문 코어가 받아들인 것만. 거절된 주문판으로 끝난 건을 가르지 않는다
+        # 모드 전환 중에는 이번 전환의 central SYNCING → RUNNING 뒤 주문판만 목록 부르기에 묶는다 (F-20).
+        # 이 주문판이 그 조건을 채울 수 있게 전환 판단에 먼저 넣는다 (Ruling M1)
         if self.core.on_order_board(adapters.order_board_mode(msg),
                                     adapters.order_board_orders(msg)):
-            self._open_trips.on_board(adapters.board_ids(msg))
+            self._switch.on_board(time.monotonic())
+            if self._switch.board_usable():
+                self._open_trips.on_board(adapters.board_ids(msg))
 
     @_core_callback
     def _on_confirm_clear(self, request, response):
@@ -864,6 +977,7 @@ class FleetManagerNode(Node):
         now = self._now()
         if now > 0.0 and not self.silent():
             self._sync_modes(time.monotonic())
+            self._step_mode_switch(time.monotonic())
             self._check_arms_lost()
             self._check_dock_servers(time.monotonic())
             for command in self.core.tick():
@@ -1023,11 +1137,14 @@ class FleetManagerNode(Node):
     #      요청을 보내는 순간의 주문판을 그 요청에 묶는다: 목록에 없는 주문판 건 = 끝난 건으로 가르는 근거(F-1).
     #   3. 3초 안에 답이 없거나 거절되면 report_queue와 같은 간격(1 → 2 → 4 … 상한)으로 다시 부른다.
     #      INVALID_REQUEST(epoch 불일치)만 ERROR로 남긴다: 다른 fleet이 Hello해 epoch가 바뀌었을 수 있다(F-11).
-    #   4. 목록을 받으면 운반 Pode의 첫 위치가 다 올 때까지 켜진 뒤 startup_wait_s(10초)까지 기다린다(Ruling F12).
+    #   4. 목록을 받으면 운반 Pode의 첫 위치가 다 올 때까지 켜진 뒤(모드 전환 리셋 뒤에는 리셋한 뒤)
+    #      startup_wait_s(10초)까지 기다린다(Ruling F12 · M2).
     #   5. 주문 코어에 되살리기 입력(recover_trips) → 바구니 확인 대기 표시 → GATE_RECOVERY를 지워 배정을 연다.
-    #      코어가 목록을 거절하면 배정을 닫은 채 두고 ERROR 로그만 5초마다 낸다(Ruling F11, 다시 켜야 풀림).
+    #      코어가 목록을 거절하면 배정을 닫은 채 두고 ERROR 로그를 5초마다 낸다(Ruling F11, 다시 켜야 풀림).
     # 기다리는 동안 무엇을 기다리는지 RECOVERY_WAIT 로그를 바뀔 때 한 줄, 그 뒤 5초마다 낸다.
-    # 이 로그들은 EventOut으로 내지 않는다(WARN 이상 사건은 모두 브리지 알림이 되므로 알림 홍수가 남)
+    # 이 로그들은 EventOut으로 내지 않는다(WARN 이상 사건은 모두 브리지로 가므로 기다림마다 내면 넘침).
+    # 사람이 손대야 풀리는 막힘 둘(코어가 목록을 거절, 목록 요청이 INVALID_REQUEST)만 RECOVERY_BLOCKED(ERROR)
+    # 사건을 복구 한 번에 한 번 내 관리자 알림으로 보인다(사용자 결정 2026-12-11, _recovery_blocked)
     def _step_recovery(self, now: float) -> None:
         """틱마다(코어 그룹): 시간 넘긴 요청 정리 → 보낼 때가 된 요청 보내기 → 첫 위치 기다림 판단 → 대기 로그."""
         caller = self._open_trips
@@ -1096,11 +1213,12 @@ class FleetManagerNode(Node):
         return [robot for robot in self._transports if robot not in self._first_pose]
 
     def _try_finish_recovery(self, now: float) -> None:
-        # 첫 위치가 없는 운반 Pode가 있으면 켜진 지 startup_wait_s까지 기다린다. 지나면 위치 없음 = 확인 대기.
+        # 첫 위치가 없는 운반 Pode가 있으면 켜진 지(모드 전환 뒤에는 리셋한 지) startup_wait_s까지 기다린다.
+        # 지나면 위치 없음 = 확인 대기.
         # 목록 답이 먼저 와도 Pode 위치를 모르면 "대기 자리에 있나"를 가를 수 없어서 기다린다(Ruling F12).
-        # 꺼진 Pode가 있으면 배정이 그만큼(켜진 뒤 최대 10초) 늦게 열린다
+        # 꺼진 Pode가 있으면 배정이 그만큼(최대 10초) 늦게 열린다
         found, epoch = self._recovery_found
-        if self._pose_missing() and now - self._started_at < self.core.params.startup_wait_s:
+        if self._pose_missing() and now - self._pose_wait_from < self.core.params.startup_wait_s:
             return
         self._recovery_found = None
         self._finish_recovery(found, epoch)
@@ -1125,6 +1243,8 @@ class FleetManagerNode(Node):
                 self.get_logger().error(
                     f"list_open_trips epoch={ask.epoch} refused INVALID_REQUEST: another fleet "
                     "may have said Hello; check there is one fleet process and restart it (F-11)")
+                # 세대 번호가 어긋난 채로는 다시 불러도 풀리지 않는다: 계속 부르되 알림은 한 번
+                self._recovery_blocked("invalid_request", ask.epoch)
             else:
                 self.get_logger().info(
                     f"list_open_trips epoch={ask.epoch} refused {reason}, will ask again")
@@ -1151,6 +1271,8 @@ class FleetManagerNode(Node):
         trips = adapters.open_trips_in(found.trips)
         if not self.core.recover_trips(found.board_ids, trips):
             self._recovery_rejected = True
+            self._recovery_blocked("rejected", self._reports.epoch if epoch is None else epoch,
+                                   f" open_trips={len(trips)}")
             return
         # 확인 대기(F-18): 되살린 HELD 건의 Pode, 첫 위치가 대기 · 충전 자리 밖이거나 없는 운반 Pode
         check = set()
@@ -1171,14 +1293,31 @@ class FleetManagerNode(Node):
                 check.add(robot)
         for robot in sorted(check):
             self.core.set_basket_check(robot, True)
-        # GATE_RECOVERY만 지운다. 모드를 아직 못 받았으면(GATE_MODE) 배정은 그대로 닫혀 있다
+        # GATE_RECOVERY만 지운다. 모드를 아직 못 받았거나(GATE_MODE) 모드 전환 중이면(GATE_MODE_SWITCH,
+        # 다음 틱 _step_mode_switch가 지움) 배정은 그대로 닫혀 있다
         self._gate.discard(GATE_RECOVERY)
         self.core.set_dispatch_gate(self._gate)
-        state = f"closed by {', '.join(sorted(self._gate))}" if self._gate else "opens"
         shown = self._reports.epoch if epoch is None else epoch
+        # 모드 전환 중이면 되살리기가 들어갔음을 알린다(다음 틱에 mode_switch를 지움). 아니면 무시됨
+        self._switch.on_recovered(shown, len(trips))
+        state = f"closed by {', '.join(sorted(self._gate))}" if self._gate else "opens"
         self.get_logger().info(
             f"recovered epoch {shown}: {len(trips)} open trips, basket check {sorted(check)}, "
             f"dispatch {state}")
+
+    def _recovery_blocked(self, cause: str, epoch, extra: str = "") -> None:
+        """복구가 막혀 배정이 닫힌 채 남을 때 RECOVERY_BLOCKED(ERROR)를 복구 한 번에 한 번 낸다.
+
+        cause: rejected = 주문 코어가 목록을 거절(같은 건 두 번 등, fleet을 다시 켜야 풀림, Ruling F11),
+               invalid_request = 목록 요청의 세대 번호가 브리지와 다름(다른 fleet이 Hello했을 수 있음, F-11).
+        detail은 MODE_SWITCHED처럼 키=값: "cause=rejected epoch=3 open_trips=2".
+        모드 전환 리셋은 새 복구라 다시 낼 수 있다(_reset_for_switch가 표시를 지움).
+        """
+        if self._recovery_blocked_sent:
+            return
+        self._recovery_blocked_sent = True
+        self._dispatch(EventOut("ERROR", RECOVERY_BLOCKED, f"cause={cause} epoch={epoch}{extra}"),
+                       self._now())
 
     def _publish_snapshots(self, now: float) -> None:
         zones = self.core.zones_view()
@@ -1342,8 +1481,8 @@ class FleetManagerNode(Node):
         self.core.on_clear_check(command.robot, command.check_id, answer)
 
     def _queue_event(self, event, now: float) -> None:
-        """WARN 이상 사건을 ReportEvent 대기열에 넣는다 (C-09a). event_id는 여기서 한 번 만든다."""
-        if event.level not in EVENT_REPORT_LEVELS:
+        """WARN 이상 사건과 MODE_SWITCHED(INFO)를 ReportEvent 대기열에 넣는다 (C-09a). event_id는 여기서 한 번 만든다."""
+        if event.level not in EVENT_REPORT_LEVELS and event.code not in EVENT_REPORT_CODES:
             return
         dropped = self._reports.add_event(EventReport(
             str(uuid.uuid4()), event.level, event.robot or adapters.SOURCE, event.code,

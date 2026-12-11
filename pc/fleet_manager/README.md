@@ -9,7 +9,7 @@
 | 그룹 | 콜백 | 하는 일 |
 |---|---|---|
 | 코어 그룹 (`MutuallyExclusiveCallbackGroup` 하나) | 틱, heartbeat, `/fleet/robots` 발행, 서버(`confirm_clear` · `reinstate` · `force_ship`) | `self.core`와 노드 상태(`_pode_states`, `_goals` 등)를 바꾸는 유일한 곳 |
-| 받은 편지함 그룹 (코어 그룹과 다른 그룹) | 구독(`robot_state` · `arm_state` · `order_board` · `system_mode`), 액션 goal 수락 · feedback · 결과, 서비스 응답(`check_clear` · `report_order` · `set_mode`) | 처리 함수와 인자를 `Inbox`(스레드 안전한 큐)에 넣기만 함 |
+| 받은 편지함 그룹 (코어 그룹과 다른 그룹) | 구독(`robot_state` · `arm_state` · `order_board` · `system_mode` · `central_state`), 액션 goal 수락 · feedback · 결과, 서비스 응답(`check_clear` · `report_order` · `set_mode`) | 처리 함수와 인자를 `Inbox`(스레드 안전한 큐)에 넣기만 함 |
 
 - **큐 비우기**: 틱 시작과 서버 콜백 시작에서 큐를 비우고, 넣은 순서대로 처리 함수를 부릅니다. 그래서 큐에서 꺼낸 순서가 코어 입력 기록(`record_to`, `--record`) 순서이고, `tools/replay.py`로 재생하면 같은 판단이 나옵니다.
 - **future 완료 콜백**: rclpy는 future의 완료 콜백을 실행기 작업으로 돌려 콜백 그룹의 제약을 받지 않습니다. 그래서 완료 콜백도 `_post`로 큐에 넣기만 합니다.

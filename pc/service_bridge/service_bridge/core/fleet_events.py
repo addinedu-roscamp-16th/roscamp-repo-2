@@ -3,6 +3,8 @@
 
 - 나머지 코드와 INFO는 알림 없이 accepted=true로 받고 로그에만 남긴다(SKIPPED). 화면이
   재시도 · 청소 경로 사건으로 넘치지 않게 하려는 것이다(로드맵 6회차 C-09a ②).
+- INFO 가운데 MODE_SWITCHED는 fleet이 모드 전환 리셋을 끝냈다는 보고다. 모드 전환 절차(core/mode_switch.py,
+  C-15 나머지)가 끝 판정에 쓸 것이라 fleet이 ReportEvent로 보낸다(사용자 결정 2026-12-11). 지금은 로그만 남긴다.
 - 같은 event_id는 알림 하나(alert.event_id UNIQUE, ON CONFLICT DO NOTHING). 다시 보낸 사건은 DUPLICATE.
 - trip_id는 trip 표에 있을 때만 alert.trip_id · order_id로 잇는다(FK). 없으면 detail에 남긴다.
 - detail이 JSON 객체면 그대로, 아니면 {"text": 원문}으로 alert.detail(jsonb)에 넣는다(④).
@@ -33,6 +35,7 @@ ALERT_CODES = frozenset({
     "RECOGNITION_SHORT",       # 인식 부족 (U-13)
     "ROBOT_MODE_MISMATCH",     # 로봇 모드가 시스템 모드와 다름 (IR-73)
     "MODE_SWITCH_INCOMPLETE",  # 모드 전환 미완료 (fleet RQ-F7, 들어오면 띄움)
+    "RECOVERY_BLOCKED",        # fleet 재시작 · 모드 전환 뒤 복구가 막혀 배정이 닫힘 (C-01, 2026-12-11 정함)
 })
 
 

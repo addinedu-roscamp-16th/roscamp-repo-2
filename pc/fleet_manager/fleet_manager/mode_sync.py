@@ -90,6 +90,18 @@ class ModeSync:
         return all(r.seen_at is not None and now - r.seen_at <= self._gap_s and self.settled(name)
                    for name, r in self._robots.items() if r.blockable)
 
+    def switch_gaps(self, now: float) -> tuple[list[str], list[str]]:
+        """모드 전환 판단용 (켜져 있는데 시스템 모드를 보고하지 않은 로봇, 꺼진 로봇), 이름순.
+        켜짐은 pods_settled와 같다(seen_at이 있고 gap_s 안). 모드를 보고하지 않는 팔은 못 맞춘 것으로 세지
+        않는다(D-14 ③). 꺼짐은 켜짐이 아닌 Pode · 팔."""
+        unsettled, offline = [], []
+        for name, r in sorted(self._robots.items()):
+            if r.seen_at is None or now - r.seen_at > self._gap_s:
+                offline.append(name)
+            elif not self.settled(name) and not (r.arm and not r.mode):
+                unsettled.append(name)
+        return unsettled, offline
+
     # ---- 출력: 지금 부를 로봇, 배정 제외가 바뀐 Pode ----
     def due(self, now: float, ready: Callable[[str], bool]) -> list[tuple[str, str]]:
         """(로봇, request_id). 서버가 없으면 부르지 않고, NO_SERVER_S 넘게 없으면 뺀다."""

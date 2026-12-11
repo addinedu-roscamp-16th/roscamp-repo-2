@@ -564,3 +564,84 @@ def test_an_empty_trips_file_is_not_mirrored(stub_env, tmp_path):
     time.sleep(1.0)
     assert _open_ids(c, 1) == []
     del pub
+
+
+# ---- 모드 전환 리셋 시험용: --no-mode · --switch-mode · 가짜 /central/state (C-01 ⑤) ----
+@pytest.mark.parametrize("text,want", [("NORMAL:40", ("NORMAL", 40.0)), ("TEST:0.5", ("TEST", 0.5))])
+def test_parse_switch(text, want):
+    from service_bridge.tools.board_trips_stub import parse_switch
+    assert parse_switch(text) == want
+
+
+@pytest.mark.parametrize("bad", ["NORMAL", "STOP:3", "TEST:-1", "TEST:x"])
+def test_stub_cli_rejects_bad_switch(bad):
+    from service_bridge.tools.board_trips_stub import main
+    with pytest.raises(SystemExit) as e:
+        main(["x", "--switch-mode", bad])
+    assert e.value.code == 2
+
+
+def test_central_plan_syncs_at_start_and_at_each_switch():
+    from service_bridge.tools.board_trips_stub import central_plan
+    assert central_plan([10.0], 0.0, 1.0, False) == [
+        (0.0, "SYNCING"), (1.0, "RUNNING"), (10.0, "SYNCING"), (11.0, "RUNNING")]
+    assert central_plan([10.0], 3.0, 1.0, False)[2:] == [(7.0, "SYNCING"), (8.0, "RUNNING")]
+    assert central_plan([10.0], 0.0, 1.0, True)[2:] == [(10.0, "SYNCING")]
+
+
+def test_stub_cli_mode_and_central_options():
+    from service_bridge.tools.board_trips_stub import build_parser
+    o = build_parser().parse_args(["--no-mode", "--switch-mode", "NORMAL:5", "--switch-mode", "TEST:9",
+                                   "--fake-central-state", "--central-lead", "3",
+                                   "--central-sync", "2", "--central-stuck"])
+    assert (o.no_mode, o.switch_mode, o.fake_central_state, o.central_lead, o.central_sync,
+            o.central_stuck) == (True, [("NORMAL", 5.0), ("TEST", 9.0)], True, 3.0, 2.0, True)
+    d = build_parser().parse_args([])
+    assert (d.no_mode, d.switch_mode, d.fake_central_state) == (False, None, False)
+
+
+def _central_states(client, seconds):
+    """central_state QoS로 구독해 seconds 동안 받은 state 값(받은 차례대로)."""
+    from fleet_core.common.contract import to_ros_qos
+    from fleet_interfaces.msg import CentralState
+    from service_bridge.tools.common import load_default_contract
+    contract = load_default_contract()
+    got = []
+    client.create_subscription(CentralState, contract.name("central_state"),
+                               lambda m: got.append(m.state),
+                               to_ros_qos(contract.qos("central_state")))
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        rclpy.spin_once(client, timeout_sec=0.1)
+    return got
+
+
+def test_no_mode_publishes_nothing(stub_env):
+    c = stub_env(publish_mode=False)
+    with pytest.raises(AssertionError):
+        _latched_mode(c, timeout=1.5)
+
+
+def test_switch_mode_publishes_the_new_mode_later(stub_env):
+    c = stub_env(switches=[("NORMAL", 1.0)])
+    assert _latched_mode(c).mode == "TEST"
+    time.sleep(1.5)
+    assert _latched_mode(c).mode == "NORMAL"        # 늦게 붙은 구독도 마지막 값(LATCHED)
+
+
+def test_fake_central_state_goes_syncing_then_running(stub_env):
+    c = stub_env(fake_central=True, central_sync=0.5)
+    states = _central_states(c, 2.0)
+    assert states[0] == "SYNCING" and "RUNNING" in states
+
+
+def test_the_stub_does_not_answer_its_own_fake_central_state(stub_env):
+    c = stub_env(fake_central=True, central_sync=0.5)
+    from fleet_interfaces.srv import SetRunMode
+    from service_bridge.tools.common import load_default_contract
+    asked = []
+    srv = c.create_service(SetRunMode, load_default_contract().name("set_run_mode"),
+                           lambda req, res: (asked.append(req.mode), setattr(res, "accepted", True), res)[2])
+    _central_states(c, 2.0)
+    assert asked == []
+    del srv

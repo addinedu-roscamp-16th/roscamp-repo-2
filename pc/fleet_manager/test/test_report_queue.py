@@ -9,9 +9,18 @@ from fleet_core.common.commands import (
     ReportOrderCmd,
     ReportTripCmd,
 )
-from fleet_manager.report_queue import COMMAND, HELLO, ORDER, TRIP, CommandReport, ReportQueue
+from fleet_manager.report_queue import (
+    COMMAND,
+    EVENT,
+    HELLO,
+    ORDER,
+    TRIP,
+    CommandReport,
+    EventReport,
+    ReportQueue,
+)
 
-READY = {HELLO: True, TRIP: True, ORDER: True, COMMAND: True}
+READY = {HELLO: True, TRIP: True, ORDER: True, COMMAND: True, EVENT: True}
 
 
 def new_queue(max_in_flight=4):
@@ -421,7 +430,6 @@ def test_empty_request_id_is_not_queued():
 
 
 # ---- 사건 알림 ReportEvent (C-09a) ----
-from fleet_manager.report_queue import EVENT, EventReport  # noqa: E402
 
 READY_ALL = {**READY, EVENT: True}
 
@@ -631,3 +639,63 @@ def test_accepted_events_are_not_handed_out():
     for s in q.due(1.0, READY_ALL):
         q.answer(s.key, 1.0, True, reason="APPLIED")
     assert q.take_applied() == [("T-1", "APPLIED")]
+
+
+# --- 모드 전환 리셋 (C-01 ⑤ RQ-F7): idle · restart ---
+
+def event(eid="e-1", level="WARN"):
+    return EventReport(eid, level, "fleet_manager", "X", "", "", "", 0.0)
+
+
+def test_an_empty_queue_is_idle():
+    assert ready_queue().idle() is True
+
+
+@pytest.mark.parametrize("status", ["ASSIGNED", SHIPPED])
+def test_a_trip_or_order_report_makes_it_busy(status):
+    q = ready_queue()
+    q.add(trip() if status == "ASSIGNED" else ReportOrderCmd("T-1", "pode1", SHIPPED, {"A": 1}, {}, ""))
+    assert q.idle() is False
+
+
+def test_events_and_command_results_do_not_count_as_pending_reports():
+    q = ready_queue()
+    q.add_command(cmd())
+    q.add_event(event())
+    assert q.idle() is True
+
+
+def test_restart_sends_a_new_hello_and_holds_reports_until_its_epoch():
+    q = ready_queue()
+    q.add(trip("T-1"))
+    [t] = q.due(1.0, READY)
+    q.answer(t.key, 1.1, True, reason="APPLIED")
+    assert q.restart("boot-2") == []
+    assert q.epoch is None
+    q.add(trip("T-2"))
+    [h] = q.due(2.0, READY)
+    assert (h.kind, h.payload) == (HELLO, "boot-2")
+    q.answer(h.key, 2.1, True, 8)
+    [t2] = q.due(2.2, READY)
+    assert (t2.payload.epoch, t2.payload.n) == (8, 2)   # 번호는 이어 셈
+
+
+def test_a_hello_answer_from_before_the_restart_is_ignored():
+    q = new_queue()
+    [h] = q.due(0.0, READY)
+    assert q.restart("boot-2") == [h.key]
+    assert q.answer(h.key, 0.5, True, 7) is None
+    assert q.epoch is None
+    [h2] = q.due(0.6, READY)
+    assert h2.payload == "boot-2"
+
+
+def test_restart_keeps_waiting_command_results_and_events():
+    q = ready_queue()
+    q.add_command(cmd())
+    q.add_event(event())
+    q.restart("boot-2")
+    [h] = q.due(1.0, READY)                                      # epoch 전에는 Hello만
+    assert h.kind == HELLO
+    q.answer(h.key, 1.1, True, 8)
+    assert sorted(s.kind for s in q.due(1.2, READY)) == [COMMAND, EVENT]

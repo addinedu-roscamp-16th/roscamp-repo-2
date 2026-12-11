@@ -81,6 +81,7 @@ test("words: 알림 코드 말", () => {
   eq(alertCodeText("WHATEVER"), "WHATEVER");
   eq(alertCodeText("SWAP_FAILED"), "바구니 교환 실패");
   eq(alertCodeText("RECOGNITION_SHORT"), "인식 부족");
+  eq(alertCodeText("RECOVERY_BLOCKED"), "관제 재시작 뒤 배정 멈춤");
 });
 test("words: 일부 출고 강제 처리 확인 창은 0개를 재배정 대기로 알림", () => {
   const t = CONFIRM_TEXT.force_partial;

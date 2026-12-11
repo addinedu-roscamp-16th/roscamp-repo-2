@@ -243,7 +243,7 @@ HELD는 끝이 아니다. 보류된 주문은 주문판에 남아 있는 동안 
 - 되살린 보류 · 재배정 대기의 수명: `on_order_board`의 주문판 정리와 뗀다. 주문판이 늦거나 한 번 비어 와도 `_revived`에 있는 id는 `_detached` · `_parked`에서 지우지 않는다(지우면 다시 들어올 때 새 주문으로 다른 Pode에 묶임). 푸는 때는 5장 "떨어진 보류의 버튼"의 풀리는 때(`APPLIED` · `DUPLICATE`만, `LATE_REPORT`면 유지)와, 재배정 대기를 꺼내는 `resume_fill` · `abort_trip`이다. 꺼낼 때 `_revived`에서도 뺀다.
 - 되살린 보류 조회 `has_revived_hold(robot)`: `_revived`에 있는 `_detached` 가운데 원래 로봇이 `robot`인 것이 있는지. 매니저의 [다시 투입] 검사가 쓴다.
 - 바구니 확인 `on_basket_checked(robot, basket)`(`BasketChecked`): 확인 대기 Pode의 [다시 투입] 안에서 매니저가 부른다. 아는 로봇이고 basket이 `EMPTY` · `NONE`이면 `rec.basket`에 넣는다. 그 밖은 무시. 출력 없음(`NONE`이면 다음 `step`이 1단계대로 빈 바구니를 받으러 감).
-- 리셋 `on_reset()`(`ResetOrders`, 모드 전환): `_holds` · `_detached` · `_revived` · `_parked` · 최종 집합 · `_last_final` · `_carry_missing` · 결과를 잃은 작업(`_lost`)을 비운다. 로봇마다 묶인 주문 · held · asked를 비우고 stage가 FILLING이면 `""`로 돌린다. basket · bound · SWAPPING · outbound_goal · 수동 출고(`_manual`) · 주문판은 둔다. 새 DB의 값은 뒤이은 `on_recover`가 다시 채운다. 끝에 호출을 다시 맞춘다.
+- 리셋 `on_reset()`(`ResetOrders`, 모드 전환): `_holds` · `_detached` · `_revived` · `_parked` · 최종 집합 · `_last_final` · `_carry_missing` · 결과를 잃은 작업(`_lost`)을 비운다. 로봇마다 묶인 주문 · held · asked를 비우고 stage가 FILLING이면 `""`로 돌린다. 팔 작업도 버린다: asked가 fill · paused · resume_wait이면 먼저 `ArmDropCmd(robot, False, 주문 id, bound)`(목표 취소 · 늦은 결과 무시 · [복구] 대기 지움)를 내고, 그 로봇과 held · FILLING이던 로봇에 `ArmResetCmd(robot)`(팔 막힘 · 재시도 수 · 교환 고장 표시 `swap_failed` 지움, [강제 출고]의 교환 고장 갈래와 같음)를 낸다. asked swap(교환 중)은 지우지 않고 결과를 기다린다(2026-12-11, C-01 ⑤ 최종 리뷰 I1). basket · bound · SWAPPING · outbound_goal · 수동 출고(`_manual`) · 주문판은 둔다. 새 DB의 값은 뒤이은 `on_recover`가 다시 채운다. 끝에 호출을 다시 맞춘다.
 
 ## 7. 구현 확인
 

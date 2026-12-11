@@ -328,6 +328,18 @@ def test_info_event_stays_on_the_topic_only():
     hello(node)
     FleetManagerNode._flush_reports(node, 0.1)
     assert node._report_clients[EVENT].requests == []
+
+
+def test_mode_switched_is_the_one_info_event_sent_to_the_bridge():
+    """MODE_SWITCHED(INFO)는 브리지 모드 전환 절차(C-15)가 끝을 판정하는 근거라 ReportEvent로도 보낸다."""
+    node = event_node()
+    FleetManagerNode._dispatch(
+        node, EventOut("INFO", "MODE_SWITCHED", "mode=TEST epoch=2 open_trips=0 offline="), 0.0)
+    hello(node)
+    FleetManagerNode._flush_reports(node, 0.1)
+    [req] = node._report_clients[EVENT].requests
+    assert (req.level, req.source, req.code, req.robot_id) == (
+        "INFO", "fleet_manager", "MODE_SWITCHED", "")
     assert len(node.published) == 1
 
 

@@ -63,6 +63,16 @@ def test_info_level_is_skipped(pool, conn, seeded):
     assert alerts(conn) == []
 
 
+def test_mode_switched_is_received_without_an_alert(pool, conn, seeded, log_of):
+    """fleet이 ReportEvent로 보내는 MODE_SWITCHED(INFO)는 받기만 한다(알림 아님, 모드 전환 끝 판정은 C-15 나머지)."""
+    with log_of("service_bridge.core.fleet_events", 20) as cap:
+        out = apply_event(pool, ev("MODE_SWITCHED", level="INFO", source="fleet_manager", robot_id="",
+                                   detail="mode=TEST epoch=2 open_trips=0 offline="), D())
+    assert out == FleetEventOut(True, "SKIPPED")
+    assert alerts(conn) == []
+    assert "MODE_SWITCHED" in cap.text and "epoch=2" in cap.text
+
+
 def test_known_trip_links_the_order(pool, conn, seeded):
     order_id, trip_id = insert_trip(conn, seeded["account_id"], {"mentos": 1})
     apply_event(pool, ev(trip_id=trip_id), D())
