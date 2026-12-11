@@ -217,3 +217,19 @@ def test_paused_time_while_a_fill_was_held_is_not_taken_off_after_it_is_sent():
     timeouts = [o for o in jobs.take_output() if isinstance(o, EventOut)
                 and o.code == "ROBOT_TIMEOUT"]
     assert len(timeouts) == 1
+
+
+def test_the_manager_passes_the_gate_to_the_order_core():
+    lines = []
+    world = Harness(tick_order="manager", manager_inputs=True)
+    core = world.manager
+    core._write = lines.append
+    world.step()
+    core.set_dispatch_gate({"recovery"})
+    assert core.orchestrator._gate == frozenset({"recovery"})
+    assert core.force_ship("X") == (False, "NOT_READY")
+    inputs = [(e["in"], e["args"]) for e in map(json.loads, lines)
+              if e.get("in", "") == "set_dispatch_gate"]
+    assert inputs == [("set_dispatch_gate", [["recovery"]])]
+    core.set_dispatch_gate([])
+    assert core.orchestrator._gate == frozenset()

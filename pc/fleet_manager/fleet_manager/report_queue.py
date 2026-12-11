@@ -1,4 +1,5 @@
-"""보고 대기열: Hello 뒤 ReportTrip, 끝 상태는 ReportOrder, 관리 명령 결과는 ReportCommand (ROS 없음).
+"""보고 대기열: Hello 뒤 ReportTrip, 끝 상태는 ReportOrder, 관리 명령 결과는 ReportCommand,
+WARN 이상 사건은 ReportEvent (ROS 없음).
 
 번호 · 순서 · 바꿔 끼우기 · 늘어나는 간격 규칙을 여기서 모두 정한다.
 노드는 due · expire · answer를 부르고 요청을 보내기만 한다.
@@ -7,10 +8,17 @@
 - 켜지면 Hello부터. epoch를 받기 전에는 ReportTrip · ReportOrder를 내보내지 않는다(F-06).
 - ReportTripCmd는 ReportTrip 하나. ReportOrderCmd(끝 상태 · HELD)는 먼저 ReportTrip으로
   브리지에 알리고, 그 보고가 accepted=true를 받은 뒤에야 ReportOrder로 central에 보낸다(F-10).
+- 브리지가 받은 끝 보고의 답은 take_applied로 주문 코어에 넘긴다. RECEIVED 보고의 답도 take_applied로
+  넘긴다(되살린 보류 [접수됨으로 되돌림] 승인, C-01). HELD · 진행 보고는 넘기지 않는다.
 - 관리 명령 결과(ReportCommand)는 request_id마다 칸 하나. 역시 epoch가 생긴 뒤에만 내고,
   답 없음 · accepted=false면 포기 없이 다시 보낸다. 동시 한도(IR-41)에는 세지 않고 report_n도
   늘리지 않는다. 잠정 결과(UNCONFIRMED)를 보내는 중에 최종 결과가 오면 기다리는 자리에 두었다가
   그 답이 온 뒤에 보낸다.
+- 사건 알림(ReportEvent, C-09a)은 event_id마다 칸 하나. 바꿔 끼우지 않고, epoch가 생긴 뒤에만
+  내며, 답 없음 · accepted=false면 포기 없이 다시 보낸다. report_n은 늘리지 않는다.
+  동시 한도는 운반 건 보고와 따로, 같은 크기(max_in_flight)를 쓴다. 쌓인 사건이 max_events를
+  넘으면 답을 기다리지 않는 것 중 오래된 WARN부터(없으면 가장 오래된 것) 버린다. 메모리에만
+  있으므로 fleet을 다시 켜면 보내지 못한 사건은 잃는다.
 - 칸(slot)은 (종류, trip_id)마다 하나. 같은 운반 건은 한 번에 하나만 보내고(IR-23),
   보내는 동안 새 보고가 오면 기다리는 자리 하나를 최신 것으로 바꿔 끼운다.
 - 실패(답 없음 · 응답 한도 넘김 · 거절)하면 그 뒤부터 1 → 2 → 4 → 8 → 10초(±20%)로
@@ -24,11 +32,20 @@ from __future__ import annotations
 import random
 from dataclasses import dataclass
 
-from fleet_core.common.commands import CANCELED, HELD, PARTIAL, SHIPPED, ReportOrderCmd
+from fleet_core.common.commands import (
+    CANCELED,
+    HELD,
+    PARTIAL,
+    SHIPPED,
+    TRIP_RECEIVED,
+    ReportOrderCmd,
+    ReportTripCmd,
+)
 
 from fleet_manager.goal_tracker import _factor
 
-HELLO, TRIP, ORDER, COMMAND = "hello", "trip", "order", "command"
+HELLO, TRIP, ORDER, COMMAND, EVENT = "hello", "trip", "order", "command", "event"
+MAX_EVENTS = 200  # 보내지 못하고 쌓아 두는 사건 수 상한 (C-09a ⑤)
 _CANCELLED = "CANCELLED"  # 브리지 ReportTrip 철자 (주문판은 CANCELED)
 # 하나도 못 담아 취소된 건의 사유. adapters.trip_status와 같은 규칙(설계 5장).
 # adapters를 import하면 ROS 의존이 들어와 이 모듈은 ROS 없이 import되지 않으므로 값만 둠.
@@ -67,10 +84,24 @@ class CommandReport:
 
 
 @dataclass(frozen=True)
+class EventReport:
+    # ReportEvent 요청 칸 (ROS 타입 아님). 만들어진 그대로 보냄
+    event_id: str  # UUID. 브리지는 이 값으로 한 번만 쓴다
+    level: str  # WARN · ERROR
+    source: str
+    code: str
+    robot_id: str
+    trip_id: str
+    detail: str
+    stamp: float  # 사건이 난 때
+
+
+@dataclass(frozen=True)
 class Send:
     key: int  # 요청 번호 (큐 안에서 유일)
-    kind: str  # HELLO | TRIP | ORDER | COMMAND
-    payload: object  # HELLO: boot_id(str), TRIP: TripReport, ORDER: ReportOrderCmd, COMMAND: CommandReport
+    kind: str  # HELLO | TRIP | ORDER | COMMAND | EVENT
+    payload: object  # HELLO: boot_id(str), TRIP: TripReport, ORDER: ReportOrderCmd,
+    #                  COMMAND: CommandReport, EVENT: EventReport
 
 
 @dataclass
@@ -98,22 +129,24 @@ class ReportQueue:
 
     first_s · max_s: 다시 보내는 처음 간격과 상한. reply_limit_s: 답을 기다리는 한도.
     max_in_flight: 답을 기다리는 ReportTrip + ReportOrder 요청 수 상한(Hello는 세지 않음).
-    rand: 지연 배수용 난수(시험에서 고정).
+    사건(ReportEvent)은 따로 센 같은 크기의 상한을 쓴다.
+    rand: 지연 배수용 난수(시험에서 고정). max_events: 쌓아 두는 사건 수 상한.
     """
 
     def __init__(self, boot_id: str, first_s: float, max_s: float, reply_limit_s: float,
-                 max_in_flight: int, rand=random.random):
+                 max_in_flight: int, rand=random.random, max_events: int = MAX_EVENTS):
         self._first_s = first_s
         self._max_s = max_s
         self._reply_limit_s = reply_limit_s
         self._max_in_flight = max_in_flight
         self._rand = rand
+        self._max_events = max_events
         self._epoch: int | None = None
         self._n = 0  # report_n: 운반 건과 상관없이 노드 하나에서 센다(IR-22)
         self._next_key = 0
         self._slots: dict[tuple, _Slot] = {(HELLO, ""): _Slot(HELLO, sending=boot_id)}
         self._requests: dict[int, _Request] = {}
-        self._applied: list[tuple[str, str]] = []  # 브리지가 받은 끝 보고 (order_id, result)
+        self._applied: list[tuple[str, str]] = []  # 브리지가 받은 끝 · RECEIVED 보고 (order_id, result)
 
     @property
     def epoch(self) -> int | None:
@@ -131,11 +164,35 @@ class ReportQueue:
             return
         self._put(COMMAND, report.request_id, report)
 
+    def add_event(self, report: EventReport) -> list[str]:
+        """WARN 이상 사건을 넣는다. 빈 event_id는 넣지 않는다.
+        상한을 넘으면 버린 사건의 event_id를 돌려준다(노드가 로그에 남김)."""
+        if not report.event_id:
+            return []
+        self._put(EVENT, report.event_id, report)
+        return self._trim_events()
+
+    def _trim_events(self) -> list[str]:
+        dropped = []
+        while sum(1 for s in self._slots.values() if s.kind == EVENT) > self._max_events:
+            # 답을 기다리는 것(key 있음)만 남긴다. 다시 보내려고 기다리는 것도 버릴 수 있어야
+            # 거절이 이어지는 WARN이 새 ERROR를 밀어내지 않는다 (Codex 검토 2)
+            idle = [(sid, s) for sid, s in self._slots.items()
+                    if s.kind == EVENT and s.key is None]
+            if not idle:
+                break
+            warn = [(sid, s) for sid, s in idle if (s.waiting or s.origin).level == "WARN"]
+            sid, _ = (warn or idle)[0]
+            del self._slots[sid]
+            dropped.append(sid[1])
+        return dropped
+
     def due(self, now: float, ready: dict[str, bool]) -> list[Send]:
         """지금 보낼 요청들. ready[종류]가 거짓(서비스 준비 안 됨)이면 그 종류는 건너뛰고
         간격 단계도 늘리지 않는다. 돌려준 요청은 답을 기다리는 것으로 셈한다."""
         sends = []
         in_flight = sum(1 for r in self._requests.values() if r.slot_id[0] in (TRIP, ORDER))
+        events_in_flight = sum(1 for r in self._requests.values() if r.slot_id[0] == EVENT)
         for slot_id, slot in self._slots.items():
             kind = slot.kind
             if slot.key is not None or now < slot.next_at or not ready.get(kind, False):
@@ -148,6 +205,10 @@ class ReportQueue:
                     if in_flight >= self._max_in_flight:
                         continue
                     in_flight += 1
+                elif kind == EVENT:
+                    if events_in_flight >= self._max_in_flight:
+                        continue
+                    events_in_flight += 1
             if slot.waiting is not None:
                 # 기다리는 최신 보고를 새 번호로 (단계는 이어 씀)
                 slot.origin, slot.waiting = slot.waiting, None
@@ -198,6 +259,11 @@ class ReportQueue:
                 self._applied.append((request.origin.order_id, reason))
             if not (is_final and reason == LATE_REPORT):
                 self._put(ORDER, slot_id[1], request.origin)
+        elif (kind == TRIP and isinstance(request.origin, ReportTripCmd)
+              and request.origin.status == TRIP_RECEIVED):
+            # 접수됨으로 되돌린 보고의 답도 넘긴다(떨어진 보류 requeue_trip의 승인, C-01).
+            # 운반 건 보고라 central에는 보내지 않는다(지금과 같음)
+            self._applied.append((request.origin.trip_id, reason))
         if slot.waiting is None:
             del self._slots[slot_id]  # 할 일이 없는 칸은 지움. 다음 보고가 오면 새로 만듦
         if kind == ORDER and accepted is False:
@@ -205,8 +271,9 @@ class ReportQueue:
         return None
 
     def take_applied(self) -> list[tuple[str, str]]:
-        """브리지가 받아 준(accepted=true) 끝 보고의 (order_id, result)를 받은 순서로 돌려주고 비운다.
-        result는 ReportTrip 답의 reason 그대로(빈 값 포함). HELD · 진행 보고는 넣지 않는다."""
+        """브리지가 받아 준(accepted=true) 끝 보고 · RECEIVED 보고의 (order_id, result)를 받은 순서로
+        돌려주고 비운다. result는 ReportTrip 답의 reason 그대로(빈 값 포함). HELD · 진행 보고
+        (ASSIGNED · FILLING · FILLING_PAUSE · TRANSPORTING)는 넣지 않는다."""
         out, self._applied = self._applied, []
         return out
 
@@ -218,7 +285,7 @@ class ReportQueue:
 
     def _payload(self, kind: str, cmd, now: float):
         # 처음 보낼 때 요청 칸을 만든다. 번호와 stamp는 여기서 정하고, 다시 보낼 때는 그대로 씀
-        if kind in (ORDER, COMMAND):
+        if kind in (ORDER, COMMAND, EVENT):
             return cmd  # 번호 · stamp를 새로 만들지 않고 넣은 그대로
         self._n += 1
         if isinstance(cmd, ReportOrderCmd):
@@ -244,4 +311,7 @@ class ReportQueue:
         interval = min(self._first_s * 2 ** slot.step, self._max_s)
         slot.key = None
         slot.next_at = now + interval * _factor(self._rand)
-        slot.step += 1
+        # 상한에 닿으면 단계를 더 올리지 않는다. 끝없이 올리면 2 ** step이 float로 바뀌지 못해
+        # 1,024번째 실패에서 OverflowError가 났다 (Codex 검토 1, C-09a 전부터 있던 결함)
+        if self._first_s * 2 ** slot.step < self._max_s:
+            slot.step += 1

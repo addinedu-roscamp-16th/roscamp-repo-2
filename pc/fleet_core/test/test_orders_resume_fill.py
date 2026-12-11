@@ -1,6 +1,8 @@
 """resume_fill([담기 재개] · [보충 불가]) 시험(C-03 설계 4-1).
 
 재배정 대기와 Pode 작업대 대기(asked paused)가 받는다. 뺀 수는 다시 묶어도 이어진다."""
+import json
+
 from fleet_core.common.commands import (
     ArmFault,
     ArmFillCmd,
@@ -286,15 +288,22 @@ def test_pick_failed_with_nothing_placed_waits_at_the_station():
     assert o._robots["r1"].asked == "paused"
 
 
+def short_event(order_id, need, short):
+    # C-09a ④: detail은 브리지가 그대로 alert.detail(jsonb)에 넣는 JSON, trip_id는 운반 건(= order_id)
+    detail = json.dumps({"order_id": order_id, "need": need, "short": short},
+                        sort_keys=True, ensure_ascii=False)
+    return EventOut("WARN", "RECOGNITION_SHORT", detail, "r1", trip_id=order_id)
+
+
 def test_recognition_short_event_lists_need_and_short():
     for placed in ({}, {"A": 1}):
         o = filling(OrderRecord("T-1", {"A": 2}))
         o.on_arm_report(ArmFillResult("r1", False, dict(placed), reason="RECOGNITION_ERROR",
                                       missing={"A": 1}))
-        assert EventOut("WARN", "RECOGNITION_SHORT", "T-1: need A=2, short A=1", "r1") in o.take_output()
+        assert short_event("T-1", {"A": 2}, {"A": 1}) in o.take_output()
     o = filling(OrderRecord("T-1", {"B": 1, "A": 2}))
     o.on_arm_report(ArmFillResult("r1", False, {}, reason="RECOGNITION_ERROR", missing={"B": 1, "A": 1}))
-    assert EventOut("WARN", "RECOGNITION_SHORT", "T-1: need A=2 B=1, short A=1 B=1", "r1") in o.take_output()
+    assert short_event("T-1", {"A": 2, "B": 1}, {"A": 1, "B": 1}) in o.take_output()
     # 성공 결과 · 다른 사유에는 사건이 없다
     for res in (ArmFillResult("r1", True, {"A": 2}), ArmFillResult("r1", False, {}, reason="PICK_FAILED")):
         o = filling(OrderRecord("T-1", {"A": 2}))

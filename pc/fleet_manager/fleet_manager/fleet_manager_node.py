@@ -51,6 +51,7 @@ from fleet_interfaces.srv import (
     Hello,
     Reinstate,
     ReportCommand,
+    ReportEvent,
     ReportOrder,
     ReportTrip,
     RobotCommand,
@@ -85,12 +86,14 @@ from fleet_manager.mode_sync import ModeSync
 from fleet_manager.order_goals import apply_overrides
 from fleet_manager.report_queue import (
     COMMAND,
+    EVENT,
     HELLO,
     LATE_REPORT,
     NOT_READY,
     ORDER,
     TRIP,
     CommandReport,
+    EventReport,
     ReportQueue,
     Send,
 )
@@ -117,7 +120,8 @@ ARM_STOPPED = (ArmState.STATE_IDLE, ArmState.STATE_PAUSED, ArmState.STATE_ERROR)
 TRIP_COMMANDS = ("resume_fill", "force_ship", "force_partial", "return_to_shelf", "resume_held",
                  "requeue_trip", "abort_trip")
 # 보고 종류마다 요청 만들기 (payload: HELLO는 boot_id, TRIP은 TripReport, ORDER는 ReportOrderCmd,
-# COMMAND는 CommandReport). 받는 쪽: HELLO · TRIP · COMMAND는 브리지, ORDER는 central.
+# COMMAND는 CommandReport, EVENT는 EventReport). 받는 쪽: HELLO · TRIP · COMMAND · EVENT는 브리지,
+# ORDER는 central.
 # COMMAND(관리 명령 결과, 로드맵 #7)는 report_command()가 넣은 그대로 보낸다. request_id · stamp를
 # 대기열이 새로 만들지 않으므로 다시 보내도 같은 요청이다.
 _REQUEST = {
@@ -125,7 +129,11 @@ _REQUEST = {
     TRIP: adapters.report_trip_request,
     ORDER: adapters.report_request,
     COMMAND: adapters.report_command_request,
+    EVENT: adapters.report_event_request,
 }
+# 토픽 말고 ReportEvent로도 브리지에 보내는 사건 등급 (IR-12, 통신 규칙 토픽 표 "WARN 이상", C-09a).
+# 어느 것을 관리자 알림으로 띄울지는 브리지가 코드로 고른다
+EVENT_REPORT_LEVELS = ("WARN", "ERROR")
 
 
 def _core_callback(method):
@@ -288,7 +296,7 @@ class FleetManagerNode(Node):
                 self._swap[station.id] = ActionClient(
                     self, SwapBasket, name("swap_basket", arm=station.server),
                     callback_group=inbox)
-        # 순서 HELLO · TRIP · ORDER · COMMAND. Node가 이미 self._clients를 쓰므로 다른 이름.
+        # 순서 HELLO · TRIP · ORDER · COMMAND · EVENT. Node가 이미 self._clients를 쓰므로 다른 이름.
         # COMMAND는 /bridge/report_command(관리 명령 결과 2단계, IR-60). 다른 보고와 같이 Hello로
         # epoch를 받은 뒤에만 보내고, 답을 기다리는 요청 수 한도(IR-41)에는 세지 않는다.
         # 시간 한도 · 다시 보내기 간격은 ReportTrip 값을 따른다(통신 규칙 IR-40 표)
@@ -298,6 +306,9 @@ class FleetManagerNode(Node):
             ORDER: self.create_client(ReportOrder, name("report_order"), callback_group=inbox),
             COMMAND: self.create_client(
                 ReportCommand, name("report_command"), callback_group=inbox),
+            # EVENT는 /bridge/report_event(WARN 이상 사건, C-09a). COMMAND와 같이 Hello 뒤에만 보내고
+            # event_id마다 한 번씩, 동시 한도는 운반 건 보고와 따로 센다
+            EVENT: self.create_client(ReportEvent, name("report_event"), callback_group=inbox),
         }
         # 운영 모드: 브리지가 내면 로봇마다 set_mode, 받기 전에는 아무것도 하지 않는다 (IR-73)
         arms = list(self.contract.placeholders.get("arm", []))
@@ -904,7 +915,14 @@ class FleetManagerNode(Node):
                 self._report_clients[kind].remove_pending_request(future)
         ready = {kind: client.service_is_ready() for kind, client in self._report_clients.items()}
         for send in self._reports.due(now, ready):
-            future = self._report_clients[send.kind].call_async(_REQUEST[send.kind](send.payload))
+            try:
+                future = self._report_clients[send.kind].call_async(
+                    _REQUEST[send.kind](send.payload))
+            except Exception as exc:
+                # 이 요청만 실패(답 없음)로 넘기고 같은 틱의 다른 보고는 계속 보낸다 (Codex 검토 4)
+                self.get_logger().warning(f"{send.kind} report {send.key} was not sent: {exc}")
+                self._reports.answer(send.key, now, None)
+                continue
             self._pending[send.key] = (send.kind, future)
             future.add_done_callback(partial(self._post, self._report_answered, send))
 
@@ -925,6 +943,10 @@ class FleetManagerNode(Node):
                 # accepted=true이고(판정은 브리지 로그 · DB에만), false는 DB 오류 · 브리지 내부 예외뿐이다.
                 # 그래서 false · 답 없음은 대기열이 포기하지 않고 같은 요청을 다시 보낸다
                 accepted = adapters.report_command_accepted(response)
+            elif send.kind == EVENT:
+                # 브리지는 알림으로 띄우지 않는 코드 · 같은 event_id도 accepted=true로 답한다.
+                # false는 DB 오류뿐이라 대기열이 같은 event_id로 다시 보낸다
+                accepted = adapters.report_event_accepted(response)
             else:
                 accepted, reason = adapters.report_answer(response)
         except Exception as exc:
@@ -1015,6 +1037,7 @@ class FleetManagerNode(Node):
             case EventOut():
                 self._events_pub.publish(adapters.event_to_msg(command, now))
                 self._log_event(command)
+                self._queue_event(command, now)
 
     # ---- 담기 · 교환: 그 팔이 시스템 모드를 보고하기 전에는 보내지 않는다 (IR-72, PI-20, RQ-F2) ----
     def _arms_waiting(self, command) -> list[str]:
@@ -1116,6 +1139,17 @@ class FleetManagerNode(Node):
             self.get_logger().warning(f"check_clear on {command.robot} got no reply: {exc}")
             answer = NO_ANSWER
         self.core.on_clear_check(command.robot, command.check_id, answer)
+
+    def _queue_event(self, event, now: float) -> None:
+        """WARN 이상 사건을 ReportEvent 대기열에 넣는다 (C-09a). event_id는 여기서 한 번 만든다."""
+        if event.level not in EVENT_REPORT_LEVELS:
+            return
+        dropped = self._reports.add_event(EventReport(
+            str(uuid.uuid4()), event.level, event.robot or adapters.SOURCE, event.code,
+            event.robot, event.trip_id, event.detail, now))
+        if dropped:
+            self.get_logger().warning(
+                f"event queue is full, dropped {len(dropped)} unsent event(s): {dropped}")
 
     def _log_event(self, event) -> None:
         text = f"{event.code} {event.detail}"

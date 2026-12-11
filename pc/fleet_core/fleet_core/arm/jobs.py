@@ -594,8 +594,9 @@ class ArmJobs:
         self._goal_seq += 1
         return self._goal_seq
 
-    def _event(self, level, code, detail, robot="") -> None:
-        self._out.append(EventOut(level, code, detail, robot))
+    def _event(self, level, code, detail, robot="", trip_id="") -> None:
+        # trip_id: 운반 건을 아는 사건만. ReportEvent로 관리자 알림을 운반 건과 잇는다 (C-09a)
+        self._out.append(EventOut(level, code, detail, robot, trip_id))
 
     # ---- 작업 시작과 목표 허용 판단 ----
     def _start(self, r: _Robot, kind: str, command) -> None:
@@ -714,7 +715,8 @@ class ArmJobs:
         if job.unlocked_holding:
             detail += f", {job.unlocked_holding} lock released holding an item"
         self._out.append(ArmFault(r.name, FILL, job.server, detail))
-        self._event("ERROR", "FILL_FAILED", f"{detail}, held without a retry", r.name)
+        self._event("ERROR", "FILL_FAILED", f"{detail}, held without a retry", r.name,
+                    job.order_id)
 
     # ---- 실패한 시도의 재시도 또는 팔 고장 보고 ----
     def _attempt_failed(self, r: _Robot) -> None:
@@ -729,7 +731,7 @@ class ArmJobs:
         if r.attempts > self.params.move_retry_limit:
             detail = f"{job.server}: {reason}"
             self._fault(r, job.kind, job.server, detail)
-            self._event("ERROR", failed_code, detail, r.name)
+            self._event("ERROR", failed_code, detail, r.name, job.order_id)
         else:
             self._event("WARN", retry_code,
                         f"{job.server} attempt {r.attempts} failed: {reason}", r.name)

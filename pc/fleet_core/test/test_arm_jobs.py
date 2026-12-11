@@ -105,6 +105,7 @@ def test_past_the_retry_limit_the_arm_is_reported_faulty_not_the_robot():
     assert [type(c) for c in out] == [ArmSwapResult, ArmFault, EventOut]
     assert out[1] == ArmFault("r1", SWAP, "arm_ship", "arm_ship: GRIPPER")
     assert codes(out) == ["SWAP_FAILED"] and out[2].detail == "arm_ship: GRIPPER"
+    assert out[2].trip_id == "O-001"  # C-09a: 알림을 운반 건과 잇는다
 
 
 def test_a_goal_stopped_by_the_run_mode_is_no_failed_attempt():
@@ -166,6 +167,7 @@ def test_a_canceled_answer_to_a_timeout_is_held_without_a_retry():
     assert cmds(out, "ArmFault") == [ArmFault("r1", FILL, "workcell",
                                               "workcell: result unknown after the timeout")]
     assert codes(out) == ["FILL_FAILED"]
+    assert cmds(out, "EventOut")[0].trip_id == "O-001"  # C-09a
     jobs.on_command(ArmFailedCmd("r1"))
     assert jobs.take_output() == [] and jobs.attempts("r1") == 0
 

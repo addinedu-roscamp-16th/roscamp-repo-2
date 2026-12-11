@@ -6,6 +6,7 @@ from fleet_interfaces.msg import OpenTrip, OrderItem, RobotStatusArray
 from fleet_interfaces.srv import (
     Hello,
     ReportCommand,
+    ReportEvent,
     ReportTrip,
     RobotCommand,
     SubmitTrip,
@@ -14,7 +15,7 @@ from fleet_interfaces.srv import (
 
 from service_bridge.core.board_trips import BoardTrip
 from service_bridge.core.dispatch import DispatchItem
-from service_bridge.core.types import CommandIn, HelloIn, ReportIn
+from service_bridge.core.types import CommandIn, FleetEventIn, HelloIn, ReportIn
 
 
 def items(items: list[OrderItem]) -> dict[str, int]:
@@ -48,6 +49,20 @@ def command_in(req: ReportCommand.Request) -> CommandIn:
         target=req.target,
         result=req.result,
         reason=req.reason,
+        detail=req.detail,
+        stamp=iso(req.stamp),
+    )
+
+
+def event_in(req: ReportEvent.Request) -> FleetEventIn:
+    # 칸 이름과 값을 그대로 옮긴다. 어느 코드를 알림으로 쓸지는 core.fleet_events가 정한다
+    return FleetEventIn(
+        event_id=req.event_id,
+        level=req.level,
+        source=req.source,
+        code=req.code,
+        robot_id=req.robot_id,
+        trip_id=req.trip_id,
         detail=req.detail,
         stamp=iso(req.stamp),
     )

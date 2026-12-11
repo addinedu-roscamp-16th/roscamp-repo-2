@@ -11,7 +11,7 @@ import pytest
 rclpy = pytest.importorskip("rclpy")
 pytest.importorskip("fleet_interfaces")
 
-from fleet_interfaces.srv import Hello, ListOpenTrips, ReportCommand, ReportTrip  # noqa: E402
+from fleet_interfaces.srv import Hello, ListOpenTrips, ReportCommand, ReportEvent, ReportTrip  # noqa: E402
 from rclpy.executors import SingleThreadedExecutor  # noqa: E402
 
 DOMAIN = 93
@@ -80,6 +80,15 @@ def test_report_command_is_accepted(stub_env):
     r = call(c, ReportCommand, "/bridge/report_command",
              ReportCommand.Request(request_id="r1", command="set_lock", target="pode1",
                                    result="ACCEPTED"))
+    assert r.accepted is True
+
+
+def test_report_event_is_accepted(stub_env):
+    """대역도 사건을 받아 준다. 없으면 fleet 대기열에 쌓이기만 한다 (C-09a)."""
+    c = stub_env()
+    r = call(c, ReportEvent, "/bridge/report_event",
+             ReportEvent.Request(event_id="e1", level="ERROR", source="fleet",
+                                 code="SWAP_FAILED", robot_id="arm_ship"))
     assert r.accepted is True
 
 

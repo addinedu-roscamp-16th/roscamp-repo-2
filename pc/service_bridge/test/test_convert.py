@@ -5,7 +5,7 @@ pytest.importorskip("fleet_interfaces")
 
 from builtin_interfaces.msg import Time  # noqa: E402
 from fleet_interfaces.msg import OrderItem, RobotStatus, RobotStatusArray  # noqa: E402
-from fleet_interfaces.srv import ReportCommand, ReportTrip  # noqa: E402
+from fleet_interfaces.srv import ReportCommand, ReportEvent, ReportTrip  # noqa: E402
 from service_bridge.ros import convert  # noqa: E402
 
 
@@ -46,6 +46,17 @@ def test_command_in_copies_fields():
     assert (got.request_id, got.command, got.target, got.result, got.reason, got.detail) == \
         ("R-1", "set_lock", "pode1", "ACCEPTED", "NONE", "d")
     assert got.stamp == "2025-11-24T16:00:00.500000+00:00"
+
+
+def test_event_in_copies_fields():
+    """ReportEvent 여덟 칸이 이름 그대로 옮겨지고 stamp만 ISO 문자열로 바뀐다 (C-09a)."""
+    req = ReportEvent.Request(
+        event_id="E-1", level="ERROR", source="pode1", code="SWAP_FAILED", robot_id="pode1",
+        trip_id="T-1", detail="d", stamp=Time(sec=1764000000))
+    got = convert.event_in(req)
+    assert (got.event_id, got.level, got.source, got.code, got.robot_id, got.trip_id,
+            got.detail) == ("E-1", "ERROR", "pode1", "SWAP_FAILED", "pode1", "T-1", "d")
+    assert got.stamp == "2025-11-24T16:00:00+00:00"
 
 
 def test_command_request_mark_missing():

@@ -1,6 +1,6 @@
 # service_bridge
 
-주문 흐름의 서비스 브리지. fleet의 `Hello` · `ReportTrip` · `ReportCommand` 서버(보고를 DB 주문 상태에, 관리 명령 결과를 `admin_action`에 반영)이고, central이 켜질 때 주문판을 다시 세우는 `/bridge/list_board_trips`(`ListOpenTrips`)와 fleet이 `Hello` 뒤 끝나지 않은 운반 건을 받는 `/bridge/list_open_trips`(`ListOpenTrips`, 세대 번호 확인) 서버입니다. 다섯 서버는 DB 첫 연결이 된 뒤에 열립니다. `/system/mode`를 발행하고, `/central/state`(central 단계 · `boot_id`)를 구독합니다. central이 `RUNNING`이고 그 값을 3초 안에 받았을 때만 운반 건을 보냅니다. `/fleet/robots`(관리자 화면 로봇 상태)도 구독합니다. 2단계부터 같은 프로세스에서 주문 접수 웹(`POST /api/orders`, `GET /api/snapshot`, `/ws/customer` · `/ws/admin`)을 열고, 접수한 운반 건을 브리지가 직접 central에 `SubmitTrip`으로 넘깁니다.
+주문 흐름의 서비스 브리지. fleet의 `Hello` · `ReportTrip` · `ReportCommand` · `ReportEvent` 서버(보고를 DB 주문 상태에, 관리 명령 결과를 `admin_action`에, 정한 사건 코드를 알림 줄 `alert`에 반영)이고, central이 켜질 때 주문판을 다시 세우는 `/bridge/list_board_trips`(`ListOpenTrips`)와 fleet이 `Hello` 뒤 끝나지 않은 운반 건을 받는 `/bridge/list_open_trips`(`ListOpenTrips`, 세대 번호 확인) 서버입니다. 여섯 서버는 DB 첫 연결이 된 뒤에 열립니다. `/system/mode`를 발행하고, `/central/state`(central 단계 · `boot_id`)를 구독합니다. central이 `RUNNING`이고 그 값을 3초 안에 받았을 때만 운반 건을 보냅니다. `/fleet/robots`(관리자 화면 로봇 상태)도 구독합니다. 2단계부터 같은 프로세스에서 주문 접수 웹(`POST /api/orders`, `GET /api/snapshot`, `/ws/customer` · `/ws/admin`)을 열고, 접수한 운반 건을 브리지가 직접 central에 `SubmitTrip`으로 넘깁니다.
 
 - `service_bridge/core/`: ROS 없는 판단 코드(DB 트랜잭션, 상태 전이, 재시도). `pytest`만으로 시험합니다.
 - `service_bridge/ros/`: rclpy 노드와 어댑터.
@@ -23,7 +23,7 @@ central 쪽 `SubmitTrip` 처리는 `pc/central`에 있습니다.
 | 하는 일 | 명령 |
 |---|---|
 | 브리지(웹 포함) | `python -m service_bridge.main --ros-args -p mode:=NORMAL` (`TEST`면 주문 503 `MAINTENANCE`) |
-| central | `ros2 run central central` (브리지와 함께, 또는 `board_trips_stub`(DB 없는 브리지 대역: 목록 · `Hello` · `ReportTrip` · `ReportCommand`에 답하고, 새 central `boot_id`마다 `SetRunMode`를 한 번 보냄. 기본 `RUN`, `--run-mode PAUSE`로 바꿈. `/system/mode`는 `--mode TEST|NORMAL`로 정하고 기본은 TEST를 냄)과 함께. 목록 서비스와 `/system/mode`가 보여야 실행 중이 됨. 주의: `board_trips_stub`은 진짜 브리지와 같은 도메인에서 띄우지 말 것) |
+| central | `ros2 run central central` (브리지와 함께, 또는 `board_trips_stub`(DB 없는 브리지 대역: 목록 · `Hello` · `ReportTrip` · `ReportCommand` · `ReportEvent`에 답하고, 새 central `boot_id`마다 `SetRunMode`를 한 번 보냄. 기본 `RUN`, `--run-mode PAUSE`로 바꿈. `/system/mode`는 `--mode TEST|NORMAL`로 정하고 기본은 TEST를 냄)과 함께. 목록 서비스와 `/system/mode`가 보여야 실행 중이 됨. 주의: `board_trips_stub`은 진짜 브리지와 같은 도메인에서 띄우지 말 것) |
 | 시험 DB 만들기 (이름이 `_test`로 끝날 때만) | `python -m service_bridge.tools.setup_db` |
 | 시험 DB 확인 (tmux 브리지 창이 브리지 앞에 부름) | `python -m service_bridge.tools.check_db [--wait 15]` (붙으면 0, 아니면 1과 할 일: DB가 없으면 `setup_db`, 서버가 없으면 `docker compose`. 서버가 켜지는 중이면 `--wait`초까지 다시 해 봄) |
 | 주문 보내기 | `python -m service_bridge.tools.order --account 1 --items 3:2,5:1 [--key <UUID>] [--url http://localhost:8000]` (202면 0으로 끝남) |
@@ -73,6 +73,7 @@ python -m service_bridge.tools.board_trips_stub --open-trips open.json --list-re
 - 한계: fleet이 다시 켜지면 `RequestCache`(256건 · 600 s)가 사라진다(SB-17). `FLEET_RESTART` · `ROBOT_FAULT` 보류는 `force_partial`이 받지 않는다(#16 · #15).
 
 - 알림 사건(로드맵 #5-2): DB 트리거가 알림 줄이 생기면 WS `alert_raised`(`alert_id` · `level` · `code` · `message` · `order_id` · `trip_id` · `robot_id` · `product_id` · `detail` · `created_at`), 상태가 RESOLVED가 되면 `alert_resolved`(`alert_id` · `code` · `resolved_at`)를 `ws_event`에 넣는다. 관리자 WS에만 가고 고객에게는 가지 않는다. 관리자 스냅샷 `alerts`는 열린 알림 최신순 최대 100개이고, `trip_changed` · 스냅샷의 trip은 HELD인 동안만 `hold_reason`을 싣는다. 칸은 [인터페이스 명세](../../docs/설계/인터페이스_명세.md) 3.1.
+- fleet 사건 알림(C-09a): fleet은 WARN 이상 사건을 모두 `/bridge/report_event`로 보낸다. 브리지(`core/fleet_events.py`)는 WARN · ERROR이면서 `ALERT_CODES` 9개(`SWAP_FAILED` · `FILL_FAILED` · `ROBOT_ISOLATED` · `ARM_STATE_LOST` · `COMM_LOST` · `ARM_ERROR` · `RECOGNITION_SHORT` · `ROBOT_MODE_MISMATCH` · `MODE_SWITCH_INCOMPLETE`)인 것만 `alert`에 쓰고(→ `alert_raised`), 나머지는 `accepted=true`로 받고 로그만 남긴다. 같은 `event_id`는 새 줄을 만들지 않는다. 모르는 `trip_id`는 비우고 `detail.fleet_trip_id`에 남긴다. `accepted=false`는 DB 오류뿐이라 fleet이 같은 `event_id`로 다시 보낸다. 코드를 더하거나 빼려면 `ALERT_CODES`와 명세 2.2, 웹 `common/words.js`를 함께 고친다.
 
 ### 개발자 강제 종료 스크립트 (로드맵 #7)
 

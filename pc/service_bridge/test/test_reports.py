@@ -456,6 +456,17 @@ def test_same_held_other_reason_writes_one_history_row(pool, conn, seeded):
     assert count(conn, "status_history where trip_id = %s", t) == before + 1
 
 
+def test_same_held_other_reason_sends_trip_changed_with_the_new_reason(pool, conn, seeded):
+    """L-08: 보류 중 사유만 바뀌어도 화면이 새 사유를 받는다."""
+    t, rep = _held(pool, conn, seeded)                            # HELD, ARM_FAULT
+    before = conn.execute("select coalesce(max(seq), 0) from ws_event").fetchone()[0]
+    apply_report(pool, rep(3, "HELD", reason="ROBOT_FAULT"), D())
+    rows = conn.execute("select data from ws_event where type='trip_changed' and seq > %s "
+                        "and data->>'trip_id' = %s order by seq", (before, t)).fetchall()
+    assert [r[0]["hold_reason"] for r in rows][-1:] == ["ROBOT_FAULT"]
+    assert rows[-1][0]["status"] == "HELD"
+
+
 def test_invalid_reports_1207_sequence_open_two_alerts(pool, conn, seeded):
     """12-07 R-29 재현: 주문 {mentos 2, choco_bar 1}에 mentos 3을 담았다는 보고가 (6)에 TRANSPORTING,
     (7)에 PARTIAL로 연달아 온다. 둘 다 INVALID_REPORT로 버려지고 알림은 번호별로 두 건(event_id가 다름),

@@ -8,6 +8,7 @@
 #            --list-no-reply 답 없음, --list-wrong-epoch 늘 INVALID_REQUEST),
 #          /bridge/hello(epoch는 메모리: 같은 boot_id는 같은 값, 새 boot_id는 하나 큼),
 #          /bridge/report_trip(늘 APPLIED, 한 줄 로그. 진짜 브리지가 거절할 전이면 WARN), /bridge/report_command(늘 accepted),
+#          /bridge/report_event(늘 accepted, 한 줄 로그. 진짜 브리지는 알림 코드만 alert에 씀, C-09a),
 #          /central/state를 보고 새 boot_id마다 /central/set_run_mode를 한 번 보냄(기본 RUN, --run-mode PAUSE.
 #          가짜 central은 /central/state를 내지 않으므로 가짜 시나리오에서는 아무것도 보내지 않는다).
 # 주의: 진짜 브리지와 같은 도메인에서 띄우지 말 것. epoch와 보고를 가로채고
@@ -26,7 +27,7 @@ import rclpy
 from builtin_interfaces.msg import Time
 from fleet_core.common.contract import to_ros_qos
 from fleet_interfaces.msg import CentralState, OpenTrip, OrderItem, SystemMode
-from fleet_interfaces.srv import (Hello, ListOpenTrips, ReportCommand, ReportTrip,
+from fleet_interfaces.srv import (Hello, ListOpenTrips, ReportCommand, ReportEvent, ReportTrip,
                                   SetRunMode)
 from rclpy.executors import ExternalShutdownException, SingleThreadedExecutor
 from rclpy.callback_groups import ReentrantCallbackGroup
@@ -114,6 +115,8 @@ class BoardTripsStub(Node):
         self.create_service(ReportTrip, contract.name("report_trip"), self._on_report_trip)
         self.create_service(ReportCommand, contract.name("report_command"),
                             self._on_report_command)
+        # 없으면 fleet 사건이 대기열 상한(200)까지 쌓였다가 버린다는 WARN만 남는다 (C-09a)
+        self.create_service(ReportEvent, contract.name("report_event"), self._on_report_event)
         # central 상태를 보고 새 boot_id마다 작업 모드를 한 번 보낸다(보기 전에는 보내지 않음)
         self._mode_client = self.create_client(SetRunMode, contract.name("set_run_mode"))
         self.create_subscription(
@@ -238,6 +241,13 @@ class BoardTripsStub(Node):
         self.get_logger().info(
             f"report_command {request.request_id} {request.command} {request.target} "
             f"{request.result}")
+        response.accepted = True
+        return response
+
+    def _on_report_event(self, request, response):
+        self.get_logger().info(
+            f"report_event {request.level} {request.code} {request.robot_id} {request.trip_id} "
+            f"{request.detail}")
         response.accepted = True
         return response
 

@@ -74,13 +74,25 @@ def test_force_ship_on_a_swap_hold_resets_the_arm_and_swaps_again():
     assert o.take_output() == [ArmSwapCmd("r1", "OUTBOUND", "T-1", True, True)]
 
 
-def test_force_ship_refuses_robot_fault_hold():
-    """치움으로 생긴 ROBOT_FAULT 보류는 강제 출고를 거절하는지 지킨다."""
+def test_force_ship_takes_a_robot_fault_hold_from_removal():
+    """치움으로 생긴 ROBOT_FAULT 보류도 받아 끝 보고만 내는지 지킨다(설계 5-2 9번)."""
     o = fault_while_filling(progress={"A": 1})
     o.on_robot_removed("r1")
     o.take_output()
-    assert o.on_force_ship("T-1") == (False, "NOT_READY")
-    assert o.take_output() == []
+    assert o.on_force_ship("T-1") == (True, "")
+    assert o.take_output() == [ReportOrderCmd("T-1", "r1", PARTIAL, {"A": 1}, {"A": 1}, "force_ship")]
+
+
+def test_force_ship_takes_an_arm_fault_hold_with_only_uncertain():
+    """담은 것 0이어도 uncertain이 있으면 담은 수로 세어 받는다(설계 5-1, force_partial과 같은 셈)."""
+    o = filling(A2)
+    o.on_arm_report(ArmFillResult("r1", False, {}, "PICK_FAILED", uncertain={"A": 1}))
+    o.on_arm_report(ArmFault("r1", "fill", "workcell", "boom"))
+    o.take_output()
+    assert o.on_force_ship("T-1") == (True, "")
+    out = o.take_output()
+    assert out[0] == ArmResetCmd("r1")
+    assert ReportTripCmd("T-1", "r1", TRIP_TRANSPORTING, {}, {"A": 2}) in out
 
 
 def test_force_ship_refuses_a_robot_that_is_not_held():
@@ -159,7 +171,9 @@ def test_removed_held_robot_clears_the_hold():
     assert o._robots["r1"].held == ""
     assert any(isinstance(c, ReportOrderCmd) and c.status == HELD
                and c.hold_reason == "ROBOT_FAULT" for c in out)
-    assert o._holds["T-1"] == ("r1", "ROBOT_FAULT")
+    h = o._detached["T-1"]
+    assert (h.robot, h.reason, h.placed) == ("r1", "ROBOT_FAULT", {"A": 1})
+    assert "T-1" not in o._holds
 
 
 def test_removed_robot_late_fill_result_is_ignored():

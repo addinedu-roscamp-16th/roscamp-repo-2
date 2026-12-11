@@ -186,6 +186,42 @@ def test_reinstate_while_the_robot_still_holds_a_zone_is_refused():
     assert core.reinstate("pode2", "EMPTY", "back") is True
 
 
+def _isolated_pode2_with_a_bound_order():
+    """치운 pode2의 주문 코어 기록이 격리된 채 담기 결과를 기다리며 O-001을 묶고 있다(최종 리뷰 I2).
+
+    지금 교통 층에서는 치움이 곧 주문 코어 치움이라 이 상태가 나오지 않지만, 주문 코어 기록만
+    맞춰 [다시 투입]의 거절을 지킨다(Ruling R5)."""
+    core = _cleared_pode2()
+    o = core.orchestrator
+    o.on_order_board("RUN", [O1])
+    o.on_dispatch_result(o._open_calls[0], True, "pode2")
+    o.step("pode2")
+    o.on_robot_isolated("pode2", "NAV_ABORTED")
+    o.take_output()
+    assert o.bound_order_while_isolated("pode2") == "O-001"
+    return core
+
+
+ROBOT_OUT = ("ArmResetCmd", "ArmDropCmd", "ArmFillCmd", "ReleaseCmd", "DispatchCmd",
+             "ReportOrderCmd", "ReportTripCmd")
+
+
+def test_reinstate_of_an_isolated_pode_with_a_bound_order_is_refused_until_it_is_cleared():
+    core = _isolated_pode2_with_a_bound_order()
+    assert core.reinstate("pode2", "EMPTY", "too early") is False
+    assert core.last_reinstate_code == "ORDER_STATE" and "O-001" in core.last_reinstate_reason
+    out = core.tick()
+    assert len(rejected(out)) == 1 and "ROBOT_REINSTATED" not in codes(out)
+    assert not any(type(c).__name__ in ROBOT_OUT for c in out)
+    assert core.orchestrator.order_of("pode2") == "O-001"
+    assert core.traffic.robot_view("pode2")["fault"] == "OUT_OF_SERVICE"
+    # [치움]으로 판단한 뒤에는 받는다
+    assert core.confirm_clear("pode2", [], "judged") is not None
+    assert core.orchestrator.order_of("pode2") == ""
+    assert core.reinstate("pode2", "EMPTY", "back") is True
+    assert core.last_reinstate_code == ""
+
+
 def test_every_refused_reinstate_call_says_so_once():
     core = _cleared_pode2()
     core.reinstate("pode2", "FULL", "one")

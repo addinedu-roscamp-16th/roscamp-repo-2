@@ -420,6 +420,135 @@ def test_empty_request_id_is_not_queued():
     assert q.due(1.0, READY) == []
 
 
+# ---- 사건 알림 ReportEvent (C-09a) ----
+from fleet_manager.report_queue import EVENT, EventReport  # noqa: E402
+
+READY_ALL = {**READY, EVENT: True}
+
+
+def ev(event_id="E-1", level="WARN", code="SWAP_FAILED"):
+    return EventReport(event_id, level, "pode1", code, "pode1", "", "detail", 1.0)
+
+
+def test_event_waits_for_epoch_and_is_sent_as_is():
+    q = new_queue()
+    q.add_event(ev())
+    [h] = q.due(0.0, READY_ALL)
+    assert h.kind == HELLO
+    q.answer(h.key, 0.0, True, 7)
+    [s] = q.due(0.1, READY_ALL)
+    assert (s.kind, s.payload) == (EVENT, ev())
+
+
+def test_each_event_has_its_own_slot():
+    """사건은 바꿔 끼우지 않는다: 두 개를 넣으면 두 개가 나간다."""
+    q = ready_queue()
+    q.add_event(ev("E-1"))
+    q.add_event(ev("E-2"))
+    assert [s.payload.event_id for s in q.due(0.1, READY_ALL)] == ["E-1", "E-2"]
+
+
+@pytest.mark.parametrize("accepted", [False, None])
+def test_event_is_resent_after_false_or_no_answer(accepted):
+    q = ready_queue()
+    q.add_event(ev())
+    [s] = q.due(0.1, READY_ALL)
+    q.answer(s.key, 0.1, accepted)
+    assert q.due(1.0, READY_ALL) == []
+    [again] = q.due(1.2, READY_ALL)
+    assert again.payload == ev()
+    q.answer(again.key, 1.2, True)
+    assert q.due(30.0, READY_ALL) == []
+
+
+def test_events_have_their_own_in_flight_limit():
+    """사건은 운반 건 보고의 동시 한도를 쓰지 않고, 같은 크기의 따로 된 한도를 쓴다."""
+    q = ready_queue(max_in_flight=2)
+    for i in range(3):
+        q.add_event(ev(f"E-{i}"))
+    q.add(trip("T-1"))
+    q.add(trip("T-2"))
+    sends = q.due(0.1, READY_ALL)
+    assert sorted(s.kind for s in sends) == [EVENT, EVENT, TRIP, TRIP]
+
+
+def test_event_does_not_bump_report_n():
+    q = ready_queue()
+    q.add_event(ev())
+    q.add(trip())
+    [t] = [s for s in q.due(0.1, READY_ALL) if s.kind == TRIP]
+    assert t.payload.n == 1
+
+
+def test_event_cap_drops_the_oldest_waiting_warn_first():
+    """상한을 넘으면 아직 보내지 않은 것 중 오래된 WARN부터 버리고, ERROR는 남긴다."""
+    q = ReportQueue("boot-1", 1.0, 10.0, 3.0, 4, rand=lambda: 0.5, max_events=3)
+    assert q.add_event(ev("E-1", "ERROR")) == []
+    assert q.add_event(ev("E-2", "WARN")) == []
+    assert q.add_event(ev("E-3", "WARN")) == []
+    assert q.add_event(ev("E-4", "WARN")) == ["E-2"]
+    assert q.add_event(ev("E-5", "ERROR")) == ["E-3"]
+    # WARN이 없으면 가장 오래된 것
+    assert q.add_event(ev("E-6", "ERROR")) == ["E-4"]
+    assert q.add_event(ev("E-7", "ERROR")) == ["E-1"]
+
+
+def test_event_cap_keeps_the_one_being_sent():
+    q = ReportQueue("boot-1", 1.0, 10.0, 3.0, 4, rand=lambda: 0.5, max_events=1)
+    [h] = q.due(0.0, READY_ALL)
+    q.answer(h.key, 0.0, True, 7)
+    q.add_event(ev("E-1"))
+    [s] = q.due(0.1, READY_ALL)
+    # 보내는 중인 E-1은 버리지 않고, 새로 온 것이 넘치면 새 것을 버린다
+    assert q.add_event(ev("E-2")) == ["E-2"]
+    q.answer(s.key, 0.2, True)
+    assert q.due(0.3, READY_ALL) == []
+
+
+def test_event_without_id_is_not_queued():
+    q = ready_queue()
+    assert q.add_event(ev("")) == []
+    assert q.due(0.1, READY_ALL) == []
+
+
+# ---- 교차 검토 반영 (C-09a, Codex 12-10) ----
+def test_many_failures_do_not_overflow_and_stay_at_ten_seconds():
+    """간격이 상한에 닿으면 단계를 더 올리지 않는다. 1,024번째 실패에서 OverflowError가 나던 결함."""
+    q = ready_queue()
+    q.add(trip())
+    t = 0.0
+    for _ in range(1100):
+        [s] = q.due(t, READY)
+        q.answer(s.key, t, False)
+        t += 20.0
+    [s] = q.due(t, READY)
+    q.answer(s.key, t, False)
+    assert q.due(t + 9.9, READY) == [] and len(q.due(t + 10.0, READY)) == 1
+
+
+def test_late_answer_after_expire_is_ignored_and_the_same_event_is_resent():
+    q = ready_queue()
+    q.add_event(ev())
+    [s] = q.due(0.1, READY_ALL)
+    assert q.expire(3.1) == [s.key]
+    q.answer(s.key, 3.2, True)  # 버린 요청의 늦은 답
+    [again] = q.due(4.1, READY_ALL)
+    assert again.payload.event_id == "E-1" and again.key != s.key
+
+
+def test_retrying_warns_do_not_push_out_a_new_error():
+    """한 번 보냈다가 거절돼 다시 보내려고 기다리는 WARN도 버릴 수 있다. 새 ERROR는 남는다."""
+    q = ReportQueue("boot-1", 1.0, 10.0, 3.0, 1000, rand=lambda: 0.5, max_events=3)
+    [h] = q.due(0.0, READY_ALL)
+    q.answer(h.key, 0.0, True, 7)
+    for i in range(3):
+        q.add_event(ev(f"W-{i}", "WARN"))
+    for s in q.due(0.1, READY_ALL):
+        q.answer(s.key, 0.1, False)
+    assert q.add_event(ev("E-1", "ERROR")) == ["W-0"]
+    assert "E-1" in [s.payload.event_id for s in q.due(5.0, READY_ALL)]
+
+
 def _final_answered(q, result, status=SHIPPED):
     q.add(ReportOrderCmd("T-1", "pode1", status, {"A": 1}, {}, ""))
     [t] = q.due(1.0, READY)
@@ -466,6 +595,25 @@ def test_held_and_progress_reports_are_not_handed_out():
     assert q.take_applied() == []
 
 
+@pytest.mark.parametrize("result", ["APPLIED", "DUPLICATE", "LATE_REPORT"])
+def test_an_accepted_received_report_is_handed_out_once(result):
+    q = ready_queue()
+    q.add(ReportTripCmd("T-1", "", "RECEIVED", {}, {"A": 1}))
+    [t] = q.due(1.0, READY)
+    q.answer(t.key, 1.0, True, reason=result)
+    assert q.take_applied() == [("T-1", result)] and q.take_applied() == []
+    assert q.due(1.1, READY) == []  # central에 보내지 않음
+
+
+def test_a_failed_received_report_is_not_handed_out():
+    q = ready_queue()
+    q.add(ReportTripCmd("T-1", "", "RECEIVED", {}, {"A": 1}))
+    [t] = q.due(1.0, READY)
+    q.answer(t.key, 1.0, False, reason="")
+    assert q.take_applied() == []
+    assert [s.kind for s in q.due(3.0, READY)] == [TRIP]
+
+
 def test_a_held_report_answered_late_still_goes_to_central():
     q = ready_queue()
     q.add(ReportOrderCmd("T-1", "pode1", HELD, {}, {"A": 1}, "", HOLD_ROBOT_FAULT))
@@ -473,3 +621,13 @@ def test_a_held_report_answered_late_still_goes_to_central():
     q.answer(t.key, 1.0, True, reason="LATE_REPORT")
     [o] = q.due(1.1, READY)
     assert o.kind == ORDER
+
+
+def test_accepted_events_are_not_handed_out():
+    """받아 준 사건(ReportEvent)은 take_applied로 넘기지 않는다: 끝 보고(order_id, result)만 나온다 (C-09a)."""
+    q = ready_queue()
+    q.add_event(ev("E-1", "WARN"))
+    q.add(ReportOrderCmd("T-1", "pode1", SHIPPED, {"A": 1}, {}, ""))
+    for s in q.due(1.0, READY_ALL):
+        q.answer(s.key, 1.0, True, reason="APPLIED")
+    assert q.take_applied() == [("T-1", "APPLIED")]

@@ -9,7 +9,7 @@ from ament_index_python.packages import get_package_share_directory
 from fleet_core.common.comm_log import CommLog
 from fleet_core.common.contract import load_contract, to_ros_qos
 from fleet_interfaces.msg import CentralState, RobotStatusArray, SystemMode
-from fleet_interfaces.srv import Hello, ListOpenTrips, ReportCommand, ReportTrip
+from fleet_interfaces.srv import Hello, ListOpenTrips, ReportCommand, ReportEvent, ReportTrip
 from psycopg_pool import ConnectionPool
 from rcl_interfaces.msg import ParameterDescriptor
 from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
@@ -21,6 +21,7 @@ from service_bridge.core.board_trips import list_board_trips, list_open_trips
 from service_bridge.core.central_watch import VIEW_LOST, CentralWatch, record_central_restart
 from service_bridge.core.admin_commands import SEND_WINDOW_SEC
 from service_bridge.core.commands import apply_command
+from service_bridge.core.fleet_events import apply_event
 from service_bridge.core.hello import apply_hello
 from service_bridge.core.reports import apply_report
 from service_bridge.ros import convert
@@ -133,6 +134,10 @@ class BridgeNode(Node):
             self.create_service(
                 ReportCommand, self._contract.name("report_command"), self._on_command,
                 callback_group=MutuallyExclusiveCallbackGroup()),
+            # fleet WARN 이상 사건 → 관리자 알림 줄 (C-09a)
+            self.create_service(
+                ReportEvent, self._contract.name("report_event"), self._on_event,
+                callback_group=MutuallyExclusiveCallbackGroup()),
             # fleet이 재시작 뒤 세대 번호로 부른다 (C-01, IR-71)
             self.create_service(
                 ListOpenTrips, self._contract.name("list_open_trips"), self._on_list_open_trips,
@@ -160,7 +165,7 @@ class BridgeNode(Node):
         self._probe_timer.cancel()
         self.destroy_timer(self._probe_timer)
         self._probe_timer = None
-        self.get_logger().info("DB 연결됨, Hello · ReportTrip · ReportCommand · list_open_trips · list_board_trips 서버 열림, 운반 건 넘기기 · 관리 명령 보내기 · 작업 모드 보내기 시작")
+        self.get_logger().info("DB 연결됨, Hello · ReportTrip · ReportCommand · ReportEvent · list_open_trips · list_board_trips 서버 열림, 운반 건 넘기기 · 관리 명령 보내기 · 작업 모드 보내기 시작")
 
     @property
     def mode(self) -> str:
@@ -270,6 +275,18 @@ class BridgeNode(Node):
                 f"ReportTrip 처리 중 예외: trip_id={request.trip_id} "
                 f"({request.report_epoch}, {request.report_n})\n{traceback.format_exc()}")
             response.accepted, response.result, response.reason = False, "", "DB_ERROR"
+        return response
+
+    def _on_event(self, request, response):
+        deadline = time.monotonic() + REQUEST_BUDGET_SEC
+        try:
+            # 응답에는 accepted만 있다. 판정(APPLIED · DUPLICATE · SKIPPED)은 core가 로그에 남긴다
+            response.accepted = apply_event(self._pool, convert.event_in(request), deadline).accepted
+        except Exception:
+            self.get_logger().error(
+                f"ReportEvent 처리 중 예외: event_id={request.event_id} code={request.code}\n"
+                f"{traceback.format_exc()}")
+            response.accepted = False
         return response
 
     def _on_list_open_trips(self, request, response):

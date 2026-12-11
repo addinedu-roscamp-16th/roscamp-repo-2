@@ -29,6 +29,7 @@ from fleet_interfaces.srv import (
     CheckClear,
     Hello,
     ReportCommand,
+    ReportEvent,
     ReportOrder,
     ReportTrip,
     TripCommand,
@@ -413,4 +414,21 @@ def report_command_request(report) -> ReportCommand.Request:
 
 
 def report_command_accepted(response) -> bool:
+    return bool(response.accepted)
+
+
+def report_event_request(report) -> ReportEvent.Request:
+    return ReportEvent.Request(
+        event_id=report.event_id,
+        level=report.level,
+        source=report.source,
+        code=report.code,
+        robot_id=report.robot_id,
+        trip_id=report.trip_id,
+        detail=report.detail,
+        stamp=to_time(report.stamp),
+    )
+
+
+def report_event_accepted(response) -> bool:
     return bool(response.accepted)

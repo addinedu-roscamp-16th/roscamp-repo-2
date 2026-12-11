@@ -273,3 +273,81 @@ def test_command_result_without_request_id_is_kept_locally_only():
     FleetManagerNode._flush_reports(node, 0.1)
     assert len(node.command_reports) == 1
     assert node._report_clients[COMMAND].requests == []
+
+
+# ---- 사건 알림 ReportEvent (C-09a) ----
+from fleet_core.common.commands import EventOut  # noqa: E402
+from fleet_interfaces.srv import ReportEvent  # noqa: E402
+from fleet_manager.report_queue import EVENT  # noqa: E402
+
+
+def event_node():
+    node = report_node()
+    node._report_clients[EVENT] = _ReportClient()
+    published = []
+    node._events_pub = SimpleNamespace(publish=published.append)
+    node.published = published
+    node._log_event = lambda event: None
+    node._queue_event = partial(FleetManagerNode._queue_event, node)
+    return node
+
+
+def test_warn_event_goes_to_the_bridge_after_hello_and_to_the_topic():
+    node = event_node()
+    FleetManagerNode._dispatch(
+        node, EventOut("ERROR", "SWAP_FAILED", "arm2: failed", "pode1", trip_id="T-9"), 0.0)
+    assert len(node.published) == 1  # 토픽은 그대로
+    hello(node)
+    FleetManagerNode._flush_reports(node, 0.1)
+    [req] = node._report_clients[EVENT].requests
+    assert isinstance(req, ReportEvent.Request)
+    assert (req.level, req.source, req.code, req.robot_id, req.trip_id, req.detail) == (
+        "ERROR", "pode1", "SWAP_FAILED", "pode1", "T-9", "arm2: failed")
+    assert len(req.event_id) == 36  # UUID
+    answer(node._report_clients[EVENT].sent[0], ReportEvent.Response(accepted=True))
+    FleetManagerNode._flush_reports(node, 30.0)
+    assert len(node._report_clients[EVENT].requests) == 1
+
+
+def test_info_event_stays_on_the_topic_only():
+    node = event_node()
+    FleetManagerNode._dispatch(node, EventOut("INFO", "ORDER_BOUND", "x", "pode1"), 0.0)
+    hello(node)
+    FleetManagerNode._flush_reports(node, 0.1)
+    assert node._report_clients[EVENT].requests == []
+    assert len(node.published) == 1
+
+
+def test_refused_event_is_sent_again_with_the_same_id():
+    node = event_node()
+    FleetManagerNode._dispatch(node, EventOut("WARN", "COMM_LOST", "x", "pode1"), 0.0)
+    hello(node)
+    FleetManagerNode._flush_reports(node, 0.1)
+    answer(node._report_clients[EVENT].sent[0], ReportEvent.Response(accepted=False))
+    FleetManagerNode._flush_reports(node, 2.0)
+    first, again = node._report_clients[EVENT].requests
+    assert again.event_id == first.event_id
+
+
+def test_a_send_error_fails_only_that_request():
+    """call_async 예외 하나가 같은 틱의 다른 보고를 막지 않고, 그 요청만 실패로 다시 보낸다."""
+    node = event_node()
+    hello(node)
+    calls = {"n": 0}
+    client = node._report_clients[EVENT]
+    original = client.call_async
+
+    def broken_once(request):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("rcl error")
+        return original(request)
+    client.call_async = broken_once
+    FleetManagerNode._dispatch(node, EventOut("WARN", "COMM_LOST", "x", "pode1"), 0.1)
+    FleetManagerNode._dispatch(node, ReportTripCmd("T-1", "pode1", "ASSIGNED", {}, {}), 0.1)
+    FleetManagerNode._flush_reports(node, 0.1)
+    assert len(node._report_clients[TRIP].requests) == 1
+    assert client.requests == [] and node._pending.keys() == {
+        k for k, (kind, _) in node._pending.items() if kind == TRIP}
+    FleetManagerNode._flush_reports(node, 1.5)
+    assert len(client.requests) == 1
