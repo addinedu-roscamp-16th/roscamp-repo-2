@@ -27,6 +27,7 @@ from fleet_interfaces.msg import (  # noqa: E402
     AssignmentArray,
     FleetEvent,
     MovePlan,
+    OpenTrip,
     Order,
     OrderBoard,
     OrderItem,
@@ -38,6 +39,7 @@ from fleet_interfaces.msg import (  # noqa: E402
 from fleet_interfaces.srv import (  # noqa: E402
     ConfirmClear,
     Hello,
+    ListOpenTrips,
     Reinstate,
     ReportOrder,
     ReportTrip,
@@ -124,6 +126,11 @@ class World(Node):
         # 브리지 자리: ReportOrder는 Hello 뒤 ReportTrip이 받아들여진 다음에만 간다(report_queue.py)
         self.create_service(Hello, name("hello"), self._on_hello, callback_group=group)
         self.create_service(ReportTrip, name("report_trip"), self._on_trip, callback_group=group)
+        # 재시작 복구 목록(RQ-F1): 진짜 브리지처럼 주문판의 주문 = 열린 건. 복구 자체는 test_node_recovery가 봄
+        self.open_list_accepted = True
+        self.board_orders = []  # publish()가 마지막으로 낸 주문판의 주문
+        self.create_service(ListOpenTrips, name("list_open_trips"), self._on_list,
+                            callback_group=group)
         self._servers = [
             ActionServer(self, FillBasket, name("fill_basket"), self._on_fill,
                          callback_group=group, cancel_callback=self._on_fill_cancel),
@@ -218,6 +225,16 @@ class World(Node):
         response.accepted, response.result = True, "APPLIED"
         return response
 
+    def _on_list(self, request, response):
+        response.accepted = self.open_list_accepted and request.epoch == 1
+        if not response.accepted:
+            response.reason = "INVALID_REQUEST" if request.epoch != 1 else "DB_ERROR"
+            return response
+        response.trips = [OpenTrip(trip_id=o.order_id, order_id=o.order_id, status="RECEIVED",
+                                   items=list(o.items))
+                          for o in self.board_orders]
+        return response
+
     def _on_report(self, request, response):
         self.reports.append(request)
         time.sleep(self.report_delay_s)
@@ -255,6 +272,7 @@ def graph(request):
 
 def publish(world, mode, counts=None):
     orders = [Order(order_id="O-001", items=items(counts))] if counts else []
+    world.board_orders = orders  # 목록 서버가 열린 건으로 돌려준다
     world.board.publish(OrderBoard(run_mode=mode, orders=orders))
 
 
@@ -535,7 +553,7 @@ def test_a_command_loss_note_reaches_the_core_once_per_new_code():
     core = SimpleNamespace(on_robot_state=lambda *a: None,
                            on_robot_note=lambda robot, note: notes.append((robot, note)))
     node = SimpleNamespace(core=core, silent=lambda: False, _reachable=lambda _r: True,
-                           _pode_states={}, _lost_notes={},
+                           _pode_states={}, _lost_notes={}, _first_pose={}, _transports=["pode1"],
                            _mode_sync=SimpleNamespace(on_state=lambda *a: None),
                            _observe_lock=lambda *a: None, _push_mode_waits=lambda: None,
                            _open_after_settle=lambda now: None)
@@ -658,6 +676,9 @@ def test_an_accepted_replacing_move_cancels_nothing():
 def test_force_ship_refuses_an_order_it_does_not_know_with_the_reason(graph):
     """강제 출고 창구(TripCommand). 모르는 주문은 NOT_FOUND로 거절한다."""
     fms = graph.fms
+    # 재시작 복구가 끝나기 전 관리자 버튼은 NOT_READY(Q-17)라, 빈 주문판으로 복구를 먼저 끝낸다
+    publish(graph, "RUN")
+    assert wait_for(lambda: "recovery" not in fms.core.dispatch_gate, 20.0)
     client = graph.create_client(TripCommand, fms.contract.name("force_ship"))
     assert client.wait_for_service(timeout_sec=10.0)
     reply = client.call_async(TripCommand.Request(request_id="r-9", trip_id="O-NOPE"))

@@ -2,6 +2,7 @@
 
 ROS 그래프 없이 노드 메서드만 부른다.
 """
+import time
 from collections import deque
 from functools import partial
 from types import SimpleNamespace
@@ -14,6 +15,7 @@ pytest.importorskip("fleet_interfaces")
 from fleet_core.common.commands import ReportOrderCmd, ReportTripCmd  # noqa: E402
 from fleet_interfaces.srv import Hello, ReportCommand, ReportOrder, ReportTrip  # noqa: E402
 from fleet_manager.fleet_manager_node import FleetManagerNode  # noqa: E402
+from fleet_manager.open_trips import ListAsk, ListCaller  # noqa: E402
 from fleet_manager.report_queue import COMMAND, HELLO, ORDER, TRIP, ReportQueue  # noqa: E402
 from rclpy.task import Future  # noqa: E402
 
@@ -50,6 +52,7 @@ def report_node(limit=4):
         _report_clients={HELLO: _ReportClient(), TRIP: _ReportClient(), ORDER: _ReportClient(),
                          COMMAND: _ReportClient()},
         _pending={}, _not_ready_logged=set(), command_reports=deque(), infos=infos,
+        _open_trips=ListCaller(1.0, 10.0, 3.0, rand=lambda: 0.5),
         _fleet_boot_id="boot-1", warnings=warnings, applied=applied,
         core=SimpleNamespace(on_report_applied=lambda o, r: applied.append((o, r))),
         get_logger=lambda: logs,
@@ -71,6 +74,16 @@ def hello(node, now=0.0):
 
 def shipped(order_id="O-001"):
     return ReportOrderCmd(order_id, "pode1", "SHIPPED", {"A": 1}, {}, "")
+
+
+def test_the_first_epoch_starts_asking_for_the_open_trips():
+    """재시작 복구(RQ-F1): Hello로 처음 epoch를 받으면 그 epoch로 목록 부르기를 시작한다."""
+    node = report_node()
+    caller = node._open_trips
+    caller.on_board(["O-1"])
+    assert caller.due(0.0, True) is None, "not before an epoch"
+    hello(node)
+    assert caller.due(time.monotonic(), True) == ListAsk(1, 7)  # 노드는 목록 시각을 monotonic으로 셈
 
 
 def test_assigned_goes_to_the_bridge_after_hello():

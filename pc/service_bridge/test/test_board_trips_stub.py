@@ -28,13 +28,14 @@ def call(node, srv_type, name, req, timeout=5.0):
 
 @pytest.fixture
 def stub_env(tmp_path):
-    """같은 프로세스에 대역 노드 + 클라이언트 노드. make(trips_file=None)로 대역을 띄운다."""
+    """같은 프로세스에 대역 노드 + 클라이언트 노드. make(trips_file=None)로 대역을 띄운다.
+    trips_file이 없으면 --trips를 주지 않은 것과 같다(None)."""
     from service_bridge.tools.board_trips_stub import BoardTripsStub, load_trips
     rclpy.init(domain_id=DOMAIN)
     made = []
 
     def make(trips_file=None, **kw):
-        trips = load_trips(trips_file) if trips_file else []
+        trips = load_trips(trips_file) if trips_file else None
         stub = BoardTripsStub(trips, **kw)
         client = rclpy.create_node("stub_test_client")
         ex = SingleThreadedExecutor()
@@ -111,7 +112,10 @@ def test_list_board_trips_empty_without_file(stub_env):
 
 
 def test_stub_logs_that_it_is_a_stand_in():
-    env = dict(os.environ, ROS_DOMAIN_ID="94", PYTHONUNBUFFERED="1")
+    # 설치된 옛 사본이 아니라 이 작업 트리의 대역을 띄운다
+    pkg_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = dict(os.environ, ROS_DOMAIN_ID="94", PYTHONUNBUFFERED="1",
+               PYTHONPATH=os.pathsep.join(filter(None, [pkg_root, os.environ.get("PYTHONPATH")])))
     p = subprocess.Popen([sys.executable, "-m", "service_bridge.tools.board_trips_stub"],
                          env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     try:
@@ -130,6 +134,7 @@ def test_stub_logs_that_it_is_a_stand_in():
         except subprocess.TimeoutExpired:
             p.kill()
     assert "브리지 대역(DB 없음)" in out
+    assert "list_open_trips: 주문판 따라 함" in out   # 파일이 없으면 주문판을 따라 함
 
 
 def test_stub_does_not_import_psycopg():
@@ -414,7 +419,7 @@ def test_open_trips_wrong_epoch_option(stub_env, tmp_path):
 
 
 def test_open_trips_reject_n_times(stub_env):
-    c = stub_env(list_reject=2)
+    c = stub_env(open_trips=[], list_reject=2)
     assert hello(c, "b1") == (True, 1)
     for _ in range(2):
         r = _list_open(c, 1)
@@ -423,7 +428,7 @@ def test_open_trips_reject_n_times(stub_env):
 
 
 def test_open_trips_delay(stub_env):
-    c = stub_env(list_delay=1.0)
+    c = stub_env(open_trips=[], list_delay=1.0)
     assert hello(c, "b1") == (True, 1)
     t0 = time.monotonic()
     r = _list_open(c, 1)
@@ -464,3 +469,98 @@ def test_open_trips_rejected_before_hello(stub_env, tmp_path, epoch):
     c = stub_env(_trip_file(tmp_path / "t.json", "T-1"))
     r = _list_open(c, epoch)
     assert (r.accepted, r.reason, list(r.trips)) == (False, "INVALID_REQUEST", [])
+
+
+# ---- 목록 파일 칸 넓힘 · 파일 없을 때 주문판 따라 하기 (C-01 PR 3) ----
+def test_load_trips_reads_robot_reason_placed_missing(tmp_path):
+    from service_bridge.tools.board_trips_stub import load_trips
+    f = tmp_path / "h.json"
+    f.write_text(json.dumps([
+        {"trip_id": "T-1", "items": {"A": 2}, "status": "HELD", "reason": "FLEET_RESTART",
+         "robot_id": "pode1", "placed": {"A": 1}, "submitted_at": "2026-11-28T09:00:00+00:00"}]))
+    (t,) = load_trips(str(f))
+    assert (t.status, t.reason, t.robot_id) == ("HELD", "FLEET_RESTART", "pode1")
+    assert [(i.kind, i.count) for i in t.placed] == [("A", 1)]
+    assert list(t.missing) == []
+    # 칸이 없는 지금 파일은 그대로 읽힌다
+    g = tmp_path / "g.json"
+    _trip_file(g, "T-2")
+    (u,) = load_trips(str(g))
+    assert (u.reason, u.robot_id, list(u.placed), list(u.missing)) == ("", "", [], [])
+
+
+def _publish_board(client, order_ids):
+    from fleet_core.common.contract import to_ros_qos
+    from fleet_interfaces.msg import Order, OrderBoard, OrderItem
+    from service_bridge.tools.common import load_default_contract
+    contract = load_default_contract()
+    pub = client.create_publisher(OrderBoard, contract.name("order_board"),
+                                  to_ros_qos(contract.qos("order_board")))
+    orders = [Order(order_id=o, items=[OrderItem(kind="A", count=1)]) for o in order_ids]
+    pub.publish(OrderBoard(run_mode="RUN", orders=orders))
+    return pub
+
+
+def _open_ids(client, epoch):
+    r = _list_open(client, epoch)
+    assert r.accepted
+    return [(t.trip_id, t.status, {i.kind: i.count for i in t.items}) for t in r.trips]
+
+
+def _wait_open(client, epoch, want, timeout=5.0):
+    # 대역이 주문판을 받기 전에는 DB_ERROR로 거절하므로 받아들일 때까지 다시 묻는다
+    end = time.monotonic() + timeout
+    got = None
+    while time.monotonic() < end:
+        r = _list_open(client, epoch)
+        got = ([(t.trip_id, t.status, {i.kind: i.count for i in t.items}) for t in r.trips]
+               if r.accepted else (r.accepted, r.reason))
+        if got == want:
+            return got
+        time.sleep(0.1)
+    return got
+
+
+def test_open_list_mirrors_the_board_without_files(stub_env):
+    c = stub_env()
+    assert hello(c, "b1") == (True, 1)
+    # 주문판을 아직 못 봄: 빈 목록이 아니라 DB_ERROR(fleet이 다시 묻는다, Ruling F13)
+    r = _list_open(c, 1)
+    assert (r.accepted, r.reason, list(r.trips)) == (False, "DB_ERROR", [])
+    pub = _publish_board(c, ["O-1"])
+    assert _wait_open(c, 1, [("O-1", "RECEIVED", {"A": 1})]) == [("O-1", "RECEIVED", {"A": 1})]
+    # central용 목록은 그대로 빈 목록
+    r = call(c, ListOpenTrips, "/bridge/list_board_trips", ListOpenTrips.Request())
+    assert list(r.trips) == []
+    del pub
+
+
+def test_open_list_uses_the_file_when_given(stub_env, tmp_path):
+    from service_bridge.tools.board_trips_stub import load_trips
+    c = stub_env(open_trips=load_trips(_trip_file(tmp_path / "o.json", "T-9")))
+    assert hello(c, "b1") == (True, 1)
+    pub = _publish_board(c, ["O-1"])
+    time.sleep(1.0)
+    assert [t[0] for t in _open_ids(c, 1)] == ["T-9"]
+    del pub
+
+
+def test_open_list_uses_trips_file_not_the_board(stub_env, tmp_path):
+    c = stub_env(_trip_file(tmp_path / "t.json", "T-1"))
+    assert hello(c, "b1") == (True, 1)
+    pub = _publish_board(c, ["O-1"])
+    time.sleep(1.0)
+    assert [t[0] for t in _open_ids(c, 1)] == ["T-1"]
+    del pub
+
+
+def test_an_empty_trips_file_is_not_mirrored(stub_env, tmp_path):
+    """--trips를 줬으면 빈 파일이어도 주문판을 따라 하지 않는다(따라 하기는 파일을 안 줬을 때만)."""
+    f = tmp_path / "empty.json"
+    f.write_text("[]")
+    c = stub_env(str(f))
+    assert hello(c, "b1") == (True, 1)
+    pub = _publish_board(c, ["O-1"])
+    time.sleep(1.0)
+    assert _open_ids(c, 1) == []
+    del pub

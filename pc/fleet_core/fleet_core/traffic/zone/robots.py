@@ -182,6 +182,7 @@ class Robot:
     mode_blocked: bool = False  # 운영 모드가 달라 새 호출에서 뺌 (IR-73)
     mode_wait: bool = False  # 로봇 모드가 시스템 모드와 맞기 전: 새 goal과 새 호출을 보류 (RQ-F2)
     manual_hold: bool = False  # 수동 출고 승인 대기: 새 goal·order 늘리기·새 호출을 보류, 하던 goal은 그대로 (C-05)
+    basket_check: bool = False  # 재시작 뒤 바구니 확인 대기: 새 호출만 받지 않고 길 · 목표 · 점유는 그대로 (C-01 F-18)
     lock_released: bool = False  # 락이 풀려 새 호출에서 뺌 (W-34)
     asked_at: float | None = None
     asked_gap: float = 0.0

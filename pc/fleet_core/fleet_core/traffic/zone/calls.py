@@ -46,6 +46,12 @@ class Calls:
         m.manual_hold = held
         return True
 
+    def set_basket_check(self, robot, on: bool) -> None:
+        """재시작 뒤 바구니 확인 대기 표시를 켜고 끈다. 새 호출만 받지 않고 길 · 목표 · 점유는 그대로다. 모르는 로봇은 무시한다."""
+        m = self._robots.get(robot)
+        if m is not None:
+            m.basket_check = on
+
     def end_manual_hold(self, robot) -> None:
         """붙잡기를 끄고 출고 배차를 거둔다. 스테이션 붙잡기도 풀어 보통 흐름이 대기 자리로 보내게 한다."""
         m = self._robots.get(robot)
@@ -148,14 +154,18 @@ class Calls:
         for m in pool:
             m.called = m.name in chosen
         for m in pool:
-            if m.available:
+            # 배정이 닫힌 동안(재시작 · 모드 전환 복구 중)과 바구니 확인 대기 Pode는 다음 목적지로 돌리지 않고
+            # 그 자리에 둔다. 작업대 · 출고대에 선 Pode가 팔 · 사람 곁을 떠나지 않게 (C-01 F-18 보완, 12-11)
+            if m.available and self._dispatch_open and not m.basket_check:
                 self._redirect(m)
 
     def _robot_info(self, m, stopped: bool) -> RobotInfo:
         node = m.route.goal if m.route is not None and m.phase == TO_PARK else m.node
+        # 새 호출을 받을 수 있는 Pode. 붙잡기류 표시(hold · mode_blocked · mode_wait · manual_hold ·
+        # basket_check · lock_released) 가운데 하나라도 있으면 뺀다. basket_check는 재시작 뒤 바구니 확인 전 (C-01 F-18)
         eligible = (self.available(m.name) and not m.hold and not m.mode_blocked
-                    and not m.mode_wait and not m.manual_hold and self._dispatch_open
-                    and not m.lock_released
+                    and not m.mode_wait and not m.manual_hold and not m.basket_check
+                    and self._dispatch_open and not m.lock_released
                     and m.dispatch is None and not stopped
                     and not self._localizing(m)
                     and (not m.report.charge or (m.called and self._committed(m))))

@@ -70,6 +70,7 @@ class ZoneBase:
         self.order_fault = ""
         self.clear_reason = ""
         self.clear_moving = False  # 마지막 거절이 base 끝까지 가는 중이라서인지
+        self.basket_check_moving = False  # 마지막 확인 대기 길 거절이 움직이는 중이라서인지
         self._views = ZoneViews(site, self.grants, self._robots, self._joining, self._wants,
                                 self._blocked, self._marks)
         self._capacity = CapacityCheck(site, self._event)

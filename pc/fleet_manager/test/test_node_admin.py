@@ -118,6 +118,10 @@ class Robots(Node):
 def graph():
     rclpy.init(args=["--ros-args", "-p", "robots:=[pode1]", "-p", "tick_hz:=50.0", *FAST])
     fms = FleetManagerNode()
+    # 브리지 자리가 없어 재시작 복구가 끝나지 않는다. 복구 중 관리자 버튼은 NOT_READY(Q-17)라 미리 지운다.
+    # 복구는 test_node_recovery가 봄
+    fms._gate.discard("recovery")
+    fms.core.set_dispatch_gate(fms._gate)
     robots = Robots(fms.contract, fms.site.node_pose("P-1"))
     robots.fms = fms
     executor = MultiThreadedExecutor(num_threads=8)

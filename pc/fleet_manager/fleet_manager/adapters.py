@@ -9,6 +9,7 @@ from fleet_core.common.cancel_skip import NAV_CMD_LOST
 from fleet_core.common.commands import (
     START_POSE_RECOVERED,
     START_POSE_SUSPECT,
+    OpenTripIn,
     OrderRecord,
 )
 from fleet_interfaces.action import Dock, FillBasket, MoveTo, Retreat, SwapBasket
@@ -28,6 +29,7 @@ from fleet_interfaces.msg import (
 from fleet_interfaces.srv import (
     CheckClear,
     Hello,
+    ListOpenTrips,
     ReportCommand,
     ReportEvent,
     ReportOrder,
@@ -381,6 +383,35 @@ def hello_request(boot_id: str) -> Hello.Request:
 
 def hello_answer(response) -> tuple[bool, int]:
     return bool(response.accepted), int(response.epoch)
+
+
+def list_open_trips_request(epoch: int) -> ListOpenTrips.Request:
+    return ListOpenTrips.Request(epoch=int(epoch))
+
+
+def list_open_trips_answer(response) -> tuple[bool, str, list]:
+    return bool(response.accepted), str(response.reason), list(response.trips)
+
+
+def open_trips_in(trips) -> tuple[OpenTripIn, ...]:
+    """받은 순서(submitted_at 순) 그대로 코어 입력으로 바꾼다."""
+    return tuple(
+        OpenTripIn(
+            trip_id=str(t.trip_id),
+            status=str(t.status),
+            reason=str(t.reason),
+            robot_id=str(t.robot_id),
+            items=from_order_items(t.items),
+            placed=from_order_items(t.placed),
+            missing=from_order_items(t.missing),
+        )
+        for t in trips
+    )
+
+
+def board_ids(msg: OrderBoard) -> frozenset[str]:
+    """판정용 주문판의 order_id 집합(F-1)."""
+    return frozenset(o.order_id for o in msg.orders)
 
 
 def report_trip_request(report) -> ReportTrip.Request:

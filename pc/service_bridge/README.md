@@ -57,6 +57,8 @@ central 쪽 `SubmitTrip` 처리는 `pc/central`에 있습니다.
 | `--list-no-reply` | 목록 요청에 답하지 않음(다른 서버는 그대로 답함) | `--list-no-reply` |
 | `--list-wrong-epoch` | 늘 `INVALID_REQUEST`(번호 불일치)로 답함 | `--list-wrong-epoch` |
 
+`--open-trips`도 `--trips`도 주지 않으면 대역은 마지막으로 본 `/central/orders`(주문판)의 주문을 `RECEIVED` 열린 건(`trip_id` = 주문 번호)으로 돌려줍니다. fleet이 켜질 때 주문판의 주문을 끝난 건으로 굳혀 배정이 0이 되는 일을 막으려는 것입니다(가짜 central + 대역, `tools/sim/run_scenarios.sh`). 주문판을 아직 못 봤으면 `DB_ERROR`로 거절합니다(빈 목록으로 답하면 fleet이 주문판의 주문을 끝난 건으로 굳히므로. fleet은 거절을 받으면 다시 부릅니다). `--trips`로 빈 파일을 주면 따라 하지 않고 빈 목록으로 답합니다. `list_board_trips`(central용)는 그대로입니다. 파일 항목에는 선택 칸 `reason` · `robot_id` · `placed` · `missing`을 쓸 수 있습니다. 예(fleet 재시작 때 `HELD`로 되살릴 건): `[{"trip_id": "T-1", "items": {"A": 2}, "status": "HELD", "reason": "FLEET_RESTART", "robot_id": "pode1", "placed": {"A": 1}, "submitted_at": "2026-11-28T09:00:00+00:00"}]`
+
 ```
 python -m service_bridge.tools.board_trips_stub --open-trips open.json --list-reject 2 --list-delay 1
 ```

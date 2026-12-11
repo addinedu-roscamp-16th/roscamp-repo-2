@@ -40,11 +40,14 @@ from fleet_core.manager_route import ManagerRoute
 from fleet_core.manager_views import ManagerViews
 from fleet_core.orders.orchestrator import OrderOrchestrator
 from fleet_core.orders.validate import orders_problem, recover_problem, reinstate_problem
-from fleet_core.traffic.mission import LOCALIZING
+from fleet_core.traffic.mission import LOCALIZING, OUT_OF_SERVICE
 from fleet_core.traffic.modes import build_traffic
 
 # 로봇이 보고하는 경로(move_plan)의 점 수 상한. 로봇은 40개까지 줄여 보낸다
 MOVE_PLAN_MAX_POINTS = 200
+# [다시 투입]의 두 길 (C-01 F-18)
+_ISOLATED = "isolated"
+_BASKET_CHECK = "basket_check"
 
 
 # ---- FleetManager 생성: 교통, 주문, 팔 작업 코어 구성 ----
@@ -132,20 +135,23 @@ class FleetManager(ManagerRoute, ManagerViews, ManagerRecord):
             self.traffic.on_clear_check(robot, check_id, text(answer))
             self._pump()
 
-    def on_order_board(self, run_mode, orders) -> None:
+    def on_order_board(self, run_mode, orders) -> bool:
+        """주문까지 받아들였으면 True. run_mode나 주문이 검사에 걸리면 False(노드가 판정용 주문판으로 쓰지 않는다)."""
         self._input("on_order_board", run_mode, orders)
         mode_problem = checked(run_mode_problem, run_mode)
         if mode_problem:
             self._topic_rejected(("order_board",), mode_problem, "order board dropped")
-            return
-        if not self._topic_rejected(("order_board",), checked(orders_problem, orders),
-                                    f"run_mode {text(run_mode)} taken, orders kept as they were"):
+            return False
+        taken = not self._topic_rejected(("order_board",), checked(orders_problem, orders),
+                                         f"run_mode {text(run_mode)} taken, orders kept as they were")
+        if taken:
             self._board = list(orders)
         self.traffic.on_run_mode(run_mode)
         self.traffic.on_work_seen(bool(self._board))
         self.arm.on_run_mode(run_mode)
         self.orchestrator.on_order_board(run_mode, self._board)
         self._pump()
+        return taken
 
     def on_move_result(self, robot, goal_id, success, reason, last_done_seq=0) -> None:
         self._input("on_move_result", robot, goal_id, success, reason, last_done_seq)
@@ -299,20 +305,39 @@ class FleetManager(ManagerRoute, ManagerViews, ManagerRecord):
         return released
 
     def reinstate(self, robot, basket, note="") -> bool:
+        """[다시 투입]. 격리 길(OUT_OF_SERVICE · 쥔 구역 없음)은 로봇 객체를 새로 만들고, 바구니 확인
+        대기 길(C-01 F-18)은 길 · 목표 · 점유를 그대로 둔 채 표시만 푼다. 기록 한 줄로 두 길이 재생된다.
+
+        어느 길인지는 _reinstate_problem이 가른다. 격리 길로 풀 수 있는지를 먼저 본다.
+        - 격리 길: 교통 층 reinstate → 붙잡기 해제 → 주문 코어에 바구니 내용(basket) 알림.
+          Pode는 다음 보고 때 지도에 다시 올라온다.
+        - 확인 대기 길: 주문 코어에 바구니 확인 결과(basket)를 넣고 → 확인 대기 표시를 끈다.
+          하던 goal · 쥔 구역은 그대로라 Pode가 멈추지 않고, 이후 새 호출을 다시 받는다.
+        거절하면 last_reinstate_code · last_reinstate_reason에 계약 거절 코드와 까닭을 둔다(노드가 응답에 씀).
+        """
         self._input("reinstate", robot, basket, note)
-        code, problem = self._reinstate_problem(robot, basket)
+        code, problem, path = self._reinstate_problem(robot, basket)
         self.last_reinstate_reason, self.last_reinstate_code = problem, code
+        # 격리 길은 교통 층이 받아들인 뒤에만 이어 간다
+        if not problem and path == _ISOLATED and not self.traffic.reinstate(text(robot)):
+            code = REJECT_NOT_READY
+            problem = self.traffic.reinstate_refusal(text(robot)) or "the traffic layer refused it"
+            self.last_reinstate_reason, self.last_reinstate_code = problem, code
         if problem:
             self._reject(f"reinstate refused: {problem}: {text(note)}", robot)
             return False
         name, basket = text(robot), text(basket)
-        self.traffic.reinstate(name)
-        self.traffic.set_manual_hold(name, False)  # 다시 넣은 Pode는 붙잡지 않는다
-        if name not in self.cleaners:
-            self.orchestrator.on_robot_reinstated(name, basket)
-        self._out.append(EventOut("INFO", "ROBOT_REINSTATED",
-                                  f"basket {basket}, on the map at its next report: {text(note)}",
-                                  name))
+        if path == _BASKET_CHECK:
+            # 공개 입력 on_basket_checked를 부르면 재생 때 두 번 들어가므로 주문 코어를 바로 부른다
+            self.orchestrator.on_basket_checked(name, basket)
+            self.traffic.set_basket_check(name, False)
+            detail = f"basket check cleared, basket {basket}, keeps its route: {text(note)}"
+        else:
+            self.traffic.set_manual_hold(name, False)  # 다시 넣은 Pode는 붙잡지 않는다
+            if name not in self.cleaners:
+                self.orchestrator.on_robot_reinstated(name, basket)
+            detail = f"basket {basket}, on the map at its next report: {text(note)}"
+        self._out.append(EventOut("INFO", "ROBOT_REINSTATED", detail, name))
         self._pump()
         return True
 
@@ -324,23 +349,43 @@ class FleetManager(ManagerRoute, ManagerViews, ManagerRecord):
             return REJECT_NOT_FOUND
         return REJECT_NOT_STOPPED if self.traffic.clear_moving else REJECT_NOT_READY
 
-    def _reinstate_problem(self, robot, basket) -> tuple[str, str]:
-        """(계약 거절 코드, 까닭). 받아들이면 둘 다 빈 값."""
+    def _reinstate_problem(self, robot, basket) -> tuple[str, str, str]:
+        """(계약 거절 코드, 까닭, 길). 받아들이면 코드 · 까닭은 빈 값, 길은 격리 · 확인 대기 가운데 하나.
+
+        검사 순서: 모르는 로봇 → 입력 값 → 락 풀림 → 되살린 보류가 남음 → 격리된 채 주문이 묶임 →
+        격리 길로 풀 수 있나 → 확인 대기 길로 풀 수 있나. 둘 다 안 되면 더 알맞은 쪽의 까닭을 보인다.
+        """
         problem = checked(robot_problem, robot, self.traffic.robots)
         if problem:
-            return REJECT_UNKNOWN_TARGET, problem
+            return REJECT_UNKNOWN_TARGET, problem, ""
         problem = checked(reinstate_problem, robot, basket, self.traffic.robots)
         if problem:
-            return REJECT_ORDER_STATE, problem
+            return REJECT_ORDER_STATE, problem, ""
         name = text(robot)
         if self.traffic.lock_released(name):
-            return REJECT_LOCK_RELEASED, f"{name} has its lock released, lock it first"
+            return REJECT_LOCK_RELEASED, f"{name} has its lock released, lock it first", ""
+        # 되살린 보류가 끝난 뒤에만 다시 넣는다. 두 길 공통(RQ-F3)
+        if self.has_revived_hold(name):
+            return REJECT_ORDER_STATE, f"{name} still has a revived hold, finish it first", ""
         # 격리된 채 주문이 묶여 있으면 [치움]으로 먼저 판단한다(최종 리뷰 I2)
         order = "" if name in self.cleaners else self.orchestrator.bound_order_while_isolated(name)
         if order:
-            return REJECT_ORDER_STATE, f"{name} is isolated with {order} bound, clear it first"
-        problem = self.traffic.reinstate_refusal(name)
-        return (REJECT_NOT_READY, problem) if problem else ("", "")
+            return (REJECT_ORDER_STATE, f"{name} is isolated with {order} bound, clear it first",
+                    "")
+        isolated = self.traffic.reinstate_refusal(name)
+        if not isolated:
+            return "", "", _ISOLATED
+        waiting = self.traffic.basket_check_refusal(name)
+        if not waiting:
+            return "", "", _BASKET_CHECK
+        # 확인 대기 표시가 있고 아직 운행 제외가 아니면 확인 대기의 까닭을, 아니면 격리 길의 까닭을 보인다.
+        # 확인 대기 까닭 가운데 "움직이는 중"만 NOT_STOPPED(멈춘 뒤 다시 누르면 됨), 나머지는 NOT_READY.
+        # 이미 치운(OUT_OF_SERVICE) Pode는 확인 대기 표시가 남아 있어도 격리를 푸는 쪽 까닭이 맞다(Ruling F5)
+        view = self.traffic.robot_view(name)
+        if view.get("basket_check") and view.get("fault") != OUT_OF_SERVICE:
+            code = REJECT_NOT_STOPPED if self.traffic.basket_check_moving else REJECT_NOT_READY
+            return code, waiting, ""
+        return REJECT_NOT_READY, isolated, ""
 
     # ---- 락이 풀린 Pode는 새 운반 건에서 뺀다 (W-34) ----
     def set_lock_released(self, robot, released, detail="") -> None:
@@ -383,7 +428,13 @@ class FleetManager(ManagerRoute, ManagerViews, ManagerRecord):
         self._pump()
 
     # ---- 다시 켠 뒤 열린 운반 건 되살리기 · 주문 리셋 (C-01) ----
-    def recover_trips(self, board_ids, trips) -> None:
+    def recover_trips(self, board_ids, trips) -> bool:
+        """재시작 뒤 central에서 받은 열린 운반 건으로 주문 상태를 되살린다 (C-01 RQ-F1).
+
+        board_ids: 목록을 요청할 때 묶은 판정용 주문판의 order_id 집합. 이 안에 있는데 trips에 없는
+        주문은 꺼진 사이 끝난 건으로 본다(F-1). trips: OpenTripIn 묶음(submitted_at 순).
+        받아들였으면 True, 검사에 걸려 거절했으면 False(노드가 배정을 닫아 둔다, Ruling F11).
+        """
         recorded_ids = board_ids
         if isinstance(board_ids, (set, frozenset)):
             try:
@@ -397,9 +448,10 @@ class FleetManager(ManagerRoute, ManagerViews, ManagerRecord):
         problem = checked(recover_problem, board_ids, trips)
         if problem:
             self._reject(f"recover_trips refused: {problem}")
-            return
+            return False
         self.orchestrator.on_recover(frozenset(board_ids), tuple(trips))
         self._pump()
+        return True
 
     def reset_orders(self) -> None:
         self._input("reset_orders")
@@ -410,6 +462,21 @@ class FleetManager(ManagerRoute, ManagerViews, ManagerRecord):
         if checked(robot_problem, robot, self.traffic.robots) or text(robot) in self.cleaners:
             return False
         return self.orchestrator.has_revived_hold(text(robot))
+
+    # ---- 재시작 뒤 바구니 확인 대기 표시: 새 호출만 받지 않는다 (C-01 F-18). 운반 Pode만 ----
+    def set_basket_check(self, robot, on) -> None:
+        """노드가 재시작 복구 끝에 켠다. 표시된 Pode는 바구니 내용을 사람이 확인하기 전까지 새 운반 건을
+        받지 않는다. 하던 goal · 쥔 구역은 그대로다. 끄는 것은 [다시 투입]의 확인 대기 길이 한다.
+        청소 로봇은 바구니가 없어 거절한다. 기록 한 줄로 재생된다."""
+        self._input("set_basket_check", robot, on)
+        if self._robot_refused("basket check", robot):
+            return
+        name = text(robot)
+        if name in self.cleaners:
+            self._reject(f"basket check refused: {name} is a cleaner, not a transport Pode", name)
+            return
+        self.traffic.set_basket_check(name, bool(on))
+        self._pump()
 
     # ---- 로봇 모드가 맞기 전에는 그 Pode에 새 goal을 내지 않는다 (RQ-F2, IR-72) ----
     def set_mode_wait(self, robot, waiting) -> None:

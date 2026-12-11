@@ -59,6 +59,8 @@ class Pode(Node):
 def run(accept):
     rclpy.init(args=["--ros-args", "-p", "robots:=[pode1]", "-p", "tick_hz:=50.0"])
     fms = FleetManagerNode()
+    fms._gate.discard("recovery")  # 복구는 test_node_recovery가 봄
+    fms.core.set_dispatch_gate(fms._gate)
     blocks = []
     real = fms.core.set_mode_blocked
 
@@ -130,6 +132,8 @@ FILL = FillCmd(goal_id=7, robot="pode1", station_id="WORK", order_id="O-1", item
 def node_with_spied_sends():
     rclpy.init(args=["--ros-args", "-p", "robots:=[pode1]"])
     fms = FleetManagerNode()
+    fms._gate.discard("recovery")  # 복구는 test_node_recovery가 봄
+    fms.core.set_dispatch_gate(fms._gate)
     sent, results, given_up = [], [], set()
     fms._send = lambda client, goal, key, *args, **kwargs: sent.append(key)
     fms.core.arm.holds = lambda goal_id: goal_id not in given_up

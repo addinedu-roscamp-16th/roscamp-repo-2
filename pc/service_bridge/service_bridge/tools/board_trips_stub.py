@@ -4,7 +4,8 @@
 # 하는 일: /system/mode 한 번 발행(기본 TEST, --mode NORMAL),
 #          /bridge/list_board_trips(FILE.json 또는 빈 목록),
 #          /bridge/list_open_trips(fleet 재시작 복구용. hello로 받은 epoch와 같을 때만 --open-trips 파일
-#            (없으면 --trips와 같은 목록)을 돌려준다. 시험 옵션: --list-delay 지연, --list-reject N번 DB_ERROR,
+#            (없으면 --trips와 같은 목록, 둘 다 주지 않으면 마지막으로 본 /central/orders의 주문을
+#            RECEIVED로. 주문판을 아직 못 봤으면 DB_ERROR로 거절)을 돌려준다. 시험 옵션: --list-delay 지연, --list-reject N번 DB_ERROR,
 #            --list-no-reply 답 없음, --list-wrong-epoch 늘 INVALID_REQUEST),
 #          /bridge/hello(epoch는 메모리: 같은 boot_id는 같은 값, 새 boot_id는 하나 큼),
 #          /bridge/report_trip(늘 APPLIED, 한 줄 로그. 진짜 브리지가 거절할 전이면 WARN), /bridge/report_command(늘 accepted),
@@ -15,6 +16,9 @@
 #       /system/mode를 --mode 값으로 덮어쓴다. psycopg를 부르지 않아 venv 없이(시스템 python3)도 돈다.
 # FILE.json: [{"trip_id": "...", "items": {"mentos": 1}, "status": "RECEIVED",
 #              "submitted_at": "2026-11-28T09:00:00+00:00"}]. 없으면 빈 목록으로 답한다.
+#   선택 칸: "reason"(기본 ""), "robot_id"(""), "placed"({}), "missing"({}) (HELD 예:
+#   {"trip_id": "T-1", "items": {"A": 2}, "status": "HELD", "reason": "FLEET_RESTART",
+#    "robot_id": "pode1", "placed": {"A": 1}, "submitted_at": "..."}).
 from __future__ import annotations
 
 import argparse
@@ -26,7 +30,7 @@ from datetime import datetime, timezone
 import rclpy
 from builtin_interfaces.msg import Time
 from fleet_core.common.contract import to_ros_qos
-from fleet_interfaces.msg import CentralState, OpenTrip, OrderItem, SystemMode
+from fleet_interfaces.msg import CentralState, OpenTrip, OrderBoard, OrderItem, SystemMode
 from fleet_interfaces.srv import (Hello, ListOpenTrips, ReportCommand, ReportEvent, ReportTrip,
                                   SetRunMode)
 from rclpy.executors import ExternalShutdownException, SingleThreadedExecutor
@@ -40,7 +44,8 @@ from service_bridge.tools.common import load_default_contract
 
 # ---- 파일 → 목록 (core.board_trips는 psycopg를 부르므로 OpenTrip을 직접 만든다) ----
 def load_trips(path: str) -> list[OpenTrip]:
-    """파일 항목마다 trip_id · items · status · submitted_at(ISO)을 읽는다. 나머지 칸은 빈 값."""
+    """파일 항목마다 trip_id · items · status · submitted_at(ISO)과 선택 칸 reason · robot_id ·
+    placed · missing을 읽는다. 나머지 칸은 빈 값."""
     with open(path, encoding="utf-8") as f:
         raw = json.load(f)
     trips = []
@@ -52,7 +57,10 @@ def load_trips(path: str) -> list[OpenTrip]:
         trips.append(OpenTrip(
             trip_id=r["trip_id"], order_id=r.get("order_id", f"STUB-{i}"), trip_index=1,
             trip_count=1, items=[OrderItem(kind=k, count=int(n)) for k, n in r["items"].items()],
-            status=r.get("status", "RECEIVED"), reason="", robot_id="", placed=[], missing=[],
+            status=r.get("status", "RECEIVED"), reason=r.get("reason", ""),
+            robot_id=r.get("robot_id", ""),
+            placed=[OrderItem(kind=k, count=int(n)) for k, n in r.get("placed", {}).items()],
+            missing=[OrderItem(kind=k, count=int(n)) for k, n in r.get("missing", {}).items()],
             submitted_at=Time(sec=int(at.replace(microsecond=0).timestamp()),
                               nanosec=at.microsecond * 1000),
             report_epoch=0, report_n=0))
@@ -78,14 +86,19 @@ def rejection_note(prev: str, new: str, reason: str, robot_id: str, trip_id: str
 
 # ---- 노드 ----
 class BoardTripsStub(Node):
-    def __init__(self, trips: list[OpenTrip], run_mode: str = "RUN", mode: str = "TEST",
+    def __init__(self, trips: list[OpenTrip] | None, run_mode: str = "RUN", mode: str = "TEST",
                  *, open_trips: list[OpenTrip] | None = None, list_delay: float = 0.0,
                  list_reject: int = 0, list_no_reply: bool = False,
                  list_wrong_epoch: bool = False, **kwargs):
         super().__init__("board_trips_stub", **kwargs)
-        self._trips = trips
+        # 두 파일을 다 주지 않았으면(None) 마지막으로 본 주문판을 열린 건으로 돌려준다(없으면 fleet이
+        # 켜질 때 모든 주문을 끝난 건으로 굳혀 배정이 0이 된다). 빈 파일이라도 주면 따라 하지 않는다.
+        self._mirror_board = open_trips is None and trips is None
+        trips = self._trips = trips if trips is not None else []
         # fleet 복구용 목록. 없으면 central용과 같은 목록(진짜 브리지도 두 목록 내용이 같다)
         self._open_trips = trips if open_trips is None else open_trips
+        self._board: OrderBoard | None = None
+        self.open_asked = 0                      # list_open_trips 요청을 받은 횟수(시험용)
         self._list_delay = list_delay
         self._list_reject = list_reject          # 남은 DB_ERROR 거절 횟수
         self._list_no_reply = list_no_reply
@@ -105,6 +118,10 @@ class BoardTripsStub(Node):
             SystemMode, contract.name("system_mode"), to_ros_qos(contract.qos("system_mode")))
         self._mode_pub.publish(
             SystemMode(mode=self._mode, stamp=self.get_clock().now().to_msg()))
+        if self._mirror_board:
+            # 콜백은 기본 그룹. 마지막 주문판만 기억한다
+            self.create_subscription(OrderBoard, contract.name("order_board"), self._on_board,
+                                     to_ros_qos(contract.qos("order_board")))
         self.create_service(ListOpenTrips, contract.name("list_board_trips"), self._on_list)
         # 기다리는 list_open_trips 콜백이 기본 그룹(상호 배제)을 잡고 있으면 hello · report_trip ·
         # 지연 타이머까지 멈춘다. 따로 재진입 그룹을 둔다.
@@ -133,7 +150,7 @@ class BoardTripsStub(Node):
             opts.append("늘 번호 불일치")
         self.get_logger().info(
             f"브리지 대역(DB 없음): list_board_trips {len(trips)}건 · "
-            f"list_open_trips {len(self._open_trips)}건"
+            f"{'list_open_trips: 주문판 따라 함' if self._mirror_board else 'list_open_trips ' + str(len(self._open_trips)) + '건'}"
             f"{' (' + ', '.join(opts) + ')' if opts else ''} · hello · report_trip · "
             f"report_command 서버 열림, mode {self._mode} 발행. 진짜 브리지와 같은 도메인 금지")
 
@@ -172,6 +189,16 @@ class BoardTripsStub(Node):
         self._mode_done = boot_id
         self.get_logger().info(f"set_run_mode {self._run_mode} boot_id={boot_id} 받음")
 
+    def _on_board(self, msg):
+        self._board = msg
+
+    def _board_trips(self) -> list[OpenTrip]:
+        """마지막 주문판의 주문을 RECEIVED 열린 건으로(trip_id = order_id). 주문판을 본 뒤에만 부른다."""
+        return [OpenTrip(trip_id=o.order_id, order_id=o.order_id, trip_index=1, trip_count=1,
+                         items=list(o.items), status="RECEIVED", reason="", robot_id="",
+                         placed=[], missing=[], submitted_at=Time(), report_epoch=0, report_n=0)
+                for o in self._board.orders]
+
     def _on_list(self, request, response):
         response.accepted = True
         response.trips = list(self._trips)
@@ -179,6 +206,7 @@ class BoardTripsStub(Node):
         return response
 
     async def _on_list_open(self, request, response):
+        self.open_asked += 1
         # 기다림은 rclpy Future로 한다(실행기 스레드를 막으면 hello · report_trip도 멈춘다)
         if self._list_no_reply:
             self.get_logger().warning("list_open_trips 답 없음 옵션: 응답을 보내지 않음")
@@ -207,8 +235,14 @@ class BoardTripsStub(Node):
             response.accepted, response.reason = False, "INVALID_REQUEST"
             response.trips = []
             return response
+        if self._mirror_board and self._board is None:
+            # 따라 할 주문판을 아직 못 봄: 빈 목록으로 답하면 fleet이 주문판의 주문을 끝난 건으로 굳힌다
+            self.get_logger().warning("list_open_trips 거절: 주문판을 아직 못 봄 (DB_ERROR)")
+            response.accepted, response.reason = False, "DB_ERROR"
+            response.trips = []
+            return response
         response.accepted = True
-        response.trips = list(self._open_trips)
+        response.trips = self._board_trips() if self._mirror_board else list(self._open_trips)
         response.reason = ""
         return response
 
@@ -278,7 +312,7 @@ def main(args=None) -> int:
     parser = build_parser()
     ros_args = rclpy.utilities.remove_ros_args(args if args is not None else sys.argv)
     opts = parser.parse_args(ros_args[1:])
-    trips = load_trips(opts.trips) if opts.trips else []
+    trips = load_trips(opts.trips) if opts.trips else None   # None: --trips를 주지 않음
     rclpy.init(args=args)
     open_trips = load_trips(opts.open_trips) if opts.open_trips else None
     node = BoardTripsStub(trips, run_mode=opts.run_mode, mode=opts.mode,
