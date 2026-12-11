@@ -70,6 +70,8 @@ export const FSM_TEXT = {
 // fault가 있고 NONE이 아니면 오류(없으면 정상), 아니면 표, 표에 없으면 원래 값
 export function robotWord(robot) {
   if (robot.fault && robot.fault !== "NONE") return { text: "오류", tone: "bad" };
+  // 고장이 없을 때만: 재시작 뒤 바구니 확인을 기다리는 Pode (설계 4-3, contract robot_status BASKET_CHECK)
+  if (robot.fault_reason === "BASKET_CHECK") return { text: "바구니 확인 대기", tone: "bad" };
   if (Object.hasOwn(FSM_TEXT, robot.fsm_state)) return { ...FSM_TEXT[robot.fsm_state] };
   return { text: robot.fsm_state, tone: "busy" };
 }
@@ -132,17 +134,20 @@ export function noticeText(notice) {
 
 // ---- 관리 명령 (관리 명령 설계 4.5) ----
 export const COMMAND_TEXT = {
-  sending: "보내는 중…", waiting: "보내는 중…", accepted: "fleet이 받음 · 결과 기다림",
+  sending: "보내는 중…", waiting: "보내는 중…", accepted: "로봇 관제가 받음 · 결과 기다림",
   done: "처리됨", unknown: "결과 모름 (확인 필요)",
 };
 export const REJECT_REASON_TEXT = {
   ORDER_STATE: "상태가 맞지 않음", NOT_FOUND: "운반 건 없음", NOT_IMPLEMENTED: "처리 없음",
   UNKNOWN_TARGET: "대상이 아님", NOT_READY: "준비 안 됨", INVALID_REQUEST: "요청이 맞지 않음",
+  NOT_STOPPED: "아직 움직이는 중 · 멈춘 뒤 다시 누르세요", LOCK_RELEASED: "락이 풀려 있음 · 락을 건 뒤 다시 누르세요",
+  ALREADY_ASSIGNED: "이미 배정됨", HOLDING_ITEM: "팔이 상품을 쥐고 있음", NOT_TEST_MODE: "시험 모드가 아님",
+  MODE_MISMATCH: "모드가 맞지 않음", BATTERY_LOW: "배터리 부족",
 };
 
 // 빈 사유 = fleet 서비스가 안 보여 보내지 않음. 표에 없으면 원래 값
 export function commandRejectText(reason) {
-  if (!reason) return "fleet 연결 안 됨";
+  if (!reason) return "로봇 관제와 연결 안 됨";
   return Object.hasOwn(REJECT_REASON_TEXT, reason) ? `${REJECT_REASON_TEXT[reason]}(${reason})` : reason;
 }
 
@@ -153,9 +158,14 @@ export function commandText(entry) {
   return Object.hasOwn(COMMAND_TEXT, entry.phase) ? COMMAND_TEXT[entry.phase] : entry.phase;
 }
 
-export const COMMAND_LABEL = { force_partial: "일부 출고 강제 처리", fault_resolved: "장애 처리 완료", resume_fill: "담기 재개", manual_ship: "수동 출고 완료" };
+export const COMMAND_LABEL = { force_partial: "일부 출고 강제 처리", fault_resolved: "장애 처리 완료", resume_fill: "담기 재개", manual_ship: "수동 출고 완료",
+  force_ship: "강제 출고 처리", requeue_trip: "접수됨으로 되돌림",
+  reinstate_empty: "다시 투입 · 빈 바구니", reinstate_none: "다시 투입 · 바구니 없음" };
 // [보충 불가]는 resume_fill에 mark_missing을 실어 보내는 버튼 (C-03 설계 4-5)
 export const MARK_MISSING_LABEL = "보충 불가";
+// [다시 투입] 창에 덧붙는 줄: 그 Pode에 끝나지 않은 보류 건이 있을 때만(admin/state.js reinstateBlockedByHold)
+export const REINSTATE_HOLD_LINE = "이 Pode에 끝나지 않은 보류 건이 있습니다. 그 건을 먼저 끝내야 다시 투입할 수 있습니다.";
+
 export const CONFIRM_TEXT = {
   force_partial: {
     lines: ["담은 것만 실은 채 출고합니다. 담은 것이 없으면 주문은 재배정 대기로 남고 Pode는 풀립니다(교환 중이던 건은 개수와 상관없이 일부 출고).", "되돌릴 수 없습니다.",
@@ -167,8 +177,29 @@ export const CONFIRM_TEXT = {
             "찬 바구니를 출고대로 옮기고 빈 바구니를 올린 뒤 누르세요."],
     check: null,
   },
+  // ---- 로봇에서 떨어진 보류 · [다시 투입] (C-01 설계 5-1: 기록만 남기고 Pode · 팔을 움직이지 않음) ----
+  force_ship: {
+    lines: ["출고 기록만 남깁니다. Pode와 팔은 움직이지 않습니다.", "바구니를 직접 출고대로 옮긴 뒤 누르세요. 담은 수가 주문 수와 같으면 출고, 적으면 일부 출고로 끝납니다.", "담은 상품이 없으면 처리되지 않습니다(팔이 쥐고 있던 상품은 담은 것으로 셉니다). 그때는 [접수됨으로 되돌림]을 누르세요.", "되돌릴 수 없습니다."],
+    check: "바구니를 출고대로 옮겼음을 확인했습니다",
+  },
+  requeue_trip: {
+    lines: ["담은 상품이 없는 운반 건을 접수됨으로 되돌려 다시 배정합니다.", "원래 Pode는 바구니 확인 대기로 남습니다. 바구니를 확인한 뒤 [다시 투입]을 누르세요."],
+    check: "바구니와 팔에 이 주문 상품이 없음을 확인했습니다",
+  },
+  detached_partial: {   // 떨어진 보류의 force_partial (명령 이름은 같고 창 글만 다름)
+    lines: ["담은 것만 일부 출고로 끝냅니다. 출고 기록만 남기고 Pode와 팔은 움직이지 않습니다.", "바구니를 직접 출고대로 옮긴 뒤 누르세요.", "되돌릴 수 없습니다."],
+    check: "바구니를 출고대로 옮겼음을 확인했습니다",
+  },
+  reinstate_empty: {
+    lines: ["Pode를 다시 배정에 씁니다.", "Pode에 빈 바구니가 올라가 있어야 합니다."],
+    check: "Pode가 멈춰 있고 바구니가 비었음을 확인했습니다",
+  },
+  reinstate_none: {
+    lines: ["Pode를 다시 배정에 씁니다.", "Pode에 바구니가 없어야 합니다."],
+    check: "Pode가 멈춰 있고 바구니가 없음을 확인했습니다",
+  },
   fault_resolved: {
-    lines: ["팔 장애를 처리했다고 fleet에 알립니다.", "되돌릴 수 없습니다."],
+    lines: ["팔 장애를 처리했다고 로봇 관제에 알립니다.", "되돌릴 수 없습니다."],
     check: "팔 주변이 비었고 장애 원인을 치웠음을 확인했습니다",
   },
 };

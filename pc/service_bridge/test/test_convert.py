@@ -5,7 +5,7 @@ pytest.importorskip("fleet_interfaces")
 
 from builtin_interfaces.msg import Time  # noqa: E402
 from fleet_interfaces.msg import OrderItem, RobotStatus, RobotStatusArray  # noqa: E402
-from fleet_interfaces.srv import ReportCommand, ReportTrip  # noqa: E402
+from fleet_interfaces.srv import Reinstate, ReportCommand, ReportTrip  # noqa: E402
 from service_bridge.ros import convert  # noqa: E402
 
 
@@ -21,13 +21,20 @@ def test_robots_renames_order_id():
         battery=50.0, x=1.5, y=2.5)])
     out = convert.robots(msg)
     assert out == [{"robot_id": "pode1", "fsm_state": "MOVING", "fault": "NONE",
-                    "battery": 50.0, "x": 1.5, "y": 2.5, "trip_id": "T-1", "kind": ""}]
+                    "battery": 50.0, "x": 1.5, "y": 2.5, "trip_id": "T-1", "kind": "",
+                    "fault_reason": ""}]
 
 
 def test_robots_carry_the_kind():
     msg = RobotStatusArray(robots=[RobotStatus(robot_id="pode1", kind="POD"),
                                    RobotStatus(robot_id="arm_ship", kind="ARM")])
     assert [r["kind"] for r in convert.robots(msg)] == ["POD", "ARM"]
+
+
+def test_robots_carry_the_fault_reason():
+    msg = RobotStatusArray(robots=[RobotStatus(
+        robot_id="pode1", kind="POD", fault="NONE", fault_reason="BASKET_CHECK")])
+    assert convert.robots(msg)[0]["fault_reason"] == "BASKET_CHECK"
 
 
 def test_report_in_carries_stamp():
@@ -52,3 +59,9 @@ def test_command_request_mark_missing():
     r = convert.command_request("TripCommand", "R", "T-1", {"a": 1})
     assert list(r.mark_missing) == [OrderItem(kind="a", count=1)]
     assert list(convert.command_request("TripCommand", "R", "T-1").mark_missing) == []
+
+
+def test_command_request_reinstate_carries_basket():
+    r = convert.command_request("Reinstate", "R", "pode1", basket="NONE")
+    assert isinstance(r, Reinstate.Request)
+    assert (r.robot_id, r.basket, r.request_id, r.note) == ("pode1", "NONE", "R", "")

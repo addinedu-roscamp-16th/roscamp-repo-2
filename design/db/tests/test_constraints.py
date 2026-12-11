@@ -375,3 +375,24 @@ def test_migration_adds_manual_ship_and_keeps_rows(conn):
     conn.execute(insert, (acc, "MANUAL_SHIP"))
     with pytest.raises(errors.CheckViolation):
         conn.execute(insert, (acc, "DELETE_ALL"))
+
+
+# 이미 있는 DB의 admin_action CHECK에 REQUEUE_TRIP을 더하는 마이그레이션 (C-01 ④). 줄은 그대로 남아야 한다
+MIGRATE_REQUEUE_TRIP = (Path(__file__).resolve().parents[1] / "migrate"
+                        / "2026-12-10-admin-action-requeue-trip.sql")
+
+
+def test_migration_adds_requeue_trip_and_keeps_rows(conn):
+    acc = make_account(conn)
+    insert = "insert into admin_action (account_id, action, result) values (%s, %s, 'LOCAL')"
+    old = OLD_ACTIONS.replace("'FORCE_PARTIAL',", "'FORCE_PARTIAL', 'ABORT_TRIP', 'MANUAL_SHIP',")
+    conn.execute("alter table admin_action drop constraint ck_admin_action_action, "
+                 f"add constraint ck_admin_action_action check (action in ({old}))")
+    conn.execute(insert, (acc, "MANUAL_SHIP"))
+    with pytest.raises(errors.CheckViolation):
+        conn.execute(insert, (acc, "REQUEUE_TRIP"))
+    conn.execute(MIGRATE_REQUEUE_TRIP.read_text(encoding="utf-8"))
+    assert conn.execute("select count(*) from admin_action where action = 'MANUAL_SHIP'").fetchone()[0] == 1
+    conn.execute(insert, (acc, "REQUEUE_TRIP"))
+    with pytest.raises(errors.CheckViolation):
+        conn.execute(insert, (acc, "DELETE_ALL"))

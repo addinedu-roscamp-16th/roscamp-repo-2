@@ -1,0 +1,16 @@
+[
+  {"status": "HELD", "hold_reason": "FLEET_RESTART", "held_from": "TRANSPORTING", "revived": true, "placed": 2, "buttons": ["force_ship"]},
+  {"status": "HELD", "hold_reason": "FLEET_RESTART", "held_from": "TRANSPORTING", "revived": true, "placed": 0, "buttons": ["requeue_trip"]},
+  {"status": "HELD", "hold_reason": "FLEET_RESTART", "held_from": "FILLING", "revived": true, "placed": 0, "buttons": ["requeue_trip"]},
+  {"status": "HELD", "hold_reason": "FLEET_RESTART", "held_from": "FILLING", "revived": true, "placed": 1, "buttons": ["force_partial"]},
+  {"status": "HELD", "hold_reason": "ARM_FAULT", "held_from": "FILLING_PAUSE", "revived": true, "placed": 0, "buttons": ["requeue_trip"]},
+  {"status": "HELD", "hold_reason": "FLEET_RESTART", "held_from": null, "revived": true, "placed": 0, "buttons": ["requeue_trip"]},
+  {"status": "HELD", "hold_reason": "FLEET_RESTART", "held_from": "ASSIGNED", "revived": true, "placed": 1, "buttons": ["force_partial"]},
+  {"status": "HELD", "hold_reason": "ROBOT_FAULT", "held_from": "FILLING", "revived": false, "placed": 2, "buttons": ["force_ship", "force_partial"]},
+  {"status": "HELD", "hold_reason": "ROBOT_FAULT", "held_from": "TRANSPORTING", "revived": false, "placed": 2, "buttons": ["force_ship"]},
+  {"status": "HELD", "hold_reason": "ROBOT_FAULT", "held_from": "TRANSPORTING", "revived": false, "placed": 0, "buttons": ["requeue_trip"]},
+  {"status": "HELD", "hold_reason": "ROBOT_FAULT", "held_from": "FILLING", "revived": false, "placed": 0, "buttons": ["force_ship", "requeue_trip"]},
+  {"status": "HELD", "hold_reason": "ROBOT_FAULT", "held_from": "FILLING", "revived": true, "placed": 1, "buttons": ["force_ship", "force_partial"]},
+  {"status": "HELD", "hold_reason": "ARM_FAULT", "held_from": "FILLING", "revived": false, "placed": 1, "buttons": null},
+  {"status": "FILLING_PAUSE", "hold_reason": null, "held_from": null, "revived": false, "placed": 0, "buttons": null}
+]

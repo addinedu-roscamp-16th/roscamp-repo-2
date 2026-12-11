@@ -11,17 +11,8 @@ TERMINAL = ("SHIPPED", "PARTIAL", "CANCELLED")
 _VISIBLE = ("(o.status <> ALL(%(term)s) "
             "OR o.finished_at >= now() - interval '24 hours')")
 
-# ---- trip_changed 사건 data와 같은 모양 (design/db/order_db_extra.sql fn_notify_change와 같은 식) ----
-TRIP_JSON_SQL = """jsonb_build_object('trip_id', t.trip_id, 'order_id', t.order_id,
-  'status', t.status, 'robot_id', t.robot_id,
-  'items', COALESCE((SELECT jsonb_agg(jsonb_build_object(
-      'product_id', ti.product_id, 'qty_ordered', ti.qty_ordered,
-      'qty_placed', ti.qty_placed, 'qty_missing', ti.qty_missing) ORDER BY ti.product_id)
-    FROM trip_item ti WHERE ti.trip_id = t.trip_id), '[]'::jsonb),
-  'hold_reason', CASE WHEN t.status = 'HELD' THEN
-    (SELECT h.reason FROM status_history h WHERE h.trip_id = t.trip_id ORDER BY h.history_id DESC LIMIT 1) END,
-  'pause_reason', CASE WHEN t.status = 'FILLING_PAUSE' THEN
-    (SELECT h.reason FROM status_history h WHERE h.trip_id = t.trip_id ORDER BY h.history_id DESC LIMIT 1) END)"""
+# ---- trip_changed 사건 data와 같은 모양: DB 함수 하나를 트리거와 함께 씀 (design/db/order_db_extra.sql trip_event_data) ----
+TRIP_JSON_SQL = "trip_event_data(t.trip_id)"
 
 # ---- alert_raised 사건 data와 같은 모양 (fn_notify_change의 alert 가지와 같은 식, 시각 글 모양을 맞춤) ----
 ALERT_JSON_SQL = """jsonb_build_object('alert_id', a.alert_id, 'level', a.level, 'code', a.code,

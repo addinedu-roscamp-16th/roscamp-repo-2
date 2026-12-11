@@ -1,6 +1,6 @@
 # ---- fleet 시작 Hello: epoch 발급과 재시작 처리 (F-06 · F-14 ①, 한 트랜잭션, ROS 의존 없음) ----
 # 재시작 처리: 배정됨(ASSIGNED)은 접수됨으로 되돌리고, 로봇 없는 일시 중지(재배정 대기)는 그대로 두며,
-# 나머지 진행 중 건은 보류(HELD)한다.
+# 나머지 진행 중 건은 보류(HELD)한다. 이미 보류였던 옛 세대 건은 화면에 trip_changed로 알린다(revived 바뀜).
 import logging
 
 import psycopg
@@ -139,6 +139,7 @@ def _hold_active(conn: psycopg.Connection, epoch: int) -> None:
     # 주문 요약은 주문의 모든 건(재배정 대기 포함)을 보고 다시 계산한다
     for order_id, order_cur in orders.items():
         recompute_order_summary(conn, order_id, order_cur)
+    _announce_old_holds(conn, epoch)
     # 재배정 대기 수는 로그용이라 잠그지 않고 센다
     parked = conn.execute(
         "SELECT count(*) FROM trip WHERE status = 'FILLING_PAUSE' AND robot_id IS NULL"
@@ -150,3 +151,16 @@ def _hold_active(conn: psycopg.Connection, epoch: int) -> None:
                     reverted, epoch)
     if parked:
         log.warning("fleet 재시작: 재배정 대기 운반 건 (전체) %d개는 그대로 (epoch %d)", parked, epoch)
+
+
+def _announce_old_holds(conn: psycopg.Connection, epoch: int) -> None:
+    """옛 세대(report_epoch < epoch) 보류 건마다 trip_changed 사건을 하나 남긴다 (C-01 ④).
+
+    까닭: 이미 보류였던 건은 이 Hello가 줄을 바꾸지 않아 trip 트리거가 돌지 않는데,
+    사건 data의 revived는 세대가 오르며 바뀐다. 열린 관리자 화면이 새 버튼을 알도록 직접 남긴다.
+    이 Hello가 방금 보류한 건은 번호가 (epoch, 0)이라 여기서 빠지고 트리거가 사건을 낸다.
+    보고는 세션 줄 공유 잠금으로 이 트랜잭션이 끝나길 기다리므로 그 사이 건이 바뀌지 않는다(① 세대 막기).
+    """
+    conn.execute(
+        "INSERT INTO ws_event (type, data) SELECT 'trip_changed', trip_event_data(trip_id) "
+        "FROM trip WHERE status = 'HELD' AND report_epoch < %s ORDER BY trip_id", (epoch,))

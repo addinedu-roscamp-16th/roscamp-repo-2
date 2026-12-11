@@ -276,3 +276,58 @@ def test_main_logging_emits_hello_info_without_raising_level(pool, clean_bridge_
     apply_hello(pool, HelloIn("fleet", "b1"), D())
     out = buf.getvalue()
     assert "Hello 받음: fleet boot_id=b1" in out and "[INFO]" in out
+
+
+# ---- 옛 세대 보류 알림 (C-01 ④) ----
+def _trip_events(conn, trip):
+    return [d for (d,) in conn.execute(
+        "SELECT data FROM ws_event WHERE type = 'trip_changed' AND data->>'trip_id' = %s "
+        "ORDER BY seq", (trip,)).fetchall()]
+
+
+def test_restart_announces_older_holds_as_revived(pool, conn, seeded):
+    assert apply_hello(pool, HelloIn("fleet", "b1"), D()) == HelloOut(True, 1)
+    t = trip_of(seeded, conn, {"mentos": 1})
+    order_id = conn.execute("SELECT order_id FROM trip WHERE trip_id=%s", (t,)).fetchone()[0]
+    conn.execute("UPDATE trip SET status='HELD', robot_id='pode1', report_epoch=1, report_n=3 "
+                 "WHERE trip_id=%s", (t,))
+    conn.execute(
+        "INSERT INTO status_history (order_id, trip_id, from_status, to_status, reason, "
+        "robot_id, actor) VALUES (%s, %s, 'FILLING', 'HELD', 'ARM_FAULT', 'pode1', 'SYSTEM')",
+        (order_id, t))
+    before = len(_trip_events(conn, t))
+
+    assert apply_hello(pool, HelloIn("fleet", "b2"), D()) == HelloOut(True, 2)
+
+    events = _trip_events(conn, t)
+    assert len(events) == before + 1
+    assert events[-1]["revived"] is True
+    assert events[-1]["held_from"] == "FILLING"
+    assert events[-1]["hold_reason"] == "ARM_FAULT"
+
+
+def test_restart_does_not_announce_twice_the_trips_it_holds(pool, conn, seeded):
+    apply_hello(pool, HelloIn("fleet", "b1"), D())
+    t = trip_of(seeded, conn, {"mentos": 1})
+    conn.execute("UPDATE trip SET status='TRANSPORTING', robot_id='pode1', report_epoch=1, "
+                 "report_n=2 WHERE trip_id=%s", (t,))
+    before = len(_trip_events(conn, t))
+
+    apply_hello(pool, HelloIn("fleet", "b2"), D())
+
+    events = _trip_events(conn, t)
+    assert len(events) == before + 1  # 이 Hello가 보류한 건은 트리거 사건 하나뿐
+    assert events[-1]["revived"] is True
+
+
+def test_same_boot_id_hello_announces_nothing(pool, conn, seeded):
+    apply_hello(pool, HelloIn("fleet", "b1"), D())
+    t = trip_of(seeded, conn, {"mentos": 1})
+    conn.execute("UPDATE trip SET status='HELD', robot_id='pode1', report_epoch=1, report_n=3 "
+                 "WHERE trip_id=%s", (t,))
+    # 새 boot_id Hello로 epoch 2를 만들면 옛 세대(1) 보류가 한 번 알려진다
+    assert apply_hello(pool, HelloIn("fleet", "b2"), D()) == HelloOut(True, 2)
+    before = count(conn, "ws_event")
+    # 같은 boot_id Hello는 epoch가 그대로(2)이고, 옛 세대 보류(1 < 2)가 남아 있어도 아무것도 알리지 않는다
+    assert apply_hello(pool, HelloIn("fleet", "b2"), D()) == HelloOut(True, 2)
+    assert count(conn, "ws_event") == before

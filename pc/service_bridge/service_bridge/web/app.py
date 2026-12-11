@@ -138,6 +138,7 @@ class _CommandBody(BaseModel):
     via: Literal["button", "script"] = "button"
     confirm: dict | None = None
     mark_missing: list[_MissingItem] | None = None  # resume_fill 전용
+    basket: Literal["EMPTY", "NONE"] | None = None  # reinstate 전용(Reinstate.srv BASKET_*)
 
 
 class _OutboundBody(BaseModel):
@@ -401,6 +402,10 @@ def create_app(pool: ConnectionPool, dsn: str, mode: str,
             raise ApiError(PlaceError(400, "BAD_REQUEST", f"{spec.target_field}가 없음"))
         if body.mark_missing is not None and command != "resume_fill":
             raise ApiError(PlaceError(400, "BAD_REQUEST", "mark_missing은 resume_fill에만 쓴다"))
+        if command == "reinstate" and body.basket is None:
+            raise ApiError(PlaceError(400, "BAD_REQUEST", "reinstate는 basket(EMPTY · NONE)이 필요"))
+        if command != "reinstate" and body.basket is not None:
+            raise ApiError(PlaceError(400, "BAD_REQUEST", "basket은 reinstate에만 쓴다"))
         try:
             with pool.connection() as conn:
                 current_account(conn, body.account_id, ADMIN_ROLES)
@@ -409,7 +414,7 @@ def create_app(pool: ConnectionPool, dsn: str, mode: str,
                 if isinstance(kinds, PlaceError):
                     raise ApiError(kinds)
             req = AdminCommandIn(command, idempotency_key, body.account_id, target,
-                                 body.via, body.confirm, kinds)
+                                 body.via, body.confirm, kinds, body.basket or "")
             with pool.connection() as conn:
                 res = place_command(conn, req)
         except BUSY_ERRORS:

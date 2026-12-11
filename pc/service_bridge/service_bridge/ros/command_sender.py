@@ -220,7 +220,7 @@ class CommandSender:
             row.sent_at = now
             row.future = client.call_async(
                 convert.command_request(COMMANDS[item.command].srv, item.request_id, item.target,
-                                    item.mark_missing))
+                                    item.mark_missing, item.basket))
             # 대상이 주문(trip_id)인 명령은 ref(request_id)가 이미 식별자라 target을 비운다
             log_target = "" if COMMANDS[item.command].target_field == "trip_id" else item.target
             self._comm.sent(row.future, item.command, target=log_target,

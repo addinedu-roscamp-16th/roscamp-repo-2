@@ -19,7 +19,7 @@ class BlockingTrip:
     reassign_wait: bool       # 재배정 대기 = 로봇 없는 FILLING_PAUSE
 
 
-# 사유 식은 snapshot.TRIP_JSON_SQL의 hold_reason · pause_reason과 같다.
+# 사유 식은 DB 함수 trip_event_data(order_db_extra.sql)의 hold_reason · pause_reason과 같다.
 # trip을 다시 JOIN하는 까닭: 정렬에 쓰는 created_at을 뷰에 넣으면 v_in_flight와 칼럼이 달라지기 때문(칼럼을 같게 둠)
 _SQL = """SELECT b.trip_id, b.order_id, b.status, b.robot_id,
   CASE WHEN b.status IN ('HELD', 'FILLING_PAUSE') THEN

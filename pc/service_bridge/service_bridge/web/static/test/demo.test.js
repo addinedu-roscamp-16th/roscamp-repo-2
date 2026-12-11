@@ -2,6 +2,7 @@
 import { test, eq, ok } from "./harness.js";
 import { createDemo } from "../common/demo.js";
 import { SCENES } from "../common/demo_scenes.js";
+import { holdButtons } from "../admin/state.js";
 
 // ---- 가짜 시계: setTimeout을 모아 두고 advance(ms)로 시간 순서대로 돌림 ----
 function fakeClock() {
@@ -159,7 +160,7 @@ test("demo: 모르는 장면은 normal", async () => {
   eq(a.msgs[0].data, b.msgs[0].data);
 });
 test("demo: SCENES 이름과 화면", () => {
-  eq(Object.keys(SCENES).sort(), ["busy", "held", "maintenance", "many", "normal", "race", "reconnect", "stock"]);
+  eq(Object.keys(SCENES).sort(), ["busy", "held", "maintenance", "many", "normal", "race", "reconnect", "recovery", "stock"]);
   eq(SCENES.stock.views, ["customer"]);
   eq(SCENES.many.views, ["customer", "admin"]);
 });
@@ -213,10 +214,9 @@ test("demo: 장면 held는 HELD 둘 · 팔 ERROR, force_partial 흐름", async (
   const ra = await d.src.postCommand("force_partial", { account_id: 1, trip_id: a, via: "button" }, "k-a");
   eq(ra.status, 202); eq(ra.body.request_id, "k-a");
   const rb = await d.src.postCommand("force_partial", { account_id: 1, trip_id: b, via: "button" }, "k-b");
-  eq(rb.body.request_id, "k-b");
+  eq(rb.status, 409); eq(rb.body.code, "ORDER_STATE"); eq(rb.body.detail.allowed, ["force_ship", "requeue_trip"]);
   d.clock.advance(1000);
-  const cr = d.msgs.filter(m => m.type === "command_result");
-  eq(cr.length, 1); eq(cr[0].data.result, "REJECTED"); eq(cr[0].data.reason, "ORDER_STATE"); eq(cr[0].data.request_id, "k-b");
+  eq(d.msgs.filter(m => m.type === "command_result").length, 0);
   d.clock.advance(1500 * 2);
   eq(d.msgs.filter(m => m.type === "trip_changed" && m.data.trip_id === a).map(m => m.data.status), ["TRANSPORTING", "PARTIAL"]);
   const g = await d.src.getCommand("k-a");
@@ -225,4 +225,43 @@ test("demo: 장면 held는 HELD 둘 · 팔 ERROR, force_partial 흐름", async (
   eq(rf.status, 202);
   d.clock.advance(2000);
   eq(d.msgs.filter(m => m.type === "command_result").pop().data.result, "UNCONFIRMED");
+});
+
+test("demo: held의 ROBOT_FAULT 건은 떨어진 보류", async () => {
+  const d = open("admin", "held");
+  const b = d.msgs[0].data.trips.find(t => t.hold_reason === "ROBOT_FAULT");
+  eq(b.held_from, "FILLING"); eq(b.revived, false);
+  eq(holdButtons(b), ["force_ship", "requeue_trip"]);
+});
+
+test("demo: recovery 장면 버튼과 흐름", async () => {
+  const d = open("admin", "recovery");
+  const dd = d.msgs[0].data;
+  const rv = dd.trips.filter(t => t.revived);
+  eq(rv.length, 4);
+  // C5: 되살린 보류도 원래 Pode를 남김(실제 Hello처럼)
+  eq(rv.map(t => t.robot_id), ["pode1", "pode1", "pode2", "pode2"]);
+  for (const t of rv) ok(Array.isArray(holdButtons(t)), t.trip_id);
+  const arm = dd.trips.find(t => t.hold_reason === "ARM_FAULT");
+  eq(holdButtons(arm), null);
+  ok(dd.trips.some(t => t.status === "FILLING_PAUSE" && t.robot_id === null), "재배정 대기");
+  eq(dd.robots.filter(r => r.kind === "POD").map(r => [r.robot_id, r.fault, r.fault_reason]),
+    [["pode1", "NONE", "BASKET_CHECK"], ["pode2", "OUT_OF_SERVICE", ""], ["pode3", "NONE", ""]]);
+  const send = (cmd, body, k) => d.src.postCommand(cmd, { account_id: 1, via: "button", ...body }, k);
+  const tr = rv.find(t => t.held_from === "TRANSPORTING");
+  eq((await send("force_ship", { trip_id: tr.trip_id }, "k1")).status, 202);
+  d.clock.advance(1500);
+  eq(d.msgs.filter(m => m.type === "trip_changed" && m.data.trip_id === tr.trip_id).pop().data.status, "SHIPPED");
+  const f0 = rv.find(t => t.held_from === "FILLING" && t.items.every(i => i.qty_placed === 0));
+  const r409 = await send("force_partial", { trip_id: f0.trip_id }, "k2");
+  eq(r409.status, 409); eq(r409.body.code, "ORDER_STATE"); eq(r409.body.detail.allowed, ["requeue_trip"]);
+  eq((await send("requeue_trip", { trip_id: f0.trip_id }, "k3")).status, 202);
+  d.clock.advance(1500);
+  const rq = d.msgs.filter(m => m.type === "trip_changed" && m.data.trip_id === f0.trip_id).pop().data;
+  eq(rq.status, "RECEIVED"); eq(rq.robot_id, null); eq(rq.revived, false); eq(rq.held_from, null);
+  eq((await send("reinstate", { robot_id: "pode1", basket: "EMPTY" }, "k4")).status, 202);
+  d.clock.advance(1500);
+  const rm = d.msgs.filter(m => m.type === "robots").pop().data.robots.find(r => r.robot_id === "pode1");
+  eq(rm.fault, "NONE"); eq(rm.fault_reason, "");
+  eq((await d.src.getCommand("k4")).body.result, "ACCEPTED");
 });

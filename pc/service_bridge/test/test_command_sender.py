@@ -8,7 +8,7 @@ import pytest
 rclpy = pytest.importorskip("rclpy")
 pytest.importorskip("fleet_interfaces")
 
-from fleet_interfaces.srv import RobotCommand, TripCommand  # noqa: E402
+from fleet_interfaces.srv import Reinstate, RobotCommand, TripCommand  # noqa: E402
 from rclpy.callback_groups import ReentrantCallbackGroup  # noqa: E402
 from rclpy.executors import MultiThreadedExecutor  # noqa: E402
 from rclpy.parameter import Parameter  # noqa: E402
@@ -54,7 +54,8 @@ def spin(ros):
 
 
 class FakeFleet:
-    """가짜 fleet: /fleet/force_partial · /fleet/resume_fill(TripCommand) · /fleet/fault_resolved(RobotCommand) 서버.
+    """가짜 fleet: /fleet/force_partial · /fleet/resume_fill · /fleet/force_ship · /fleet/requeue_trip(TripCommand)
+    · /fleet/fault_resolved(RobotCommand) · /fleet/reinstate(Reinstate) 서버.
 
     answer: 받은 순번(0부터) -> (accepted, reason, detail). serve=False면 서버 없음.
     received: (서비스 짧은 이름, request_id, 대상). requests: 받은 요청 그대로(받은 순)."""
@@ -75,6 +76,15 @@ class FakeFleet:
             self.node.create_service(TripCommand, "/fleet/resume_fill",
                                      lambda q, r: self._on("resume_fill", q.request_id,
                                                            q.trip_id, q, r),
+                                     callback_group=group)
+            for name in ("force_ship", "requeue_trip"):
+                self.node.create_service(TripCommand, f"/fleet/{name}",
+                                         lambda q, r, n=name: self._on(n, q.request_id,
+                                                                       q.trip_id, q, r),
+                                         callback_group=group)
+            self.node.create_service(Reinstate, "/fleet/reinstate",
+                                     lambda q, r: self._on("reinstate", q.request_id,
+                                                           q.robot_id, q, r),
                                      callback_group=group)
             self.node.create_service(RobotCommand, "/fleet/fault_resolved",
                                      lambda q, r: self._on("fault_resolved", q.request_id,
@@ -119,12 +129,12 @@ def _trip(conn, seeded, robot="pode2"):
     return ok.trip_ids[0]
 
 
-def _place(conn, seeded, command="force_partial", target=None, mark_missing=None):
+def _place(conn, seeded, command="force_partial", target=None, mark_missing=None, basket=""):
     key = str(uuid.uuid4())
     if target is None:
         target = _trip(conn, seeded)
     v = place_command(conn, AdminCommandIn(command, key, seeded["accounts"]["admin"], target,
-                                           mark_missing=mark_missing or {}))
+                                           mark_missing=mark_missing or {}, basket=basket))
     assert not hasattr(v, "code"), v
     return key, target
 
@@ -273,6 +283,26 @@ def test_fault_resolved_goes_to_its_own_service(spin, pool, conn, seeded):
     spin(fleet.node, bridge)
     assert _until(lambda: _state(conn, key)[0] == "ACCEPTED", 8)
     assert fleet.received == [("fault_resolved", key, "arm_left")]
+
+
+def test_reinstate_carries_the_basket(spin, pool, conn, seeded):
+    key, _ = _place(conn, seeded, "reinstate", "pode1", basket="EMPTY")
+    fleet = FakeFleet()
+    bridge = _bridge(pool)
+    spin(fleet.node, bridge)
+    assert _until(lambda: _state(conn, key)[0] == "ACCEPTED", 8)
+    assert fleet.received[0][0] == "reinstate"
+    assert fleet.requests[0].basket == "EMPTY"
+    assert fleet.requests[0].robot_id == "pode1"
+
+
+def test_requeue_trip_goes_to_its_own_service(spin, pool, conn, seeded):
+    key, trip = _place(conn, seeded, "requeue_trip")
+    fleet = FakeFleet()
+    bridge = _bridge(pool)
+    spin(fleet.node, bridge)
+    assert _until(lambda: _state(conn, key)[0] == "ACCEPTED", 8)
+    assert fleet.received[0][0] == "requeue_trip"
 
 
 def test_report_command_first_stops_resending(spin, pool, conn, seeded):
