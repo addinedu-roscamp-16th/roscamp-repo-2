@@ -52,7 +52,7 @@ setup(
     entry_points={
         'console_scripts': [
             'sensor_fusion_avoid_learn_fleet = podeamr.sensor_fusion_avoid_learn_fleet:main',
-            'sensor_fusion_avoid_learn = podeamr.sensor_fusion_avoid_learn:main',
+            'avoid_node = podeamr.avoid_node:main',
             'aruco_parking_integrated = podeamr.aruco_parking_integrated:main',
         ],
     },
