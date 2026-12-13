@@ -1,6 +1,9 @@
-pode1: {type: pode}
-pode2: {type: pode}
-pode3: {type: pode}
+# 로봇 목록(IR-03 이름 원본)과 로봇마다 다른 값(개발 규칙).
+# Pode 카메라: udp_port = 로봇이 PC로 보내는 영상 포트(4000 ~ 4002, 팔 카메라 5001 ~ 5003과 겹치지 않음),
+#   calibration = pode_vision 패키지 calib/ 안의 파일 이름(비전 문제정의 4.3)
+pode1: {type: pode, udp_port: 4000, calibration: pode1.npz}
+pode2: {type: pode, udp_port: 4001, calibration: pode2.npz}
+pode3: {type: pode, udp_port: 4002, calibration: pode3.npz}
 arm_left: {type: arm, station: WORK, action: fill}
 arm_right: {type: arm, station: WORK, action: fill}
 arm_ship: {type: arm, station: OUTBOUND, action: swap}

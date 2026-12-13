@@ -1,7 +1,7 @@
 """ROS 없이 도는 계산 (비전 문서 4.1 · 4.2 · 4.3).
 
 - `.npz` 캘리브레이션 → CameraInfo 칸 값
-- 로봇 표 읽기와 검사 (포트 겹침, 로봇팔 포트, 없는 로봇)
+- 로봇 표 읽기와 검사 (포트 겹침, 로봇팔 포트, 없는 로봇). 표의 원본은 저장소 루트 `config/robots.yaml`
 - GStreamer 받기 파이프라인 문자열
 - 기본 캘리브레이션 경로
 """
@@ -78,6 +78,38 @@ def robot_port(table, robot):
     if robot not in ports:
         raise TableError(f"robot {robot!r} is not in the robot table {sorted(ports)}")
     return ports[robot]
+
+
+def pode_camera_table(robots):
+    """저장소 루트 `config/robots.yaml`(로봇 이름 원본, 개발 규칙)에서 Pode 카메라 표를 만든다.
+
+    그 파일은 `{name: {type: pode, udp_port: n, calibration: f}, ...}`처럼 로봇이 맨 위에 있다.
+    `type: pode`인 로봇만 골라 `check_robot_table`과 같은 모양(`{"robots": {...}}`)으로 돌려준다.
+    포트 · 겹침 검사는 `check_robot_table`이 한다.
+    """
+    if not isinstance(robots, dict) or not robots:
+        raise TableError("robots.yaml is empty or not a mapping")
+    podes = {}
+    for name, row in robots.items():
+        if not isinstance(row, dict) or row.get("type") != "pode":
+            continue
+        if "udp_port" not in row or "calibration" not in row:
+            raise TableError(f"robot {name!r} in robots.yaml needs udp_port and calibration")
+        calibration = row["calibration"]
+        if not isinstance(calibration, str) or not calibration or os.sep in calibration:
+            raise TableError(f"robot {name!r}: calibration must be a file name in calib/, "
+                             f"got {calibration!r}")
+        podes[name] = {"udp_port": row["udp_port"], "calibration": calibration}
+    table = {"robots": podes}
+    check_robot_table(table)
+    return table
+
+
+def robot_camera(table, robot, share_dir):
+    """표에서 로봇의 (포트, 캘리브레이션 파일 경로)를 찾는다. 없는 로봇이면 TableError."""
+    port = robot_port(table, robot)
+    name = table["robots"][robot]["calibration"]
+    return port, os.path.join(share_dir, "calib", name)
 
 
 def load_robot_table(path):
