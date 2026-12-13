@@ -116,7 +116,9 @@ def test_person_stop():
     scan = scan_with([(math.radians(5), 0.18, math.radians(4))])
     out = step(f, scan, F.YoloResult(10.0, [box_at(math.radians(5), name="person")]))
     assert out.state == F.PERSON_STOP and out.cmd == (0.0, 0.0)
-    assert out.obstacle_detected
+    # R6: 회피 대상 덩어리가 선택되지 않으므로 obstacle_detected는 false, 사람은 판단 결과로 알림
+    assert not out.obstacle_detected
+    assert [d.class_id for d in out.detections] == [F.PERSON]
     # 0.20 m보다 멀면 사람 정지가 아님(직진)
     f = fusion()
     scan = scan_with([(math.radians(5), 0.25, math.radians(4))])
@@ -172,7 +174,7 @@ def test_detections_classes():
                       (math.radians(-8), 0.8, math.radians(3)),
                       (math.radians(-22), 0.9, math.radians(3))])
     yolo = F.YoloResult(10.0, [box_at(math.radians(20), math.radians(3), 0.8, "person"),
-                               box_at(math.radians(8), math.radians(3), 0.7, "amr"),
+                               box_at(math.radians(8), math.radians(3), 0.7, "amr_pode"),
                                box_at(math.radians(-8), math.radians(3), 0.6, "cart")])
     out = step(f, scan, yolo)
     by_angle = sorted(out.detections, key=lambda d: -math.atan2(d.y, d.x))
@@ -215,3 +217,42 @@ def test_detections_lost():
     assert [(d.class_id, d.x, d.y) for d in lost] == [(F.CAMERA_LOST, 0.0, 0.0)]
     lost = step(f, scan, scan_age=2.0).detections
     assert [(d.class_id, d.x, d.y) for d in lost] == [(F.SCAN_LOST, 0.0, 0.0)]
+
+
+# ---- 영상 끊김(NO_CAMERA) 뒤 복구: 오래된 판단 정보를 쓰지 않는지 (S2 확인 요청) ----
+def test_recovery_old_yolo_ignored():
+    """끊기기 전 사람 상자는, 복구 뒤 scan stamp와 1.0 s 넘게 차이 나면 쓰지 않는다(R3)."""
+    f = fusion()
+    person = F.YoloResult(10.0, [box_at(math.radians(5), name="person")])
+    near = [(math.radians(5), 0.12, math.radians(4))]
+    assert step(f, scan_with(near, stamp=10.0), person, now=10.0).state == F.PERSON_STOP
+    assert step(f, scan_with(near, stamp=11.0), person, now=11.0, image_age=0.9).state == F.NO_CAMERA
+    out = step(f, scan_with(near, stamp=11.5), person, now=11.5)    # 영상 복구, YOLO는 아직 옛 결과
+    assert out.state == F.AVOID                      # 사람 정지가 아니라 LiDAR 장애물로만 판단
+    assert out.target.class_name is None and out.detections[0].class_id == F.UNKNOWN
+
+
+def test_recovery_new_target_resets_ema():
+    """끊김 동안 장애물이 바뀌었으면(8° 또는 0.30 m 넘게) 복구 첫 주기에 EMA를 지우고 새 값을 쓴다."""
+    f = fusion()
+    for k in range(3):
+        step(f, scan_with([(math.radians(15), 0.60, math.radians(4))]), now=10.0 + 0.1 * k)
+    assert step(f, scan_with([(math.radians(15), 0.60, math.radians(4))]),
+                now=11.0, image_age=0.9).state == F.NO_CAMERA
+    new = scan_with([(math.radians(-20), 0.70, math.radians(4))])
+    out = step(f, new, now=11.5)
+    expect_angle, expect_dist = f.get_cluster_info(f.extract_lidar_clusters(new)[0])
+    assert out.target.angle == pytest.approx(expect_angle)        # 옛 각도와 섞이지 않음
+    assert out.target.distance == pytest.approx(expect_dist)
+    assert ("info", "Target Switched - EMA Reset") in out.events
+
+
+def test_recovery_closer_obstacle_used_at_once():
+    """같은 타깃이라도 끊김 동안 가까워졌으면 복구 첫 주기에 가까운 거리를 바로 쓴다(EMA 거리 규칙)."""
+    f = fusion()
+    for k in range(3):
+        step(f, scan_with([(math.radians(10), 0.40, math.radians(4))]), now=10.0 + 0.1 * k)
+    step(f, scan_with([(math.radians(10), 0.40, math.radians(4))]), now=11.0, image_age=0.9)
+    out = step(f, scan_with([(math.radians(10), 0.12, math.radians(4))]), now=11.5)
+    assert out.target.distance == pytest.approx(0.12)
+    assert out.state == F.AVOID and out.cmd == (0.0, pytest.approx(-0.35))

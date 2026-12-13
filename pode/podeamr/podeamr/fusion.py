@@ -30,8 +30,9 @@ OBJECT = "object"
 UNKNOWN = "unknown"
 CAMERA_LOST = "camera_lost"
 SCAN_LOST = "scan_lost"
-# 모델 클래스 이름 중 로봇(AMR)으로 볼 것. 회피 S3에서 model.names로 확인해 보고에 적는다
-ROBOT_CLASS_NAMES = ("amr", "robot")
+# 모델(models/best.pt) 클래스 이름 → R10 class_id. 회피 S3에서 model.names로 확인:
+# {0: 'person', 1: 'amr_pode', 2: 'cart'} → person / robot / object. 목록에 없는 이름도 object
+ROBOT_CLASS_NAMES = ("amr_pode",)
 
 PERSON_LOG_PERIOD_S = 1.0   # 612행: 사람 정지 로그 1초 간격
 
@@ -388,7 +389,9 @@ class Fusion:
                                        f"Angle: {math.degrees(candidate['angle']):.1f} deg | "
                                        f"Confidence: {box.confidence:.2f}"))
                 self.last_person_log_time = now
-            return self._out(PERSON_STOP, (0.0, 0.0), True, detections, None, False, events)
+            # R6: obstacle_detected는 "회피 대상 덩어리가 선택됐으면 true". 사람 정지는 원본처럼
+            # 타깃 선택(640행) 전에 끝나 회피 대상이 선택되지 않으므로 false(사람은 detections의 person으로 알림)
+            return self._out(PERSON_STOP, (0.0, 0.0), False, detections, None, False, events)
         if self.person_stop_active:                          # 원본 627행
             self.person_stop_active = False
             events.append(("info", "[PERSON CLEARED] Resume obstacle avoidance"))
