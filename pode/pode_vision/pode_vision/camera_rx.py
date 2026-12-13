@@ -29,6 +29,8 @@ PACKAGE = "pode_vision"
 WARN_PERIOD_S = 1.0
 CHECK_PERIOD_S = 0.2
 READ_RETRY_S = 1.0
+# 끝낼 때 받는 스레드를 기다리는 시간. 영상이 오는 중이면 다음 프레임(약 60 ms)에 cap.read()가 돌아와 끝난다
+STOP_JOIN_S = 2.0
 
 
 class StartError(RuntimeError):
@@ -113,6 +115,8 @@ class CameraRx(Node):
                     self.fatal = f"cannot reopen the receive pipeline on udp port {self.udp_port}"
                     return
                 continue
+            if self.done.is_set():      # 끝내는 중에는 발행하지 않는다(노드를 지우는 중일 수 있음)
+                break
             self._publish(frame)
         cap.release()
 
@@ -165,7 +169,15 @@ class CameraRx(Node):
             )
 
     def stop(self):
+        """받는 스레드를 멈추고 기다린다. 끝났으면 True.
+
+        기다리지 않고 프로세스를 끝내면, 스레드가 cap.read()(OpenCV · GStreamer C++) 안에 있는 채로
+        파이썬 종료 처리가 스레드를 끊어 `FATAL: exception not rethrown` → abort(-6)가 났다.
+        영상이 끊겨 cap.read()가 돌아오지 않으면 STOP_JOIN_S 안에 끝나지 않는다(False).
+        """
         self.done.set()
+        self.worker.join(timeout=STOP_JOIN_S)
+        return not self.worker.is_alive()
 
 
 def main(args=None):
@@ -185,11 +197,22 @@ def main(args=None):
     except KeyboardInterrupt:
         pass
     finally:
+        stopped = True
         if node is not None:
-            node.stop()
+            stopped = node.stop()
+            if not stopped:
+                node.get_logger().warning(
+                    f"receive thread still blocked in cap.read() after {STOP_JOIN_S:.0f} s "
+                    "(no image); exiting without interpreter teardown")
             node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()
+    if not stopped:
+        # 받는 스레드가 C++ 안에서 막혀 있으면 파이썬 종료 처리가 그 스레드를 끊다 abort한다.
+        # 정리는 위에서 끝냈으므로 종료 처리를 건너뛰고 바로 끝낸다
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(code)
     sys.exit(code)
 
 
