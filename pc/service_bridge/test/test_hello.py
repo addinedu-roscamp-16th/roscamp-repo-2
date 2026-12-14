@@ -268,11 +268,13 @@ def test_main_logging_emits_hello_info_without_raising_level(pool, clean_bridge_
     _setup_logging()
     # uvicorn.Config 기본 설정(dictConfig)을 적용해도 그대로여야 한다
     logging.config.dictConfig(uvicorn.config.LOGGING_CONFIG)
-    _setup_logging()  # 두 번 불러도 핸들러는 하나
-    assert len(clean_bridge_logger.handlers) == 1
+    _setup_logging()  # 두 번 불러도 브리지 핸들러는 하나
+    # pytest 로그 잡기 핸들러(LogCaptureHandler)도 붙을 수 있어 브리지가 단 것만 센다
+    ours = [h for h in clean_bridge_logger.handlers if getattr(h, "_bridge_handler", False)]
+    assert len(ours) == 1
     assert clean_bridge_logger.propagate is False
     buf = io.StringIO()
-    clean_bridge_logger.handlers[0].setStream(buf)
+    ours[0].setStream(buf)
     apply_hello(pool, HelloIn("fleet", "b1"), D())
     out = buf.getvalue()
     assert "Hello 받음: fleet boot_id=b1" in out and "[INFO]" in out
