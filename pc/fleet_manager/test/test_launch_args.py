@@ -176,7 +176,12 @@ def _pode_dock_share(tmp_path, launch_text=""):
 def test_each_dock_node_robot_gets_the_dock_launch_of_pode_dock(tmp_path):
     module = _pc_launch()
     share = _pode_dock_share(tmp_path)
-    includes = module._dock_nodes(["pode2", "pode3"], str(share))
+    groups = module._dock_nodes(["pode2", "pode3"], str(share))
+    # include마다 설정 범위를 따로 둔다(넘긴 params_file이 include 뒤로 새지 않게)
+    entities = [g.get_sub_entities() for g in groups]
+    assert all(type(e[0]).__name__ == "PushLaunchConfigurations"
+               and type(e[-1]).__name__ == "PopLaunchConfigurations" for e in entities)
+    includes = [x for e in entities for x in e if isinstance(x, IncludeLaunchDescription)]
     context = LaunchContext()
 
     def text(value):
@@ -210,7 +215,8 @@ from launch.substitutions import LaunchConfiguration
 def seen(context):
     with open({out!r}, "a", encoding="utf-8") as f:
         f.write(LaunchConfiguration("robot").perform(context) + " "
-                + LaunchConfiguration("params_file").perform(context) + "\\n")
+                + LaunchConfiguration("params_file").perform(context) + " dry_run="
+                + LaunchConfiguration("dry_run").perform(context) + "\\n")
     return []
 
 
@@ -218,6 +224,7 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument("robot"),
         DeclareLaunchArgument("params_file", default_value="/default/dock.yaml"),
+        DeclareLaunchArgument("dry_run", default_value=""),
         OpaqueFunction(function=seen),
     ])
 """
@@ -226,20 +233,31 @@ def generate_launch_description():
 def test_the_fleet_params_file_does_not_reach_the_dock_node(tmp_path):
     """관제 params_file(관제 파라미터 파일)을 주고 띄워도 도킹 노드는 pode_dock의 dock.yaml을 받는다.
 
-    같은 이름이 물려 내려가면 도킹 노드가 관제 파일을 ROS 파라미터 파일로 읽다가 바로 죽는다."""
+    같은 이름이 물려 내려가면 도킹 노드가 관제 파일을 ROS 파라미터 파일로 읽다가 바로 죽는다.
+    도킹 include 뒤의 액션은 관제 params_file을 그대로 보고, dry_run은 도킹 launch까지 간다."""
     from launch import LaunchDescription, LaunchService
-    from launch.actions import DeclareLaunchArgument
+    from launch.actions import DeclareLaunchArgument, OpaqueFunction
+    from launch.substitutions import LaunchConfiguration
 
     out = tmp_path / "seen.txt"
     share = _pode_dock_share(tmp_path / "pode_dock", SEEN_CHILD.format(out=str(out)))
-    for fleet_params in ("/fleet/fleet_params_real.yaml", ""):
+
+    def after(context):
+        with open(out, "a", encoding="utf-8") as f:
+            f.write("after " + LaunchConfiguration("params_file").perform(context) + "\n")
+        return []
+
+    for fleet_params, dry_run in (("/fleet/fleet_params_real.yaml", "true"), ("", "")):
         out.unlink(missing_ok=True)
         service = LaunchService()
         service.include_launch_description(LaunchDescription([
             DeclareLaunchArgument("params_file", default_value=fleet_params),
+            DeclareLaunchArgument("dry_run", default_value=dry_run),
             *_pc_launch()._dock_nodes(["pode2", "pode3"], str(share)),
+            OpaqueFunction(function=after),
         ]))
         assert service.run() == 0
         params = str(share / "config" / "dock.yaml")
-        assert sorted(out.read_text(encoding="utf-8").split("\n")[:-1]) == [
-            f"pode2 {params}", f"pode3 {params}"], fleet_params
+        assert out.read_text(encoding="utf-8").split("\n")[:-1] == [
+            f"pode2 {params} dry_run={dry_run}", f"pode3 {params} dry_run={dry_run}",
+            f"after {fleet_params}"], fleet_params

@@ -29,6 +29,7 @@ from launch import LaunchDescription
 from launch.actions import (
     DeclareLaunchArgument,
     ExecuteProcess,
+    GroupAction,
     IncludeLaunchDescription,
     OpaqueFunction,
 )
@@ -156,8 +157,10 @@ def _dock_nodes(robots: list[str], share: str) -> list:
     params = os.path.join(share, "config", "dock.yaml")
     if robots and not os.path.isfile(params):
         raise RuntimeError(f"{params} not found: build pode_dock with its config/dock.yaml first")
-    return [IncludeLaunchDescription(PythonLaunchDescriptionSource(path),
-                                     launch_arguments={"robot": robot, "params_file": params}.items())
+    # include가 넘긴 params_file이 뒤 액션으로 새지 않게 include마다 설정 범위를 따로 둔다(dry_run 등은 그대로 받음)
+    return [GroupAction([IncludeLaunchDescription(
+                PythonLaunchDescriptionSource(path),
+                launch_arguments={"robot": robot, "params_file": params}.items())], scoped=True)
             for robot in robots]
 
 
