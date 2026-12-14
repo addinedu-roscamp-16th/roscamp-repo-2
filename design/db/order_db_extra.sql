@@ -49,7 +49,7 @@ ALTER TABLE alert
 ALTER TABLE admin_action
   ADD CONSTRAINT ck_admin_action_action CHECK (action IN (
     -- 주문 조치
-    'RESUME_FILL', 'MARK_MISSING', 'FORCE_SHIP', 'FORCE_PARTIAL', 'ABORT_TRIP', 'RETURN_TO_SHELF',
+    'RESUME_FILL', 'MARK_MISSING', 'FORCE_SHIP', 'FORCE_PARTIAL', 'ABORT_TRIP', 'REQUEUE_TRIP', 'RETURN_TO_SHELF',
     -- 로봇 조치
     'CONFIRM_CLEAR', 'REINSTATE', 'FAULT_RESOLVED', 'RESUME_ARM', 'ARM_RECOVER', 'LOCK_RELEASE', 'LOCK_ENGAGE', 'MANUAL_SHIP',
     -- 서비스
@@ -421,6 +421,29 @@ END $$;
 CREATE TRIGGER tg_ws_event_notify AFTER INSERT ON ws_event
   FOR EACH ROW EXECUTE FUNCTION fn_ws_event_notify();
 
+-- 운반 건 한 줄의 화면 자료(trip_changed 사건 data · 관리자 스냅샷 trips 줄이 같은 모양). 트리거 · 스냅샷 · 관리 명령 접수가 함께 쓴다(C-01 ④).
+-- 없는 건이면 NULL. held_from = 지금 HELD일 때 보류에 들어가기 전 상태(status_history에서 to_status = 'HELD'이고
+-- from_status가 HELD가 아닌 마지막 줄, 사유만 바뀐 HELD -> HELD 줄은 건너뜀, 없으면 NULL).
+-- revived = 재시작으로 되살아난 보류: HELD이고 보고 번호가 있고 (report_epoch < fleet 세션 epoch 또는 report_n = 0). 세션 줄이 없으면 false.
+-- 세션 줄 node 값은 pc/service_bridge core/hello.py의 NODE와 같다. contract에 없는 웹 칸이다.
+CREATE FUNCTION trip_event_data(p_trip_id text) RETURNS jsonb LANGUAGE sql STABLE AS $$
+  SELECT jsonb_build_object('trip_id', t.trip_id, 'order_id', t.order_id, 'status', t.status, 'robot_id', t.robot_id,
+           'items', COALESCE((SELECT jsonb_agg(jsonb_build_object(
+              'product_id', ti.product_id, 'qty_ordered', ti.qty_ordered,
+              'qty_placed', ti.qty_placed, 'qty_missing', ti.qty_missing) ORDER BY ti.product_id)
+            FROM trip_item ti WHERE ti.trip_id = t.trip_id), '[]'::jsonb),
+           'hold_reason', CASE WHEN t.status = 'HELD' THEN
+             (SELECT h.reason FROM status_history h WHERE h.trip_id = t.trip_id ORDER BY h.history_id DESC LIMIT 1) END,
+           'pause_reason', CASE WHEN t.status = 'FILLING_PAUSE' THEN
+             (SELECT h.reason FROM status_history h WHERE h.trip_id = t.trip_id ORDER BY h.history_id DESC LIMIT 1) END,
+           'held_from', CASE WHEN t.status = 'HELD' THEN
+             (SELECT h.from_status FROM status_history h WHERE h.trip_id = t.trip_id AND h.to_status = 'HELD'
+                AND h.from_status IS DISTINCT FROM 'HELD' ORDER BY h.history_id DESC LIMIT 1) END,
+           'revived', t.status = 'HELD' AND t.report_epoch IS NOT NULL AND COALESCE(
+             (SELECT t.report_epoch < s.epoch OR t.report_n = 0 FROM bridge_session s WHERE s.node = 'fleet'), false))
+  FROM trip t WHERE t.trip_id = p_trip_id
+$$;
+
 -- 주문 · 운반 건은 새로 생기거나 상태가 바뀔 때 ws_event 한 줄(사건), 알림은 새로 생기면 alert_raised,
 -- 상태가 RESOLVED로 바뀌면 alert_resolved(다른 갱신은 사건 없음, 화면 알림 목록 · 설계 4.10), 마감은 바뀔 때마다 NOTIFY만(상태, 순번 없음).
 -- 주문 · 운반 건 · 알림 트리거는 커밋 때 돈다(DEFERRED). 그 트랜잭션의 마지막 값을 싣도록 표를 다시 읽어 data를 만든다.
@@ -456,16 +479,7 @@ BEGIN
       INTO ev_data FROM orders o WHERE o.order_id = NEW.order_id;
   ELSIF TG_TABLE_NAME = 'trip' THEN
     ev_type := 'trip_changed';
-    SELECT jsonb_build_object('trip_id', t.trip_id, 'order_id', t.order_id, 'status', t.status, 'robot_id', t.robot_id,
-             'items', COALESCE((SELECT jsonb_agg(jsonb_build_object(
-                'product_id', ti.product_id, 'qty_ordered', ti.qty_ordered,
-                'qty_placed', ti.qty_placed, 'qty_missing', ti.qty_missing) ORDER BY ti.product_id)
-              FROM trip_item ti WHERE ti.trip_id = t.trip_id), '[]'::jsonb),
-             'hold_reason', CASE WHEN t.status = 'HELD' THEN
-               (SELECT h.reason FROM status_history h WHERE h.trip_id = t.trip_id ORDER BY h.history_id DESC LIMIT 1) END,
-             'pause_reason', CASE WHEN t.status = 'FILLING_PAUSE' THEN
-               (SELECT h.reason FROM status_history h WHERE h.trip_id = t.trip_id ORDER BY h.history_id DESC LIMIT 1) END)
-      INTO ev_data FROM trip t WHERE t.trip_id = NEW.trip_id;
+    ev_data := trip_event_data(NEW.trip_id);
   ELSE
     IF TG_OP = 'INSERT' THEN
       ev_type := 'alert_raised';

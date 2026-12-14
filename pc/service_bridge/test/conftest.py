@@ -116,3 +116,21 @@ def comm_lines(comm_dir) -> list[dict]:
             if line.get("kind") != "header":
                 out.append(line)
     return out
+
+
+def revived_hold(conn, trip_id: str, held_from: str, placed: int, reason: str = "FLEET_RESTART",
+                 number: tuple[int, int] = (1, 3)) -> None:
+    """이미 만든 운반 건을 로봇에서 떨어진 보류로 만든다(fleet 세션 epoch 2, 이력 held_from → HELD).
+
+    number=(1, 3)이면 옛 번호라 revived, (2, 1)이면 되살린 것이 아님(ROBOT_FAULT 사유로만 떨어짐).
+    """
+    conn.execute("INSERT INTO bridge_session (node, epoch, boot_id) VALUES ('fleet', 2, 'b') "
+                 "ON CONFLICT (node) DO UPDATE SET epoch = 2, boot_id = 'b'")
+    conn.execute("UPDATE trip SET status = 'HELD', robot_id = 'pode2', report_epoch = %s, "
+                 "report_n = %s WHERE trip_id = %s", (*number, trip_id))
+    order_id = conn.execute("SELECT order_id FROM trip WHERE trip_id = %s", (trip_id,)).fetchone()[0]
+    conn.execute("INSERT INTO status_history (order_id, trip_id, from_status, to_status, reason, "
+                 "actor) VALUES (%s, %s, %s, 'HELD', %s, 'SYSTEM')",
+                 (order_id, trip_id, held_from, reason))
+    conn.execute("UPDATE trip_item SET qty_ordered = GREATEST(qty_ordered, %s), qty_placed = %s "
+                 "WHERE trip_id = %s", (placed, placed, trip_id))

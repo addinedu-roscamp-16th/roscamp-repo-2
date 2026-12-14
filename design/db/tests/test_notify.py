@@ -1,5 +1,8 @@
 """Task 6: 상태 변경 NOTIFY · ws_event · 운영 설정 처음 값 (설계 문서 5절 "화면 전달", 4.13)."""
 import json
+from pathlib import Path
+
+import pytest
 
 from helpers import make_account, make_order, make_product, set_trip_status, start_close
 
@@ -229,3 +232,76 @@ def test_ws_event_rolled_back_with_change(conn_factory):
 def test_initial_settings(conn):
     rows = dict(conn.execute("select key, value from app_setting").fetchall())
     assert rows == {"basket_capacity": 4, "max_order_items": 8}
+
+
+# ---- 운반 건 자료 함수 trip_event_data의 held_from · revived (C-01 ④) ----
+def _held_trip(conn):
+    acc = make_account(conn)
+    pid = make_product(conn, "cider")
+    order_id, (tid,) = make_order(conn, acc, [{pid: 1}])
+
+    def last():
+        return conn.execute("select data from ws_event where type = 'trip_changed' and data ->> 'trip_id' = %s "
+                            "order by seq desc limit 1", (tid,)).fetchone()[0]
+
+    return order_id, tid, last
+
+
+def _history(conn, order_id, tid, frm, to, reason=None):
+    conn.execute("insert into status_history (order_id, trip_id, from_status, to_status, reason, actor) "
+                 "values (%s, %s, %s, %s, %s, 'SYSTEM')", (order_id, tid, frm, to, reason))
+
+
+def test_trip_changed_held_from_skips_reason_only_rows(conn):
+    order_id, tid, last = _held_trip(conn)
+    with conn.transaction():
+        conn.execute("update trip set status = 'HELD', report_epoch = 1, report_n = 3 where trip_id = %s", (tid,))
+        _history(conn, order_id, tid, "FILLING", "HELD", "ARM_FAULT")
+    assert last()["held_from"] == "FILLING" and last()["hold_reason"] == "ARM_FAULT"
+    # 보류 중 사유만 바뀜 (HELD -> HELD 이력, 번호 갱신): held_from은 보류에 들어가기 전 상태 그대로
+    with conn.transaction():
+        conn.execute("update trip set report_n = 4 where trip_id = %s", (tid,))
+        _history(conn, order_id, tid, "HELD", "HELD", "ROBOT_FAULT")
+    assert last()["held_from"] == "FILLING" and last()["hold_reason"] == "ROBOT_FAULT"
+
+
+def test_trip_changed_held_from_is_null_without_history_or_when_not_held(conn):
+    order_id, tid, last = _held_trip(conn)
+    conn.execute("update trip set status = 'HELD' where trip_id = %s", (tid,))
+    assert last()["status"] == "HELD" and last()["held_from"] is None
+    with conn.transaction():
+        conn.execute("update trip set status = 'ASSIGNED' where trip_id = %s", (tid,))
+        _history(conn, order_id, tid, "HELD", "ASSIGNED")
+    assert last()["status"] == "ASSIGNED" and last()["held_from"] is None
+
+
+@pytest.mark.parametrize("status, epoch, n, revived", [
+    ("HELD", 1, 5, True), ("HELD", 2, 0, True), ("HELD", 2, 1, False),
+    ("HELD", None, None, False), ("FILLING", 1, 5, False)])
+def test_trip_changed_revived_follows_report_numbers(conn, status, epoch, n, revived):
+    _, tid, last = _held_trip(conn)
+    conn.execute("insert into bridge_session (node, epoch, boot_id) values ('fleet', 2, 'b')")
+    conn.execute("update trip set status = %s, report_epoch = %s, report_n = %s where trip_id = %s",
+                 (status, epoch, n, tid))
+    assert last()["revived"] is revived
+
+
+def test_trip_changed_revived_is_false_without_session(conn):
+    _, tid, last = _held_trip(conn)
+    conn.execute("update trip set status = 'HELD', report_epoch = 1, report_n = 0 where trip_id = %s", (tid,))
+    assert last()["revived"] is False
+
+
+# 이미 있는 DB에 함수를 바꿔 넣는 마이그레이션 (C-01 ④). 함수가 이미 있는 새 DB에 다시 실행해도 된다
+MIGRATE_HOLD_VIEW = Path(__file__).resolve().parents[1] / "migrate" / "2026-12-10-c01-trip-hold-view.sql"
+
+
+def test_trip_hold_view_migration_applies_on_current_schema(conn):
+    order_id, tid, last = _held_trip(conn)
+    conn.execute(MIGRATE_HOLD_VIEW.read_text(encoding="utf-8"))
+    conn.execute(MIGRATE_HOLD_VIEW.read_text(encoding="utf-8"))
+    with conn.transaction():
+        conn.execute("update trip set status = 'HELD' where trip_id = %s", (tid,))
+        _history(conn, order_id, tid, "RECEIVED", "HELD", "ARM_FAULT")
+    ev = last()
+    assert ev["held_from"] == "RECEIVED" and ev["revived"] is False

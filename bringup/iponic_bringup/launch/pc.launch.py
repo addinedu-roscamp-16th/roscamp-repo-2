@@ -15,7 +15,8 @@ fake_arms: arm_left와 arm_right는 함께 적는다(fill_basket 서버 하나�
 none은 가짜 팔 없음(셋 모두 실물)이다.
 monitor는 시뮬 전용 자세(/sim/truth)를 읽으므로 실물 시험에서는 false로 둔다.
 dock_wait_robots: 실물 로봇의 도킹을 PC가 대신 받는다(fake_robots real_dock_wait_node).
-dock_node_robots: 실물 로봇마다 PC에서 도킹 노드(pode_dock dock.launch.py robot:=podeN)를 띄운다. 그 로봇은
+dock_node_robots: 실물 로봇마다 PC에서 도킹 노드(pode_dock dock.launch.py robot:=podeN
+params_file:=pode_dock의 config/dock.yaml)를 띄운다. 그 로봇은
 DOCK_STUB=1로 띄운다(tools/real_pode/start.sh, 로봇 쪽 Dock 서버가 비켜 남). 같은 로봇을 dock_wait_robots에
 같이 적거나 가짜 Pode(use_fake:=true의 fake_robots)로 띄우면 Dock 서버가 둘이 되므로 띄우지 않는다.
 로봇은 robots에 있어야 한다.
@@ -28,6 +29,7 @@ from launch import LaunchDescription
 from launch.actions import (
     DeclareLaunchArgument,
     ExecuteProcess,
+    GroupAction,
     IncludeLaunchDescription,
     OpaqueFunction,
 )
@@ -151,8 +153,14 @@ def _dock_nodes(robots: list[str], share: str) -> list:
     path = os.path.join(share, "launch", "dock.launch.py")
     if robots and not os.path.isfile(path):
         raise RuntimeError(f"{path} not found: build pode_dock with its dock.launch.py first")
-    return [IncludeLaunchDescription(PythonLaunchDescriptionSource(path),
-                                     launch_arguments={"robot": robot}.items())
+    # 이 launch의 params_file(관제 파일)이 같은 이름으로 물려 내려가지 않게 도킹 설정 파일을 직접 준다
+    params = os.path.join(share, "config", "dock.yaml")
+    if robots and not os.path.isfile(params):
+        raise RuntimeError(f"{params} not found: build pode_dock with its config/dock.yaml first")
+    # include가 넘긴 params_file이 뒤 액션으로 새지 않게 include마다 설정 범위를 따로 둔다(dry_run 등은 그대로 받음)
+    return [GroupAction([IncludeLaunchDescription(
+                PythonLaunchDescriptionSource(path),
+                launch_arguments={"robot": robot, "params_file": params}.items())], scoped=True)
             for robot in robots]
 
 

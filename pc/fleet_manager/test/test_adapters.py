@@ -16,6 +16,7 @@ from fleet_core.common.commands import (  # noqa: E402
     FillCmd,
     MoveCmd,
     MoveOrderCmd,
+    OpenTripIn,
     OrderRecord,
     ReportOrderCmd,
     RetreatCmd,
@@ -36,6 +37,7 @@ from fleet_interfaces.msg import (  # noqa: E402
     Assignment,
     FleetEvent,
     MovePlan,
+    OpenTrip,
     Order,
     OrderBoard,
     OrderItem,
@@ -44,6 +46,7 @@ from fleet_interfaces.msg import (  # noqa: E402
 )
 from fleet_interfaces.srv import (
     ConfirmClear,  # noqa: E402
+    ListOpenTrips,  # noqa: E402
     Reinstate,  # noqa: E402
     ReportOrder,  # noqa: E402
     ReportTrip,  # noqa: E402
@@ -541,3 +544,23 @@ def test_move_feedback_values_are_the_order_fields_and_the_distance_left():
 ])
 def test_a_trip_report_spells_cancelled_with_two_l_outside(status, hold, end, out):
     assert adapters.trip_status(status, hold, end) == out
+
+
+def test_open_trips_become_core_inputs_in_order():
+    t = OpenTrip(trip_id="T-1", status="HELD", reason="FLEET_RESTART", robot_id="pode1",
+                 items=[OrderItem(kind="A", count=2)], placed=[OrderItem(kind="A", count=1)],
+                 missing=[])
+    assert adapters.open_trips_in([t, OpenTrip(trip_id="T-2", status="RECEIVED")]) == (
+        OpenTripIn("T-1", "HELD", "FLEET_RESTART", "pode1", {"A": 2}, {"A": 1}, {}),
+        OpenTripIn("T-2", "RECEIVED", "", "", {}, {}, {}))
+
+
+def test_list_request_and_answer():
+    assert adapters.list_open_trips_request(7).epoch == 7
+    r = ListOpenTrips.Response(accepted=False, reason="INVALID_REQUEST")
+    assert adapters.list_open_trips_answer(r) == (False, "INVALID_REQUEST", [])
+
+
+def test_board_ids():
+    assert adapters.board_ids(OrderBoard(orders=[Order(order_id="O-1"), Order(order_id="O-2")])) \
+        == frozenset({"O-1", "O-2"})

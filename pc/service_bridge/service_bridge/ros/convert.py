@@ -5,7 +5,9 @@ from builtin_interfaces.msg import Time
 from fleet_interfaces.msg import OpenTrip, OrderItem, RobotStatusArray
 from fleet_interfaces.srv import (
     Hello,
+    Reinstate,
     ReportCommand,
+    ReportEvent,
     ReportTrip,
     RobotCommand,
     SubmitTrip,
@@ -14,7 +16,7 @@ from fleet_interfaces.srv import (
 
 from service_bridge.core.board_trips import BoardTrip
 from service_bridge.core.dispatch import DispatchItem
-from service_bridge.core.types import CommandIn, HelloIn, ReportIn
+from service_bridge.core.types import CommandIn, FleetEventIn, HelloIn, ReportIn
 
 
 def items(items: list[OrderItem]) -> dict[str, int]:
@@ -53,6 +55,20 @@ def command_in(req: ReportCommand.Request) -> CommandIn:
     )
 
 
+def event_in(req: ReportEvent.Request) -> FleetEventIn:
+    # 칸 이름과 값을 그대로 옮긴다. 어느 코드를 알림으로 쓸지는 core.fleet_events가 정한다
+    return FleetEventIn(
+        event_id=req.event_id,
+        level=req.level,
+        source=req.source,
+        code=req.code,
+        robot_id=req.robot_id,
+        trip_id=req.trip_id,
+        detail=req.detail,
+        stamp=iso(req.stamp),
+    )
+
+
 def hello_in(req: Hello.Request) -> HelloIn:
     return HelloIn(node=req.node, boot_id=req.boot_id)
 
@@ -83,13 +99,15 @@ def submit_request(item: DispatchItem) -> SubmitTrip.Request:
 
 # ---- 관리 명령 보내기 (같은 request_id로 다시 보냄, IR-40 · IR-41) ----
 def command_request(srv: str, request_id: str, target: str,
-                    mark_missing: dict[str, int] | None = None):
+                    mark_missing: dict[str, int] | None = None, basket: str = ""):
     if srv == "TripCommand":
         return TripCommand.Request(
             request_id=request_id, trip_id=target,
             mark_missing=[OrderItem(kind=k, count=n) for k, n in (mark_missing or {}).items()])
     if srv == "RobotCommand":
         return RobotCommand.Request(request_id=request_id, robot_id=target)
+    if srv == "Reinstate":
+        return Reinstate.Request(request_id=request_id, robot_id=target, basket=basket)
     raise ValueError(f"모르는 명령 서비스: {srv}")
 
 
@@ -111,6 +129,6 @@ def robots(msg: RobotStatusArray) -> list[dict]:
     return [
         {"robot_id": r.robot_id, "fsm_state": r.fsm_state, "fault": r.fault,
          "battery": float(r.battery), "x": float(r.x), "y": float(r.y), "trip_id": r.order_id,
-         "kind": r.kind}
+         "kind": r.kind, "fault_reason": r.fault_reason}
         for r in msg.robots
     ]

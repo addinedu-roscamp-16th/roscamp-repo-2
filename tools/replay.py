@@ -14,7 +14,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "pc" / "fleet_core"))
 
-from fleet_core.common.commands import OrderRecord  # noqa: E402
+from fleet_core.common.commands import OpenTripIn, OrderRecord  # noqa: E402
 from fleet_core.common.params import FleetParams  # noqa: E402
 from fleet_core.manager import FleetManager  # noqa: E402
 from fleet_core.traffic.modes import NoZoneTraffic  # noqa: E402
@@ -43,12 +43,27 @@ def _count(lines: list[str], key: str) -> int:
     return sum(key in json.loads(line) for line in lines[1:])
 
 
+def _trip(value):
+    """기록된 운반 건 dict를 되돌린다. 모양이 틀려 거절됐던 것은 dict 그대로 두어 같은 검사에서 거절된다."""
+    if not isinstance(value, dict):
+        return value
+    try:
+        return OpenTripIn(**value)
+    except TypeError:
+        return value
+
+
 def _arguments(entry: dict) -> list:
     if entry["in"] == "on_order_board":
         mode, orders = entry["args"]
         if isinstance(orders, list):  # 주문이 아니던 원소는 기록에 문자열로 남아 그대로 둔다
             orders = [OrderRecord(**o) if isinstance(o, dict) else o for o in orders]
         return [mode, orders]
+    if entry["in"] == "recover_trips":
+        ids, trips = entry["args"]
+        if isinstance(trips, list):
+            trips = [_trip(t) for t in trips]
+        return [ids, trips]
     return entry["args"]
 
 

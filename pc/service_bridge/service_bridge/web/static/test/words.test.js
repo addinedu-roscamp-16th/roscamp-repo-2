@@ -43,11 +43,14 @@ test("words: fault가 없으면 정상으로 본다", () => {
 });
 
 test("words: 명령 거절 사유 말", () => {
-  eq(commandRejectText(""), "fleet 연결 안 됨");
+  eq(commandRejectText(""), "로봇 관제와 연결 안 됨");
   eq(commandRejectText("ORDER_STATE"), "상태가 맞지 않음(ORDER_STATE)");
   eq(commandRejectText("WHATEVER"), "WHATEVER");
+  // [다시 투입]이 받는 사유(움직이는 중 · 락 풀림)도 코드만 보이지 않게(12-11)
+  eq(commandRejectText("NOT_STOPPED"), "아직 움직이는 중 · 멈춘 뒤 다시 누르세요(NOT_STOPPED)");
+  eq(commandRejectText("LOCK_RELEASED"), "락이 풀려 있음 · 락을 건 뒤 다시 누르세요(LOCK_RELEASED)");
   eq(commandText({ phase: "error", reason: "BUSY" }), "보내지 못함: BUSY");
-  eq(commandText({ phase: "accepted" }), "fleet이 받음 · 결과 기다림");
+  eq(commandText({ phase: "accepted" }), "로봇 관제가 받음 · 결과 기다림");
 });
 
 test("words: 거절 까닭(detail)은 사유 글 뒤에 붙임", () => {
@@ -79,6 +82,9 @@ test("words: 알림 코드 말", () => {
   eq(alertCodeText("LOW_STOCK"), "재고 부족 주문 거절");
   eq(alertCodeText("CENTRAL_RESTART"), "central 재시작");
   eq(alertCodeText("WHATEVER"), "WHATEVER");
+  eq(alertCodeText("SWAP_FAILED"), "바구니 교환 실패");
+  eq(alertCodeText("RECOGNITION_SHORT"), "인식 부족");
+  eq(alertCodeText("RECOVERY_BLOCKED"), "관제 재시작 뒤 배정 멈춤");
 });
 test("words: 일부 출고 강제 처리 확인 창은 0개를 재배정 대기로 알림", () => {
   const t = CONFIRM_TEXT.force_partial;
@@ -104,4 +110,14 @@ test("words: [수동 출고 완료] 창 글", () => {
   ok(CONFIRM_TEXT.manual_ship.lines[0].includes("[락 해제]"));
   ok(CONFIRM_TEXT.manual_ship.lines[0].includes("비상정지"));
   eq(CONFIRM_TEXT.manual_ship.check, null);
+});
+
+test("words: 바구니 확인 대기", () => {
+  eq(robotWord({ fsm_state: "IDLE", fault: "NONE", fault_reason: "BASKET_CHECK" }), { text: "바구니 확인 대기", tone: "bad" });
+  eq(robotWord({ fsm_state: "IDLE", fault_reason: "BASKET_CHECK" }), { text: "바구니 확인 대기", tone: "bad" });
+  eq(robotWord({ fsm_state: "IDLE", fault: "OUT_OF_SERVICE", fault_reason: "BASKET_CHECK" }), { text: "오류", tone: "bad" });
+});
+test("words: 새 명령 이름", () => {
+  eq(COMMAND_LABEL.force_ship, "강제 출고 처리");
+  eq(COMMAND_LABEL.requeue_trip, "접수됨으로 되돌림");
 });

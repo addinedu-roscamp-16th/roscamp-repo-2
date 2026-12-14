@@ -161,8 +161,11 @@ def switch_completed(central_state_after_switch: str | None, mode_switched_epoch
 
     의사 코드:
         central_ok = 이번 전환 뒤 SYNCING을 거친 central이 RUNNING임 (F-20)
-        fleet_ok = /central/events의 MODE_SWITCHED(INFO) detail의 epoch == 새 Hello에서 준 세대 번호
+        fleet_ok = /bridge/report_event로 받은 MODE_SWITCHED(INFO) detail의 epoch == 새 Hello에서 준 세대 번호
                    (detail은 "mode=TEST epoch=5 open_trips=3 offline=pode2"처럼 키=값)
+
+    - MODE_SWITCHED는 ReportEvent로 받는다(받을 때까지 fleet이 다시 보냄). /central/events는 기록용이라(명세 3.5,
+      IR-11 · IR-55) 이 판정에 쓰지 않는다(사용자 결정 2026-12-11). fleet_events.apply_event가 받는 자리다.
         return central_ok and fleet_ok
 
     - 60초 안에 빠진 것이 있으면 화면에 무엇이 빠졌는지 보인다. MODE_SWITCH_INCOMPLETE(WARN)는 알림으로 보인다.
