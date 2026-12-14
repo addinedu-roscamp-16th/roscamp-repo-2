@@ -165,22 +165,81 @@ def test_fake_robots_count_only_when_the_fakes_run():
     assert module._running_fakes({"use_fake": "false", "fake_robots": "pode1"}.get) == []
 
 
+def _pode_dock_share(tmp_path, launch_text=""):
+    """launch/dock.launch.py와 config/dock.yaml이 있는 가짜 pode_dock share."""
+    for rel, text in (("launch/dock.launch.py", launch_text), ("config/dock.yaml", "")):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text, encoding="utf-8")
+    return tmp_path
+
+
 def test_each_dock_node_robot_gets_the_dock_launch_of_pode_dock(tmp_path):
     module = _pc_launch()
-    launch = tmp_path / "launch" / "dock.launch.py"
-    launch.parent.mkdir()
-    launch.write_text("", encoding="utf-8")
-    includes = module._dock_nodes(["pode2", "pode3"], str(tmp_path))
+    share = _pode_dock_share(tmp_path)
+    includes = module._dock_nodes(["pode2", "pode3"], str(share))
     context = LaunchContext()
 
     def text(value):
         return perform_substitutions(context, normalize_to_list_of_substitutions(value))
 
+    params = str(share / "config" / "dock.yaml")
     assert [dict((text(k), text(v)) for k, v in i.launch_arguments) for i in includes] == [
-        {"robot": "pode2"}, {"robot": "pode3"}]
-    assert module._dock_nodes([], str(tmp_path)) == []
+        {"robot": "pode2", "params_file": params}, {"robot": "pode3", "params_file": params}]
+    assert module._dock_nodes([], str(share)) == []
 
 
 def test_a_pode_dock_without_the_dock_launch_is_refused_with_the_reason(tmp_path):
     with pytest.raises(RuntimeError, match="dock.launch.py"):
         _pc_launch()._dock_nodes(["pode2"], str(tmp_path))
+
+
+def test_a_pode_dock_without_its_params_file_is_refused_with_the_reason(tmp_path):
+    (tmp_path / "launch").mkdir()
+    (tmp_path / "launch" / "dock.launch.py").write_text("", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="dock.yaml"):
+        _pc_launch()._dock_nodes(["pode2"], str(tmp_path))
+
+
+# 도킹 launch를 흉내 낸다: params_file 기본값을 두고, 실제로 받은 값을 파일에 적는다
+SEEN_CHILD = """
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument, OpaqueFunction
+from launch.substitutions import LaunchConfiguration
+
+
+def seen(context):
+    with open({out!r}, "a", encoding="utf-8") as f:
+        f.write(LaunchConfiguration("robot").perform(context) + " "
+                + LaunchConfiguration("params_file").perform(context) + "\\n")
+    return []
+
+
+def generate_launch_description():
+    return LaunchDescription([
+        DeclareLaunchArgument("robot"),
+        DeclareLaunchArgument("params_file", default_value="/default/dock.yaml"),
+        OpaqueFunction(function=seen),
+    ])
+"""
+
+
+def test_the_fleet_params_file_does_not_reach_the_dock_node(tmp_path):
+    """관제 params_file(관제 파라미터 파일)을 주고 띄워도 도킹 노드는 pode_dock의 dock.yaml을 받는다.
+
+    같은 이름이 물려 내려가면 도킹 노드가 관제 파일을 ROS 파라미터 파일로 읽다가 바로 죽는다."""
+    from launch import LaunchDescription, LaunchService
+    from launch.actions import DeclareLaunchArgument
+
+    out = tmp_path / "seen.txt"
+    share = _pode_dock_share(tmp_path / "pode_dock", SEEN_CHILD.format(out=str(out)))
+    for fleet_params in ("/fleet/fleet_params_real.yaml", ""):
+        out.unlink(missing_ok=True)
+        service = LaunchService()
+        service.include_launch_description(LaunchDescription([
+            DeclareLaunchArgument("params_file", default_value=fleet_params),
+            *_pc_launch()._dock_nodes(["pode2", "pode3"], str(share)),
+        ]))
+        assert service.run() == 0
+        params = str(share / "config" / "dock.yaml")
+        assert sorted(out.read_text(encoding="utf-8").split("\n")[:-1]) == [
+            f"pode2 {params}", f"pode3 {params}"], fleet_params
