@@ -1,7 +1,9 @@
-# ---- 놓치면 안 되는 알림 (WARN 이상) ----
+# ---- 놓치면 안 되는 사건 (WARN 이상, 그리고 INFO 가운데 MODE_SWITCHED) ----
+# fleet은 WARN 이상 사건을 모두 보내고, 브리지는 정한 코드만 관리자 알림 줄로 쓴다(명세 2.2, C-09a).
+# MODE_SWITCHED(INFO)는 알림이 아니라 브리지 모드 전환 절차가 끝을 판정하는 근거라 보낸다(2026-12-11)
 string event_id              # UUID
 string level                 # FleetEvent.LEVEL_*
-string source                # fleet · central · 로봇 이름
+string source                # 보낸 쪽: fleet 자신의 사건은 fleet_manager, 로봇 사건은 그 로봇 이름(pode1 · arm_left 등), central
 string code                  # 2.2 사유 코드 또는 알림 코드 (LATE_COMMAND_RESULT 등)
 string robot_id
 string trip_id

@@ -7,6 +7,7 @@ from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
 
 from service_bridge.core.commands import write_final
+from service_bridge.core.hold_buttons import HOLD_COMMANDS, HoldView, hold_buttons
 from service_bridge.core.types import CommandIn, PlaceError
 
 
@@ -43,7 +44,13 @@ COMMANDS: dict[str, CommandSpec] = {
     "fault_resolved": CommandSpec("RobotCommand", "robot_id", ("FAULT_RESOLVED",), targets=ARMS),
     # 수동 출고 완료(C-05): 대상은 Pode. fleet이 /fleet/manual_ship으로 받는다
     "manual_ship": CommandSpec("RobotCommand", "robot_id", ("MANUAL_SHIP",), targets=PODES),
+    # 떨어진 보류 마무리(C-01 ④): 출고 강제 처리 · 선반 복귀 · 치운 Pode 다시 투입
+    "force_ship": CommandSpec("TripCommand", "trip_id", ("FORCE_SHIP",)),
+    "requeue_trip": CommandSpec("TripCommand", "trip_id", ("REQUEUE_TRIP",)),
+    "reinstate": CommandSpec("Reinstate", "robot_id", ("REINSTATE",), targets=PODES),
 }
+# reinstate 본문 basket 값. Reinstate.srv BASKET_*와 같다(core는 srv를 읽지 않으므로 시험이 지킴)
+BASKETS = ("EMPTY", "NONE")
 ADMIN_ROLES = frozenset({"ADMIN", "DEV"})
 # mark_missing 수의 상한: TripCommand.mark_missing[].count(OrderItem.count)가 int32
 MISSING_QTY_MAX = 2**31 - 1
@@ -69,6 +76,7 @@ class AdminCommandIn:
     via: str = "button"      # button · script
     confirm: dict | None = None
     mark_missing: dict[str, int] = field(default_factory=dict)  # kind → 수 (resume_fill 전용)
+    basket: str = ""         # reinstate 전용(BASKETS). 비어 있으면 payload에 두지 않음
 
 
 @dataclass(frozen=True)
@@ -137,6 +145,13 @@ def _place(conn: psycopg.Connection, req: AdminCommandIn) -> AdminCommandView | 
             return PlaceError(404, "UNKNOWN_TRIP", "모르는 운반 건")
         order_id, robot_id = row
         trip_id = req.target
+        if req.command in HOLD_COMMANDS:
+            # 로봇에서 떨어진 보류는 5-1 표 밖의 명령을 접수 때 거른다. 잠그지 않는다(fleet이 다시 판단)
+            data = conn.execute("SELECT trip_event_data(%s)", (req.target,)).fetchone()[0]
+            allowed = hold_buttons(HoldView.of(data))
+            if allowed is not None and req.command not in allowed:
+                return PlaceError(409, "ORDER_STATE", "보류 직전 상태 · 담은 수로는 받을 수 없는 명령",
+                                  {"allowed": list(allowed)})
     else:
         if req.target not in spec.targets:
             return PlaceError(404, "UNKNOWN_ROBOT",
@@ -145,6 +160,8 @@ def _place(conn: psycopg.Connection, req: AdminCommandIn) -> AdminCommandView | 
     payload = {"via": req.via, "confirm": req.confirm}
     if req.mark_missing:
         payload["mark_missing"] = req.mark_missing
+    if req.basket:
+        payload["basket"] = req.basket
     try:
         with conn.transaction():  # SAVEPOINT: 충돌해도 바깥 트랜잭션은 산다
             conn.execute(
@@ -170,9 +187,10 @@ def _replay_or_conflict(conn: psycopg.Connection,
     if row[1] != action_of(req.command, req.mark_missing):
         return conflict
     view, _ = _view_of(row, None, True)
-    # via · confirm은 비교하지 않는다. mark_missing은 비교한다(없으면 빈 칸)
+    # via · confirm은 비교하지 않는다. mark_missing · basket은 비교한다(없으면 빈 칸)
     if (row[2] != req.account_id or view.target != req.target
-            or (row[8] or {}).get("mark_missing", {}) != req.mark_missing):
+            or (row[8] or {}).get("mark_missing", {}) != req.mark_missing
+            or (row[8] or {}).get("basket", "") != req.basket):
         return conflict
     return view
 
@@ -197,6 +215,7 @@ class SendItem:
     target: str
     expired: bool        # created_at <= now() - window
     mark_missing: dict[str, int] = field(default_factory=dict)  # kind → 수 (resume_fill)
+    basket: str = ""     # reinstate의 바구니 상태(BASKETS)
 
 
 def pending_sends(conn: psycopg.Connection, window_s: float) -> list[SendItem]:
@@ -212,7 +231,8 @@ def pending_sends(conn: psycopg.Connection, window_s: float) -> list[SendItem]:
         command = _COMMAND_OF_ACTION[action]
         target = trip_id if COMMANDS[command].target_field == "trip_id" else robot_id
         out.append(SendItem(request_id, command, target, expired,
-                            dict((payload or {}).get("mark_missing", {}))))
+                            dict((payload or {}).get("mark_missing", {})),
+                            (payload or {}).get("basket", "")))
     return out
 
 

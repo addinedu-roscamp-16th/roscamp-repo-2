@@ -4,7 +4,7 @@ import { modeText, OUTBOUND_TEXT, OUTBOUND_REASONS } from "../common/words.js";
 import { initialState, applyMessage, columns, robotCards, stockLine, centralBadge,
   startCommand, applyCommandReply, applyCommandCheck, commandView, commandRetry, commandsToCheck, COMMAND_WAIT_MS,
   runModeButton, runModeBadge, runModeRequest, applyRunModeReply, alertItems,
-  confirmOf, markMissingForm, manualShipForm, canSend, sendPayload,
+  confirmOf, reinstateBlockedByHold, markMissingForm, manualShipForm, canSend, sendPayload,
   outboundToOpen, outboundForm, outboundResult, outboundKey, OUTBOUND_WAIT_MS } from "./state.js";
 
 const $ = (id) => document.getElementById(id);
@@ -62,7 +62,7 @@ function commandBox(key, target, status, head, card = null) {
 
 // ---- 확인 창: 열 때 키 하나, [보내기]를 다시 눌러도 같은 키, 닫았다 열면 새 키 ----
 function openConfirm(d) {
-  const confirm = confirmOf(d.kind, d.card);
+  const confirm = confirmOf(d.kind, d.card, d.target === "robot" && reinstateBlockedByHold(s, d.key));
   dlg = { ...d, confirm, inputs: {}, locked: false, sending: false, requestId: makeUuid(globalThis.crypto) };
   $("dlg-title").textContent = d.label;
   $("dlg-head").textContent = d.head;
@@ -412,7 +412,7 @@ function render() {
     const c = h("div", "robot " + r.tone);
     c.append(h("div", "r-bar"), h("div", "r-name", r.robotId), h("div", "r-state", r.text), h("div", "r-sub", r.sub));
     const fsm = (s.robots.find(x => x.robot_id === r.robotId) || {}).fsm_state;
-    const cb2 = commandBox(r.robotId, "robot", fsm, `팔 ${r.robotId} · ${r.text}`);
+    const cb2 = commandBox(r.robotId, "robot", fsm, `${r.kind === "POD" ? "Pode" : "팔"} ${r.robotId} · ${r.text}`);
     if (cb2) c.append(cb2);
     rb.append(c);
   }

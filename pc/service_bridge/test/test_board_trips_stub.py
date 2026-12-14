@@ -11,7 +11,7 @@ import pytest
 rclpy = pytest.importorskip("rclpy")
 pytest.importorskip("fleet_interfaces")
 
-from fleet_interfaces.srv import Hello, ListOpenTrips, ReportCommand, ReportTrip  # noqa: E402
+from fleet_interfaces.srv import Hello, ListOpenTrips, ReportCommand, ReportEvent, ReportTrip  # noqa: E402
 from rclpy.executors import SingleThreadedExecutor  # noqa: E402
 
 DOMAIN = 93
@@ -28,13 +28,14 @@ def call(node, srv_type, name, req, timeout=5.0):
 
 @pytest.fixture
 def stub_env(tmp_path):
-    """같은 프로세스에 대역 노드 + 클라이언트 노드. make(trips_file=None)로 대역을 띄운다."""
+    """같은 프로세스에 대역 노드 + 클라이언트 노드. make(trips_file=None)로 대역을 띄운다.
+    trips_file이 없으면 --trips를 주지 않은 것과 같다(None)."""
     from service_bridge.tools.board_trips_stub import BoardTripsStub, load_trips
     rclpy.init(domain_id=DOMAIN)
     made = []
 
     def make(trips_file=None, **kw):
-        trips = load_trips(trips_file) if trips_file else []
+        trips = load_trips(trips_file) if trips_file else None
         stub = BoardTripsStub(trips, **kw)
         client = rclpy.create_node("stub_test_client")
         ex = SingleThreadedExecutor()
@@ -83,6 +84,15 @@ def test_report_command_is_accepted(stub_env):
     assert r.accepted is True
 
 
+def test_report_event_is_accepted(stub_env):
+    """대역도 사건을 받아 준다. 없으면 fleet 대기열에 쌓이기만 한다 (C-09a)."""
+    c = stub_env()
+    r = call(c, ReportEvent, "/bridge/report_event",
+             ReportEvent.Request(event_id="e1", level="ERROR", source="fleet",
+                                 code="SWAP_FAILED", robot_id="arm_ship"))
+    assert r.accepted is True
+
+
 def test_list_board_trips_still_answers(stub_env, tmp_path):
     f = tmp_path / "trips.json"
     f.write_text(json.dumps([
@@ -102,7 +112,10 @@ def test_list_board_trips_empty_without_file(stub_env):
 
 
 def test_stub_logs_that_it_is_a_stand_in():
-    env = dict(os.environ, ROS_DOMAIN_ID="94", PYTHONUNBUFFERED="1")
+    # 설치된 옛 사본이 아니라 이 작업 트리의 대역을 띄운다
+    pkg_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = dict(os.environ, ROS_DOMAIN_ID="94", PYTHONUNBUFFERED="1",
+               PYTHONPATH=os.pathsep.join(filter(None, [pkg_root, os.environ.get("PYTHONPATH")])))
     p = subprocess.Popen([sys.executable, "-m", "service_bridge.tools.board_trips_stub"],
                          env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     try:
@@ -121,6 +134,7 @@ def test_stub_logs_that_it_is_a_stand_in():
         except subprocess.TimeoutExpired:
             p.kill()
     assert "브리지 대역(DB 없음)" in out
+    assert "list_open_trips: 주문판 따라 함" in out   # 파일이 없으면 주문판을 따라 함
 
 
 def test_stub_does_not_import_psycopg():
@@ -405,7 +419,7 @@ def test_open_trips_wrong_epoch_option(stub_env, tmp_path):
 
 
 def test_open_trips_reject_n_times(stub_env):
-    c = stub_env(list_reject=2)
+    c = stub_env(open_trips=[], list_reject=2)
     assert hello(c, "b1") == (True, 1)
     for _ in range(2):
         r = _list_open(c, 1)
@@ -414,7 +428,7 @@ def test_open_trips_reject_n_times(stub_env):
 
 
 def test_open_trips_delay(stub_env):
-    c = stub_env(list_delay=1.0)
+    c = stub_env(open_trips=[], list_delay=1.0)
     assert hello(c, "b1") == (True, 1)
     t0 = time.monotonic()
     r = _list_open(c, 1)
@@ -455,3 +469,179 @@ def test_open_trips_rejected_before_hello(stub_env, tmp_path, epoch):
     c = stub_env(_trip_file(tmp_path / "t.json", "T-1"))
     r = _list_open(c, epoch)
     assert (r.accepted, r.reason, list(r.trips)) == (False, "INVALID_REQUEST", [])
+
+
+# ---- 목록 파일 칸 넓힘 · 파일 없을 때 주문판 따라 하기 (C-01 PR 3) ----
+def test_load_trips_reads_robot_reason_placed_missing(tmp_path):
+    from service_bridge.tools.board_trips_stub import load_trips
+    f = tmp_path / "h.json"
+    f.write_text(json.dumps([
+        {"trip_id": "T-1", "items": {"A": 2}, "status": "HELD", "reason": "FLEET_RESTART",
+         "robot_id": "pode1", "placed": {"A": 1}, "submitted_at": "2026-11-28T09:00:00+00:00"}]))
+    (t,) = load_trips(str(f))
+    assert (t.status, t.reason, t.robot_id) == ("HELD", "FLEET_RESTART", "pode1")
+    assert [(i.kind, i.count) for i in t.placed] == [("A", 1)]
+    assert list(t.missing) == []
+    # 칸이 없는 지금 파일은 그대로 읽힌다
+    g = tmp_path / "g.json"
+    _trip_file(g, "T-2")
+    (u,) = load_trips(str(g))
+    assert (u.reason, u.robot_id, list(u.placed), list(u.missing)) == ("", "", [], [])
+
+
+def _publish_board(client, order_ids):
+    from fleet_core.common.contract import to_ros_qos
+    from fleet_interfaces.msg import Order, OrderBoard, OrderItem
+    from service_bridge.tools.common import load_default_contract
+    contract = load_default_contract()
+    pub = client.create_publisher(OrderBoard, contract.name("order_board"),
+                                  to_ros_qos(contract.qos("order_board")))
+    orders = [Order(order_id=o, items=[OrderItem(kind="A", count=1)]) for o in order_ids]
+    pub.publish(OrderBoard(run_mode="RUN", orders=orders))
+    return pub
+
+
+def _open_ids(client, epoch):
+    r = _list_open(client, epoch)
+    assert r.accepted
+    return [(t.trip_id, t.status, {i.kind: i.count for i in t.items}) for t in r.trips]
+
+
+def _wait_open(client, epoch, want, timeout=5.0):
+    # 대역이 주문판을 받기 전에는 DB_ERROR로 거절하므로 받아들일 때까지 다시 묻는다
+    end = time.monotonic() + timeout
+    got = None
+    while time.monotonic() < end:
+        r = _list_open(client, epoch)
+        got = ([(t.trip_id, t.status, {i.kind: i.count for i in t.items}) for t in r.trips]
+               if r.accepted else (r.accepted, r.reason))
+        if got == want:
+            return got
+        time.sleep(0.1)
+    return got
+
+
+def test_open_list_mirrors_the_board_without_files(stub_env):
+    c = stub_env()
+    assert hello(c, "b1") == (True, 1)
+    # 주문판을 아직 못 봄: 빈 목록이 아니라 DB_ERROR(fleet이 다시 묻는다, Ruling F13)
+    r = _list_open(c, 1)
+    assert (r.accepted, r.reason, list(r.trips)) == (False, "DB_ERROR", [])
+    pub = _publish_board(c, ["O-1"])
+    assert _wait_open(c, 1, [("O-1", "RECEIVED", {"A": 1})]) == [("O-1", "RECEIVED", {"A": 1})]
+    # central용 목록은 그대로 빈 목록
+    r = call(c, ListOpenTrips, "/bridge/list_board_trips", ListOpenTrips.Request())
+    assert list(r.trips) == []
+    del pub
+
+
+def test_open_list_uses_the_file_when_given(stub_env, tmp_path):
+    from service_bridge.tools.board_trips_stub import load_trips
+    c = stub_env(open_trips=load_trips(_trip_file(tmp_path / "o.json", "T-9")))
+    assert hello(c, "b1") == (True, 1)
+    pub = _publish_board(c, ["O-1"])
+    time.sleep(1.0)
+    assert [t[0] for t in _open_ids(c, 1)] == ["T-9"]
+    del pub
+
+
+def test_open_list_uses_trips_file_not_the_board(stub_env, tmp_path):
+    c = stub_env(_trip_file(tmp_path / "t.json", "T-1"))
+    assert hello(c, "b1") == (True, 1)
+    pub = _publish_board(c, ["O-1"])
+    time.sleep(1.0)
+    assert [t[0] for t in _open_ids(c, 1)] == ["T-1"]
+    del pub
+
+
+def test_an_empty_trips_file_is_not_mirrored(stub_env, tmp_path):
+    """--trips를 줬으면 빈 파일이어도 주문판을 따라 하지 않는다(따라 하기는 파일을 안 줬을 때만)."""
+    f = tmp_path / "empty.json"
+    f.write_text("[]")
+    c = stub_env(str(f))
+    assert hello(c, "b1") == (True, 1)
+    pub = _publish_board(c, ["O-1"])
+    time.sleep(1.0)
+    assert _open_ids(c, 1) == []
+    del pub
+
+
+# ---- 모드 전환 리셋 시험용: --no-mode · --switch-mode · 가짜 /central/state (C-01 ⑤) ----
+@pytest.mark.parametrize("text,want", [("NORMAL:40", ("NORMAL", 40.0)), ("TEST:0.5", ("TEST", 0.5))])
+def test_parse_switch(text, want):
+    from service_bridge.tools.board_trips_stub import parse_switch
+    assert parse_switch(text) == want
+
+
+@pytest.mark.parametrize("bad", ["NORMAL", "STOP:3", "TEST:-1", "TEST:x"])
+def test_stub_cli_rejects_bad_switch(bad):
+    from service_bridge.tools.board_trips_stub import main
+    with pytest.raises(SystemExit) as e:
+        main(["x", "--switch-mode", bad])
+    assert e.value.code == 2
+
+
+def test_central_plan_syncs_at_start_and_at_each_switch():
+    from service_bridge.tools.board_trips_stub import central_plan
+    assert central_plan([10.0], 0.0, 1.0, False) == [
+        (0.0, "SYNCING"), (1.0, "RUNNING"), (10.0, "SYNCING"), (11.0, "RUNNING")]
+    assert central_plan([10.0], 3.0, 1.0, False)[2:] == [(7.0, "SYNCING"), (8.0, "RUNNING")]
+    assert central_plan([10.0], 0.0, 1.0, True)[2:] == [(10.0, "SYNCING")]
+
+
+def test_stub_cli_mode_and_central_options():
+    from service_bridge.tools.board_trips_stub import build_parser
+    o = build_parser().parse_args(["--no-mode", "--switch-mode", "NORMAL:5", "--switch-mode", "TEST:9",
+                                   "--fake-central-state", "--central-lead", "3",
+                                   "--central-sync", "2", "--central-stuck"])
+    assert (o.no_mode, o.switch_mode, o.fake_central_state, o.central_lead, o.central_sync,
+            o.central_stuck) == (True, [("NORMAL", 5.0), ("TEST", 9.0)], True, 3.0, 2.0, True)
+    d = build_parser().parse_args([])
+    assert (d.no_mode, d.switch_mode, d.fake_central_state) == (False, None, False)
+
+
+def _central_states(client, seconds):
+    """central_state QoS로 구독해 seconds 동안 받은 state 값(받은 차례대로)."""
+    from fleet_core.common.contract import to_ros_qos
+    from fleet_interfaces.msg import CentralState
+    from service_bridge.tools.common import load_default_contract
+    contract = load_default_contract()
+    got = []
+    client.create_subscription(CentralState, contract.name("central_state"),
+                               lambda m: got.append(m.state),
+                               to_ros_qos(contract.qos("central_state")))
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        rclpy.spin_once(client, timeout_sec=0.1)
+    return got
+
+
+def test_no_mode_publishes_nothing(stub_env):
+    c = stub_env(publish_mode=False)
+    with pytest.raises(AssertionError):
+        _latched_mode(c, timeout=1.5)
+
+
+def test_switch_mode_publishes_the_new_mode_later(stub_env):
+    c = stub_env(switches=[("NORMAL", 1.0)])
+    assert _latched_mode(c).mode == "TEST"
+    time.sleep(1.5)
+    assert _latched_mode(c).mode == "NORMAL"        # 늦게 붙은 구독도 마지막 값(LATCHED)
+
+
+def test_fake_central_state_goes_syncing_then_running(stub_env):
+    c = stub_env(fake_central=True, central_sync=0.5)
+    states = _central_states(c, 2.0)
+    assert states[0] == "SYNCING" and "RUNNING" in states
+
+
+def test_the_stub_does_not_answer_its_own_fake_central_state(stub_env):
+    c = stub_env(fake_central=True, central_sync=0.5)
+    from fleet_interfaces.srv import SetRunMode
+    from service_bridge.tools.common import load_default_contract
+    asked = []
+    srv = c.create_service(SetRunMode, load_default_contract().name("set_run_mode"),
+                           lambda req, res: (asked.append(req.mode), setattr(res, "accepted", True), res)[2])
+    _central_states(c, 2.0)
+    assert asked == []
+    del srv

@@ -8,7 +8,13 @@ rclpy = pytest.importorskip("rclpy")
 pytest.importorskip("fleet_interfaces")
 
 from fleet_interfaces.msg import SystemMode  # noqa: E402
-from fleet_interfaces.srv import Hello, ListOpenTrips, ReportCommand, ReportTrip  # noqa: E402
+from fleet_interfaces.srv import (  # noqa: E402
+    Hello,
+    ListOpenTrips,
+    ReportCommand,
+    ReportEvent,
+    ReportTrip,
+)
 from rclpy.executors import MultiThreadedExecutor  # noqa: E402
 from rclpy.parameter import Parameter  # noqa: E402
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy  # noqa: E402
@@ -106,6 +112,20 @@ def test_report_command_round_trip(spin, pool, conn, seeded):
                         ).fetchone()[0] == "ACCEPTED"
 
 
+def test_report_event_round_trip(spin, pool, conn, seeded):
+    """/bridge/report_event가 열려 있고 응답 전에 알림 줄이 커밋된다 (IR-12, C-09a)."""
+    bridge = BridgeNode(pool, parameter_overrides=_mode("TEST"))
+    peer = rclpy.create_node("bridge_test_peer")
+    spin(bridge, peer)
+    client = peer.create_client(ReportEvent, "/bridge/report_event")
+
+    req = ReportEvent.Request(event_id="E-1", level="ERROR", source="pode1", code="SWAP_FAILED",
+                              robot_id="pode1", detail="arm_ship: GRIPPER")
+    assert _call(client, req).accepted is True
+    assert _call(client, req).accepted is True  # 다시 보내도 알림은 하나
+    assert conn.execute("select count(*) from alert where event_id='E-1'").fetchone()[0] == 1
+
+
 def test_list_board_trips_server_answers_after_db(spin, pool, conn, seeded):
     """DB가 붙은 뒤 /bridge/list_board_trips가 끝나지 않은 건을 접수 순서로 돌려준다 (설계 6.3)."""
     ids = []
@@ -169,6 +189,7 @@ def test_no_servers_until_db_ready(spin):
         services = {name for name, _ in peer.get_service_names_and_types()}
         assert "/bridge/report_trip" not in services
         assert "/bridge/report_command" not in services
+        assert "/bridge/report_event" not in services
         assert "/bridge/hello" not in services
     finally:
         dead.close(timeout=1.0)

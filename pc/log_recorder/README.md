@@ -10,7 +10,7 @@ docker compose -f design/logdb/compose.yaml up -d          # 로그 DB 켜기 (�
 cbi                                                        # 빌드 뒤 source (= colcon build --symlink-install, 이 패키지만: colcon build --packages-select log_recorder 뒤 source "$IPONIC_WS/install/setup.bash")
 ```
 
-`python -m log_recorder.main`은 빌드된 `install/`의 `log_recorder` · `config/topics.yaml`을 씁니다. 그래서 이 브랜치가 `dev`에 병합되고 관제 PC 작업 공간(`$IPONIC_WS`)에서 다시 빌드돼야 금요일 시험에 쓸 수 있습니다.
+`python -m log_recorder.main`은 빌드된 `install/`의 `log_recorder` · `config/topics.yaml`을 씁니다. 그래서 관제 PC 작업 공간(`$IPONIC_WS`)에서 `dev`를 받아 다시 빌드한 뒤에 씁니다. 이 패키지는 2026-12-10 PR #59(`ab63030`)로 `dev`에 들어갔고, 12-14 보충 시험(T-06, `reports/스프린트_6회차/연동_테스트_보고서.md`)에서 토픽 15개를 구독해 14개를 기록했습니다.
 
 ## 실행
 
@@ -56,7 +56,7 @@ docker compose -f design/logdb/compose.yaml exec -T db psql -U log_reader -d ifp
     state: true
 ```
 
-금요일 실물 망에서는 기록 노드를 켠 뒤 `ros2 topic info /rosout -v`로 기록 노드의 `/rosout` 구독이 보이는지, 로봇 쪽 INFO가 줄었는지(기록 노드 로그에 내용 거르기 WARN이 없는지) 확인합니다.
+실물 망 시험에서는 기록 노드를 켠 뒤 `ros2 topic info /rosout -v`로 기록 노드의 `/rosout` 구독이 보이는지, 로봇 쪽 INFO가 줄었는지(기록 노드 로그에 내용 거르기 WARN이 없는지) 확인합니다.
 
 `system_mode` 토픽은 설정에 없어도 늘 구독해 행의 `system_mode`(`NORMAL` · `TEST` · `UNKNOWN`)에 씁니다. 설정에 없으면 기록하지는 않습니다. `heartbeat`는 기록하지 않습니다(R-05).
 

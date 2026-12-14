@@ -1,6 +1,7 @@
 # ---- 끝나지 않은 운반 건 받기 ----
-uint32 epoch
+# fleet은 list_open_trips로, central은 list_board_trips로 같은 타입을 부른다(central은 epoch를 쓰지 않아 0을 보냄).
+uint32 epoch                 # fleet: Hello로 받은 지금 세대. 다르면(0 · 세션 없음 포함) accepted=false, reason INVALID_REQUEST
 ---
 bool accepted
 OpenTrip[] trips             # submitted_at 순 (마지막 변경 시각 순 금지)
-string reason
+string reason                # accepted=false일 때만: INVALID_REQUEST(세대 다름) · DB_ERROR(다시 부름)

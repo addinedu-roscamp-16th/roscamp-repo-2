@@ -42,6 +42,26 @@ class CommandOut:
     reason: str = ""  # LATE 까닭 또는 DB_ERROR
 
 
+# ---- ReportEvent (fleet WARN 이상 사건 → 관리자 알림, C-09a) ----
+@dataclass(frozen=True)
+class FleetEventIn:
+    event_id: str  # 보낸 쪽이 만든 UUID. 같은 값은 알림 한 번
+    level: str     # WARN · ERROR (INFO는 알림으로 쓰지 않음)
+    source: str
+    code: str
+    robot_id: str
+    trip_id: str
+    detail: str    # 글자열. JSON 객체면 그대로 alert.detail에 넣음
+    stamp: str = ""  # fleet이 사건을 낸 시각(ISO, UTC)
+
+
+@dataclass(frozen=True)
+class FleetEventOut:
+    accepted: bool    # false는 DB 오류뿐. fleet은 같은 event_id로 다시 보낸다
+    result: str = ""  # APPLIED · DUPLICATE · SKIPPED
+    reason: str = ""  # DB_ERROR
+
+
 # ---- Hello ----
 @dataclass(frozen=True)
 class HelloIn:

@@ -2,6 +2,7 @@
 
 ROS 그래프 없이 노드 메서드만 부른다.
 """
+import time
 from collections import deque
 from functools import partial
 from types import SimpleNamespace
@@ -14,6 +15,7 @@ pytest.importorskip("fleet_interfaces")
 from fleet_core.common.commands import ReportOrderCmd, ReportTripCmd  # noqa: E402
 from fleet_interfaces.srv import Hello, ReportCommand, ReportOrder, ReportTrip  # noqa: E402
 from fleet_manager.fleet_manager_node import FleetManagerNode  # noqa: E402
+from fleet_manager.open_trips import ListAsk, ListCaller  # noqa: E402
 from fleet_manager.report_queue import COMMAND, HELLO, ORDER, TRIP, ReportQueue  # noqa: E402
 from rclpy.task import Future  # noqa: E402
 
@@ -50,6 +52,7 @@ def report_node(limit=4):
         _report_clients={HELLO: _ReportClient(), TRIP: _ReportClient(), ORDER: _ReportClient(),
                          COMMAND: _ReportClient()},
         _pending={}, _not_ready_logged=set(), command_reports=deque(), infos=infos,
+        _open_trips=ListCaller(1.0, 10.0, 3.0, rand=lambda: 0.5),
         _fleet_boot_id="boot-1", warnings=warnings, applied=applied,
         core=SimpleNamespace(on_report_applied=lambda o, r: applied.append((o, r))),
         get_logger=lambda: logs,
@@ -71,6 +74,16 @@ def hello(node, now=0.0):
 
 def shipped(order_id="O-001"):
     return ReportOrderCmd(order_id, "pode1", "SHIPPED", {"A": 1}, {}, "")
+
+
+def test_the_first_epoch_starts_asking_for_the_open_trips():
+    """재시작 복구(RQ-F1): Hello로 처음 epoch를 받으면 그 epoch로 목록 부르기를 시작한다."""
+    node = report_node()
+    caller = node._open_trips
+    caller.on_board(["O-1"])
+    assert caller.due(0.0, True) is None, "not before an epoch"
+    hello(node)
+    assert caller.due(time.monotonic(), True) == ListAsk(1, 7)  # 노드는 목록 시각을 monotonic으로 셈
 
 
 def test_assigned_goes_to_the_bridge_after_hello():
@@ -273,3 +286,93 @@ def test_command_result_without_request_id_is_kept_locally_only():
     FleetManagerNode._flush_reports(node, 0.1)
     assert len(node.command_reports) == 1
     assert node._report_clients[COMMAND].requests == []
+
+
+# ---- 사건 알림 ReportEvent (C-09a) ----
+from fleet_core.common.commands import EventOut  # noqa: E402
+from fleet_interfaces.srv import ReportEvent  # noqa: E402
+from fleet_manager.report_queue import EVENT  # noqa: E402
+
+
+def event_node():
+    node = report_node()
+    node._report_clients[EVENT] = _ReportClient()
+    published = []
+    node._events_pub = SimpleNamespace(publish=published.append)
+    node.published = published
+    node._log_event = lambda event: None
+    node._queue_event = partial(FleetManagerNode._queue_event, node)
+    return node
+
+
+def test_warn_event_goes_to_the_bridge_after_hello_and_to_the_topic():
+    node = event_node()
+    FleetManagerNode._dispatch(
+        node, EventOut("ERROR", "SWAP_FAILED", "arm2: failed", "pode1", trip_id="T-9"), 0.0)
+    assert len(node.published) == 1  # 토픽은 그대로
+    hello(node)
+    FleetManagerNode._flush_reports(node, 0.1)
+    [req] = node._report_clients[EVENT].requests
+    assert isinstance(req, ReportEvent.Request)
+    assert (req.level, req.source, req.code, req.robot_id, req.trip_id, req.detail) == (
+        "ERROR", "pode1", "SWAP_FAILED", "pode1", "T-9", "arm2: failed")
+    assert len(req.event_id) == 36  # UUID
+    answer(node._report_clients[EVENT].sent[0], ReportEvent.Response(accepted=True))
+    FleetManagerNode._flush_reports(node, 30.0)
+    assert len(node._report_clients[EVENT].requests) == 1
+
+
+def test_info_event_stays_on_the_topic_only():
+    node = event_node()
+    FleetManagerNode._dispatch(node, EventOut("INFO", "ORDER_BOUND", "x", "pode1"), 0.0)
+    hello(node)
+    FleetManagerNode._flush_reports(node, 0.1)
+    assert node._report_clients[EVENT].requests == []
+
+
+def test_mode_switched_is_the_one_info_event_sent_to_the_bridge():
+    """MODE_SWITCHED(INFO)는 브리지 모드 전환 절차(C-15)가 끝을 판정하는 근거라 ReportEvent로도 보낸다."""
+    node = event_node()
+    FleetManagerNode._dispatch(
+        node, EventOut("INFO", "MODE_SWITCHED", "mode=TEST epoch=2 open_trips=0 offline="), 0.0)
+    hello(node)
+    FleetManagerNode._flush_reports(node, 0.1)
+    [req] = node._report_clients[EVENT].requests
+    assert (req.level, req.source, req.code, req.robot_id) == (
+        "INFO", "fleet_manager", "MODE_SWITCHED", "")
+    assert len(node.published) == 1
+
+
+def test_refused_event_is_sent_again_with_the_same_id():
+    node = event_node()
+    FleetManagerNode._dispatch(node, EventOut("WARN", "COMM_LOST", "x", "pode1"), 0.0)
+    hello(node)
+    FleetManagerNode._flush_reports(node, 0.1)
+    answer(node._report_clients[EVENT].sent[0], ReportEvent.Response(accepted=False))
+    FleetManagerNode._flush_reports(node, 2.0)
+    first, again = node._report_clients[EVENT].requests
+    assert again.event_id == first.event_id
+
+
+def test_a_send_error_fails_only_that_request():
+    """call_async 예외 하나가 같은 틱의 다른 보고를 막지 않고, 그 요청만 실패로 다시 보낸다."""
+    node = event_node()
+    hello(node)
+    calls = {"n": 0}
+    client = node._report_clients[EVENT]
+    original = client.call_async
+
+    def broken_once(request):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("rcl error")
+        return original(request)
+    client.call_async = broken_once
+    FleetManagerNode._dispatch(node, EventOut("WARN", "COMM_LOST", "x", "pode1"), 0.1)
+    FleetManagerNode._dispatch(node, ReportTripCmd("T-1", "pode1", "ASSIGNED", {}, {}), 0.1)
+    FleetManagerNode._flush_reports(node, 0.1)
+    assert len(node._report_clients[TRIP].requests) == 1
+    assert client.requests == [] and node._pending.keys() == {
+        k for k, (kind, _) in node._pending.items() if kind == TRIP}
+    FleetManagerNode._flush_reports(node, 1.5)
+    assert len(client.requests) == 1

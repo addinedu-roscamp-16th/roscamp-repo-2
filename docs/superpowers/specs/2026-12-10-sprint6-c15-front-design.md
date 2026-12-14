@@ -45,7 +45,7 @@
 | 4 | `entry_close_slot` | **② `[마감 자리]` 진입 마감.** 정상 → 시험 때 `TEST_ENTRY`(7회차). 6회차에는 거치지 않습니다 |
 | 5 | `switch_database` | DB 풀을 바꾸고 `/system/mode`를 냅니다. central은 SYNCING으로 재진입하고, fleet은 리셋 뒤 새 `Hello`를 합니다(RQ-F7 2 · 3번). 새 DB의 시작 작업 모드는 C-15 나머지에서 확인합니다 |
 | 6 | `exit_close_slot` | **② `[마감 자리]` 해제 마감.** 시험 → 정상 때 `OPS_RESUME`(7회차). 6회차에는 거치지 않습니다 |
-| 7 | `switch_completed` | 이번 전환의 central RUNNING(F-20)과 fleet `MODE_SWITCHED`(detail의 `epoch`가 새 Hello 세대 번호와 같음)를 둘 다 받으면 완료입니다(RQ-F7 6번) |
+| 7 | `switch_completed` | 이번 전환의 central RUNNING(F-20)과 fleet `MODE_SWITCHED`(detail의 `epoch`가 새 Hello 세대 번호와 같음)를 둘 다 받으면 완료입니다(RQ-F7 6번). `MODE_SWITCHED`는 `/bridge/report_event`로 받습니다(`/central/events`는 기록용이라 쓰지 않음, 사용자 결정 2026-12-11) |
 | 8 | `finish_switch` | 전환 상태를 비웁니다. 작업은 재개하지 않고 관리자가 [작업 시작]을 누릅니다(RQ-F7 6번 · 9-2) |
 
 시험 `test_mode_switch_skeleton.py`는 각 함수가 `NotImplementedError`를 내는지만 봅니다(아무도 모르게 쓰지 못하게).

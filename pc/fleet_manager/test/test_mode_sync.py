@@ -444,3 +444,14 @@ def test_every_pode_is_settled_only_when_each_one_reports_the_mode_and_is_still_
     sync.on_state("pode2", "TEST", "b2", 0.2)
     assert sync.pods_settled(0.2), "the arm does not count"
     assert not sync.pods_settled(0.1 + RECONNECT_GAP_S + 0.05), "pode1 went quiet"
+
+
+def test_switch_gaps_name_unmatched_and_offline_robots():
+    s = sync()                                   # pode1 · pode2 · arm_ship
+    s.on_system_mode("TEST")
+    s.on_state("pode1", "NORMAL", "b1", 10.0)
+    s.on_state("arm_ship", "", "a1", 10.0)       # 모드를 보고하지 않는 팔은 세지 않음
+    assert s.switch_gaps(10.5) == (["pode1"], ["pode2"])
+    s.on_state("pode1", "TEST", "b1", 11.0)
+    assert s.switch_gaps(11.0) == ([], ["pode2"])
+    assert s.switch_gaps(11.0 + RECONNECT_GAP_S + 0.1) == ([], ["arm_ship", "pode1", "pode2"])

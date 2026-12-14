@@ -4,7 +4,7 @@ from fleet_core.common.commands import ARM_COMMANDS, ARM_REPORTS
 from fleet_core.orders.orchestrator import OrderOrchestrator
 
 _ORDER_INPUTS = ("on_dispatch_feedback", "on_dispatch_result", "on_robot_removed",
-                 "on_robot_reinstated", "on_robot_isolated", "on_force_ship", "step")
+                 "on_robot_reinstated", "on_robot_isolated", "on_force_ship", "on_reset", "step")
 
 
 class OrdersAndArm:
