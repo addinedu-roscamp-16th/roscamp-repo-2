@@ -1,15 +1,13 @@
 # 로그 서버 연결 · comm_log 사용 안내
 
-- **판:** v0.2 (2026-12-10)
+- **판:** v0.3 (2026-12-14)
 - **상태:** 초안 · 검토 중
 - **쓰는 사람:**
   - 자기 노드에 `comm_log`를 붙이거나 그 PR을 리뷰하는 사람(fleet 담당 포함)
   - 기록 파일을 확인 · 분석하는 사람
   - 로그 서버(받는 서비스)를 맡는 주문·운영 관제 담당. 받는 서비스 · 보내는 도구는 `pc/log_ingest`에 있습니다(설치 · 실행은 [`pc/log_ingest/README.md`](../pc/log_ingest/README.md))
-- **코드가 있는 브랜치:**
-  - `comm_log` 라이브러리와 브리지 · central에 붙인 코드는 `feat/sprint6-order-manage`에만 있습니다. `dev`에는 PR 병합 뒤 들어갑니다(fleet 개발 요청의 계획: 12-10 PR, 12-11 병합).
-  - 이 문서와 로그 DB · 기록 노드(`design/logdb`, `pc/log_recorder`)는 `feat/logdb-dev`에 있고, `dev`에는 PR 병합 뒤 들어갑니다.
-  - 그래서 이 브랜치에서는 `comm_log` 코드 · 시험 · 안내 절이 열리지 않습니다. 그런 곳은 링크 없이 경로만 적고 "(`feat/sprint6-order-manage`, `dev` 병합 뒤)"를 붙였습니다.
+- **코드가 있는 브랜치:** 모두 팀 `dev`에 있습니다(12-14 확인). `comm_log` 라이브러리와 브리지 · central에 붙인 코드는 #57 `7181a00`(12-10), 이 문서와 로그 DB · 기록 노드 · 받는 서비스 · 보내는 도구(`design/logdb`, `pc/log_recorder`, `pc/log_ingest`)는 #59 `ab63030`(12-10)으로 들어갔습니다. v0.2까지는 두 브랜치에 나뉘어 있어 경로만 적은 곳이 있었습니다.
+- **12-14 상태:** 12-14 Gazebo 보충 시험(T-06)에서 관제 PC의 토픽 기록과 브리지 통신 기록이 로그 DB에 쌓였습니다(`reports/스프린트_6회차/연동_테스트_보고서.md`). fleet `Report*` 줄은 아직 코드에 없고 7회차로 넘겼습니다(TT-103). 0-1 · 0-2의 "지금(12-12 전)"은 12-10 기준 기록입니다.
 - **원칙:** 설계안의 스케치와 코드가 다르면 코드가 맞습니다. 줄 번호는 바뀌기 쉬워 함수 · 파일 이름으로 적습니다. 근거 문서는 6-1에 모았습니다.
 - **상태 표시:**
 
@@ -20,13 +18,13 @@
   | 제안 | 확정 전입니다. 설계안 CL 항목의 제안이거나, 이 문서가 낸 안(`제안(이 문서)`)입니다 |
   | 아직 안 만듦(시험 뒤) | 12-12 시험 뒤에 만듭니다 |
 
-(v0.2: 받는 서비스 · 보내는 도구 · `comm_log` 표는 `feat/logdb-dev`의 `pc/log_ingest` · `design/logdb`에 있습니다. `dev`에는 PR 병합 뒤 들어갑니다.)
+(v0.2: 받는 서비스 · 보내는 도구 · `comm_log` 표는 `pc/log_ingest` · `design/logdb`에 있습니다. v0.3: 모두 `dev`에 있음.)
 
 **번호 · 낱말:** 이 문서는 다른 문서의 번호를 씁니다. 처음 보는 번호는 아래 표로 찾습니다. 설계안을 열지 않아도 읽히도록, 필요한 결정은 본문에 문장으로 풀어 적었습니다.
 
 | 번호 · 낱말 | 뜻 | 원본 |
 |---|---|---|
-| 설계안 | 「통신 로그 기록 설계안」 v0.7. `reports/스프린트_6회차/통신-로그-기록-설계안.md`(`feat/sprint6-order-manage`에 v0.6이 커밋돼 있고 v0.7은 커밋 전. `feat/logdb-dev`에는 없음) | |
+| 설계안 | 「통신 로그 기록 설계안」 v0.8. [`reports/스프린트_6회차/통신-로그-기록-설계안.md`](../reports/스프린트_6회차/통신-로그-기록-설계안.md) | |
 | 설계안 3-7 등 | 설계안의 절 번호입니다. 이 문서의 절 번호(1-1 ~ 6-2)와 다릅니다. 이 문서에서는 늘 "설계안"을 붙여 씁니다 | |
 | `CL-nn` | 설계안의 검토 항목 번호. 예: CL-01 "12-12까지 jsonl 파일까지만", CL-12 "로그 서버 연결은 HTTP + JWT" | 설계안 5장 |
 | `K-n` | 설계안의 "아직 확인하지 못한 사실". K-1 = 중복 방지가 INSERT만 가진 계정으로 되는지, K-8 = 받는 서비스 포트를 어디에만 열지 | 설계안 6-1 |
@@ -60,15 +58,15 @@ fleet PC의 키 쌍은 **12-12 시험 뒤에** 만듭니다. 만드는 법은 `p
 
 | 무엇 | 상태 | 코드 · 문서 위치 | 언제 |
 |---|---|---|---|
-| `comm_log` 라이브러리(줄 만들기 · 쓰기 스레드 · jsonl · LOST 정리) | 있음(코드) | `pc/fleet_core/fleet_core/common/comm_log.py` (`feat/sprint6-order-manage`, `dev` 병합 뒤) | 지금 |
-| 브리지에 붙임(`submit_trip` · 관리 명령 · `set_run_mode`) | 있음(코드) | `pc/service_bridge/service_bridge/ros/{dispatcher,command_sender,run_mode_sender}.py` (〃) | 지금 |
-| central에 붙임(`list_board_trips`) | 있음(코드) | `pc/central/central/central_node.py` (〃) | 지금 |
+| `comm_log` 라이브러리(줄 만들기 · 쓰기 스레드 · jsonl · LOST 정리) | 있음(코드) | `pc/fleet_core/fleet_core/common/comm_log.py` | 지금 |
+| 브리지에 붙임(`submit_trip` · 관리 명령 · `set_run_mode`) | 있음(코드) | `pc/service_bridge/service_bridge/ros/{dispatcher,command_sender,run_mode_sender}.py` | 지금 |
+| central에 붙임(`list_board_trips`) | 있음(코드) | `pc/central/central/central_node.py` | 지금 |
 | jsonl 기록(노드마다 실행마다 새 파일) | 있음(코드) | 기본 `~/iponic_logs/comm/` | 지금 |
 | fleet `Report*` 줄(`hello` · `report_trip` · `report_order` · `report_command`) | 아직 코드에 없음. 넣기로 정함(F-23 · CL-05, 12-09) | `pc/fleet_manager/fleet_manager/fleet_manager_node.py` `_flush_reports`. 주문·운영 관제 담당이 작은 PR로 넣고 fleet 담당이 리뷰 | 12-11 병합 순서의 끝 |
 | fleet → 로봇 관리 명령 · `set_mode` 줄 | 12-12 필수에서 뺌(CL-03, 정함 12-08). RQ-F8이 끝났을 때만 붙임 | `fleet_manager_node.py`, `robot_calls.py` | 시험 뒤 |
-| 로그 DB · 기록 노드(`log_recorder`, 토픽 기록) | 있음(코드). `comm_log`와는 별개 | `design/logdb/`, `pc/log_recorder/` (`feat/logdb-dev`) | 지금 |
+| 로그 DB · 기록 노드(`log_recorder`, 토픽 기록) | 있음(코드). `comm_log`와는 별개 | `design/logdb/`, `pc/log_recorder/` | 지금 |
 | 로그 서버 연결 방식 HTTP + JWT | 정함(CL-12, 12-09) | 설계안 3-7, 이 문서 3장 | |
-| 받는 서비스 · 보내는 도구 · DB `comm_log` 표 | 있음(`pc/log_ingest`, `design/logdb/migrations/002_comm_log.sql`) (`feat/logdb-dev`, `dev` 병합 뒤). 요청 경로 · 포트 · 응답은 3-1 | [`pc/log_ingest/README.md`](../pc/log_ingest/README.md) | 지금 |
+| 받는 서비스 · 보내는 도구 · DB `comm_log` 표 | 있음(`pc/log_ingest`, `design/logdb/migrations/002_comm_log.sql`). 요청 경로 · 포트 · 응답은 3-1 | [`pc/log_ingest/README.md`](../pc/log_ingest/README.md) | 지금 |
 | CL-07 ~ CL-10(`comm_log` 표의 SQL은 위 줄에 있음) | 제안(SQL은 구현됨, 보관 기간 · 받는 쪽 기록 등은 아직 제안) | 설계안 5장, 설계안 3-7 | |
 
 12-12 시험에서는 **관제 PC의 브리지 · central 기록만** 실제로 보냅니다(등록 이름 `control`, 사용자 2026-12-10). fleet PC는 시험 뒤 **자기 키로 직접** 보냅니다(`--once`, 12-27 전). 파일을 옮겨 `control`로 보내지 않습니다(3-6).
@@ -246,7 +244,7 @@ cd pc/fleet_core && PYTHONPATH=. python3 -m pytest test/test_comm_log.py test/te
 
 붙이는 모양은 넷입니다: 생성자에서 `CommLog` 한 번 · `service_is_ready` 자리에 `ready` · `call_async` 뒤 `sent` · 버린 뒤 `dropped`. 그리고 `destroy_node`에서 `close`.
 
-**브리지에 붙은 실제 코드**(`pc/service_bridge/service_bridge/ros/dispatcher.py`, `feat/sprint6-order-manage`). `BridgeNode`가 `CommLog(self, mode=lambda: self._mode)`로 하나를 만들어 `comm=`으로 넘깁니다. 브리지의 `_mode`는 시작 파라미터 `mode`(NORMAL · TEST, 필수)라 `UNKNOWN`이 되지 않습니다.
+**브리지에 붙은 실제 코드**(`pc/service_bridge/service_bridge/ros/dispatcher.py`). `BridgeNode`가 `CommLog(self, mode=lambda: self._mode)`로 하나를 만들어 `comm=`으로 넘깁니다. 브리지의 `_mode`는 시작 파라미터 `mode`(NORMAL · TEST, 필수)라 `UNKNOWN`이 되지 않습니다.
 
 ```python
 if not self._comm.ready(self._client, "submit_trip"):        # service_is_ready 자리
@@ -338,7 +336,7 @@ self._comm.sent(future, _NAME[send.kind],
 
 ## 2. 기록 파일 읽기와 확인
 
-상태: 파일 쓰기는 **있음(코드, `feat/sprint6-order-manage`)**입니다. 2-4의 명령은 표본 파일(브리지 · central 두 노드, 가짜 호출)로 돌려 본 것입니다. 결과 숫자는 표본 값입니다.
+상태: 파일 쓰기는 **있음(코드)**입니다. 2-4의 명령은 표본 파일(브리지 · central 두 노드, 가짜 호출)로 돌려 본 것입니다. 결과 숫자는 표본 값입니다.
 
 ### 2-1. 파일 이름 · 머리 줄
 
@@ -761,20 +759,20 @@ PyJWT로 서명 · 확인하는 예는 부록 A에 있습니다(받는 서비스
 
 ### 6-1. 근거 문서
 
-링크는 이 브랜치(`feat/logdb-dev`)에 있는 것만 걸었습니다.
+모두 `dev`에 있습니다(v0.3).
 
 | 문서 | 위치 | 무엇을 볼 때 |
 |---|---|---|
-| `comm_log.py` | `pc/fleet_core/fleet_core/common/comm_log.py` (`feat/sprint6-order-manage`, `dev` 병합 뒤) | 실제 함수 모양 · 동작. 설계안과 다르면 이쪽이 맞음 |
-| 라이브러리 시험 | `pc/fleet_core/test/test_comm_log.py` · `test_comm_loss_policy.py` (〃) | 동작 시험, 시험용 인자 |
-| 실제 붙인 곳 | `pc/service_bridge/service_bridge/ros/{bridge_node,dispatcher,command_sender,run_mode_sender}.py`, `pc/central/central/central_node.py` (〃) | 붙이는 모양 |
-| 서비스 브리지 안내 "통신 로그" 절 | `pc/service_bridge/README.md` (〃. 이 브랜치의 같은 파일에는 이 절이 없음) | 파라미터 · 칸 · `result` 요약 |
-| fleet 개발 요청 사람용 · AI용 | `reports/스프린트_6회차/개발요청_fleet_시험모드_재시작복구_2026-12-07_사람용.md` · `…_AI용.md` 12판(2026-12-09, `feat/sprint6-order-manage` 기준. 이 브랜치에는 8판이 있어 F-23 · F-24가 없음) | RQ-F9(AI용에 `Report*` 자리 표), F-17 · F-23 · F-24 |
-| 설계안 | `reports/스프린트_6회차/통신-로그-기록-설계안.md` v0.7(커밋 전. `feat/sprint6-order-manage`에 v0.6 커밋. 이 브랜치에는 없음) | 칸 · `result`(설계안 3-3 · 3-4), 붙이는 자리(설계안 3-5), 서버 쪽 · HTTP + JWT(설계안 3-7), 해석(설계안 3-8), CL(설계안 5장), K · 확인 목록(설계안 6장) |
-| [통신 규칙](설계/통신_규칙.md) | 이 브랜치 | IR-31 · IR-40 · IR-41 · IR-42 · IR-55 |
-| [로그 DB 안내](../design/logdb/README.md) · [기록 노드 안내](../pc/log_recorder/README.md) | 이 브랜치 | 로그 DB 접속 · 비밀번호 · 다른 PC에서 읽기, 기록 노드 실행 |
-| 로그 DB 질의 | `tools/logdb/queries/01_topic_counts.sql` ~ `06_disk.sql` (이 브랜치) | 2-5의 질의 `04` |
-| [로그 기록 서비스 기술 조사](설계/로그_기록_서비스_기술_조사.md) · [설계 검토 사항](설계/설계_검토_사항.md) | 이 브랜치 | LG-nn · Q-22 |
+| `comm_log.py` | `pc/fleet_core/fleet_core/common/comm_log.py` | 실제 함수 모양 · 동작. 설계안과 다르면 이쪽이 맞음 |
+| 라이브러리 시험 | `pc/fleet_core/test/test_comm_log.py` · `test_comm_loss_policy.py` | 동작 시험, 시험용 인자 |
+| 실제 붙인 곳 | `pc/service_bridge/service_bridge/ros/{bridge_node,dispatcher,command_sender,run_mode_sender}.py`, `pc/central/central/central_node.py` | 붙이는 모양 |
+| 서비스 브리지 안내 "통신 로그" 절 | `pc/service_bridge/README.md` | 파라미터 · 칸 · `result` 요약 |
+| fleet 개발 요청 사람용 · AI용 | `reports/스프린트_6회차/개발요청_fleet_시험모드_재시작복구_2026-12-07_사람용.md` · `…_AI용.md` 17판(`dev`. F-23 · F-24는 9판에 제안, 10판에 정함) | RQ-F9(AI용에 `Report*` 자리 표), F-17 · F-23 · F-24 |
+| 설계안 | [`reports/스프린트_6회차/통신-로그-기록-설계안.md`](../reports/스프린트_6회차/통신-로그-기록-설계안.md) v0.8 | 칸 · `result`(설계안 3-3 · 3-4), 붙이는 자리(설계안 3-5), 서버 쪽 · HTTP + JWT(설계안 3-7), 해석(설계안 3-8), CL(설계안 5장), K · 확인 목록(설계안 6장) |
+| [통신 규칙](설계/통신_규칙.md) | `dev` | IR-31 · IR-40 · IR-41 · IR-42 · IR-55 |
+| [로그 DB 안내](../design/logdb/README.md) · [기록 노드 안내](../pc/log_recorder/README.md) | `dev` | 로그 DB 접속 · 비밀번호 · 다른 PC에서 읽기, 기록 노드 실행 |
+| 로그 DB 질의 | `tools/logdb/queries/01_topic_counts.sql` ~ `06_disk.sql` (`dev`) | 2-5의 질의 `04` |
+| [로그 기록 서비스 기술 조사](설계/로그_기록_서비스_기술_조사.md) · [설계 검토 사항](설계/설계_검토_사항.md) | `dev` | LG-nn · Q-22 |
 
 ### 6-2. 판 기록
 
@@ -782,6 +780,7 @@ PyJWT로 서명 · 확인하는 예는 부록 A에 있습니다(받는 서비스
 |---|---|---|
 | 2026-12-09 | v0.1 | 첫 판(작성자 4명 · 검토자 2명 검토 반영) |
 | 2026-12-10 | v0.2 | 로그 서버 있음(`pc/log_ingest`): 요청 경로 · 포트 8090 · 응답 · 오류 코드, `ts` 지난 15일, fleet 보내기 12-27 전, 줄 기준 고르기, 12-12는 관제 PC 기록만 실제로 보냄(3-6 · 0-1 · 0-2 고침) |
+| 2026-12-14 | v0.3 | 코드 위치를 `dev`로(#57 `7181a00` · #59 `ab63030`): 머리 "코드가 있는 브랜치", 12-14 상태 줄(T-06 성공, `Report*` 줄 TT-103 7회차), 번호 표 설계안 v0.8, 0-2 위치 칸, 1-7 · 2-4 위치, 6-1 근거 문서 위치 · 판. 동작 설명은 바꾸지 않음 |
 
 ---
 
