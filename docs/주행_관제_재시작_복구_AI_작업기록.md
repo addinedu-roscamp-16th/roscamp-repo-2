@@ -181,7 +181,7 @@ fleet 개발 요청 16판(12-14 17판에서 병합 상태 반영) 경로: `dev`�
 |---|---|---|---|
 | `pc/service_bridge/test/test_reject_reason_text.py` | ④ `6747a7e` | `fleet_core/common/commands.py`의 `REJECT_*` · `FORCE_*` 값 ⊆ contract `request_rejected` ⊆ 웹 `REJECT_REASON_TEXT` 열쇠 | `NOT_STOPPED` 글을 지움 → 실패 |
 | `pc/fleet_core/test/test_contract.py` `test_every_bridge_alert_code_is_emitted_by_the_fleet_at_warn_or_above` | ⑤ (커밋은 이 문서와 같은 묶음) | 브리지 `ALERT_CODES` 코드마다 fleet 소스에 `"WARN"` · `"ERROR"` 수준으로 내는 곳이 있음(글자 그대로 또는 같은 값 상수, `SWAP_FAILED`는 `_CODES` · `failed_code`) | `COMM_LOST`를 INFO로 → 실패 |
-| `pc/fleet_core/test/test_hold_buttons_seam.py` | `test/it-1212`만(②와 ④가 둘 다 있어야 돔). ② · ④가 `dev`에 들어간 뒤 작은 후속 PR로 옮김 | 웹 버튼 사례 `hold_buttons_cases.json`의 떨어진 보류마다 (1) 보이는 버튼 가운데 주문 코어가 받는 것이 하나 이상, (2) 보이는 버튼마다 받히는 경우가 하나 이상. 치움 · 격리로 생긴 운반 중이 아니던 보류는 `uncertain` 0과 1을 모두 따짐 | 운반 중 0개 → [강제 출고 처리] 사례 → 실패 |
+| `pc/fleet_core/test/test_hold_buttons_seam.py` | `test/it-1212` `dd9c754`(②와 ④가 둘 다 있어야 돔). ② · ④ 병합 뒤 12-14 후속 PR(`test/c01-hold-buttons-seam`)로 `dev`에 옮김(내용 그대로) | 웹 버튼 사례 `hold_buttons_cases.json`의 떨어진 보류마다 (1) 보이는 버튼 가운데 주문 코어가 받는 것이 하나 이상, (2) 보이는 버튼마다 받히는 경우가 하나 이상. 치움 · 격리로 생긴 운반 중이 아니던 보류는 `uncertain` 0과 1을 모두 따짐 | 운반 중 0개 → [강제 출고 처리] 사례 → 실패 |
 
 **메모리 상태 점검** (에이전트가 코드 읽기와 `FleetManager`를 직접 부른 재현으로 판정. 결과는 16판 F-36 ~ F-40)
 
@@ -244,6 +244,18 @@ IFP_PG_DSN=service=ifp_test_admin ~/venv/iponic/bin/python -m pytest design/db/t
 | contract 대조 `tools/ci/check_contract.py` | 통과 |
 | 브리지 (ROS 없이) | 580 passed, 12 skipped. ④ 단독 556 passed, 12 skipped |
 | 화면 JS | 158 |
+
+12-14 병합 뒤 `dev` `2f6731b` (CI `ros` 작업은 `ci-ros` 라벨이 있어야 돌아 #63 ~ #66에서 돌지 않았고, #64 · #65는 `dev`가 아닌 브랜치로 병합돼 CI가 돌지 않았습니다. 그래서 이 PC에서 `dev`를 따로 빌드해 도메인 71 · localhost만으로 돌렸습니다):
+
+| 시험 | 결과 |
+|---|---|
+| CI(`2f6731b`) | changes · lint · pytest 통과, ros 건너뜀. pytest에서 fleet_core 2418 passed, 5 xfailed · 브리지(DB) 580 passed, 12 skipped · DB 159 passed |
+| fleet_manager (`colcon test`) | 515 passed |
+| fake_robots (`colcon test`) | 952 passed, 3 skipped |
+| central (`colcon test`) | 41 passed |
+| pode_fsm (`colcon test`) | 754개 중 1 failed, 6 skipped. 실패는 `test_ros_no_motion.py` `test_zone_goals_give_the_same_sequences_as_fake_pode`: 같은 Dock 목표에 실물 `no_motion`은 `IDLE → DOCKING → DOCKED`, 가짜 Pode는 `IDLE → DOCKING → IDLE`(결과 False). #61(`acaece9`)부터 가짜 Pode가 도크 앞 자리에서 마커를 보지 못하면 도킹을 실패로 끝내는데, 이 시험은 그 자리에 가지 않고 `dock_id="WORK"`를 보냄. 따로 세 번 돌려도 세 번 실패. #63 ~ #66은 `pode/` · `sim/`을 바꾸지 않음 |
+| 버튼 이음매 (`dev`에 파일을 얹어) | 25 passed |
+| 화면 JS (`node --test test/`) | 5개 파일 통과 |
 
 ### 3-1. 이 PC 예행 연습 (12-11, `test/it-1212` `d46f50d`)
 
@@ -327,7 +339,8 @@ IFP_PG_DSN=service=ifp_test_admin ~/venv/iponic/bin/python -m pytest design/db/t
 - Q-29: 끝 보고 `LATE_REPORT` 정리 방법(열림).
 - F-22: 팔 ERROR 뒤 늦은 결과의 확인된 수(C-01 범위 밖).
 - F-36(치움 · 격리 · 락 표시), F-38(지도에 못 오른 Pode가 fleet 전체를 멈춤), F-39(모드 전환 리셋 뒤 도크 붙잡기), F-40(그 밖 낮음): 12-12 뒤 fleet 담당과 정함. F-37은 ③에서 고쳐 리뷰 요청.
-- 버튼 이음매 시험(`test_hold_buttons_seam.py`)을 `dev`로 옮기는 후속 PR. ② · ④가 12-14에 병합돼 이제 옮길 수 있습니다(지금은 `test/it-1212`에만 있음).
+- 버튼 이음매 시험(`test_hold_buttons_seam.py`): 12-14 후속 PR(`test/c01-hold-buttons-seam`)로 옮김. 이 PR이 `dev`에 들어가면 끝납니다.
+- `pode_fsm` `test_ros_no_motion.py` `test_zone_goals_give_the_same_sequences_as_fake_pode` 실패(3장 12-14 표). #61 뒤부터 실패, C-01과 무관. fleet 담당과 정함.
 - 강제 입력의 웹 API(스웨거용)는 없음. 추가 여부 미정(12-11).
 - fleet 개발 요청 문서와 로드맵에 PR별 상태를 적는 일(설계 6장 "각 PR이 들어갈 때"). 로드맵과 fleet 개발 요청 문서(17판) 모두 12-14 6회차 마무리 개정에서 적음.
 
@@ -342,4 +355,4 @@ IFP_PG_DSN=service=ifp_test_admin ~/venv/iponic/bin/python -m pytest design/db/t
 | v0.5 | 2026-12-11 | 2-7 새 절(이음매 시험 셋, 메모리 상태 점검 A ~ J와 F-37 ~ F-40, F-37 고침 · R-08 해결 · 16판 커밋), 2-3 ~ 2-6 커밋 번호, 3장 12-11 보완 뒤 결과, 6장 · 7장 |
 | v0.6 | 2026-12-11 | 4장 1번: 병합 방법(merge commit), CI 다시 돌리기, #66 충돌 다섯 파일과 푸는 법(재현 결과) |
 | v0.7 | 2026-12-11 | 3-1 이 PC 예행 연습(구성 · 명령 · 결과 · 확인 못 함) |
-| v0.8 | 2026-12-14 | ② ~ ⑤ 병합 반영. 머리: 기준 브랜치 `dev` `2f6731b`, 병합 PR · 커밋, 16판 위치. 2-2 ~ 2-5 제목에 병합 커밋, 4장 머리에 12-14 실제 병합 결과(12-11 주의는 기록으로 둠), 7장 코드 상태 칸 · 7회차로 넘긴 것 · 이음매 시험 후속 PR |
+| v0.8 | 2026-12-14 | ② ~ ⑤ 병합 반영. 머리: 기준 브랜치 `dev` `2f6731b`, 병합 PR · 커밋, 16판 위치. 2-2 ~ 2-5 제목에 병합 커밋, 4장 머리에 12-14 실제 병합 결과(12-11 주의는 기록으로 둠), 7장 코드 상태 칸 · 7회차로 넘긴 것 · 이음매 시험 후속 PR. 이어서 3장에 병합 뒤 `dev` 시험 결과(ROS 패키지 포함, `pode_fsm` 실패 1), 버튼 이음매 시험을 후속 PR `test/c01-hold-buttons-seam`로 옮김(2-7 표 · 7장) |
