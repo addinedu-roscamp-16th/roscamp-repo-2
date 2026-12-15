@@ -35,7 +35,7 @@ from rclpy.qos import qos_profile_sensor_data
 from rclpy.qos import QoSProfile, DurabilityPolicy, ReliabilityPolicy
 from rclpy.time import Time
 from tf2_ros import Buffer, TransformListener, TransformException
-from pode_avoidance.local_feasibility import local_route_exists, signed_footprint_distance
+from pode_avoidance.footprint_geometry import signed_footprint_distance
 
 
 # ==========================================
@@ -150,15 +150,8 @@ MAP_MATCH_RATIO = 0.7
 MAP_PROTRUSION_M = float(os.getenv('AMR_MAP_PROTRUSION_M', '0.035'))
 MAP_PROTRUSION_BEAMS = 3
 MAP_CONFIRM_SCANS = 3
-LIDAR_NEAR_LIMIT_M = 0.03
-LOCAL_CLEARANCE_M = 0.015
-LOCAL_LATERAL_M = float(os.getenv('AMR_MAX_LATERAL_M', '0.10'))
-LOCAL_FORWARD_M = float(os.getenv('AMR_MAX_FORWARD_M', '0.65'))
-LOCAL_PATH_M = float(os.getenv('AMR_MAX_PATH_M', '0.80'))
 # Only for the isolated one_pode scene. A real fleet zone grant must replace this.
 DEMO_ZONE_APPROVED = os.getenv('AMR_DEMO_ZONE_APPROVED', '0') == '1'
-ACTIVE_AVOID_STATES = frozenset((
-    'REPLAN', 'AVOID_TURN', 'AVOID_PASS', 'AVOID_ARC', 'ALIGN', 'RECOVERY'))
 
 print("OpenCV:", cv2.__version__)
 print("LiDAR-only avoidance")
@@ -273,8 +266,6 @@ class SensorFusion(Node):
         self.status_timer = self.create_timer(0.2, self.publish_status)
         self.avoid_state = 'FORWARD'
         self.handoff_reason = None
-        self.local_precheck_target = None
-        self.local_origin = None
         self.avoid_direction = 0.0
         self.avoid_started = 0.0
         self.last_dry_log = 0.0
@@ -286,12 +277,9 @@ class SensorFusion(Node):
         self.static_map = None
         self.scan_reference_cache = None
         self.pending_new = None
-        self.active_target_map = None
-        self.active_target_log_time = 0.0
         self.map_log_time = 0.0
         self.map_warning_time = 0.0
         self.map_tf_error = ''
-        self.near_limit_log_time = 0.0
         decision_log_path = os.getenv('AMR_DECISION_LOG')
         self.decision_log = open(decision_log_path, 'a', buffering=1) if decision_log_path else None
         if MAP_FILTER:
@@ -461,43 +449,6 @@ class SensorFusion(Node):
             kind = 'fixed'
         return (kind, ratio, nearest, closest_point, lidar_pose,
                 max_run, max_open_run, baseline)
-
-    def remember_target_map(self, candidate):
-        """Freeze a confirmed obstacle point in map coordinates before avoidance starts."""
-        point = min(candidate['cluster'], key=lambda item: item['distance'])
-        lidar_x, lidar_y, yaw_deg = candidate['map_match'][4]
-        bearing = math.radians(yaw_deg) + point['raw_angle']
-        distance = point['distance']
-        self.active_target_map = (
-            lidar_x + distance * math.cos(bearing),
-            lidar_y + distance * math.sin(bearing))
-
-    def continue_active_avoidance(self, scan, now):
-        """Keep the FSM active when the originally seen box leaves the front FOV."""
-        if self.avoid_state == 'BLOCKED':
-            self.publish_cmd(0.0, 0.0)
-            return
-        if self.active_target_map is None:
-            self.block_motion('Active avoidance lost its map target')
-            return
-        reference = self.map_reference(scan)
-        if reference is None:
-            self.publish_cmd(0.0, 0.0)
-            return
-        lidar_x, lidar_y, lidar_yaw = reference[5]
-        target_x, target_y = self.active_target_map
-        raw_angle = normalize_angle(math.atan2(target_y - lidar_y,
-                                               target_x - lidar_x) - lidar_yaw)
-        angle = lidar_to_robot_angle(raw_angle)
-        distance = math.hypot(target_x - lidar_x, target_y - lidar_y)
-        if now - self.active_target_log_time >= 1.0:
-            self.get_logger().info(
-                f'[TARGET OUT OF FOV] continue {self.avoid_state} '
-                f'target_map=({target_x:.3f},{target_y:.3f}) '
-                f'range={distance:.3f} angle={math.degrees(angle):.1f}')
-            self.active_target_log_time = now
-        # control_obstacle checks the complete current LiDAR scan for every motion.
-        self.control_obstacle(angle, distance)
 
     def destroy_node(self):
         if self.decision_log is not None:
@@ -849,16 +800,10 @@ class SensorFusion(Node):
         self.block_motion('No safe translation recovery')
 
     def block_motion(self, reason):
-        if MAP_FILTER and self.active_target_map is not None and reason in (
-                'Recovery limit reached', 'No safe translation recovery',
-                'Avoidance timeout', 'No odometry progress for 8 s',
-                'Total plan limit reached'):
-            self.require_handoff('LOCAL_AVOIDANCE_FAILED', self.active_target_map)
-            return
         if self.avoid_state != 'BLOCKED':
             self.get_logger().warn(f'[BLOCKED] {reason}')
         self.avoid_state = 'BLOCKED'
-        self.set_status('FAILED', reason, self.active_target_map)
+        self.set_status('FAILED', reason)
         self.avoid_direction = 0.0
         self.publish_cmd(0.0, 0.0)
 
@@ -976,27 +921,6 @@ class SensorFusion(Node):
         if self.decision_log is not None:
             self.decision_log.write(json.dumps(self.status_report) + '\n')
 
-    def precheck_local_route(self, candidate, scan):
-        """Check a confirmed target once before the existing avoidance FSM starts."""
-        if not DEMO_ZONE_APPROVED:
-            return False, 'ZONE_UNAVAILABLE', 0
-        if self.static_map is None:
-            return False, 'MAP_UNAVAILABLE', 0
-        if not self.sensors_ready():
-            return False, 'SENSOR_OR_ODOM_STALE', 0
-        reference = self.map_reference(scan)
-        if reference is None:
-            return False, 'TF_UNAVAILABLE', 0
-        lidar_x, lidar_y, lidar_yaw = reference[5]
-        points = [(lidar_x + item['distance'] * math.cos(lidar_yaw + item['raw_angle']),
-                   lidar_y + item['distance'] * math.sin(lidar_yaw + item['raw_angle']))
-                  for item in candidate['cluster']]
-        info, _, _, cells = self.static_map
-        return local_route_exists(
-            info, cells, reference[5], points, clearance_m=LOCAL_CLEARANCE_M,
-            lateral_m=LOCAL_LATERAL_M, max_forward_m=LOCAL_FORWARD_M,
-            max_path_m=LOCAL_PATH_M)
-
     def request_replan(self, reason):
         self.publish_cmd(0, 0)
         if self.avoid_state in ('AVOID_TURN','ALIGN') and reason == 'Rotation blocked':
@@ -1044,14 +968,6 @@ class SensorFusion(Node):
             self.publish_cmd(0, 0)
             return
         x,y,yaw,_ = self.odom
-        if self.local_origin is not None:
-            ox, oy, oh = self.local_origin
-            dx, dy = x - ox, y - oy
-            lateral = -math.sin(oh) * dx + math.cos(oh) * dy
-            forward = math.cos(oh) * dx + math.sin(oh) * dy
-            if abs(lateral) > LOCAL_LATERAL_M or not -.12 <= forward <= LOCAL_FORWARD_M:
-                self.require_handoff('OUTSIDE_LOCAL_ENVELOPE', self.active_target_map)
-                return
         if self.reference_yaw is None:
             self.reference_yaw = yaw
         state = self.avoid_state
@@ -1186,11 +1102,11 @@ class SensorFusion(Node):
                 else:
                     self.get_logger().info(f'[ALIGN DONE] error={math.degrees(err):.1f} deg')
                     if self.rejoin_pose is None:
-                        self.require_handoff('REJOIN_UNAVAILABLE', self.active_target_map)
+                        self.require_handoff('REJOIN_UNAVAILABLE')
                         return
                     reference = self.map_reference(self.scan_data)
                     if reference is None:
-                        self.require_handoff('REJOIN_TF_UNAVAILABLE', self.active_target_map)
+                        self.require_handoff('REJOIN_TF_UNAVAILABLE')
                         return
                     lx, ly, lidar_yaw = reference[5]
                     base_yaw = normalize_angle(lidar_yaw - math.pi)
@@ -1210,9 +1126,6 @@ class SensorFusion(Node):
                         return
                     self.avoid_state = 'FORWARD'
                     self.control_phase = 'FINISHED'
-                    self.active_target_map = None
-                    self.local_origin = None
-                    self.local_precheck_target = None
                     self.set_status('DONE')
                     self.get_logger().info('[AVOID COMPLETE] pass and heading alignment finished')
                 return
@@ -1517,17 +1430,6 @@ class SensorFusion(Node):
             return
 
         scan = self.scan_data
-        near_limit = max(LIDAR_NEAR_LIMIT_M, scan.range_min) + 0.005
-        near_returns = [distance for distance in scan.ranges
-                        if math.isfinite(distance) and 0.0 < distance <= near_limit]
-        if near_returns:
-            if now - self.near_limit_log_time >= 1.0:
-                self.get_logger().warn(
-                    f'[LIDAR NEAR LIMIT] stop: reported_min={min(near_returns):.3f} m '
-                    f'measurement_floor={near_limit:.3f} m count={len(near_returns)}')
-                self.near_limit_log_time = now
-            self.publish_cmd(0.0, 0.0)
-            return
         clusters = self.extract_lidar_clusters(scan)
 
         if not clusters:
@@ -1538,14 +1440,10 @@ class SensorFusion(Node):
             if self.person_stop_active:
                 self.publish_cmd(0.0, 0.0)
                 return
-            if MAP_FILTER:
-                if self.control_phase == 'STARTED' and (
-                        self.avoid_state in ACTIVE_AVOID_STATES or self.avoid_state == 'BLOCKED'):
-                    self.continue_active_avoidance(scan, now)
-                else:
-                    self.publish_cmd(0.0, 0.0)
-            else:
+            if self.control_phase == 'STARTED':
                 self.obstacle_lost()
+            else:
+                self.publish_cmd(0.0, 0.0)
             return
 
         # 각 군집의 거리와 방향 계산
@@ -1635,12 +1533,9 @@ class SensorFusion(Node):
         # 타깃 연속성 기반 장애물 선택
         # ==================================
 
-        # Once this node owns motion and has selected the new obstacle, control
-        # each fresh scan with the original geometric checks. Full map raycasting
-        # takes longer than the 0.3 s command watchdog in Gazebo and must not
-        # interleave zero commands with an active turn or arc.
-        if MAP_FILTER and not (self.control_phase == 'STARTED' and
-                               self.avoid_state in ACTIVE_AVOID_STATES):
+        # Map classification is only used to request control for a new object.
+        # After START, the original LiDAR avoidance drives without map gates.
+        if MAP_FILTER and self.control_phase != 'STARTED':
             classified = []
             for candidate in obstacle_candidates:
                 result = self.classify_cluster(candidate['cluster'], scan)
@@ -1717,15 +1612,11 @@ class SensorFusion(Node):
                 return
             obstacle_candidates = new_candidates
             if not obstacle_candidates:
-                if self.control_phase == 'STARTED' and (
-                        self.avoid_state in ACTIVE_AVOID_STATES or self.avoid_state == 'BLOCKED'):
-                    self.continue_active_avoidance(scan, now)
-                else:
-                    self.previous_target_angle = None
-                    self.previous_target_distance = None
-                    self.filtered_angle = None
-                    self.filtered_distance = None
-                    self.publish_cmd(0.0, 0.0)
+                self.previous_target_angle = None
+                self.previous_target_distance = None
+                self.filtered_angle = None
+                self.filtered_distance = None
+                self.publish_cmd(0.0, 0.0)
                 return
 
         # 가장 가까운 장애물
@@ -1875,24 +1766,6 @@ class SensorFusion(Node):
         self.target_valid = True
 
         # YOLO 클래스와 관계없이 LiDAR 장애물의 각도/거리로 회피
-        if (MAP_FILTER and self.control_phase == 'STARTED' and
-                self.avoid_state == 'FORWARD' and
-                obstacle_distance <= AVOID_DISTANCE):
-            self.remember_target_map(selected_obstacle)
-            target = self.active_target_map
-            if (self.local_precheck_target is None or
-                    math.dist(target, self.local_precheck_target) > 0.08):
-                ok, reason, expanded = self.precheck_local_route(selected_obstacle, scan)
-                self.get_logger().info(
-                    f'[LOCAL PRECHECK] result={reason} expanded={expanded} '
-                    f'clearance={LOCAL_CLEARANCE_M:.3f} m '
-                    f'lateral_limit={LOCAL_LATERAL_M:.3f} m')
-                if not ok:
-                    self.require_handoff(reason, target, expanded)
-                    return
-                self.local_precheck_target = target
-                if self.odom is not None:
-                    self.local_origin = self.odom[:3]
         if self.control_phase != 'STARTED':
             return
         self.control_obstacle(obstacle_angle, obstacle_distance)

@@ -423,7 +423,6 @@ def pode(ns: str, x, y, yaw, *, nav_map: str, nav_map_fine: str, keepout_mask: s
                             additional_env={"AMR_ENABLE_MOTION": "1",
                                             "AMR_EXTERNAL_SELECTOR_READY": "true",
                                             "AMR_DEMO_ZONE_APPROVED": "1",
-                                            "AMR_MAX_LATERAL_M": "0.17",
                                             "AMR_CMD_TOPIC": "cmd_vel_avoid"}))
     if rviz:
         actions.append(Node(package="rviz2", executable="rviz2", namespace=ns, output="log",

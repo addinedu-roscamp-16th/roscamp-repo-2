@@ -28,7 +28,6 @@ def _node(context):
             'AMR_EXTERNAL_SELECTOR_READY': value('external_selector_ready'),
             'AMR_CMD_TOPIC': topic,
             'AMR_DEMO_ZONE_APPROVED': value('isolated_zone_approved'),
-            'AMR_MAX_LATERAL_M': value('max_lateral_m'),
         },
     )]
 
@@ -38,7 +37,7 @@ def generate_launch_description():
         'namespace': 'pode1', 'use_sim_time': 'false',
         'enable_motion': '0', 'cmd_topic': 'cmd_vel_avoid',
         'external_selector_ready': 'false',
-        'isolated_zone_approved': '0', 'max_lateral_m': '0.10',
+        'isolated_zone_approved': '0',
     }
     return LaunchDescription([
         *(DeclareLaunchArgument(k, default_value=v) for k, v in defaults.items()),
