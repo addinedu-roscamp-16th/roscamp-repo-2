@@ -19,7 +19,7 @@ PLACED = "placed"  # Gazebo가 성공이라고 답함
 SKIPPED = "skipped"  # 호출 전에 로봇이 가까워져 보내지 않음
 UNKNOWN = "unknown"  # 분명한 답이 없음(상자가 있을 수도 없을 수도)
 TOP_KEYS = {"repeat_every_s", "size_m", "obstacles"}
-ENTRY_KEYS = {"at_s", "link", "fraction", "duration_s"}
+ENTRY_KEYS = {"at_s", "link", "fraction", "lateral_m", "duration_s"}
 REQUIRED_KEYS = {"at_s", "link", "duration_s"}
 
 
@@ -108,7 +108,10 @@ def _entry(raw, i: int, site) -> Obstacle:
     # 상자는 바닥 위 선분에 놓이므로 어느 방향 연결이든 있으면 된다
     if site.edge(*edge) is None and site.edge(*edge[::-1]) is None:
         raise ScheduleError(f"{where}: link {edge[0]}->{edge[1]} is not on the map")
-    return Obstacle(at_s, edge, fraction, duration_s, *edge_point(site, edge, fraction))
+    lateral = _number(raw.get("lateral_m", 0.0), f"{where}.lateral_m")
+    x, y, yaw = edge_point(site, edge, fraction)
+    return Obstacle(at_s, edge, fraction, duration_s,
+                    x - lateral * math.sin(yaw), y + lateral * math.cos(yaw), yaw)
 
 
 def parse_schedule(data, site) -> Schedule:

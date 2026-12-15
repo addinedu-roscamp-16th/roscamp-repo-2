@@ -42,6 +42,13 @@ def test_parse_reads_repeat_and_size():
     assert schedule.size_m == (0.1, 0.2, 0.3)
 
 
+def test_lateral_offset_moves_box_perpendicular_to_its_link():
+    baseline = obstacles.parse_schedule({"obstacles": [entry()]}, SITE).obstacles[0]
+    shifted = obstacles.parse_schedule({"obstacles": [entry(lateral_m=0.06)]}, SITE).obstacles[0]
+    assert shifted.x - baseline.x == pytest.approx(-0.06 * math.sin(baseline.yaw))
+    assert shifted.y - baseline.y == pytest.approx(0.06 * math.cos(baseline.yaw))
+
+
 def test_an_edge_may_be_named_against_its_direction():
     """W->X_W는 Retreat 이음만이고 X_W->W는 work_in의 일부다. 어느 쪽이든 같은 바닥이다."""
     schedule = obstacles.parse_schedule({"obstacles": [entry(link=["X_W", "W"]),
@@ -83,6 +90,7 @@ def test_an_edge_may_be_named_against_its_direction():
     ({"obstacles": [entry(duration_s=math.inf)]}, "duration_s"),
     ({"obstacles": [entry(duration_s=math.nan)]}, "duration_s"),
     ({"obstacles": [entry(fraction=math.nan)]}, "fraction"),
+    ({"obstacles": [entry(lateral_m=math.nan)]}, "lateral_m"),
     ({"obstacles": [entry()], "repeat_every_s": math.nan}, "repeat_every_s"),
     ({"obstacles": [entry()], "size_m": [0.1, 0.1, math.inf]}, "size_m"),
 ])

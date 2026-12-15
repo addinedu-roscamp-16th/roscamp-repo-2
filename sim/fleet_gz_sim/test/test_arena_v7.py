@@ -525,18 +525,23 @@ def test_only_v7_has_nav_variant_maps():
             assert not (PKG / "maps" / f"arena_{layout}_{variant}.yaml").exists()
 
 
-def test_v7_corridor_box_keeps_one_box_in_the_middle_corridor_for_the_whole_run(site):
-    """가운데 통로 재현: v7_yard_mix의 상자 4와 같은 자리·크기, 한 번 놓고 판 내내 둔다. O_IN의 로봇은 놓기를 막지 않는다."""
+def test_v7_corridor_box_leaves_at_least_20_cm_on_one_side(site):
+    """상자가 경로를 가로막으면서 아래 진열대와의 통과 폭은 20 cm 이상이다."""
     from fleet_core.fleet_map.model import NAV_GOAL
-    from fleet_gz_sim.obstacles import Planner, load_schedule
-    mix = load_schedule(PKG / "obstacles" / "v7_yard_mix.yaml", site)
+    from fleet_gz_sim.obstacles import Planner, edge_point, load_schedule
     schedule = load_schedule(PKG / "obstacles" / "v7_corridor_box.yaml", site)
     [box] = schedule.obstacles
     assert box.edge == ("O_IN", "M_E") and box.fraction == 0.4
     assert site.edge(*box.edge).mode == NAV_GOAL
-    assert (box.x, box.y) == pytest.approx((0.904, 0.604))  # 12-14 O_IN (0.41, 0.64)에서 40 %(전 (0.952, 0.595))
-    assert (box.x, box.y) == pytest.approx((mix.obstacles[3].x, mix.obstacles[3].y))
-    assert schedule.size_m == mix.size_m
+    assert (box.x, box.y) == pytest.approx((0.908, 0.664), abs=0.001)
+    assert schedule.size_m == (0.08, 0.08, 0.25)
+    # 상자의 회전된 y 반폭과 지도 격자 1 cm를 포함한다.
+    half_y = 0.04 * (abs(math.sin(box.yaw)) + abs(math.cos(box.yaw)))
+    lower_shelf_top = max(y1 for x0, y0, x1, y1 in site.sim_shelves
+                          if x0 <= box.x <= x1 and y1 < box.y)
+    assert box.y - half_y - lower_shelf_top - 0.01 >= 0.20
+    _, path_y, _ = edge_point(site, box.edge, box.fraction)
+    assert box.y - path_y < half_y + 0.055  # 로봇 반폭: 경로 위 주행은 상자에 걸린다.
     # at_s는 시뮬 절대 시각이고 노드가 뜨기 전 항목은 건너뛴다
     assert box.at_s == 30, "sim_obstacles가 뜬 뒤"
     assert box.duration_s >= 1800

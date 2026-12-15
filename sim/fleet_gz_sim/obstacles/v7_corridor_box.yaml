@@ -1,5 +1,5 @@
-# 배치 v7 가운데 통로 재현: O_IN -> M_E의 0.4(약 (0.952, 0.595))에 0.08 x 0.08 상자를 한 번 놓고 1800 s 둔다.
+# 배치 v7 가운데 통로: 경로에서 상자를 왼쪽으로 6 cm 옮겨 아래쪽 통과 폭을 약 20 cm로 둔다.
 # at_s 30은 시뮬 절대 시각이라 첫 tick이 늦으면 건너뛴다. drive_check --wait-box로 상자가 놓인 뒤 출발시킨다.
 size_m: [0.08, 0.08, 0.25]
 obstacles:
-  - {at_s: 30, link: [O_IN, M_E], fraction: 0.4, duration_s: 1800}
+  - {at_s: 30, link: [O_IN, M_E], fraction: 0.4, lateral_m: 0.06, duration_s: 1800}
