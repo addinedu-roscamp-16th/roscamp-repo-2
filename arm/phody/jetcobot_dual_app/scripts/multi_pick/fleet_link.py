@@ -874,6 +874,8 @@ class FleetLink:
             handle.abort()
             return self._fill_result(goal, False, 0, NOT_READY)
         success, placed, reason, uncertain, missing_by = slot['result']
+        # 12-15 7회차 (12-10 잡기 실패 회신 5번): 결과보다 팔 상태를 먼저 한 번 보낸다(0.2 s 주기 밖 1회).
+        self.publish_arm_states()
         if isinstance(placed, dict):
             # 12-04 관제 K-I5-7: 결과 직전에 한 번 더 — 마지막 feedback placed = 결과 placed.
             # 팔은 마지막으로 보낸 feedback의 팔 · phase(움직이는 팔이 없으면 빈 값).

@@ -1659,7 +1659,9 @@ class MultiApp(sam.SAMYawApp):
             # resume (= U) or reset (= cancel -> C). Old (가) ending: backup 20261127_111434.
             return
         elif (not self.queue_started and not self.held_jobs and
-              self.motion_child is None and self.place_child is None):
+              self.motion_child is None and self.place_child is None and
+              all(state == 'idle' for state in self.work.arms.values())):
+            # 12-15 7회차 (12-10 잡기 실패 회신 4 · 5번): 두 팔이 IDLE이 된 뒤 결과를 보낸다.
             # 12-04 (관제 K-S1): 한 종류라도 모자라면 short.
             found_by = goal.get('found_by') or {}
             short = any(found_by.get(cls, 0) < n for cls, n in goal['need_by'].items())
@@ -1670,6 +1672,8 @@ class MultiApp(sam.SAMYawApp):
             failed = bool(goal.get('pick_failed'))
             dropped = bool(goal.get('dropped'))
             reason = ('PICK_FAILED' if failed else 'RECOGNITION_ERROR' if short else '')
+            # 12-15: 두 팔 IDLE을 스냅샷에 먼저 적어 fleet_link가 결과 직전에 그 상태를 발행하게 한다.
+            self._fleet_write_snapshot()
             self._fleet_end(not (short or failed or dropped), placed, reason,
                             missing_by=goal.get('short_missing'))
 

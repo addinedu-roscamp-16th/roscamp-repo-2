@@ -626,6 +626,20 @@ class AppFillTests(unittest.TestCase):
             self.assertEqual(app.fleet.finished, [(7,) + expected], (goal_change, app_change))
             self.assertIsNone(app.fleet_goal)
 
+    def test_end_waits_until_both_arms_idle(self):
+        # 12-15 7회차 (12-10 잡기 실패 회신 4 · 5번): 두 팔이 IDLE이 된 뒤 결과
+        app = self._app()
+        self._goal(app, placed_by={'chocolate_bar': 1}, pick_failed=True)
+        app.fleet_placed = 1
+        app.work.arms['left'] = 'placing'
+        app._fleet_check_goal_end()
+        self.assertEqual(app.fleet.finished, [])
+        self.assertIsNotNone(app.fleet_goal)
+        app.work.arms['left'] = 'idle'
+        app._fleet_check_goal_end()
+        self.assertEqual(app.fleet.finished, [(7, False, {'choco_bar': 1}, 'PICK_FAILED')])
+        self.assertEqual(app.fleet.snapshot.read()['arms'], {'left': 'idle', 'right': 'idle'})
+
     def test_hide_kind_drops_that_class(self):
         # 12-09 RQ-H5: forced hide_kind -> that class is not counted
         app = self._app()
@@ -1196,6 +1210,30 @@ class FillActionTests(TestDomain, unittest.TestCase):
         self.assertEqual(reply.result.reason, 'OUT_OF_STOCK')
         self.assertIn(('arm_left', 'PLACING', 1), feedback)
         self.assertIn(('arm_right', 'PICKING', 1), feedback)
+
+    def test_arm_states_published_before_result(self):
+        # 12-15 7회차: 결과 직전에 그때 스냅샷(두 팔 IDLE)으로 팔 상태를 한 번 보낸다
+        self.link.mode = {'arm_left': 'NORMAL', 'arm_right': 'NORMAL'}
+        order = []
+        real_publish, real_result = self.link.publish_arm_states, self.link._fill_result
+
+        def on_fill(command):
+            if command['type'] != 'fill':
+                return False
+            self.link.snapshot.write(dict(IDLE_SNAPSHOT, fleet_goal={'captured': True, 'placed': 2}))
+            self.link.finish_fill(command['goal'], False, 2, 'PICK_FAILED')
+            return True
+
+        with patch.object(self.link, 'publish_arm_states', side_effect=lambda: (
+                order.append(('state', self.link.read_snapshot()['arms'])), real_publish())), \
+                patch.object(self.link, '_fill_result', side_effect=lambda *a, **k: (
+                    order.append(('result', None)), real_result(*a, **k))[1]):
+            thread = self._fake_app(on_fill)
+            handle, _ = self._send()
+            reply = self._result(handle)
+            thread.join()
+        self.assertEqual(reply.result.reason, 'PICK_FAILED')
+        self.assertEqual(order, [('state', {'left': 'idle', 'right': 'idle'}), ('result', None)])
 
     def test_second_goal_while_running_is_not_ready(self):
         self.link.mode = {'arm_left': 'TEST', 'arm_right': 'TEST'}
