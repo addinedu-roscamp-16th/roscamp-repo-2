@@ -6,6 +6,8 @@ find_package(geometry_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(builtin_interfaces REQUIRED)
 rosidl_generate_interfaces(${PROJECT_NAME}
+      "msg/AvoidanceCandidate.msg"
+      "msg/AvoidanceState.msg"
       "msg/RobotState.msg"
       "msg/RobotStatus.msg"
       "msg/RobotStatusArray.msg"
@@ -31,6 +33,8 @@ rosidl_generate_interfaces(${PROJECT_NAME}
       "action/SwapBasket.action"
       "action/StandBox.action"
       "action/Retreat.action"
+      "srv/SetAvoidance.srv"
+      "srv/SetDriveSource.srv"
       "srv/ReportOrder.srv"
       "srv/ConfirmClear.srv"
       "srv/Reinstate.srv"

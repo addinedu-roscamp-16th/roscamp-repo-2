@@ -232,6 +232,19 @@ def test_the_corridor_box_schedule_runs_with_one_pode_on_o_in(one):
             and a.node_executable == "sim_obstacles"]
 
 
+def test_avoidance_demo_path_keeps_the_box_on_the_nav_goal_route(one, monkeypatch):
+    seen, _ = pode_call(one, monkeypatch, avoidance_switch="true",
+                        avoidance_demo_path="true", keepout="false",
+                        obstacles="v7_corridor_box")
+    params = seen["nav_overrides"]["global_costmap"]["global_costmap"]["ros__parameters"]
+    assert params["obstacle_layer"]["enabled"] is False
+    assert seen["keepout_mask"] == ""
+    assert seen["avoidance_switch"] is True
+    with pytest.raises(ValueError, match="keepout:=false"):
+        run(one, avoidance_switch="true", avoidance_demo_path="true",
+            obstacles="v7_corridor_box")
+
+
 # ---- 길 유지(pode_plan_keep): 한 대는 nav2.launch.py가 노드를 띄운다 ----
 @pytest.mark.parametrize("text, keep", [(None, True), ("true", True), ("false", False)])
 def test_the_plan_keep_switch_reaches_pode(one, monkeypatch, text, keep):

@@ -8,8 +8,10 @@ import time
 import uuid
 
 import rclpy
-from fleet_interfaces.msg import MovePlan, RobotState, RobotStatusArray
-from fleet_interfaces.srv import CheckClear, ForceInput, RobotCommand, SetLock, SetMode
+from fleet_interfaces.msg import (AvoidanceCandidate, AvoidanceState, MovePlan,
+                                  RobotState, RobotStatusArray)
+from fleet_interfaces.srv import (CheckClear, ForceInput, RobotCommand, SetAvoidance,
+                                  SetDriveSource, SetLock, SetMode)
 from geometry_msgs.msg import Point32, Pose2D
 from nav2_msgs.msg import SpeedLimit
 from nav2_msgs.srv import ClearEntireCostmap
@@ -50,7 +52,7 @@ from pode_fsm.no_motion import (
     NoMotionParams,
 )
 from pode_fsm.nav_active import ActiveCheck
-from pode_fsm.nav_goal import CancelNavGoal, SendNavGoal
+from pode_fsm.nav_goal import CancelNavGoal, NavGoal, SendNavGoal
 from pode_fsm.nav_goal_ros import NavGoalRunner
 from pode_fsm.obstacle_report import CLEAR, UNKNOWN, clear_answer, nearest_ahead
 from pode_fsm.order_fsm import OrderFsm
@@ -118,6 +120,8 @@ class PodeFsmNode(Node):
         declare("speed_limit_topic", "speed_limit")
         declare("battery_topic", "")
         declare("battery_type", "BatteryState")
+        declare("avoidance_switch", False)
+        declare("avoidance_timeout_s", 150.0)
         declare("state_rate_hz", 5.0)
         declare("control_rate_hz", 20.0)
         declare("pose_timeout_s", 1.0)
@@ -180,6 +184,30 @@ class PodeFsmNode(Node):
         self._detail = ("", -math.inf)
         self._start_note = ""  # 시작 자리 의심 중 detail에 계속 싣는 글
         self._peer_xy: list[tuple[float, float]] = []
+        self._avoid = None
+        self._avoid_nav_selected = False
+        self._avoid_nav_future = None
+        self._latest_nav_path = None
+        self._avoid_rejoin_warn_at = 0.0
+        self._avoid_enabled = bool(get("avoidance_switch").value) and not no_motion
+        self._avoid_timeout_s = float(get("avoidance_timeout_s").value)
+        if self._avoid_timeout_s <= 0:
+            raise ValueError("avoidance_timeout_s must be positive")
+        if self._avoid_enabled:
+            self._drive_client = self.create_client(
+                SetDriveSource, contract.name("set_drive_source", pode=self.robot_id),
+                callback_group=group)
+            self._avoid_client = self.create_client(
+                SetAvoidance, contract.name("set_avoidance", pode=self.robot_id),
+                callback_group=group)
+            self.create_subscription(AvoidanceCandidate,
+                contract.name("avoidance_candidate", pode=self.robot_id),
+                self._on_avoid_candidate, to_ros_qos(contract.qos("avoidance_candidate")),
+                callback_group=group)
+            self.create_subscription(AvoidanceState,
+                contract.name("avoidance_state", pode=self.robot_id),
+                self._on_avoid_state, to_ros_qos(contract.qos("avoidance_state")),
+                callback_group=group)
 
         # ---- TF, 발행자, 구독자 만들기 ----
         self._tf = Buffer()
@@ -202,6 +230,8 @@ class PodeFsmNode(Node):
             self._plan_pub = self.create_publisher(
                 MovePlan, contract.name("move_plan", pode=self.robot_id),
                 to_ros_qos(contract.qos("move_plan")))
+            plan_input = (get("move_plan_source_topic").value, self._on_plan)
+        elif self._avoid_enabled:
             plan_input = (get("move_plan_source_topic").value, self._on_plan)
         self.create_subscription(Header, contract.name("heartbeat"), self._on_heartbeat,
                                  to_ros_qos(contract.qos("heartbeat")), callback_group=group)
@@ -376,8 +406,16 @@ class PodeFsmNode(Node):
         if msg.header.frame_id and msg.header.frame_id != self._map_frame:
             return
         with self._lock:
+            goal = self._fsm._active
+            if not isinstance(goal, NavGoal) or not msg.poses:
+                return
+            end = msg.poses[-1].pose.position
+            if math.hypot(end.x - goal.target[0], end.y - goal.target[1]) > 0.15:
+                return
+            # drive_check의 직접 MoveTo에도 경로가 필요하다. 주문 구간 보고는 아래에서만 한다.
+            self._latest_nav_path = msg
             segment = self._fsm.nav_goal_segment()
-        if segment is None:
+        if segment is None or self._plan is None:
             return
         p = self._plan.p
         points = reduce_path([(s.pose.position.x, s.pose.position.y) for s in msg.poses],
@@ -387,6 +425,147 @@ class PodeFsmNode(Node):
             if self._fsm.nav_goal_segment() == segment:
                 self._send_plans(self._plan.on_path(segment, points, time.monotonic(),
                                                     self._fsm.nav_goal_target()))
+
+    def _avoid_rejoin(self, obstacle):
+        path = self._latest_nav_path
+        if path is None or len(path.poses) < 2:
+            return None
+        poses = path.poses
+        nearest = min(range(len(poses)), key=lambda i: math.hypot(
+            poses[i].pose.position.x - obstacle.x, poses[i].pose.position.y - obstacle.y))
+        x0, y0 = poses[nearest].pose.position.x, poses[nearest].pose.position.y
+        for pose in poses[nearest + 1:]:
+            x, y = pose.pose.position.x, pose.pose.position.y
+            if math.hypot(x - x0, y - y0) >= 0.20:
+                q = pose.pose.orientation
+                return (x, y, quaternion_yaw(q.x, q.y, q.z, q.w))
+        return None
+
+    def _drive_request(self, source, session=''):
+        if not self._drive_client.service_is_ready():
+            return None
+        return self._drive_client.call_async(SetDriveSource.Request(
+            request_id=str(uuid.uuid4()), source=source, session_id=session))
+
+    def _avoid_request(self, command, episode):
+        if not self._avoid_client.service_is_ready():
+            return None
+        req = SetAvoidance.Request()
+        req.request_id = str(uuid.uuid4())
+        req.session_id = episode['session']
+        req.command = command
+        req.rejoin_pose.x, req.rejoin_pose.y, req.rejoin_pose.theta = episode['rejoin']
+        return self._avoid_client.call_async(req)
+
+    def _on_avoid_candidate(self, msg):
+        if not self._avoid_enabled or not msg.detected or msg.obstacle_kind != 'object':
+            return
+        with self._lock:
+            if self._avoid is not None or not self._avoid_nav_selected:
+                return
+            g = self._fsm._active
+            if not isinstance(g, NavGoal):
+                return
+            rejoin = self._avoid_rejoin(msg.obstacle_map)
+            if rejoin is None:
+                now = time.monotonic()
+                if now - self._avoid_rejoin_warn_at >= 2.0:
+                    self.get_logger().warn('avoidance candidate has no rejoin point on Nav2 path')
+                    self._avoid_rejoin_warn_at = now
+                return
+            future = self._drive_request('STOP')
+            if future is None:
+                return
+            self._avoid = {'phase': 'stop', 'future': future, 'goal': g,
+                           'seq': g.seq, 'session': str(uuid.uuid4()),
+                           'rejoin': rejoin, 'since': time.monotonic()}
+            self._avoid_nav_selected = False
+            self.get_logger().info(f"avoidance requested for nav goal #{g.seq}")
+
+    def _on_avoid_state(self, msg):
+        with self._lock:
+            episode = self._avoid
+            if episode is None or msg.session_id != episode['session']:
+                return
+            if episode['phase'] == 'active' and msg.state in ('DONE', 'FAILED'):
+                episode['outcome'] = msg.state
+                episode['phase'] = 'return_stop'
+                episode['future'] = self._drive_request('STOP')
+
+    def _avoid_step(self, now, here):
+        episode = self._avoid
+        if episode is None:
+            if not self._avoid_nav_selected and self._avoid_nav_future is None:
+                self._avoid_nav_future = self._drive_request('NAV')
+            if self._avoid_nav_future is not None and self._avoid_nav_future.done():
+                try:
+                    self._avoid_nav_selected = bool(self._avoid_nav_future.result().accepted)
+                except Exception:
+                    self._avoid_nav_selected = False
+                self._avoid_nav_future = None
+            return False
+        if now - episode['since'] > self._avoid_timeout_s and episode['phase'] not in (
+                'return_stop', 'avoid_stop', 'select_nav'):
+            self.get_logger().warn(
+                f"avoidance episode timed out after {self._avoid_timeout_s:.0f} s")
+            episode['outcome'] = 'FAILED'
+            episode['phase'] = 'return_stop'
+            episode['future'] = self._drive_request('STOP')
+        future = episode.get('future')
+        if future is not None and not future.done():
+            return True
+        if future is not None:
+            try:
+                answer = future.result()
+            except Exception:
+                answer = None
+            episode['future'] = None
+            if answer is None or not answer.accepted:
+                self.get_logger().error(f"avoidance switch {episode['phase']} rejected")
+                # The selector remains stopped; leave the goal to the normal FSM failure path.
+                self._drive_request('STOP')
+                self._avoid = None
+                if self._fsm._active is episode['goal']:
+                    self._run(self._fsm._end_active('NAV_ABORTED', stop=True))
+                return True
+        phase = episode['phase']
+        if phase == 'stop':
+            if abs(self._speed[0]) > 0.005 or abs(self._speed[1]) > 0.02:
+                return True
+            self._run(self._fsm._goals.stop())
+            episode['phase'] = 'cancel'
+        elif phase == 'prepare':
+            episode['future'] = self._avoid_request('PREPARE', episode)
+            if episode['future'] is None:
+                episode['outcome'] = 'FAILED'
+                episode['phase'] = 'return_stop'
+                episode['future'] = self._drive_request('STOP')
+            else:
+                episode['phase'] = 'prepared'
+        elif phase == 'prepared':
+            episode['future'] = self._drive_request('AVOID', episode['session'])
+            episode['phase'] = 'select_avoid' if episode['future'] is not None else 'return_stop'
+        elif phase == 'select_avoid':
+            episode['future'] = self._avoid_request('START', episode)
+            episode['phase'] = 'start' if episode['future'] is not None else 'return_stop'
+        elif phase == 'start':
+            episode['phase'] = 'active'
+        elif phase == 'return_stop':
+            if abs(self._speed[0]) > 0.005 or abs(self._speed[1]) > 0.02:
+                return True
+            episode['future'] = self._avoid_request('STOP', episode)
+            episode['phase'] = 'avoid_stop'
+        elif phase == 'avoid_stop':
+            episode['future'] = self._drive_request('NAV')
+            episode['phase'] = 'select_nav' if episode['future'] is not None else 'return_stop'
+        elif phase == 'select_nav':
+            self._avoid = None
+            self._avoid_nav_selected = True
+            if episode.get('outcome') == 'DONE' and self._fsm._active is episode['goal']:
+                self._run(self._fsm._goals.send(episode['goal'], now, here))
+            elif self._fsm._active is episode['goal']:
+                self._run(self._fsm._end_active('NAV_ABORTED', stop=True))
+        return True
 
     def _send_plans(self, sends) -> None:
         for s in sends:
@@ -570,6 +749,14 @@ class PodeFsmNode(Node):
     def _on_goal_result(self, seq: int, outcome: str, lost: bool) -> None:
         with self._lock:
             pose = self._pose()
+            episode = self._avoid
+            if episode is not None and seq == episode['seq'] and episode['phase'] == 'cancel':
+                self._fsm._goals.forget(seq)
+                episode['phase'] = 'prepare' if outcome == 'canceled' else 'return_stop'
+                if outcome != 'canceled':
+                    episode['outcome'] = 'FAILED'
+                    episode['future'] = self._drive_request('STOP')
+                return
             self._run(self._fsm.nav_goal_result(seq, outcome, time.monotonic(),
                                                 pose_here(pose), lost=lost))
 
@@ -653,7 +840,9 @@ class PodeFsmNode(Node):
                     self.get_logger().warn(f"follow_path #{seq} got no feedback, resent as "
                                            f"#{again[-1]}")
                 self._run(cmds)
-            self._run(self._fsm.tick(now, here, self._speed, self._obstacle))
+            avoiding = self._avoid_step(now, here) if self._avoid_enabled else False
+            if not avoiding:
+                self._run(self._fsm.tick(now, here, self._speed, self._obstacle))
             if self._nm is not None:
                 # heartbeat 끊김을 먼저 본 뒤에 끝난 대역 일을 알린다
                 self._step_no_motion(now)

@@ -197,24 +197,36 @@ def wait_for(predicate, timeout: float, step: float = 0.05) -> bool:
     return predicate()
 
 
-def run_step(node: DriveCheck, site, step, timeout: float) -> dict:
+def run_step(node: DriveCheck, site, step, timeout: float, retries: int = 0) -> dict:
     with node.lock:
         node.states, node.plans, node.box_min, node.amcl = [], [], {}, []
         first = len(node.truth)
     wall = time.monotonic()
-    record = node.send(step)
-    if not wait_for(lambda: record["done"], timeout, 0.1) and record["handle"] is not None:
-        record["handle"].cancel_goal_async()  # 목표를 취소해 로봇을 세운다
+    attempt_results = []
+    for attempt in range(retries + 1):
+        record = node.send(step)
+        if not wait_for(lambda: record["done"], timeout, 0.1) and record["handle"] is not None:
+            record["handle"].cancel_goal_async()  # 목표를 취소해 로봇을 세운다
+        result = "success" if record.get("success") else record.get("reason", "timeout")
+        attempt_results.append(result)
+        if result != "NAV_ABORTED" or attempt == retries:
+            break
+        # 실패한 목표가 완전히 끝난 뒤 현재 위치에서 Nav2가 경로를 새로 계산하게 한다.
+        # BLOCKED가 계속되면 같은 목표를 반복해서 밀어 넣지 않는다.
+        if not wait_for(lambda: node.state is not None and node.state.state == "IDLE", 10.0):
+            break
+        time.sleep(1.0)
     wall_s = time.monotonic() - wall
     ended = node.last_truth()  # 결과 시각(Gazebo 시각). 아래 대기는 실제 시간
     time.sleep(SETTLE_S)
     with node.lock:
         truth, states, plans = node.truth[first:], list(node.states), list(node.plans)
         box_min, amcl = dict(node.box_min), list(node.amcl)
-    result = "success" if record.get("success") else record.get("reason", "timeout")
+    result = attempt_results[-1]
     out = {"step": step.label, "result": result, "wall_s": round(wall_s, 2), "states": states,
            "blocked": states.count("BLOCKED"), "recovering": states.count("RECOVERING"),
-           "box_min_m": {name: round(d, 3) for name, d in sorted(box_min.items())}}
+           "box_min_m": {name: round(d, 3) for name, d in sorted(box_min.items())},
+           "attempt_results": attempt_results}
     error = max_pose_error(amcl, truth, AMCL_MATCH_S)  # 잴 수 없으면 None
     out["amcl_max_error_m"] = None if error is None else round(error, 3)
     if truth:
@@ -278,7 +290,7 @@ def run(args) -> dict:
         results = []
         for step in steps:
             wait_for(lambda: node.state is not None and node.state.state == "IDLE", 10.0)
-            results.append(run_step(node, site, step, args.timeout))
+            results.append(run_step(node, site, step, args.timeout, args.retries))
             print(json.dumps(results[-1], ensure_ascii=False), flush=True)
             if results[-1]["result"] != "success":
                 break
@@ -311,6 +323,8 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--laps", type=int, default=1)
     parser.add_argument("--timeout", type=float, default=120.0,
                         help="이동 하나의 한도(벽시계 초)")
+    parser.add_argument("--retries", type=int, default=1,
+                        help="NAV_ABORTED 때 현재 위치에서 같은 목표를 다시 계획할 횟수(기본 1)")
     parser.add_argument("--wait-box", type=float, default=0.0,
                         help="상자가 하나라도 놓일 때까지 이만큼(벽시계 초) 기다린 뒤 출발. "
                              "0이면 안 기다림")
@@ -321,6 +335,8 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--json", default=None, help="요약을 이 파일에도 쓴다")
     args = parser.parse_args(argv)
     args.layout, args.plan = pick_layout_plan(args.layout, args.plan)
+    if args.retries < 0:
+        parser.error("--retries must be 0 or greater")
     return args
 
 

@@ -4,9 +4,10 @@
 #   fake 모드 검사(scripts/check_interfaces.py --mode fake)는 건너뛰고 real 모드는 검사한다.
 # SubmitOrder.srv(0.6 파일)는 쓰지 않는다. SubmitTrip으로 대신한다.
 
-version: 1.9
+version: 2.0
 
 # ---- 변경 이력 (IR-02: 바꾼 구역) ----
+# 2.0 (2026-12-15): Pode 회피 후보·상태, FSM 제어 서비스, 바퀴 선택기 입력·출력 토픽 추가.
 # 1.9 (2026-12-11): 사유 코드 표 event에 C-09a 알림 코드 7개(SWAP_FAILED · FILL_FAILED · ROBOT_ISOLATED · ARM_STATE_LOST · COMM_LOST ·
 #   ARM_ERROR · ROBOT_MODE_MISMATCH)와 RECOVERY_BLOCKED(재시작 · 모드 전환 복구가 막혀 배정이 닫힘, ERROR, C-01), 새 묶음
 #   bridge_reply(DB_ERROR · UNKNOWN_NODE, 브리지 서비스 답 reason). ReportEvent.srv 주석(WARN 이상 + MODE_SWITCHED INFO, source 실제 값),
@@ -44,6 +45,7 @@ placeholders:
 # ---- QoS 프로필 ----
 qos_profiles:
   STATE: {reliability: best_effort, durability: volatile, depth: 5}
+  CONTROL: {reliability: reliable, durability: volatile, depth: 10}
   LATCHED: {reliability: reliable, durability: transient_local, depth: 1}
   EVENT: {reliability: reliable, durability: volatile, depth: 50}
   HEARTBEAT: {reliability: reliable, durability: volatile, depth: 1}
@@ -78,6 +80,11 @@ reason_codes:
 # ---- 토픽 ----
 topics:
   # ---- 로봇 ↔ fleet ----
+  - {key: avoidance_candidate, name: "/{pode}/avoidance/candidate", type: fleet_interfaces/msg/AvoidanceCandidate, qos: STATE, real_only: true}
+  - {key: avoidance_state, name: "/{pode}/avoidance/state", type: fleet_interfaces/msg/AvoidanceState, qos: STATE, real_only: true}
+  - {key: cmd_vel_nav, name: "/{pode}/cmd_vel_nav", type: geometry_msgs/msg/Twist, qos: CONTROL, real_only: true}
+  - {key: cmd_vel_avoid, name: "/{pode}/cmd_vel_avoid", type: geometry_msgs/msg/Twist, qos: CONTROL, real_only: true}
+  - {key: cmd_vel, name: "/{pode}/cmd_vel", type: geometry_msgs/msg/Twist, qos: CONTROL, real_only: true}
   - {key: robot_state, name: "/{pode}/state", type: fleet_interfaces/msg/RobotState, qos: STATE}
   - {key: move_plan, name: "/{pode}/move_plan", type: fleet_interfaces/msg/MovePlan, qos: EVENT, not_in_fake: true}
   - {key: arm_state, name: "/{arm}/state", type: fleet_interfaces/msg/ArmState, qos: STATE}
@@ -110,6 +117,8 @@ actions:
 # ---- 서비스 ----
 services:
   # ---- 로봇 ↔ fleet ----
+  - {key: set_drive_source, name: "/{pode}/drive_source", type: fleet_interfaces/srv/SetDriveSource, real_only: true}
+  - {key: set_avoidance, name: "/{pode}/avoidance/control", type: fleet_interfaces/srv/SetAvoidance, real_only: true}
   - {key: check_clear, name: "/{pode}/check_clear", type: fleet_interfaces/srv/CheckClear, real_only: true}
   - {key: robot_set_lock, name: "/{robot}/set_lock", type: fleet_interfaces/srv/SetLock, not_in_fake: true}
   - {key: robot_set_mode, name: "/{robot}/set_mode", type: fleet_interfaces/srv/SetMode, not_in_fake: true}

@@ -19,6 +19,9 @@ ARGS = {
                   " drive_check가 그 배치에서 고르는 계획의 시작(v7은 O_IN, 그 밖은 P-1)"),
     "gui": ("true", "Gazebo 화면"),
     "rviz": ("true", "RViz"),
+    "avoidance_switch": ("false", "격리된 한 대 Gazebo에서 회피 속도 선택기와 FSM 전환 시험"),
+    "avoidance_demo_path": ("false", "한 대 회피 시연: Nav2 전역 경로가 상자를 우회하지 않게 한다."
+                            " avoidance_switch:=true keepout:=false와 함께 사용"),
     "fsm": ("true", "pode_fsm(move_to, retreat, dock, state)"),
     "heartbeat_timeout_s": ("1.5", "pode_fsm heartbeat 끊김 판정. 0이면 서지 않는다"),
     "nav_log_level": ("warn", "Nav2 노드 로그 수준"),
@@ -110,6 +113,17 @@ def _start(context):
     mask_file = value("keepout_mask_file").strip()
     if mask_file and not Path(mask_file).is_file():  # 없는 파일이면 Gazebo를 띄우기 전에 멈춘다
         raise ValueError(f"keepout_mask_file {mask_file!r} is not a file")
+    switch = value("avoidance_switch").strip().lower()
+    if switch not in ("true", "false"):
+        raise ValueError("avoidance_switch must be true or false")
+    demo_path = value("avoidance_demo_path").strip().lower()
+    if demo_path not in ("true", "false"):
+        raise ValueError("avoidance_demo_path must be true or false")
+    if switch == "true" and not on["fsm"]:
+        raise ValueError("avoidance_switch needs fsm:=true")
+    if demo_path == "true" and (switch != "true" or on["keepout"] or not value("obstacles")):
+        raise ValueError("avoidance_demo_path needs avoidance_switch:=true, keepout:=false,"
+                         " and an obstacles schedule")
     layout = layout_of(value("layout"))
     site = load_fleet_map(layout)
     arena = arena_for(layout, launch_parts.share("fleet_gz_sim"),
@@ -125,6 +139,10 @@ def _start(context):
         overrides = yaml.safe_load(Path(value("nav_overrides")).read_text(encoding="utf-8"))
     if aisle in ("true", "1"):
         overrides = launch_parts.with_aisle_first(overrides)
+    if demo_path == "true":
+        if aisle in ("true", "1"):
+            raise ValueError("avoidance_demo_path and aisle_first cannot run together")
+        overrides = launch_parts.with_avoidance_demo_path(overrides)
     obstacles_file = obstacles_path(value("obstacles"), launch_parts.share("fleet_gz_sim"))
     if obstacles_file:
         load_schedule(obstacles_file, site)  # 틀린 일정이면 Gazebo를 띄우기 전에 멈춘다
@@ -148,7 +166,8 @@ def _start(context):
                                    auto_mppi=auto_mppi in ("true", "1"), sim_amcl=sim_amcl,
                                    lidar_noise=(float(value("lidar_noise"))
                                                 if value("lidar_noise") else None),
-                                   wheel_shape=value("wheel_shape"))]
+                                   wheel_shape=value("wheel_shape"),
+                                   avoidance_switch=switch == "true")]
     if aisle in ("true", "1"):
         actions.append(launch_parts.aisle_first(ns))
     if obstacles_file:

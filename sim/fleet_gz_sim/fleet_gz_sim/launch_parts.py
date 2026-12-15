@@ -185,6 +185,15 @@ def replaced_mappings(into: dict, extra: dict, prefix: str = "") -> list[str]:
 AISLE_FIRST_OVERRIDES = {"global_costmap": {"global_costmap": {"ros__parameters": {
     "obstacle_layer": {"enabled": False}}}}}
 
+# 회피 연동 시연: Nav2 전역 계획은 상자를 무시하고, 로봇의 LiDAR 회피가 상자를 맡는다.
+# local costmap과 controller의 충돌 검사는 그대로 켠다.
+AVOIDANCE_DEMO_PATH_OVERRIDES = {"global_costmap": {"global_costmap": {"ros__parameters": {
+    "obstacle_layer": {"enabled": False}}}}}
+
+
+def with_avoidance_demo_path(overrides: dict | None) -> dict:
+    return merge(copy.deepcopy(overrides or {}), copy.deepcopy(AVOIDANCE_DEMO_PATH_OVERRIDES))
+
 
 def with_aisle_first(overrides: dict | None) -> dict:
     """nav_overrides 위에 전역 장애물 층 끔을 덮은 새 dict. overrides는 바꾸지 않는다."""
@@ -324,7 +333,8 @@ def pode(ns: str, x, y, yaw, *, nav_map: str, nav_map_fine: str, keepout_mask: s
           auto_mppi: bool = True, follow_wall: bool = False,
           fsm_extra: dict | None = None,
           amcl_offset: tuple[float, float, float] | None = None,
-          sim_amcl: str = SIM_AMCL_REAL, goal_controller: str = "") -> list:
+          sim_amcl: str = SIM_AMCL_REAL, goal_controller: str = "",
+          avoidance_switch: bool = False) -> list:
     """Pode 한 대: 모델, Nav2, pode_fsm, RViz. 브리지는 bridge()에 이 로봇 이름을 넣는다.
     nav_map, nav_map_fine: 배치의 5 cm, 1 cm 지도. keepout_mask: 비면 keepout 없음. dock_aside: dock 서버를 /<ns>/dock_fsm으로 비킴.
     nav_max_speed: controller 최고 속도(m/s), None이면 nav_speed_mps(). fixed_line_check: 거짓이면 고정 경로 셋의 충돌 검사를 끈다.
@@ -355,6 +365,7 @@ def pode(ns: str, x, y, yaw, *, nav_map: str, nav_map_fine: str, keepout_mask: s
             PythonLaunchDescriptionSource(str(nav / "launch" / "nav2.launch.py")),
             launch_arguments={
                 "namespace": ns, "use_sim_time": "true",
+                "cmd_vel_output": "cmd_vel_nav" if avoidance_switch else "cmd_vel",
                 "map": nav_map, "map_fine": nav_map_fine, "keepout_mask": keepout_mask,
                 "initial_x": start[0], "initial_y": start[1], "initial_yaw": start[2],
                 "log_level": nav_log_level,
@@ -383,6 +394,7 @@ def pode(ns: str, x, y, yaw, *, nav_map: str, nav_map_fine: str, keepout_mask: s
     ]
     if fsm:
         fsm_args = {"namespace": ns, "use_sim_time": "true",
+                    "avoidance_switch": "true" if avoidance_switch else "false",
                     "heartbeat_timeout_s": str(heartbeat_timeout_s),
                     # 청소 로봇은 through를 비워 앞 경로가 모두 controller_id(FollowWall)
                     "through_controller_id": "" if follow_wall else through_controller_id,
@@ -401,6 +413,18 @@ def pode(ns: str, x, y, yaw, *, nav_map: str, nav_map_fine: str, keepout_mask: s
         if follow_wall:  # pode_fsm.launch.py에 인자가 없어 이 무리에서만 바꾼다
             scoped.append(SetParameter("controller_id", FOLLOW_WALL))
         actions.append(GroupAction([*scoped, include]) if scoped else include)
+    if avoidance_switch:
+        actions.append(Node(package="pode_avoidance", executable="drive_selector",
+                            name="drive_selector", namespace=ns, output="screen",
+                            parameters=[{"use_sim_time": True}]))
+        actions.append(Node(package="pode_avoidance", executable="lidar_avoidance",
+                            name="lidar_avoidance", namespace=ns, output="screen",
+                            remappings=TF_REMAPS, parameters=[{"use_sim_time": True}],
+                            additional_env={"AMR_ENABLE_MOTION": "1",
+                                            "AMR_EXTERNAL_SELECTOR_READY": "true",
+                                            "AMR_DEMO_ZONE_APPROVED": "1",
+                                            "AMR_MAX_LATERAL_M": "0.17",
+                                            "AMR_CMD_TOPIC": "cmd_vel_avoid"}))
     if rviz:
         actions.append(Node(package="rviz2", executable="rviz2", namespace=ns, output="log",
                             arguments=["-d", _rviz_config(ns)], remappings=TF_REMAPS,

@@ -23,6 +23,7 @@ def generate_launch_description():
     namespace = LaunchConfiguration("namespace")
     return LaunchDescription([
         DeclareLaunchArgument("namespace", default_value="pode1"),
+        DeclareLaunchArgument("avoidance_switch", default_value="false"),
         DeclareLaunchArgument("use_sim_time", default_value="false"),
         DeclareLaunchArgument("heartbeat_timeout_s", default_value="1.5",
                               description="0이면 heartbeat가 끊겨도 서지 않는다"
@@ -81,6 +82,7 @@ def generate_launch_description():
             namespace=namespace, output="screen",
             parameters=[{
                 "robot_id": namespace,
+                "avoidance_switch": ParameterValue(LaunchConfiguration("avoidance_switch"), value_type=bool),
                 "use_sim_time": ParameterValue(LaunchConfiguration("use_sim_time"),
                                                value_type=bool),
                 "heartbeat_timeout_s": ParameterValue(

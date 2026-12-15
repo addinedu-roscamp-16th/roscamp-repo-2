@@ -1,0 +1,18 @@
+# FSM -> avoidance. request_id is a unique UUID per command; session_id is stable
+# across PREPARE, START and STOP of one avoidance episode.
+string request_id
+string session_id
+string COMMAND_PREPARE="PREPARE"
+string COMMAND_START="START"
+string COMMAND_STOP="STOP"
+string command
+# Map-frame union of granted polygons, minus forbidden polygons.
+geometry_msgs/Polygon[] allowed_regions
+geometry_msgs/Polygon[] forbidden_regions
+geometry_msgs/Pose2D rejoin_pose
+builtin_interfaces/Time expires_at
+---
+bool accepted
+string reason
+# STOP response is accepted only after zero command and stationary odometry.
+bool stopped

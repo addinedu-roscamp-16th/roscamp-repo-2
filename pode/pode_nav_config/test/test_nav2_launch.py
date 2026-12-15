@@ -109,6 +109,12 @@ def test_without_composition_nine_nodes_run_as_today():
         assert node.expanded_remapping_rules == [("/tf", "tf"), ("/tf_static", "tf_static")]
 
 
+def test_cmd_vel_output_can_be_sent_to_selector_input():
+    _, found = _expand("false", cmd_vel_output="cmd_vel_nav")
+    controller = next(node for node, _ in found if node.node_name == "/pode1/controller_server")
+    assert ("cmd_vel", "cmd_vel_nav") in controller.expanded_remapping_rules
+
+
 def test_with_composition_one_container_loads_the_nine_nodes():
     _, found = _expand("true")
     assert len(found) == 1

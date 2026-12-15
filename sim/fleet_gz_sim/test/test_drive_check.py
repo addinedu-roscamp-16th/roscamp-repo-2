@@ -78,6 +78,30 @@ def test_amcl_error_key_is_always_written_null_when_not_measurable():
     assert "amcl_max_error_m" in out and out["amcl_max_error_m"] is None
 
 
+def test_nav_abort_is_replanned_once_after_idle(monkeypatch):
+    from fleet_core.fleet_map import load_fleet_map
+    from fleet_gz_sim import stage2_plan as sp
+
+    class RetryNode(_FakeNode):
+        def __init__(self):
+            super().__init__()
+            self.state = type("State", (), {"state": "IDLE"})()
+            self.calls = 0
+
+        def send(self, step):
+            self.calls += 1
+            return {"done": True, "success": self.calls == 2,
+                    "reason": "NAV_ABORTED", "handle": None}
+
+    monkeypatch.setattr(drive_check.time, "sleep", lambda _: None)
+    node = RetryNode()
+    step = sp.build(load_fleet_map("v7"), "corridor")[0]
+    out = drive_check.run_step(node, load_fleet_map("v7"), step, timeout=1.0, retries=1)
+    assert node.calls == 2
+    assert out["attempt_results"] == ["NAV_ABORTED", "success"]
+    assert out["result"] == "success"
+
+
 def test_without_arguments_the_check_drives_the_real_arena_v7():
     args = drive_check.parse_args(["--contract", "c.yaml"])
     assert (args.layout, args.plan) == ("v7", "corridor")

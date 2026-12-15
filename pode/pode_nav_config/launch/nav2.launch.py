@@ -25,7 +25,8 @@ from launch.substitutions import (
     PythonExpression,
 )
 from launch.utilities import normalize_to_list_of_substitutions, perform_substitutions
-from launch_ros.actions import ComposableNodeContainer, Node, PushRosNamespace, SetParameter
+from launch_ros.actions import (ComposableNodeContainer, Node, PushRosNamespace,
+                                SetParameter, SetRemap)
 from launch_ros.descriptions import ComposableNode, ParameterFile, ParameterValue
 from launch_ros.substitutions import FindPackageShare
 from nav2_common.launch import ReplaceString, RewrittenYaml
@@ -409,16 +410,22 @@ def generate_launch_description():
                               description="시험용: 0보다 크면 controller·planner·behavior·"
                                           "bt_navigator를 이만큼(초) 늦게 켠다. 위치는 먼저 뜬다"),
         DeclareLaunchArgument("log_level", default_value="info"),
+        DeclareLaunchArgument("cmd_vel_output", default_value="cmd_vel",
+                              description="Nav2 속도 출력 이름. 회피 선택기와 함께 쓸 때 cmd_vel_nav"),
         DeclareLaunchArgument("use_composition", default_value="false",
                               description="true면 노드들을 컨테이너 한 프로세스로 띄운다"),
         GroupAction([
             PushRosNamespace(namespace),
+            SetRemap("cmd_vel", arg("cmd_vel_output"),
+                     condition=IfCondition(NotEqualsSubstitution(arg("cmd_vel_output"), "cmd_vel"))),
             SetParameter("use_sim_time", arg("use_sim_time")),
             *processes(nav_nodes), *manager_processes(managers),
             *processes(keepout_nodes), *manager_processes(keepout_manager),
         ], condition=UnlessCondition(use_composition)),
         GroupAction([
             PushRosNamespace(namespace),
+            SetRemap("cmd_vel", arg("cmd_vel_output"),
+                     condition=IfCondition(NotEqualsSubstitution(arg("cmd_vel_output"), "cmd_vel"))),
             SetParameter("use_sim_time", arg("use_sim_time")),
             container,
         ], condition=IfCondition(use_composition)),

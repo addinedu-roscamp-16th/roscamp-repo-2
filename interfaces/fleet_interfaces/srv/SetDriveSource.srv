@@ -1,0 +1,11 @@
+# FSM owns the switch. Each command uses a unique request_id.
+string request_id
+string SOURCE_STOP="STOP"
+string SOURCE_NAV="NAV"
+string SOURCE_AVOID="AVOID"
+string source
+string session_id
+---
+bool accepted
+string reason
+bool stopped
