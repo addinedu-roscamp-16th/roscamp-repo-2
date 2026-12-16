@@ -16,8 +16,8 @@ from fleet_core.fleet_map import load_fleet_map
 SCENARIOS = Path(__file__).parents[1] / "scenarios"
 SIX = {"basic_orders", "order_burst", "shared_lane_failure", "stock_shortage", "stuck_robot",
        "operator_recovery", "blocked_lane", "auto_isolation", "reinstate",
-       # real_*: 실물 두/세 대 시험, 가짜 로봇 없이
-       "real_two_orders", "real_three_orders", "arm_fault", "operator_abort",
+       # real_*: 실물 한/두/세 대 시험, 가짜 로봇 없이
+       "real_one_orders", "real_two_orders", "real_three_orders", "arm_fault", "operator_abort",
        # 강제 입력 키마다 하나(RQ-F4)
        "force_nav_fail_2", "force_nav_fail_3", "force_pode_error", "force_arm_error",
        "force_swap_fail", "force_unknown_key",

@@ -5,6 +5,7 @@
   ros2 launch fake_robots fakes.launch.py fake_arms:="arm_ship"          # 작업셀은 실물
   ros2 launch fake_robots fakes.launch.py fake_robots:=none use_sim_clock:=false monitor:=false \
       scenario:=real_two_orders dock_wait_robots:="pode1 pode2"      # 실물 두 대, PC 도킹 대역
+      scenario:=real_one_orders dock_wait_robots:=pode1              # 실물 한 대(회피 시험)
   ros2 launch fake_robots fakes.launch.py fake_robots:=none use_sim_clock:=false monitor:=false \
       scenario:=real_three_orders dock_wait_robots:="pode1 pode2 pode3"   # 실물 세 대, PC 도킹 대역
 

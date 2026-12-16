@@ -9,6 +9,7 @@
                 fake_robots:=none robots:="pode1 pode2" map_file:=v7 \
                 scenario:=real_two_orders monitor:=false dock_wait_robots:="pode1 pode2"
 세 대는 robots와 dock_wait_robots에 pode3을 더하고 scenario:=real_three_orders로 둔다.
+한 대(pode1, 회피 시험)는 robots:=pode1 dock_wait_robots:=pode1 scenario:=real_one_orders로 둔다.
 
 record:=PATH는 tools/replay.py용 FMS 기록을 남긴다.
 fake_arms: arm_left와 arm_right는 함께 적는다(fill_basket 서버 하나가 둘을 맡는다). arm_ship은 가짜 출고 팔이고,

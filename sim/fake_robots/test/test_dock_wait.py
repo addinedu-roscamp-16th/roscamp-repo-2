@@ -112,10 +112,29 @@ def test_real_three_orders_is_v7_three_robots_wall_speed():
     assert scn.faults == []
 
 
+ONE = Path(__file__).parents[1] / "scenarios" / "real_one_orders.yaml"
+
+
+def test_real_one_orders_is_pode1_with_the_first_three_two_robot_orders():
+    assert scenario_map_file(ONE) == "v7"
+    site = load_site("v7")
+    one = load_scenario(str(ONE), site)
+    two = load_scenario(str(SCENARIO), site)
+    assert sorted(one.robots) == ["pode1"] and one.robots["pode1"] == two.robots["pode1"]
+    assert [(o.at_s, o.id, o.items) for o in one.orders] == [
+        (o.at_s, o.id, o.items) for o in two.orders[:3]]
+    # robots · 주문 · 기대 출고 수 말고는 모두 같다(seed, timeout, 재고, 도킹 등)
+    a, b = yaml.safe_load(_two_text()), yaml.safe_load(ONE.read_text(encoding="utf-8"))
+    assert b["expect"]["orders_shipped"] == 3
+    for data in (a, b):
+        data.pop("robots"), data.pop("orders"), data["expect"].pop("orders_shipped")
+    assert a == b
+
+
 def test_shipped_scenarios_put_same_stock_on_both_arms():
     """팔별 배치를 고정하지 않는다: 두 팔 재고가 같고, 주문 상품은 모두 재고에 있다."""
     site = load_site("v7")
-    for path in (SCENARIO, THREE):
+    for path in (ONE, SCENARIO, THREE):
         scn = load_scenario(str(path), site)
         assert scn.stock["arm_left"] == scn.stock["arm_right"]
         assert all(set(o.items) <= set(scn.stock["arm_left"]) for o in scn.orders)
