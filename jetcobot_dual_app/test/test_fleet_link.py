@@ -88,7 +88,7 @@ class SnapshotAndQueueTests(unittest.TestCase):
         self.assertEqual(box.read()['arms']['right'], 'picking')
 
     def test_commands_come_out_in_order_without_waiting(self):
-        link = FleetLink()
+        link = FleetLink(estop_required=False)
         self.assertEqual(link.pop_commands(), [])
         link.push_command({'type': 'a'})
         link.push_command({'type': 'b'})
@@ -97,14 +97,14 @@ class SnapshotAndQueueTests(unittest.TestCase):
 
     def test_link_reads_app_snapshot(self):
         box = SnapshotBox()
-        link = FleetLink(snapshot=box)
+        link = FleetLink(snapshot=box, estop_required=False)
         box.write({'placed_total': 2})
         self.assertEqual(link.read_snapshot(), {'placed_total': 2})
 
 
 class BootStateTests(unittest.TestCase):
     def test_boot_state(self):
-        a, b = FleetLink(), FleetLink()
+        a, b = FleetLink(estop_required=False), FleetLink(estop_required=False)
         self.assertNotEqual(a.boot_id, b.boot_id)
         self.assertEqual(a.mode, {arm: MODE_UNKNOWN for arm in ARMS})
         self.assertEqual(a.lock, {'arm_left': True, 'arm_right': True})
@@ -113,7 +113,7 @@ class BootStateTests(unittest.TestCase):
 @unittest.skipUnless(ros_ready(), 'rclpy / fleet_interfaces 없음 (jazzy + ~/phody_fleet_ws source 후 실행)')
 class StartStopTests(TestDomain, unittest.TestCase):
     def test_start_spins_in_own_thread_and_stops(self):
-        link = FleetLink(node_name='phody_fleet_link_test')
+        link = FleetLink(node_name='phody_fleet_link_test', estop_required=False)
         link.start()
         try:
             self.assertEqual(link.node.get_name(), 'phody_fleet_link_test')
@@ -189,7 +189,7 @@ class ArmStatePublishTests(TestDomain, unittest.TestCase):
             while time.monotonic() < end:
                 executor.spin_once(timeout_sec=0.05)
 
-        link = FleetLink(node_name='phody_fleet_link_test')
+        link = FleetLink(node_name='phody_fleet_link_test', estop_required=False)
         link.start()
         try:
             spin_for(1.0)  # 스냅샷 전: 발행 없음
@@ -228,20 +228,20 @@ class ArmStatePublishTests(TestDomain, unittest.TestCase):
 
 class SetModeTests(unittest.TestCase):
     def test_accepts_normal_and_test_per_arm(self):
-        link = FleetLink()
+        link = FleetLink(estop_required=False)
         self.assertEqual(link.set_mode('arm_left', 'r1', 'NORMAL'), (True, '', ''))
         self.assertEqual(link.mode, {'arm_left': 'NORMAL', 'arm_right': MODE_UNKNOWN})
         self.assertEqual(link.set_mode('arm_right', 'r2', 'TEST'), (True, '', ''))
         self.assertEqual(link.mode, {'arm_left': 'NORMAL', 'arm_right': 'TEST'})
 
     def test_rejects_unknown_mode_without_storing(self):
-        link = FleetLink()
+        link = FleetLink(estop_required=False)
         self.assertEqual(link.set_mode('arm_left', 'r1', 'FAST'),
                          (False, 'MODE_MISMATCH', "unknown mode 'FAST'"))
         self.assertEqual(link.mode['arm_left'], MODE_UNKNOWN)
 
     def test_same_request_id_same_answer_not_reapplied(self):
-        link = FleetLink()
+        link = FleetLink(estop_required=False)
         link.set_mode('arm_left', 'r1', 'NORMAL')
         link.set_mode('arm_left', 'r2', 'TEST')
         self.assertEqual(link.set_mode('arm_left', 'r1', 'NORMAL'), (True, '', ''))
@@ -254,7 +254,7 @@ class SetModeTests(unittest.TestCase):
         cases = [((MODE_UNKNOWN, MODE_UNKNOWN), False), (('NORMAL', MODE_UNKNOWN), False),
                  (('NORMAL', 'TEST'), False), (('NORMAL', 'NORMAL'), True), (('TEST', 'TEST'), True)]
         for (left, right), ready in cases:
-            link = FleetLink()
+            link = FleetLink(estop_required=False)
             link.mode = {'arm_left': left, 'arm_right': right}
             self.assertEqual(link.mode_ready(), ready, (left, right))
 
@@ -264,7 +264,7 @@ class ForceTests(unittest.TestCase):
     """12-09 시험 모드 요청 RQ-H1 · H3 · H4."""
 
     def _link(self, left='TEST', right='TEST'):
-        link = FleetLink()
+        link = FleetLink(estop_required=False)
         link.mode = {'arm_left': left, 'arm_right': right}
         return link
 
@@ -372,7 +372,7 @@ class ForceTests(unittest.TestCase):
         self.assertEqual(link.forced, {'PAUSED': ''})
 
     def test_new_link_starts_empty(self):
-        self.assertEqual(FleetLink().forced, {})
+        self.assertEqual(FleetLink(estop_required=False).forced, {})
 
 
 @unittest.skipUnless(ros_ready(), 'rclpy / fleet_interfaces 없음 (jazzy + ~/phody_fleet_ws source 후 실행)')
@@ -381,7 +381,7 @@ class SetModeServiceTests(TestDomain, unittest.TestCase):
         import rclpy
         from fleet_interfaces.srv import SetMode
 
-        link = FleetLink(node_name='phody_fleet_link_test')
+        link = FleetLink(node_name='phody_fleet_link_test', estop_required=False)
         link.start()
         ctx = rclpy.Context()
         rclpy.init(context=ctx)
@@ -420,7 +420,7 @@ class ForceServiceTests(TestDomain, unittest.TestCase):
         from fleet_interfaces.srv import ForceInput
         from rclpy.executors import SingleThreadedExecutor
 
-        link = FleetLink(node_name='phody_fleet_link_test')
+        link = FleetLink(node_name='phody_fleet_link_test', estop_required=False)
         link.start()
         ctx = rclpy.Context()
         rclpy.init(context=ctx)
@@ -458,7 +458,7 @@ def fill_goal(station='WORK', items=(('choco_bar', 2),)):
 
 class FillGoalCheckTests(unittest.TestCase):
     def _link(self):
-        link = FleetLink()
+        link = FleetLink(estop_required=False)
         link.mode = {'arm_left': 'NORMAL', 'arm_right': 'NORMAL'}
         return link
 
@@ -466,7 +466,7 @@ class FillGoalCheckTests(unittest.TestCase):
         self.assertIsNone(self._link().check_fill_goal(fill_goal(), IDLE_SNAPSHOT))
 
     def test_reject_reasons(self):
-        link = FleetLink()  # 모드 UNKNOWN
+        link = FleetLink(estop_required=False)  # 모드 UNKNOWN
         self.assertEqual(link.check_fill_goal(fill_goal(), IDLE_SNAPSHOT), 'MODE_MISMATCH')
         link = self._link()
         link._goal = {'id': 1}
@@ -483,7 +483,7 @@ class FillGoalCheckTests(unittest.TestCase):
                          'UNKNOWN_TARGET')
 
     def test_kind_mapping_default(self):
-        self.assertEqual(FleetLink().kinds, {'choco_bar': 'chocolate_bar', 'mentos': 'mentos', 'mnms': 'mnms'})
+        self.assertEqual(FleetLink(estop_required=False).kinds, {'choco_bar': 'chocolate_bar', 'mentos': 'mentos', 'mnms': 'mnms'})
 
     def test_app_idle(self):
         self.assertTrue(app_idle(IDLE_SNAPSHOT))
@@ -558,6 +558,9 @@ class FakeFleet:
     def hidden_class(self):   # 12-09 RQ-H5
         return self.hidden
 
+    def estop_blocked(self):   # 12-16 RQ-H8: these app tests run without an emergency stop
+        return False
+
     def finish_fill(self, goal_id, success, placed, reason, uncertain=0, **extra):
         self.finished.append((goal_id, success, placed, reason) + ((uncertain,) if uncertain else ())
                              + ((extra,) if extra else ()))
@@ -625,6 +628,20 @@ class AppFillTests(unittest.TestCase):
             app._fleet_check_goal_end()
             self.assertEqual(app.fleet.finished, [(7,) + expected], (goal_change, app_change))
             self.assertIsNone(app.fleet_goal)
+
+    def test_end_waits_until_both_arms_idle(self):
+        # 12-15 7회차 (12-10 잡기 실패 회신 4 · 5번): 두 팔이 IDLE이 된 뒤 결과
+        app = self._app()
+        self._goal(app, placed_by={'chocolate_bar': 1}, pick_failed=True)
+        app.fleet_placed = 1
+        app.work.arms['left'] = 'placing'
+        app._fleet_check_goal_end()
+        self.assertEqual(app.fleet.finished, [])
+        self.assertIsNotNone(app.fleet_goal)
+        app.work.arms['left'] = 'idle'
+        app._fleet_check_goal_end()
+        self.assertEqual(app.fleet.finished, [(7, False, {'choco_bar': 1}, 'PICK_FAILED')])
+        self.assertEqual(app.fleet.snapshot.read()['arms'], {'left': 'idle', 'right': 'idle'})
 
     def test_hide_kind_drops_that_class(self):
         # 12-09 RQ-H5: forced hide_kind -> that class is not counted
@@ -781,7 +798,7 @@ class AppFillTests(unittest.TestCase):
         self._goal(app, returned=True)
         app._fleet_check_goal_end()
         self.assertEqual(app.fleet.finished, [])
-        app.fleet = FleetLink()
+        app.fleet = FleetLink(estop_required=False)
         app.fleet_goal['returned'] = True
         app.work.pick_owner = app.work.basket_owner = None
         app.fleet_last_pause = None
@@ -793,7 +810,7 @@ class AppFillTests(unittest.TestCase):
     def test_resume_after_return_recaptures_remaining(self):
         app = self._app()
         self._goal(app, returned=True, requested=3, dropped=1, placed_by={'chocolate_bar': 1})
-        app.fleet = FleetLink()
+        app.fleet = FleetLink(estop_required=False)
         app.fleet_placed = 1
         app.fleet.push_command({'type': 'resume', 'arm': 'left'})
         with patch.object(type(app), '_freeze', return_value=True), \
@@ -890,7 +907,7 @@ class AppFillTests(unittest.TestCase):
         app = self._app()
         self._goal(app)
         app.queue_started = True
-        app.fleet = FleetLink()
+        app.fleet = FleetLink(estop_required=False)
         app.fleet.push_command({'type': 'cancel', 'goal': 7})
         calls = []
         with patch.object(type(app), 'pause_motion',
@@ -903,7 +920,7 @@ class AppFillTests(unittest.TestCase):
         # 11-27: fleet reset = cancel -> C (start_reset_return) once the workers have exited
         app = self._app()
         self._goal(app)
-        app.fleet = FleetLink()
+        app.fleet = FleetLink(estop_required=False)
         app.fleet.push_command({'type': 'cancel', 'goal': 7})
         app.motion_child = object()  # worker still exiting
         with patch.object(type(app), 'pause_motion',
@@ -918,7 +935,7 @@ class AppFillTests(unittest.TestCase):
 
     def test_pause_during_b_marks_gate_latched_until_reset(self):
         app = self._app()
-        app.fleet = FleetLink()
+        app.fleet = FleetLink(estop_required=False)
         app.place_child, app.place_stage = SimpleNamespace(poll=lambda: None), 'STAGE2_RETURN'
         app.operator_paused = True  # only the fleet block of pause_motion runs below
         app.recovery = None
@@ -938,7 +955,7 @@ class AppFillTests(unittest.TestCase):
         app = self._app()
         self._goal(app)
         app.operator_paused = True
-        app.fleet = FleetLink()
+        app.fleet = FleetLink(estop_required=False)
         app.fleet.push_command({'type': 'resume', 'arm': 'left'})
         with patch.object(type(app), 'start_reset_return') as c_key, \
                 patch.object(type(app), 'start_miss_return') as miss_return, \
@@ -952,7 +969,7 @@ class AppFillTests(unittest.TestCase):
     def test_recapture_after_return_when_recover_pending(self):
         app = self._app()
         self._goal(app, returned=True)
-        app.fleet = FleetLink()
+        app.fleet = FleetLink(estop_required=False)
         app.fleet_recover_pending = True
         with patch.object(type(app), '_fleet_recapture') as recapture, \
                 patch.object(type(app), '_fleet_write_snapshot'):
@@ -962,7 +979,7 @@ class AppFillTests(unittest.TestCase):
 
     def test_set_pause_true_is_p(self):
         app = self._app()
-        app.fleet = FleetLink()
+        app.fleet = FleetLink(estop_required=False)
         app.fleet.push_command({'type': 'pause', 'arm': 'left'})
         with patch.object(type(app), 'pause_motion') as pause:
             app._fleet_tick()
@@ -974,7 +991,7 @@ class AppFillTests(unittest.TestCase):
         app.queue_started = True
         app.held_jobs = [{'arm': 'left', 'class_name': 'chocolate_bar'}]
         app.fleet_placed = 1
-        app.fleet = FleetLink()
+        app.fleet = FleetLink(estop_required=False)
         calls = []
         app.fleet.push_command({'type': 'bridge_restart', 'why': 'left bridge restarted'})
         real_finish = app.fleet.finish_fill
@@ -988,7 +1005,7 @@ class AppFillTests(unittest.TestCase):
 
     def test_heartbeat_flag(self):
         app = self._app()
-        app.fleet = FleetLink()
+        app.fleet = FleetLink(estop_required=False)
         app.fleet.push_command({'type': 'heartbeat', 'lost': True})
         app._fleet_tick()
         self.assertTrue(app.fleet_heartbeat_lost)
@@ -996,7 +1013,7 @@ class AppFillTests(unittest.TestCase):
     def test_lock_release_stops_and_returns_to_see_center(self):
         app = self._app()
         self._goal(app)
-        app.fleet = FleetLink()
+        app.fleet = FleetLink(estop_required=False)
         app.fleet.push_command({'type': 'lock_release', 'arm': 'right'})
         calls = []
         with patch.object(type(app), 'pause_motion',
@@ -1017,7 +1034,7 @@ class AppForcedAndShortTests(AppFillTests):
         pass
 
     def _tick(self, app, *commands):
-        app.fleet = FleetLink()
+        app.fleet = FleetLink(estop_required=False)
         for command in commands:
             app.fleet.push_command(command)
         fake = FakeFleet()
@@ -1098,7 +1115,7 @@ class AppForcedAndShortTests(AppFillTests):
         self._short_goal(app)
         app.fleet_goal.update(short_recaptures=1, short_missing={'mentos': 1}, placed_by={},
                               dropped_by={})
-        app.fleet = FleetLink()
+        app.fleet = FleetLink(estop_required=False)
         with patch.object(type(app), '_fleet_write_snapshot', create=True), \
                 patch.object(type(app), '_freeze', return_value=False):
             app._fleet_recapture()
@@ -1114,7 +1131,7 @@ class FillActionTests(TestDomain, unittest.TestCase):
         from fleet_interfaces.action import FillBasket
         from rclpy.action import ActionClient
         from rclpy.executors import SingleThreadedExecutor
-        self.link = FleetLink(node_name='phody_fleet_link_test')
+        self.link = FleetLink(node_name='phody_fleet_link_test', estop_required=False)
         self.link.snapshot.write(IDLE_SNAPSHOT)
         self.link.start()
         self.ctx = rclpy.Context()
@@ -1196,6 +1213,30 @@ class FillActionTests(TestDomain, unittest.TestCase):
         self.assertEqual(reply.result.reason, 'OUT_OF_STOCK')
         self.assertIn(('arm_left', 'PLACING', 1), feedback)
         self.assertIn(('arm_right', 'PICKING', 1), feedback)
+
+    def test_arm_states_published_before_result(self):
+        # 12-15 7회차: 결과 직전에 그때 스냅샷(두 팔 IDLE)으로 팔 상태를 한 번 보낸다
+        self.link.mode = {'arm_left': 'NORMAL', 'arm_right': 'NORMAL'}
+        order = []
+        real_publish, real_result = self.link.publish_arm_states, self.link._fill_result
+
+        def on_fill(command):
+            if command['type'] != 'fill':
+                return False
+            self.link.snapshot.write(dict(IDLE_SNAPSHOT, fleet_goal={'captured': True, 'placed': 2}))
+            self.link.finish_fill(command['goal'], False, 2, 'PICK_FAILED')
+            return True
+
+        with patch.object(self.link, 'publish_arm_states', side_effect=lambda: (
+                order.append(('state', self.link.read_snapshot()['arms'])), real_publish())), \
+                patch.object(self.link, '_fill_result', side_effect=lambda *a, **k: (
+                    order.append(('result', None)), real_result(*a, **k))[1]):
+            thread = self._fake_app(on_fill)
+            handle, _ = self._send()
+            reply = self._result(handle)
+            thread.join()
+        self.assertEqual(reply.result.reason, 'PICK_FAILED')
+        self.assertEqual(order, [('state', {'left': 'idle', 'right': 'idle'}), ('result', None)])
 
     def test_second_goal_while_running_is_not_ready(self):
         self.link.mode = {'arm_left': 'TEST', 'arm_right': 'TEST'}
@@ -1295,7 +1336,7 @@ class FakeFleetLiveTests(TestDomain, unittest.TestCase):
     def setUp(self):
         super().setUp()
         from multi_pick.fake_fleet import FakeFleet
-        self.link = FleetLink(node_name='phody_fleet_link_test')
+        self.link = FleetLink(node_name='phody_fleet_link_test', estop_required=False)
         self.link.snapshot.write(IDLE_SNAPSHOT)
         self.link.start()
         self.lines = []
@@ -1407,7 +1448,7 @@ class AppHookTests(unittest.TestCase):
     def test_poll_motion_ticks_fleet_first_when_on(self):
         from unittest.mock import patch
         app = self._app()
-        app.fleet = FleetLink()
+        app.fleet = FleetLink(estop_required=False)
         app.fleet.push_command({'type': 'x'})
         with patch.object(type(app), '_record_stationary_plan_wait', side_effect=self.Stop):
             with self.assertRaises(self.Stop):
@@ -1420,7 +1461,7 @@ class AppHookTests(unittest.TestCase):
 
     def test_pause_records_reason_only_when_fleet_on(self):
         from unittest.mock import patch
-        for fleet in (None, FleetLink()):
+        for fleet in (None, FleetLink(estop_required=False)):
             app = self._app()
             app.fleet = fleet
             app.operator_paused = True  # 기존 정지 처리 블록은 건너뜀
@@ -1433,7 +1474,7 @@ class AppHookTests(unittest.TestCase):
 
     def test_pause_remembers_auto_fine_pause(self):
         app = self._app()
-        app.fleet = FleetLink()
+        app.fleet = FleetLink(estop_required=False)
         app.operator_paused = True
         app.motion_child = None
         app.recovery = None
@@ -1451,7 +1492,7 @@ class AdminCommandTests(unittest.TestCase):
     """11-27: set_lock · fault_resolved · resume_arm (ROS 없이 로직만)."""
 
     def test_lock_release_once_and_relock(self):
-        link = FleetLink()
+        link = FleetLink(estop_required=False)
         self.assertEqual(link.set_lock('arm_left', 'r1', False), (True, '', ''))
         self.assertEqual(link.pop_commands(), [{'type': 'lock_release', 'arm': 'left'}])
         self.assertFalse(link.lock['arm_left'])
@@ -1466,7 +1507,7 @@ class AdminCommandTests(unittest.TestCase):
         self.assertEqual(link.last_request_id['arm_left'], 'r3')
 
     def test_fill_rejected_while_unlocked(self):
-        link = FleetLink()
+        link = FleetLink(estop_required=False)
         link.set_mode('arm_left', 'm1', 'NORMAL')
         link.set_mode('arm_right', 'm2', 'NORMAL')
         link.set_lock('arm_right', 'r1', False)
@@ -1475,7 +1516,7 @@ class AdminCommandTests(unittest.TestCase):
         self.assertIsNone(link.check_fill_goal(fill_goal(), IDLE_SNAPSHOT))
 
     def test_resume_only_when_paused(self):
-        link = FleetLink()
+        link = FleetLink(estop_required=False)
         link.snapshot.write(IDLE_SNAPSHOT)
         self.assertEqual(link.resume_arm('arm_left', 'q1'), (False, 'NOT_STOPPED', 'app is not paused'))
         self.assertEqual(link.pop_commands(), [])
@@ -1495,12 +1536,12 @@ class AdminCommandTests(unittest.TestCase):
         self.assertEqual(link.pop_commands(), [])
 
     def test_fault_resolved_without_gate_service(self):
-        link = FleetLink()  # not started: no gate reset client
+        link = FleetLink(estop_required=False)  # not started: no gate reset client
         self.assertEqual(link.fault_resolved('arm_left', 'f1'),
                          (False, 'NOT_READY', '/jetcobot_dual/reset_execution_fault not found'))
 
     def test_fault_resolved_calls_gate_reset_once(self):
-        link = FleetLink()
+        link = FleetLink(estop_required=False)
         future = SimpleNamespace(add_done_callback=lambda cb: cb(SimpleNamespace(
             result=lambda: SimpleNamespace(success=True, message='PC fault latch cleared'))))
         calls = []
@@ -1514,7 +1555,7 @@ class AdminCommandTests(unittest.TestCase):
 
     def test_hide_kind_force_and_clear(self):
         # 12-09 RQ-H5: accepted in TEST, read by the app, cleared by CLEAR
-        link = FleetLink()
+        link = FleetLink(estop_required=False)
         link.set_mode('arm_left', 'm1', 'TEST')
         link.set_mode('arm_right', 'm2', 'TEST')
         self.assertEqual(link.force('arm_left', 'h1', 'arm_left', 'CONDITION', 'hide_kind', 'choco_bar'),
@@ -1545,7 +1586,7 @@ class AdminCommandTests(unittest.TestCase):
 
     def test_capture_error_is_error_until_fault_resolved(self):
         # 12-09 H-7: capture failed twice -> both arms ERROR; fault_resolved clears it
-        link = FleetLink()
+        link = FleetLink(estop_required=False)
         snap = dict(IDLE_SNAPSHOT, capture_error='capture failed: right no new camera frame')
         for arm in ('arm_left', 'arm_right'):
             self.assertEqual(arm_state_fields(snap, arm),
@@ -1565,7 +1606,7 @@ class AdminCommandTests(unittest.TestCase):
 @unittest.skipUnless(ros_ready(), 'rclpy / fleet_interfaces 없음 (jazzy + ~/phody_fleet_ws source 후 실행)')
 class ResultFieldTests(unittest.TestCase):
     def test_placed_confirmed_and_uncertain(self):
-        link = FleetLink()
+        link = FleetLink(estop_required=False)
         result = link._fill_result(fill_goal(items=(('choco_bar', 3),)), False, 1, 'CANCELED', 1)
         pairs = lambda items: [(i.kind, i.count) for i in items]  # noqa: E731
         self.assertEqual(pairs(result.placed), [('choco_bar', 1)])
@@ -1575,7 +1616,7 @@ class ResultFieldTests(unittest.TestCase):
 
     def test_missing_override(self):
         # 12-09 RQ-H6: missing = this round's shortfall, not request - placed
-        result = FleetLink()._fill_result(fill_goal(items=(('mentos', 3),)), False, {'mentos': 1},
+        result = FleetLink(estop_required=False)._fill_result(fill_goal(items=(('mentos', 3),)), False, {'mentos': 1},
                                           'RECOGNITION_ERROR', {}, {'mentos': 1})
         self.assertEqual([(i.kind, i.count) for i in result.missing], [('mentos', 1)])
 
@@ -1756,7 +1797,7 @@ class SelfRecoveryTests(unittest.TestCase):
 
 class HeartbeatTests(unittest.TestCase):
     def test_lost_after_30_s_only_once_seen(self):
-        link = FleetLink()
+        link = FleetLink(estop_required=False)
         self.assertFalse(link.heartbeat_lost(now=100.0))   # never received
         link._heartbeat_at = 100.0
         self.assertFalse(link.heartbeat_lost(now=129.0))
@@ -1769,7 +1810,7 @@ class HeartbeatTests(unittest.TestCase):
         self.assertEqual(link.pop_commands(), [{'type': 'heartbeat', 'lost': False}])
 
     def test_set_pause_true(self):
-        link = FleetLink()
+        link = FleetLink(estop_required=False)
         self.assertEqual(link.set_pause('arm_left', 'p1', True), (True, '', ''))
         self.assertEqual(link.pop_commands(), [{'type': 'pause', 'arm': 'left'}])
 
@@ -1778,7 +1819,7 @@ class BridgeRestartTests(unittest.TestCase):
     """11-27: Pi bridge restart (new publisher GID) -> new boot_id, mode UNKNOWN, lock on."""
 
     def test_new_gid_restarts_boot(self):
-        link = FleetLink()
+        link = FleetLink(estop_required=False)
         link.set_mode('arm_left', 'm1', 'NORMAL')
         link.set_lock('arm_right', 'l1', False)
         link.pop_commands()
@@ -1795,7 +1836,7 @@ class BridgeRestartTests(unittest.TestCase):
         self.assertFalse(link.note_bridge_gids('left', {b'B'}))
 
     def test_resume_rejected_while_unlocked(self):
-        link = FleetLink()
+        link = FleetLink(estop_required=False)
         link.snapshot.write(dict(IDLE_SNAPSHOT, paused=True))
         link.set_lock('arm_left', 'l1', False)
         link.pop_commands()
@@ -2072,3 +2113,240 @@ class DeferPlanPauseTests(unittest.TestCase):
             except RuntimeError:
                 pass
         self.assertEqual(calls, [('PLAN worker exit=1', {'stage': 'PLAN'})])
+
+
+def estop_msg(active, sec=1, source='ADMIN'):
+    """12-16 RQ-H8: /safety/estop 값(EStop) 대역."""
+    return SimpleNamespace(active=active, source=source, stamp=SimpleNamespace(sec=sec, nanosec=0))
+
+
+class EStopLinkTests(unittest.TestCase):
+    """12-16 RQ-H8 (7회차 요청서 6-2절 표). 장비 없이 FleetLink 판정만 본다."""
+
+    def _normal(self, link):
+        link.set_mode('arm_left', 'm1', 'NORMAL')
+        link.set_mode('arm_right', 'm2', 'NORMAL')
+
+    def test_unknown_value_refuses_motion_with_estop(self):
+        link = FleetLink()   # estop_required 기본 true: 값을 받기 전 = 정지
+        self.assertIsNone(link.estop)
+        self._normal(link)
+        link.snapshot.write(dict(IDLE_SNAPSHOT, paused=True))
+        self.assertEqual(link.check_fill_goal(fill_goal(), IDLE_SNAPSHOT), 'ESTOP')
+        self.assertEqual(link.force('arm_left', 'f1', 'arm_left', 'CLEAR', '', '')[:2], (False, 'ESTOP'))
+        self.assertEqual(link.force('arm_left', 'f2', 'arm_left', 'STATE', 'ERROR', 'x')[:2], (False, 'ESTOP'))
+        self.assertEqual(link.resume_arm('arm_left', 'q1')[:2], (False, 'ESTOP'))
+        self.assertEqual(link.set_pause('arm_left', 'q2', False)[:2], (False, 'ESTOP'))
+        self.assertEqual(link.set_lock('arm_left', 'l1', False)[:2], (False, 'ESTOP'))
+        self.assertTrue(link.lock['arm_left'])   # 지금 lock 값 그대로
+        self.assertEqual(link.fault_resolved('arm_left', 'r1')[:2], (False, 'ESTOP'))
+        self.assertEqual(link.pop_commands(), [])
+
+    def test_unknown_value_still_takes_mode_lock_and_pause(self):
+        link = FleetLink()
+        self.assertTrue(link.set_mode('arm_left', 'm1', 'NORMAL')[0])
+        self.assertEqual(link.set_lock('arm_left', 'l1', True), (True, '', ''))
+        self.assertEqual(link.set_pause('arm_left', 'p1', True), (True, '', ''))
+        self.assertEqual(link.pop_commands(), [{'type': 'pause', 'arm': 'left'}])
+
+    def test_estop_false_changes_nothing(self):
+        link = FleetLink()
+        link._on_estop(estop_msg(False))
+        self.assertFalse(link.estop_blocked())
+        self.assertEqual(link.pop_commands(), [])   # 처음 해제 값: 앱에 알릴 것 없음
+        self._normal(link)
+        self.assertIsNone(link.check_fill_goal(fill_goal(), IDLE_SNAPSHOT))
+
+    def test_estop_not_required_starts_released(self):
+        link = FleetLink(estop_required=False)
+        self.assertIs(link.estop, False)
+        self.assertFalse(link.estop_blocked())
+
+    def test_state_is_estop_for_both_arms(self):
+        link = FleetLink()
+        self.assertEqual(link._estop_fields(('IDLE', ''), {}), ('ESTOP', 'ESTOP (no value yet)'))
+        link._on_estop(estop_msg(False))
+        link._on_estop(estop_msg(True, sec=2))
+        state, detail = link._estop_fields(('PICKING', 'x'), {})
+        self.assertEqual(state, 'ESTOP')
+        self.assertIn('ADMIN', detail)
+        self.assertEqual(sorted(link.forced), [])
+
+    def test_estop_clears_forced_values_for_good(self):
+        link = FleetLink()
+        link._on_estop(estop_msg(False))
+        link.forced = {'ERROR': 'x', 'hide_kind': 'mnms'}
+        link.forced_latched = 'x'
+        link._on_estop(estop_msg(True, sec=2))
+        self.assertEqual(link.forced, {})
+        self.assertIsNone(link.forced_latched)
+        self.assertIn('ERROR before ESTOP', link.estop_cleanup)   # 전부터 ERROR였음
+        link._on_estop(estop_msg(False, sec=3))
+        self.assertEqual(link.forced, {})
+        self.assertIsNone(link.forced_latched)
+
+    def test_same_release_twice_does_nothing(self):
+        link = FleetLink()
+        link._on_estop(estop_msg(False))
+        link._on_estop(estop_msg(True, sec=2))
+        link._on_estop(estop_msg(False, sec=3))
+        self.assertEqual([c['type'] for c in link.pop_commands()], ['estop', 'estop_release'])
+        link._on_estop(estop_msg(False, sec=3))   # 같은 값 재수신
+        link._on_estop(estop_msg(False, sec=4))   # 이미 해제
+        self.assertEqual(link.pop_commands(), [])
+        self.assertFalse(link.estop_blocked())
+
+    def test_same_stop_twice_keeps_the_first_record(self):
+        link = FleetLink()
+        link._on_estop(estop_msg(False))
+        link._on_estop(estop_msg(True, sec=2))
+        link.add_estop_cleanup(['holding item'])
+        link._on_estop(estop_msg(True, sec=2))   # estop 노드 재시작: 같은 값 다시
+        link._on_estop(estop_msg(True, sec=5))   # 이미 정지 중
+        self.assertEqual([c['type'] for c in link.pop_commands()], ['estop'])
+        self.assertEqual(link.estop_cleanup, ['holding item'])
+
+    def test_first_value_stop_then_release_is_unknown(self):
+        link = FleetLink()
+        link._on_estop(estop_msg(True, source='BOOT'))
+        link._on_estop(estop_msg(False, sec=2))
+        self.assertEqual([c['type'] for c in link.pop_commands()], ['estop', 'estop_release'])
+        self.assertEqual(link._estop_fields(('IDLE', ''), {}),
+                         ('ERROR', 'after ESTOP: unknown after restart'))
+
+    def test_cleanup_is_error_until_fault_resolved(self):
+        link = FleetLink()
+        self._normal(link)
+        link._on_estop(estop_msg(False))
+        link._on_estop(estop_msg(True, sec=2))
+        link.add_estop_cleanup(['holding item', 'fill interrupted'])
+        link._on_estop(estop_msg(False, sec=3))
+        self.assertEqual(link._estop_fields(('PAUSED', ''), {}),
+                         ('ERROR', 'after ESTOP: holding item, fill interrupted'))
+        link.snapshot.write(dict(IDLE_SNAPSHOT, paused=True))
+        self.assertEqual(link.check_fill_goal(fill_goal(), IDLE_SNAPSHOT), 'NOT_READY')
+        self.assertEqual(link.resume_arm('arm_left', 'q1')[:2], (False, 'NOT_READY'))
+        self.assertEqual(link.fault_resolved('arm_left', 'r1'), (True, '', 'after ESTOP cleared'))
+        self.assertEqual(link.estop_cleanup, [])
+        self.assertEqual(link._estop_fields(('PAUSED', ''), {}), ('PAUSED', ''))
+
+    def test_fault_resolved_refused_during_estop(self):
+        link = FleetLink()
+        link._on_estop(estop_msg(False))
+        link._on_estop(estop_msg(True, sec=2))
+        self.assertEqual(link.fault_resolved('arm_left', 'r1')[:2], (False, 'ESTOP'))
+
+
+class EStopAppTests(AppFillTests):
+    """12-16 RQ-H8: 앱 쪽. 해제 직후 스스로 움직이지 않음(토의 6장 2번)."""
+
+    def test_end_cases(self):   # inherited case table: run once in AppFillTests only
+        pass
+
+    def _link(self, app):
+        app.fleet = FleetLink()
+        app.fleet._on_estop(estop_msg(False))
+        app.fleet.pop_commands()
+        return app.fleet
+
+    def _tick(self, app):
+        fake = FakeFleet()
+        moves = []
+        with patch.object(app.fleet, 'finish_fill', side_effect=fake.finish_fill), \
+                patch.object(type(app), '_fleet_write_snapshot', create=True), \
+                patch.object(type(app), 'pause_motion',
+                             side_effect=lambda reason, **kw: (moves.append(('pause', reason)),
+                                                               setattr(app, 'operator_paused', True))), \
+                patch.object(type(app), 'start_reset_return',
+                             side_effect=lambda: moves.append('C')), \
+                patch.object(type(app), 'start_miss_return',
+                             side_effect=lambda: moves.append('miss')), \
+                patch.object(type(app), '_fleet_recapture',
+                             side_effect=lambda: moves.append('recapture')):
+            app._fleet_tick()
+        return fake.finished, moves
+
+    def test_estop_ends_goal_and_drops_scheduled_motion(self):
+        app = self._app()
+        link = self._link(app)
+        self._goal(app)
+        app.queue_started = True
+        app.held_jobs = [{'arm': 'left', 'class_name': 'chocolate_bar'}]
+        app.fleet_after_stop = 'recover'
+        app.fleet_recover_pending = True
+        app.self_recovery = {'n': 1}
+        app.auto_reset_pending = True
+        link._on_estop(estop_msg(True, sec=2))
+        finished, moves = self._tick(app)
+        self.assertEqual(moves, [('pause', 'fleet ESTOP')])
+        self.assertEqual(finished, [(7, False, {}, 'ESTOP', {'choco_bar': 1})])
+        self.assertIsNone(app.fleet_after_stop)
+        self.assertFalse(app.fleet_recover_pending)
+        self.assertIsNone(app.self_recovery)
+        self.assertFalse(app.auto_reset_pending)
+        self.assertEqual(link.estop_cleanup, ['holding item', 'fill interrupted'])
+        # 해제 직후: 이동 명령 0, 멈춤 그대로, 상태 ERROR
+        link._on_estop(estop_msg(False, sec=3))
+        finished, moves = self._tick(app)
+        self.assertEqual((finished, moves), ([], []))
+        self.assertTrue(app.operator_paused)
+        self.assertEqual(link._estop_fields(('PAUSED', ''), {})[0], 'ERROR')
+
+    def test_placed_item_is_not_holding(self):
+        # 12-16 실물: 놓고 B 복귀 중(fleet_released)인 일은 쥔 것으로 세지 않음
+        app = self._app()
+        link = self._link(app)
+        self._goal(app)
+        app.queue_started = True
+        app.held_jobs = [{'arm': 'right', 'class_name': 'chocolate_bar', 'fleet_released': True}]
+        link._on_estop(estop_msg(True, sec=2))
+        self._tick(app)
+        self.assertEqual(link.estop_cleanup, ['fill interrupted'])
+
+    def test_release_when_idle_stays_idle(self):
+        app = self._app()
+        link = self._link(app)
+        link._on_estop(estop_msg(True, sec=2))
+        self.assertEqual(self._tick(app), ([], []))   # 쉬던 중: 멈출 것 없음
+        link._on_estop(estop_msg(False, sec=3))
+        self.assertEqual(self._tick(app), ([], []))
+        self.assertFalse(app.operator_paused)
+        self.assertEqual(link.estop_cleanup, [])
+        self.assertEqual(link._estop_fields(('IDLE', ''), {}), ('IDLE', ''))
+
+    def test_fill_taken_before_the_stop_is_ended_estop(self):
+        app = self._app()
+        link = self._link(app)
+        link._on_estop(estop_msg(True, sec=2))
+        fake = FakeFleet()
+        with patch.object(link, 'finish_fill', side_effect=fake.finish_fill):
+            app._fleet_start_fill({'goal': 9})
+        self.assertEqual(fake.finished, [(9, False, 0, 'ESTOP')])
+        self.assertIsNone(app.fleet_goal)
+
+    def test_prestarted_worker_does_not_go(self):
+        app = self._app()
+        link = self._link(app)
+        go = SimpleNamespace(touched=False)
+        go.touch = lambda: setattr(go, 'touched', True)
+        app.place_next = {'stage': 'STAGE2_RETURN', 'arm': 'left', 'folder': 'f', 'go': go,
+                          'child': SimpleNamespace(poll=lambda: None)}
+        link._on_estop(estop_msg(True, sec=2))
+        self.assertFalse(app._take_place_next('STAGE2_RETURN', None, 'f'))
+        self.assertFalse(go.touched)
+        with patch.object(type(app), '_drop_place_next') as drop:
+            self._tick(app)
+        drop.assert_called_once_with('ESTOP')
+
+    def test_motion_starts_are_refused_during_estop(self):
+        app = self._app()
+        link = self._link(app)
+        link._on_estop(estop_msg(True, sec=2))
+        with patch('multi_pick.sam_multi_real.sam.SAMYawApp.start_fine') as fine:
+            app.start_fine()
+        fine.assert_not_called()
+        self.assertIsNone(app._launch_worker('STAGE2_ENTER', 'x.py', [], None))
+        self.assertIsNone(app.motion_child)
+        app.auto_reset_pending = True
+        app._poll_auto_reset()
+        self.assertTrue(app.auto_reset_pending)   # 손대지 않고 그대로 (estop 때 이미 버림)

@@ -253,6 +253,8 @@ class ScanApp(base.MultiApp):
                   flush=True)
 
     def _scan_release_go(self):
+        if self._estop_refuse('scan go'):   # 12-16 RQ-H8
+            return
         scan = self.scan
         go = scan.pop('go', None)
         if go is None:
@@ -399,6 +401,8 @@ class ScanApp(base.MultiApp):
         return super().stop_motion()
 
     def _scan_next(self):
+        if self._estop_refuse('scan next move'):   # 12-16 RQ-H8
+            return
         scan = self.scan
         if scan.pop('released', False):      # 12-07: the next move already went at the freeze
             return

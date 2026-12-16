@@ -44,6 +44,8 @@ def _app(context):
         if get('script') not in APPS:
             raise ValueError('fleet requires sam_multi_real, sam_multi_scan or sam_multi_lane')
         cmd.append('--fleet')
+        # 12-16 RQ-H8: false only without an estop node (fake_fleet.py publishes active=false)
+        cmd += ['--estop-required', get('estop_required')]
     # 12-09 RQ-H6: short -> pick none (off until the order/ops side is in)
     if get('fleet_short_no_pick').lower() == 'true':
         cmd.append('--fleet-short-no-pick')
@@ -67,6 +69,8 @@ def generate_launch_description():
                               description='fleet goal: fewer seen than ordered -> pick none (RQ-H6)'),
         DeclareLaunchArgument('fleet', default_value='false', choices=['true', 'false'],
                               description='team fleet link (auto execute)'),
+        DeclareLaunchArgument('estop_required', default_value='true', choices=['true', 'false'],
+                              description='fleet: wait for /safety/estop active=false before moving (RQ-H8)'),
         DeclareLaunchArgument('args', default_value='--stereo-fixed-see-center --yolo-classes chocolate_bar mentos mnms',  # 12-01 mentos, 12-09 mnms (v8)
                               description='extra arguments, one string'),
         OpaqueFunction(function=_app),

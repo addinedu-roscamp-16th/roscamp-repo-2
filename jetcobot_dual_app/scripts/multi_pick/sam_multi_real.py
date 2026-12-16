@@ -92,6 +92,10 @@ def parse_multi_args():
                     help='team fleet link (docs/worklog/2026-11-26_fleet연결_작업지시.md)')
     # 12-09 시험 모드 요청 RQ-H6 (Phody 재고 부족 설계안 수용): 찍은 뒤 종류별로 모자라면 하나도 집지 않고
     # RECOGNITION_ERROR로 끝낸다. 관제 쪽(0개면 Pode 풀기 · [담기 재개])이 들어간 뒤 켠다 -> 기본 끔.
+    # 12-16 RQ-H8 (7회차 2-2절 8번): /safety/estop을 받기 전에는 정지와 같음. estop 노드가 없는
+    # 실행(혼자 시험)만 false. 기본 true: 실물에서 빠뜨려 정지를 무시하지 않게.
+    ap.add_argument('--estop-required', choices=('true', 'false'), default='true',
+                    help='fleet: wait for /safety/estop active=false before any motion (RQ-H8)')
     ap.add_argument('--fleet-short-no-pick', action='store_true',
                     help='fleet goal: if fewer of a kind are seen than needed, pick none (RQ-H6)')
     ap.add_argument('--fleet-short-recaptures', type=int, default=1,
@@ -169,15 +173,23 @@ PERCEPTION_SETTINGS = types.SimpleNamespace(
 # taken also while an arm is at the basket (B / C) (12-02 user request).
 ABORT_KEYS = (13, 10)          # Enter (OpenCV gives 13 or 10)
 OPERATOR_ABORT = 'OPERATOR_ABORT'   # contract 1.3 FillBasket.Result.REASON_OPERATOR_ABORT (copy is 0.9)
+ESTOP = 'ESTOP'                     # 12-16 RQ-H8: contract 1.10 FillBasket.Result.REASON_ESTOP
+ESTOP_KEYS = (ord('p'), ord('P'), ord('s'), ord('S'), ord('q'), 27)   # 12-16: keys still taken during ESTOP
 
 
 def install_abort_key():
     """Enter hook without touching the shared key loop (sam_dual_yaw_moveit.main): this
     process only. Enter is not bound there, so it is taken here and hidden from the loop."""
-    wait_key = sam.cv2.waitKey
+    wait_key = sam.cv2.waitKey  # gitleaks:allow (cv2.waitKey 함수, 비밀 아님)
 
     def wait_key_with_abort(*args):
         key = wait_key(*args)
+        app = MultiApp.instance
+        if (key != -1 and app is not None and app.fleet is not None and
+                app.fleet.estop_blocked() and (key & 255) not in ESTOP_KEYS):
+            # 12-16 RQ-H8 (2-2절 2번): only stop (P · S) and quit (q · Esc) during ESTOP.
+            print(f'ESTOP: ignored key {chr(key & 255)!r}', flush=True)
+            return -1
         if key != -1 and (key & 255) in ABORT_KEYS and MultiApp.instance is not None:
             MultiApp.instance.operator_abort()
             return -1
@@ -269,7 +281,7 @@ class MultiApp(sam.SAMYawApp):
         if MULTI.fleet:
             import atexit
             from fleet_link import FleetLink
-            self.fleet = FleetLink()
+            self.fleet = FleetLink(estop_required=MULTI.estop_required == 'true')
             self.fleet.start()
             atexit.register(self.fleet.stop)
             # 12-09 RQ-H7: WARN lines (and FLEET GOAL INFO) also go to /rosout (fleet_link.rosout_level).
@@ -813,6 +825,8 @@ class MultiApp(sam.SAMYawApp):
         self.capture_consumed = True
 
     def start_next_object(self):
+        if self._estop_refuse('next object'):
+            return
         if not self.queue:
             self.queue_started = False
             self.status = f'ALL {self.queue_total} OBJECTS DONE - R NEW CAPTURE'
@@ -1047,6 +1061,8 @@ class MultiApp(sam.SAMYawApp):
         return [*super().approach_command(preview, execute), '--joint-goal']
 
     def start_motion(self, execute=False):
+        if self._estop_refuse('motion'):
+            return
         if self.return_settling is not None:
             return
         if (self.queue_started and self.execute_phase == 'approach' and self.preview_file is not None
@@ -1075,6 +1091,8 @@ class MultiApp(sam.SAMYawApp):
         return result
 
     def _launch_worker(self, stage, script, args, folder):
+        if self._estop_refuse('worker'):
+            return
         if MULTI.concurrent_pick_place and stage in PLACE_STAGES:
             return self._launch_place_worker(stage, script, args, folder)
         if self.motion_child is not None:
@@ -1217,6 +1235,8 @@ class MultiApp(sam.SAMYawApp):
               f'log={logpath}', flush=True)
 
     def _take_place_next(self, stage, args, folder):
+        if self._estop_refuse('prestarted place worker'):
+            return False
         nxt = self.place_next
         if nxt is None or (nxt['stage'], nxt['arm'], nxt['folder']) != (stage, job_arm(args), folder):
             return False
@@ -1232,6 +1252,8 @@ class MultiApp(sam.SAMYawApp):
         return True
 
     def start_grasp(self, automatic=False):
+        if self._estop_refuse('grasp'):
+            return
         before = self.motion_child
         if self.fleet_goal is not None and self.preview_file is not None:
             # 12-10 (fleet only): the grasp worker checks the gripper after the 5 cm lift and
@@ -1420,10 +1442,21 @@ class MultiApp(sam.SAMYawApp):
                 if self.fleet_goal is not None:
                     goal = self.fleet_goal
                     self._fleet_end(False, self.fleet_placed - goal['placed_start'], 'CANCELED')
+            elif command.get('type') == 'estop':
+                self._fleet_estop(command)
+            elif command.get('type') == 'estop_release':
+                # 12-16 RQ-H8 (2-2절 6번): no motion by itself. fleet_link shows ERROR while
+                # there is something to clean up (H-15), else the state the app is in.
+                cleanup = list(self.fleet.estop_cleanup)
+                print('FLEET: ESTOP released; nothing moves by itself. ' +
+                      (f'After ESTOP: {", ".join(cleanup)} -> ERROR; clean up, fault_resolved, '
+                       'then [복구].' if cleanup else 'Nothing to clean up.'), flush=True)
             elif command.get('type') == 'bridge_restart':
                 # 11-27 user decision: a Pi bridge restart is a restart ([초기화]) like an app
                 # restart: new boot_id (fleet_link), stop, and drop the goal (the fleet sends a
                 # new fill_basket for the rest on [복구]; it ignores this late result).
+                if self.fleet.estop_blocked():   # 12-16 H-15: gate and pose unknown after it
+                    self.fleet.add_estop_cleanup(['bridge restarted'])
                 print(f'FLEET: {command.get("why")} -> new boot_id; stopping, goal dropped. '
                       'Check the robot, then C / R before the next goal.', flush=True)
                 if (self.operator_paused or self.motion_child is not None or
@@ -1460,7 +1493,7 @@ class MultiApp(sam.SAMYawApp):
         if self.fleet_goal is not None:
             self._fleet_check_goal_end()
         if (self.fleet_after_stop is not None and self.motion_child is None and
-                not (self.bg and self.bg['child'] is not None)):
+                not (self.bg and self.bg['child'] is not None) and not self.fleet.estop_blocked()):
             action, self.fleet_after_stop = self.fleet_after_stop, None
             if action == 'reset_return':
                 self.start_reset_return()   # same as C while paused
@@ -1481,6 +1514,49 @@ class MultiApp(sam.SAMYawApp):
             self._fleet_recapture()
         self._fleet_write_snapshot()
 
+    def _fleet_estop(self, command):
+        """12-16 RQ-H8 (7회차 2-2절 2 · 6번): stop like a forced ERROR, end the goal ESTOP, drop
+        everything scheduled, and note what needs a person after the release (H-15)."""
+        print(f'FLEET: ESTOP ({command.get("source")}) -> stopping; servos and grippers stay on.',
+              flush=True)
+        cleanup = []
+        if any(not job.get('fleet_released') for job in self.held_jobs):   # same as ArmState.holding
+            cleanup.append('holding item')
+        returns = getattr(self, '_return_runs', None)
+        moving = (self.motion_child is not None or self.place_child is not None or
+                  bool(returns and any(run['child'].poll() is None for run in returns().values())))
+        if self.fleet_goal is not None or self.queue_started:
+            cleanup.append('fill interrupted')
+        elif moving:
+            cleanup.append('motion interrupted')
+        if self.fleet_capture_error:
+            cleanup.append('ERROR before ESTOP')
+        if self.operator_paused or moving or self.queue_started:
+            self.pause_motion('fleet ESTOP')   # 'fleet ...': no self-recovery, no B return resend
+        idle_stop = getattr(self, '_idle_scan_stop', None)
+        if idle_stop is not None:
+            idle_stop()                       # see_left worker started while idle
+        self._drop_place_next('ESTOP')
+        if self.fleet_goal is not None:
+            goal = self.fleet_goal
+            self._fleet_end(False, self.fleet_placed - goal['placed_start'], ESTOP)
+        # Dropped: nothing resumes by itself after the release.
+        self.fleet_after_stop = None
+        self.fleet_recover_pending = False
+        self.self_recovery = None
+        self.auto_reset_pending = False
+        if self.fleet_gate_latched:
+            cleanup.append('gate latched')
+        self.fleet.add_estop_cleanup(cleanup)
+
+    def _estop_refuse(self, what, quiet=False):
+        """12-16 RQ-H8 (2-2절 2번): checked again right before a motion starts."""
+        if self.fleet is None or not self.fleet.estop_blocked():
+            return False
+        if not quiet:
+            print(f'ESTOP: {what} not started (emergency stop).', flush=True)
+        return True
+
     def _fleet_idle(self):
         return (all(state == 'idle' for state in self.work.arms.values()) and
                 not self.queue_started and not self.operator_paused and not self.held_jobs and
@@ -1488,6 +1564,9 @@ class MultiApp(sam.SAMYawApp):
 
     def _fleet_start_fill(self, command):
         """Same steps a person does: R reset -> capture -> M (YOLO + match) -> auto execute."""
+        if self._estop_refuse('fill goal'):   # 12-16: a fill taken just before the ESTOP
+            self.fleet.finish_fill(command['goal'], False, 0, ESTOP)
+            return
         if not self._fleet_idle() or self.reset() is False:
             # 12-03 log only: say which condition refused the goal.
             why = ([f'{arm}={state}' for arm, state in self.work.arms.items() if state != 'idle'] +
@@ -1659,7 +1738,9 @@ class MultiApp(sam.SAMYawApp):
             # resume (= U) or reset (= cancel -> C). Old (가) ending: backup 20261127_111434.
             return
         elif (not self.queue_started and not self.held_jobs and
-              self.motion_child is None and self.place_child is None):
+              self.motion_child is None and self.place_child is None and
+              all(state == 'idle' for state in self.work.arms.values())):
+            # 12-15 7회차 (12-10 잡기 실패 회신 4 · 5번): 두 팔이 IDLE이 된 뒤 결과를 보낸다.
             # 12-04 (관제 K-S1): 한 종류라도 모자라면 short.
             found_by = goal.get('found_by') or {}
             short = any(found_by.get(cls, 0) < n for cls, n in goal['need_by'].items())
@@ -1670,6 +1751,8 @@ class MultiApp(sam.SAMYawApp):
             failed = bool(goal.get('pick_failed'))
             dropped = bool(goal.get('dropped'))
             reason = ('PICK_FAILED' if failed else 'RECOGNITION_ERROR' if short else '')
+            # 12-15: 두 팔 IDLE을 스냅샷에 먼저 적어 fleet_link가 결과 직전에 그 상태를 발행하게 한다.
+            self._fleet_write_snapshot()
             self._fleet_end(not (short or failed or dropped), placed, reason,
                             missing_by=goal.get('short_missing'))
 
@@ -1692,6 +1775,8 @@ class MultiApp(sam.SAMYawApp):
                                reason, uncertain=self._fleet_kinds(goal, uncertain_by), **extra)
 
     def _fleet_recapture(self):
+        if self._estop_refuse('recapture'):
+            return
         """11-27: [재개] after a see_center return -> capture again for the remaining items."""
         goal = self.fleet_goal
         # 12-04 (관제 K-S1): 남은 수를 클래스별로.
@@ -1760,6 +1845,8 @@ class MultiApp(sam.SAMYawApp):
         print(f'STATE: self-recovery {used + 1}/{SELF_RECOVERY_MAX} (U) for {key}.', flush=True)
 
     def _poll_self_recovery(self):
+        if self._estop_refuse('self-recovery', quiet=True):
+            return
         retry = self.self_recovery
         if not self.operator_paused:
             self.self_recovery = None
@@ -1856,6 +1943,8 @@ class MultiApp(sam.SAMYawApp):
             print(f'STATE: could not save the fine stop image ({exc}).', flush=True)
 
     def _poll_auto_reset(self):
+        if self._estop_refuse('auto reset', quiet=True):
+            return
         """11-27 user decision: same as R once everything is idle (fleet on or off)."""
         if self.operator_paused:
             self.auto_reset_pending = False   # a stop needs a person; no automatic reset
@@ -2285,6 +2374,8 @@ class MultiApp(sam.SAMYawApp):
             self._start_background_plan(self.active_arm, center, timing='before first execution')
 
     def start_place_after_lift(self):
+        if self._estop_refuse('place'):
+            return
         """Stage 1 has returned to see_center; hand off to stage 2."""
         side = self.active_arm
         if side is None or any(job['arm'] == side for job in self.held_jobs):
@@ -2306,6 +2397,8 @@ class MultiApp(sam.SAMYawApp):
             super().reset()
 
     def start_reset_return(self):
+        if self._estop_refuse('C return'):
+            return
         """Discard an interrupted pick only after a checked observation return."""
         if not self.operator_paused or not self.args.enable_execute:
             return
@@ -2394,6 +2487,8 @@ class MultiApp(sam.SAMYawApp):
             print('ABORT: done (no fleet goal).', flush=True)
 
     def start_miss_return(self):
+        if self._estop_refuse('see_center return'):
+            return
         script = HERE.parent / 'moveit_pick' / 'return_see_center.py'
         folder = self.preview_file.parent if self.preview_file is not None else self.multi_folder
         if folder is None:
@@ -2410,6 +2505,8 @@ class MultiApp(sam.SAMYawApp):
             print(f'STATE: cannot start missed-grasp return ({exc}).', flush=True)
 
     def start_return_see_center(self, open_grippers=True):
+        if self._estop_refuse('see_center return'):
+            return
         if self.queue_started:
             print('STATE: C return blocked during an active queue; inspect the '
                   'robot and worker log before manual recovery.', flush=True)
@@ -2417,13 +2514,22 @@ class MultiApp(sam.SAMYawApp):
         return super().start_return_see_center(open_grippers=open_grippers)
 
     def start_open_gripper(self):
+        if self._estop_refuse('gripper open'):
+            return
         if self.queue_started:
             print('STATE: O blocked during active queue; held-object ownership '
                   'must be resolved before opening a gripper.', flush=True)
             return
         return super().start_open_gripper()
 
+    def start_fine(self):
+        if self._estop_refuse('fine'):   # 12-16 RQ-H8
+            return
+        return super().start_fine()
+
     def start_lift(self):
+        if self._estop_refuse('lift'):
+            return
         if any(job['arm'] == self.active_arm for job in self.held_jobs):
             print('STATE: this arm already completed its grasp lift.', flush=True)
             return

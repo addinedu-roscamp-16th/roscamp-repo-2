@@ -16,6 +16,8 @@
     force left|right KIND [KEY [VALUE]]  12-09 시험 모드 강제 입력(ForceInput). KIND = STATE · CONDITION · CLEAR
                                  예: force left STATE ERROR test / force left CLEAR ERROR / force left CLEAR
     hb off | hb on               관제 신호(/fleet/heartbeat, 0.5초마다) 멈추기 / 다시 보내기
+    estop on | estop off         12-16 비상정지(/safety/estop, LATCHED) 걸기 / 풀기. 켜질 때 off를 한 번 보낸다
+                                 (estop 노드 대역, 7회차 2-2절 8번)
     state                        두 팔 상태 한 번 출력
     quit
 """
@@ -28,7 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fleet_link import ARMS, PENDING_NAMES, _load_yaml, contract_path, qos_from_contract  # noqa: E402
 
 HELP = ('commands: mode NORMAL|TEST, fill N [kind] [N kind ...], cancel, resume [arm], lock off|on [arm], '
-        'fault [arm], force left|right KIND [KEY [VALUE]], hb off|on, state, quit')
+        'fault [arm], force left|right KIND [KEY [VALUE]], hb off|on, estop on|off, state, quit')
 SIDES = ('left', 'right')
 DEFAULT_KIND = 'choco_bar'  # 팀 상품 코드 (PH-01)
 SENDING = object()  # goal sent, handle not back yet (ClientGoalHandle == str raises)
@@ -70,6 +72,8 @@ def parse_command(line):
         return ('force', f'arm_{args[0].lower()}', args[1].upper(), key, ' '.join(args[3:]))
     if cmd == 'hb' and len(args) == 1 and args[0].lower() in ('off', 'on'):
         return ('hb', args[0].lower() == 'on')
+    if cmd == 'estop' and len(args) == 1 and args[0].lower() in ('off', 'on'):
+        return ('estop', args[0].lower() == 'on')
     if cmd in ('cancel', 'state', 'quit', 'exit', 'help') and not args:
         return ('quit',) if cmd == 'exit' else (cmd,)
     return ('error', HELP)
@@ -139,6 +143,11 @@ class FakeFleet:
         self._hb_pub = self._node.create_publisher(Header, hb['name'], qos_from_contract(contract, hb['qos']))
         self.heartbeat_on = True
         self._node.create_timer(0.5, self._send_heartbeat)
+        # 12-16 RQ-H8: estop 노드 대역. contract 1.10 키 estop(LATCHED)으로 켜질 때 해제 값을 한 번 낸다.
+        from fleet_interfaces.msg import EStop
+        es = next(t for t in contract['topics'] if t['key'] == 'estop')
+        self._estop_pub = self._node.create_publisher(EStop, es['name'], qos_from_contract(contract, es['qos']))
+        self.send_estop(False)
         self._executor = MultiThreadedExecutor(context=self._context)
         self._executor.add_node(self._node)
         self._thread = threading.Thread(target=self._executor.spin, name='fake_fleet', daemon=True)
@@ -148,6 +157,14 @@ class FakeFleet:
         from std_msgs.msg import Header
         if self.heartbeat_on:
             self._hb_pub.publish(Header(stamp=self._node.get_clock().now().to_msg(), frame_id='fleet'))
+
+    def send_estop(self, active):
+        """/safety/estop을 낸다. 값이 바뀔 때마다 새 stamp(같은 stamp = 같은 정지로 보고 무시됨)."""
+        from fleet_interfaces.msg import EStop
+        msg = EStop(active=bool(active), source=EStop.SOURCE_ADMIN,
+                    stamp=self._node.get_clock().now().to_msg())
+        self._estop_pub.publish(msg)
+        self.out(f'[ESTOP] /safety/estop active={str(bool(active)).lower()}')
 
     def stop(self):
         if self._executor is not None:
@@ -339,6 +356,8 @@ def main():
                 fleet.heartbeat_on = command[1]
                 print(f'[HB   ] heartbeat {"on" if command[1] else "OFF (Phody shows HEARTBEAT_LOST after 30 s)"}',
                       flush=True)
+            elif name == 'estop':
+                fleet.send_estop(command[1])
             elif name == 'state':
                 fleet.print_state()
             elif name in ('help', 'error'):
