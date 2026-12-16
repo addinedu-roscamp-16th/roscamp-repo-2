@@ -10,7 +10,23 @@ import tempfile as _tempfile  # noqa: E402
 
 _FLAGS = Path(_tempfile.mkdtemp())
 d.b_return_flag = lambda arm: _FLAGS / f'b_return_{arm}'   # never the app's real flag
+d.b_entry_record = lambda arm: _FLAGS / f'b_entry_{arm}'  # 12-16: never the real record
+d.b_return_plan = lambda arm: _FLAGS / f'b_return_plan_{arm}'   # 12-16: same
+d.b_enter_flag = lambda arm: _FLAGS / f'b_enter_{arm}'          # 12-16: same
 import rclpy.action  # noqa: E402
+
+
+def _path_cdr(arm, travel):
+    """12-16: serialized stored path of this arm from 0 to `travel` rad (joint travel)."""
+    from moveit_msgs.msg import MotionPlanResponse
+    from rclpy.serialization import serialize_message
+    from trajectory_msgs.msg import JointTrajectoryPoint
+    response = MotionPlanResponse()
+    traj = response.trajectory.joint_trajectory
+    traj.joint_names = [f'{arm}_{i}_Joint' for i in range(1, 7)]
+    traj.points = [JointTrajectoryPoint(positions=[0.0] * 6),
+                   JointTrajectoryPoint(positions=[travel] * 6)]
+    return serialize_message(response)
 
 
 class _Coord:
@@ -87,13 +103,11 @@ class EnterTests(unittest.TestCase):
         self.assertEqual(self.calls[1][0], 'combined')
         self.assertFalse(self.calls[1][1][0]['lane_enter'])
 
-    def test_blocked_peer_returning_combined_at_once(self):
-        # 12-07 17:14: other arm on its B return -> no section search (16.9 s), combined goal.
+    def test_peer_returning_still_sections(self):
+        # 12-16 user: the 12-07 17:14 "combined goal at once" branch is gone.
         d.peer_returning = lambda coord, arm: 9.6
         self._blocked(True)
-        self.assertEqual(len(self.calls), 1)
-        self.assertEqual(self.calls[0][0], 'combined')
-        self.assertFalse(self.calls[0][1][0]['lane_enter'])
+        self.assertEqual(self.calls, ['sections'])
 
     def test_section_blocked_midway_no_combined(self):
         with self.assertRaises(RuntimeError):
@@ -131,7 +145,7 @@ class OwnArmCacheTests(unittest.TestCase):
         from rclpy.serialization import serialize_message
         folder = Path(self.tmp.name) / name
         folder.mkdir()
-        (folder / 'phase.cdr').write_bytes(serialize_message(MotionPlanResponse()))
+        (folder / 'phase.cdr').write_bytes(_path_cdr('left', end_value))
         start = {f'left_{i}_Joint': 0.0 for i in range(1, 7)}
         start.update({f'right_{i}_Joint': peer for i in range(1, 7)})
         end = {k: end_value for k in start}
@@ -148,16 +162,18 @@ class OwnArmCacheTests(unittest.TestCase):
         state.update({f'right_{i}_Joint': -1.0 for i in range(1, 7)})
         return state
 
-    def test_path_planned_with_peer_closest(self):
+    def test_shortest_path_not_peer_closest(self):
+        # 12-16 user (가): shortest joint travel (was: other arm closest, entry_near 0.3).
         phases = d.own_arm_cache(self._state(0.0), 'left', 'mentos_pair', 'L')
         self.assertEqual(len(phases), 1)
         self.assertTrue(phases[0]['lane_enter'])
-        self.assertEqual(phases[0]['end']['left_1_Joint'], 0.3)    # entry_near
+        self.assertEqual(phases[0]['end']['left_1_Joint'], 0.2)    # entry_far, shorter
         self.assertEqual(phases[0]['end']['right_1_Joint'], -1.0)   # peer: measured, not stored
 
-    def test_peer_far_from_every_path_plans(self):
+    def test_peer_far_from_every_path_still_uses_it(self):
+        # 12-16 user: no PEER_DRIFT_DEG limit; the stored path is used anyway.
         self.entries = [self.far]
-        self.assertIsNone(d.own_arm_cache(self._state(0.0), 'left', 'mentos_pair', 'L'))
+        self.assertIsNotNone(d.own_arm_cache(self._state(0.0), 'left', 'mentos_pair', 'L'))
 
     def _with_peer_on_b(self, on_b):
         self.entries = [self.far]
@@ -172,9 +188,9 @@ class OwnArmCacheTests(unittest.TestCase):
     def test_peer_returning_to_see_center_uses_path(self):
         self.assertEqual(self._with_peer_on_b(True)[0]['end']['left_1_Joint'], 0.2)
 
-    def test_peer_picking_off_its_b_path_not_compared_with_see_center(self):
-        # 12-07 (나) 15:38: the right arm was picking 55 deg from see_center.
-        self.assertIsNone(self._with_peer_on_b(False))
+    def test_peer_picking_off_its_b_path_still_uses_path(self):
+        # 12-16 user: no PEER_DRIFT_DEG limit (was None: 12-07 (나) 15:38).
+        self.assertIsNotNone(self._with_peer_on_b(False))
 
     def test_own_drift_over_3_deg_plans(self):
         self.assertIsNone(d.own_arm_cache(self._state(0.06), 'left', 'mentos_pair', 'L'))
@@ -196,10 +212,41 @@ class ResumeReturnTests(unittest.TestCase):
 
     def setUp(self):
         self.saved = d.lc.lane_preplace_return
-        d.lc.lane_preplace_return = lambda coord, arm, fwd, already_at_pre_place=False: self._phases()
+        self.forwards = []
+
+        def lane_return(coord, arm, fwd, already_at_pre_place=False):
+            self.forwards.append(fwd)
+            return self._phases()
+        d.lc.lane_preplace_return = lane_return
+        self.tmp = _tempfile.TemporaryDirectory()
+        self.saved_cache = d.crc.PREPLACE_CACHE
+        d.crc.PREPLACE_CACHE = Path(self.tmp.name)      # 12-16: no stored path unless added
 
     def tearDown(self):
         d.lc.lane_preplace_return = self.saved
+        d.crc.PREPLACE_CACHE = self.saved_cache
+        self.tmp.cleanup()
+
+    def _stored(self, held, name, travel):
+        folder = Path(self.tmp.name) / f'left_{held}' / name
+        folder.mkdir(parents=True)
+        (folder / 'phase.cdr').write_bytes(_path_cdr('left', travel))
+        (folder / 'manifest.json').write_text('{}')
+
+    def test_solo_return_uses_shortest_stored_path_ending_here(self):
+        # 12-16 user: the solo B enter path reversed, not the path the arm entered by.
+        self._stored('chocobar', 'entry_long', 0.4)     # ends 0.4 rad: far from the arm
+        self._stored('mnms', 'entry_here', 0.01)        # ends at the arm (any held object)
+        d.dual_preplace_return(self._coord(0.01), 'left', {'result': 'entered'},
+                               already_at_pre_place=True)
+        traj = self.forwards[0]['result'].trajectory.joint_trajectory
+        self.assertAlmostEqual(traj.points[-1].positions[0], 0.01)
+
+    def test_no_stored_path_here_keeps_entered_path(self):
+        self._stored('chocobar', 'entry_long', 0.4)
+        d.dual_preplace_return(self._coord(0.01), 'left', {'result': 'entered'},
+                               already_at_pre_place=True)
+        self.assertEqual(self.forwards[0], {'result': 'entered'})
 
     def _coord(self, value):
         return types.SimpleNamespace(state=lambda: {f'left_{i}_Joint': value for i in range(1, 7)})
@@ -310,7 +357,7 @@ class OwnArmCachePeerOnPathTests(unittest.TestCase):
         (peer_entry / 'manifest.json').write_text('{}')
         own_entry = root / 'left_chocobar' / 'entry_1'          # planned with right at 1.0
         own_entry.mkdir(parents=True)
-        (own_entry / 'phase.cdr').write_bytes(serialize_message(MotionPlanResponse()))
+        (own_entry / 'phase.cdr').write_bytes(_path_cdr('left', 0.5))
         start = {f'left_{i}_Joint': 0.0 for i in range(1, 7)}
         start.update({f'right_{i}_Joint': 1.0 for i in range(1, 7)})
         (own_entry / 'manifest.json').write_text(json.dumps(
@@ -323,7 +370,8 @@ class OwnArmCachePeerOnPathTests(unittest.TestCase):
             center = {f'right_{i}_Joint': 1.0 for i in range(1, 7)}
             self.assertIsNotNone(d.own_arm_cache(state, 'left', 'chocobar', 'L', center))
             state.update({f'right_{i}_Joint': -1.0 for i in range(1, 7)})  # off its B path
-            self.assertIsNone(d.own_arm_cache(state, 'left', 'chocobar', 'L', center))
+            # 12-16 user: no PEER_DRIFT_DEG limit (was None).
+            self.assertIsNotNone(d.own_arm_cache(state, 'left', 'chocobar', 'L', center))
         finally:
             d.crc.PREPLACE_CACHE = saved
             tmp.cleanup()
@@ -364,3 +412,293 @@ class PeerReturningTests(unittest.TestCase):
     def test_not_on_path(self):
         d.peer_on_b_path = lambda state, peer: False
         self.assertIsNone(d.peer_returning(self._coord(0.5), 'left'))
+
+
+def _entry(root, key, travel):
+    """12-16: a stored path folder <root>/<key> (left or right arm), 0 -> travel rad."""
+    import json
+    arm = key.split('_', 1)[0]
+    folder = root / key
+    folder.mkdir(parents=True)
+    (folder / 'phase.cdr').write_bytes(_path_cdr(arm, travel))
+    zero = {f'{s}_{i}_Joint': 0.0 for s in ('left', 'right') for i in range(1, 7)}
+    end = {f'{arm}_{i}_Joint': travel for i in range(1, 7)}
+    (folder / 'manifest.json').write_text(json.dumps({'start': zero, 'end': end, 'goal': end}))
+    return folder
+
+
+class ConcurrentEnterTests(unittest.TestCase):
+    """12-16 (user "응"): B enter with the other arm's B return running (b_concurrent.json)."""
+    def setUp(self):
+        import json
+        self.tmp = _tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.saved = (d.crc.PREPLACE_CACHE, d.CONCURRENT_FILE, d.crc._preplace_entries,
+                      d.crc.named_goals, d.ORIGINAL_ROUTE)
+        d.crc.PREPLACE_CACHE = root
+        d.CONCURRENT_FILE = root / 'b_concurrent.json'
+        self.short = _entry(root, 'left_chocobar/entry_short', 0.5)
+        _entry(root, 'left_mnms/entry_detour', 2.0)
+        d.CONCURRENT_FILE.write_text(json.dumps({
+            'right_return_left_chocobar': {'x_return': 'right_mnms/entry_x', 'x_reversed': True,
+                                           'y_entry': 'left_mnms/entry_detour',
+                                           'y_go_until': 0.7, 'x_past': 0.6},
+            'right_return_left_mnms': None}))
+        d.crc._preplace_entries = lambda arm, held: [self.short]
+        d.crc.named_goals = lambda coord, name: {'right': {f'right_{i}_Joint': 0.0
+                                                           for i in range(1, 7)}}
+        d.ORIGINAL_ROUTE = lambda *a, **k: None
+        self.state = {f'{s}_{i}_Joint': 0.0 for s in ('left', 'right') for i in range(1, 7)}
+        d.b_return_flag('right').touch()
+        d.SPLIT.clear()
+
+    def tearDown(self):
+        (d.crc.PREPLACE_CACHE, d.CONCURRENT_FILE, d.crc._preplace_entries,
+         d.crc.named_goals, d.ORIGINAL_ROUTE) = self.saved
+        for f in (d.b_return_flag('right'), d.b_return_plan('right'), d.b_entry_record('left')):
+            f.unlink(missing_ok=True)
+        d.SPLIT.clear()
+        self.tmp.cleanup()
+
+    def _coord(self, on_spin=None):
+        coord = types.SimpleNamespace(stop=False, spins=0)
+
+        def spin():
+            coord.spins += 1
+            if on_spin:
+                on_spin(coord.spins)
+        coord.spin = spin
+        coord.state = lambda: dict(self.state)
+        return coord
+
+    def _route(self, coord, held='chocobar'):
+        return d.dual_preplace_route(coord, dict(self.state), 'left', held,
+                                     from_center=True, cache_only=True)
+
+    def test_table_path_then_waits_for_return_end(self):
+        d._write_return_plan('right', 'right_return_left_chocobar', 0.0)
+        coord = self._coord(on_spin=lambda n: n == 3 and d.b_return_flag('right').unlink())
+        phases = self._route(coord)
+        self.assertEqual(d.b_entry_record('left').read_text(), 'left_mnms/entry_detour')
+        self.assertEqual(coord.spins, 0)                 # goes at once
+        go, wait = d.SPLIT['left']
+        self.assertEqual(go, 0.7)
+        wait()                                           # until the return has ended
+        self.assertEqual(coord.spins, 3)
+        self.assertTrue(phases[0]['lane_enter'])
+
+    def test_waits_for_the_return_to_say_its_path(self):
+        coord = self._coord(on_spin=lambda n: n == 2 and d._write_return_plan(
+            'right', 'right_return_left_chocobar', 0.0))
+        self._route(coord)
+        self.assertEqual(coord.spins, 2)
+        self.assertEqual(d.b_entry_record('left').read_text(), 'left_mnms/entry_detour')
+
+    def test_return_runs_other_path_waits_until_end(self):
+        d._write_return_plan('right', '', 0.0)
+        coord = self._coord(on_spin=lambda n: n == 4 and d.b_return_flag('right').unlink())
+        phases = self._route(coord)
+        self.assertEqual(coord.spins, 4)
+        self.assertNotIn('left', d.SPLIT)
+        self.assertEqual(d.b_entry_record('left').read_text(), 'left_chocobar/entry_short')
+        self.assertIsNotNone(phases)
+
+    def test_no_table_row_waits_until_end(self):
+        d._write_return_plan('right', 'right_return_left_mnms', 0.0)
+        coord = self._coord(on_spin=lambda n: n == 2 and d.b_return_flag('right').unlink())
+        self._route(coord, held='mnms')
+        self.assertEqual(coord.spins, 2)
+        self.assertNotIn('left', d.SPLIT)
+
+    def test_no_return_running_shortest(self):
+        d.b_return_flag('right').unlink()
+        coord = self._coord()
+        self._route(coord)
+        self.assertEqual(coord.spins, 0)
+        self.assertEqual(d.b_entry_record('left').read_text(), 'left_chocobar/entry_short')
+
+
+class ConcurrentReturnTests(unittest.TestCase):
+    """12-16 (user "응"): B return with the other arm holding an object."""
+    def setUp(self):
+        import json
+        self.tmp = _tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.saved = (d.crc.PREPLACE_CACHE, d.CONCURRENT_FILE, d.crc.held_object.held_type)
+        d.crc.PREPLACE_CACHE = root
+        d.CONCURRENT_FILE = root / 'b_concurrent.json'
+        _entry(root, 'right_mnms/entry_x', 0.5)
+        d.CONCURRENT_FILE.write_text(json.dumps({
+            'right_return_left_chocobar': {'x_return': 'right_mnms/entry_x', 'x_reversed': True,
+                                           'y_entry': 'left_mnms/entry_detour',
+                                           'y_go_until': 0.7, 'x_past': 0.6}}))
+        self.held = None
+        d.crc.held_object.held_type = lambda node, wait, arm: self.held
+        d.SPLIT.clear()
+
+    def tearDown(self):
+        (d.crc.PREPLACE_CACHE, d.CONCURRENT_FILE, d.crc.held_object.held_type) = self.saved
+        d.b_return_plan('right').unlink(missing_ok=True)
+        d.SPLIT.clear()
+        self.tmp.cleanup()
+
+    def _coord(self, value=0.5):
+        return types.SimpleNamespace(node=None, wait=lambda f, t: None,
+                                     state=lambda: {f'right_{i}_Joint': value for i in range(1, 7)})
+
+    def test_peer_holds_uses_table_path_and_says_so(self):
+        self.held = 'chocobar'
+        response = d.concurrent_return(self._coord(), 'right')
+        self.assertAlmostEqual(response.trajectory.joint_trajectory.points[-1].positions[0], 0.5)
+        self.assertEqual(d._read_return_plan('right'),
+                         {'plan': 'right_return_left_chocobar', 'past': 0.0, 'stage': ''})
+        self.assertNotIn('right', d.SPLIT)              # 12-16 14:44: return not split
+
+    def test_peer_empty_says_no_plan(self):
+        self.assertIsNone(d.concurrent_return(self._coord(), 'right'))
+        self.assertEqual(d._read_return_plan('right'), {'plan': '', 'past': 0.0, 'stage': ''})
+        self.assertNotIn('right', d.SPLIT)
+
+    def test_table_path_far_from_arm_not_used(self):
+        self.held = 'chocobar'
+        self.assertIsNone(d.concurrent_return(self._coord(0.0), 'right'))
+        self.assertEqual(d._read_return_plan('right')['plan'], '')
+
+
+class AsideTests(unittest.TestCase):
+    """12-16 (user "그렇게 고쳐줘"): left return stands aside, right enter goes at once."""
+    def setUp(self):
+        import json
+        self.tmp = _tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.saved = (d.crc.PREPLACE_CACHE, d.CONCURRENT_FILE, d.crc.held_object.held_type,
+                      d.crc._preplace_entries, d.crc.named_goals, d.ORIGINAL_ROUTE)
+        d.crc.PREPLACE_CACHE = root
+        d.CONCURRENT_FILE = root / 'b_concurrent.json'
+        _entry(root, 'left_mnms/entry_l', 0.5)
+        self.short = _entry(root, 'right_chocobar/entry_short', 0.4)
+        _entry(root, 'right_chocobar/entry_r', 0.6)
+        d.CONCURRENT_FILE.write_text(json.dumps({'left_return_right_chocobar': {
+            'mode': 'aside', 'x_return': 'left_mnms/entry_l', 'x_reversed': True,
+            'x_aside': 0.325, 'y_entry': 'right_chocobar/entry_r'}}))
+        d.crc.held_object.held_type = lambda node, wait, arm: 'chocobar'
+        d.crc._preplace_entries = lambda arm, held: [self.short]
+        d.crc.named_goals = lambda coord, name: {'left': {f'left_{i}_Joint': 0.0
+                                                          for i in range(1, 7)}}
+        d.ORIGINAL_ROUTE = lambda *a, **k: None
+        self.state = {f'{s}_{i}_Joint': 0.0 for s in ('left', 'right') for i in range(1, 7)}
+        d.SPLIT.clear()
+
+    def tearDown(self):
+        (d.crc.PREPLACE_CACHE, d.CONCURRENT_FILE, d.crc.held_object.held_type,
+         d.crc._preplace_entries, d.crc.named_goals, d.ORIGINAL_ROUTE) = self.saved
+        for arm in ('left', 'right'):
+            for f in (d.b_return_flag(arm), d.b_return_plan(arm), d.b_enter_flag(arm),
+                      d.b_entry_record(arm)):
+                f.unlink(missing_ok=True)
+        d.SPLIT.clear()
+        self.tmp.cleanup()
+
+    def _coord(self, on_spin=None, value=None):
+        coord = types.SimpleNamespace(stop=False, spins=0, node=None)
+
+        def spin():
+            coord.spins += 1
+            if on_spin:
+                on_spin(coord.spins)
+        coord.spin = spin
+        state = dict(self.state)
+        if value is not None:
+            state.update({f'left_{i}_Joint': value for i in range(1, 7)})
+        coord.state = lambda: dict(state)
+        coord.wait = lambda f, t: None
+        return coord
+
+    def test_return_stands_aside_until_enter_ends(self):
+        coord = self._coord(on_spin=lambda n: n == 3 and d.b_enter_flag('right').unlink(),
+                            value=0.5)
+        self.assertIsNotNone(d.concurrent_return(coord, 'left'))
+        self.assertEqual(d._read_return_plan('left')['stage'], 'part1')
+        aside, stand = d.SPLIT['left']
+        self.assertEqual(aside, 0.325)
+        d.b_enter_flag('right').touch()
+        stand()
+        self.assertEqual(coord.spins, 3)
+        self.assertEqual(d._read_return_plan('left')['stage'], 'rest')
+
+    def test_no_enter_at_aside_goes_on(self):
+        coord = self._coord(value=0.5)
+        d.concurrent_return(coord, 'left')
+        d.SPLIT['left'][1]()
+        self.assertEqual(coord.spins, 0)
+        self.assertEqual(d._read_return_plan('left')['stage'], 'rest')
+
+    def _route(self, coord):
+        return d.dual_preplace_route(coord, dict(self.state), 'right', 'chocobar',
+                                     from_center=True, cache_only=True)
+
+    def test_enter_waits_for_aside_then_goes_whole(self):
+        d.b_return_flag('left').touch()
+        d._write_return_plan('left', 'left_return_right_chocobar', 0.0, 'part1')
+        coord = self._coord(on_spin=lambda n: n == 2 and d._write_return_plan(
+            'left', 'left_return_right_chocobar', 0.325, 'aside'))
+        phases = self._route(coord)
+        self.assertEqual(coord.spins, 2)
+        self.assertTrue(d.b_enter_flag('right').exists())     # kept until the worker exits
+        self.assertEqual(d.b_entry_record('right').read_text(), 'right_chocobar/entry_r')
+        self.assertNotIn('right', d.SPLIT)                    # no stop on the way
+        self.assertTrue(phases[0]['lane_enter'])
+
+    def test_return_went_on_enter_waits_until_end(self):
+        d.b_return_flag('left').touch()
+        d._write_return_plan('left', 'left_return_right_chocobar', 0.325, 'rest')
+        coord = self._coord(on_spin=lambda n: n == 3 and d.b_return_flag('left').unlink())
+        self._route(coord)
+        self.assertEqual(coord.spins, 3)
+        self.assertFalse(d.b_enter_flag('right').exists())
+        self.assertEqual(d.b_entry_record('right').read_text(), 'right_chocobar/entry_short')
+
+
+class EnterArrivedTests(unittest.TestCase):
+    """12-16 user (가): the B enter frees the aside return when it is at pre_place."""
+    def test_flag_removed_at_pre_place(self):
+        saved = (rclpy.action.ActionClient, d.lc.path_section_return)
+        rclpy.action.ActionClient = lambda *a, **k: None
+        d.lc.path_section_return = lambda *a, **k: True
+        d.b_enter_flag('left').touch()
+        try:
+            d.dual_execute_phases(_Coord(), [_phase()])
+        finally:
+            rclpy.action.ActionClient, d.lc.path_section_return = saved
+        self.assertFalse(d.b_enter_flag('left').exists())
+
+
+class SplitTests(unittest.TestCase):
+    def test_split_at_share(self):
+        from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
+        traj = JointTrajectory(joint_names=[f'left_{i}_Joint' for i in range(1, 7)])
+        traj.points = [JointTrajectoryPoint(positions=[v] * 6) for v in (0.0, 1.0, 2.0)]
+        first, rest = d.split_trajectory(traj, d.lc.arm_joints('left'), 0.75)
+        self.assertEqual([p.positions[0] for p in first.points], [0.0, 1.0, 1.5])
+        self.assertEqual([p.positions[0] for p in rest.points], [1.5, 2.0])
+
+    def test_sections_in_two_parts_with_call_between(self):
+        from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
+        traj = JointTrajectory(joint_names=[f'left_{i}_Joint' for i in range(1, 7)])
+        traj.points = [JointTrajectoryPoint(positions=[v] * 6) for v in (0.0, 1.0)]
+        events = []
+        saved = (d.lc.path_sections, d.crc.wait_action)
+        d.lc.path_sections = lambda coord, arm, t: [t.points[-1].positions[0]]
+        d.crc.wait_action = lambda coord, client, goal, label, **k: events.append(
+            goal.trajectory.points[0].positions[0])
+        d.lc.single_goal_saved = d.lc.single_goal
+        d.SPLIT['left'] = (0.4, lambda: events.append('between'))
+        try:
+            d.lc.single_goal = lambda arm, v: d.lc.single_goal_saved(
+                arm, {n: v for n in d.lc.arm_joints(arm)})
+            self.assertTrue(d.dual_path_section_return(None, None, 'left', traj, 'L'))
+        finally:
+            d.lc.path_sections, d.crc.wait_action = saved
+            d.lc.single_goal = d.lc.single_goal_saved
+            d.SPLIT.clear()
+        self.assertEqual(events, [0.4, 'between', 1.0])

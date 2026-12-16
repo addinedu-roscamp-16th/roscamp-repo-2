@@ -294,6 +294,24 @@ def test_arm_goal_checks_every_pair_with_the_other_arms_remaining_path():
     assert not ok                              # left 30 + right 30 collides mid-way
 
 
+def test_arm_goal_against_b_stored_peer_checks_its_now_and_end_only():
+    # 12-16 user (가): the other arm on a stored B path section: own path x {now, end}.
+    gate = lane_gate()
+    seen = []
+
+    def valid_many(states, cache):
+        seen.extend(states)
+        return True
+    gate._combined_valid_many = valid_many
+    gate._combined_valid = lambda q: True
+    measured = (0.,) * 12
+    gate.lanes['right'] = {'target': (math.radians(30),) + (0.,) * 5, 'b_stored': True}
+    ok, peer_moving = gate._arm_goal_path_valid('left', measured, (math.radians(10),) + (0.,) * 5)
+    assert ok and peer_moving
+    assert {round(math.degrees(q[6])) for q in seen} == {0, 30}
+    assert len({round(math.degrees(q[0])) for q in seen}) == 11
+
+
 def test_goal_accepted_during_joint_state_gap_but_bad_goal_still_rejected():
     from rclpy.action import GoalResponse
     gate = lane_gate()

@@ -66,7 +66,7 @@ import numpy as np  # noqa: E402
 
 import sam_dual_yaw_moveit as sam  # noqa: E402
 from move_right_sam_yaw import FINE_PRE_MOTION_RETRY_EXIT, GRASP_FLOOR_Z_MM  # noqa: E402
-from grip_check import GRIP_DROPPED_EXIT, GRIP_EMPTY_EXIT  # noqa: E402
+from grip_check import GRIP_DROPPED_EXIT, GRIP_EMPTY_EXIT, UNREACHABLE_EXIT  # noqa: E402
 from multi_roi_perception import MultiROIPerception  # noqa: E402
 from state_machine import WorkState, alternating_assignments  # noqa: E402
 from stereo_self_correct import correct_right_rotation  # noqa: E402
@@ -2084,7 +2084,16 @@ class MultiApp(sam.SAMYawApp):
         nxt = self.place_next
         if nxt is not None and nxt['arm'] == arm and nxt['stage'] == 'STAGE2_ENTER':
             self._drop_place_next('nothing held')
-        if code == GRIP_EMPTY_EXIT:
+        if code == UNREACHABLE_EXIT:
+            # 12-16 user (가): the worker took this arm back to see_center; skip the item
+            # like the 3rd miss (PICK_FAILED at the goal end); the other arm goes on.
+            goal = self.fleet_goal
+            if goal is not None:
+                goal['pick_failed'] = True
+                self._fleet_count(goal.setdefault('pick_failed_by', {}), [obj.get('class_name')])
+            print(f'STATE GRIP: {arm} cannot reach {obj["id"]} after fine alignment -> skipped '
+                  '(PICK_FAILED at the goal end); no pause.', flush=True)
+        elif code == GRIP_EMPTY_EXIT:
             obj['grip_misses'] = misses = int(obj.get('grip_misses', 0)) + 1
             # The descent marker blocks a new descent and counts the item as held (uncertain).
             (self.preview_file.parent / 'descend_attempt.json').unlink(missing_ok=True)
@@ -2333,7 +2342,7 @@ class MultiApp(sam.SAMYawApp):
             return
         code = child.returncode
         if (stage == 'EXECUTE' and self.active_arm and self.active_object is not None and
-                code in (GRIP_EMPTY_EXIT, GRIP_DROPPED_EXIT)):
+                code in (GRIP_EMPTY_EXIT, GRIP_DROPPED_EXIT, UNREACHABLE_EXIT)):
             self._grip_result(code)
             return
         if (code != 0 and stage == 'PLAN' and self.active_arm and self.fleet_goal is not None

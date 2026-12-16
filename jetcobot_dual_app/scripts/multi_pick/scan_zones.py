@@ -7,7 +7,10 @@ SAME_BAR_MM = 30.0   # 11-27 / 11-28 user decision
 
 def merge_zone_objects(by_zone, same_mm=SAME_BAR_MM):
     """Zone results -> one list. Centre first; a later zone's object of the same class
-    whose XY centre is within same_mm of a kept one is dropped. Returns (kept, dropped)."""
+    whose XY centre is within same_mm of a kept one is the same object (a twin).
+    12-16 user (가): of two twins the one with the larger mask footprint (length x width)
+    is kept (a view that cuts the object off gives a smaller mask); equal -> the earlier
+    zone (centre first). Returns (kept, dropped) with dropped = [(gone id, kept id)]."""
     kept, dropped = [], []
     for zone in ZONES:
         for obj in by_zone.get(zone, ()):
@@ -17,9 +20,18 @@ def merge_zone_objects(by_zone, same_mm=SAME_BAR_MM):
                         None)
             if twin is None:
                 kept.append(obj)
+            elif footprint_area(obj) > footprint_area(twin):
+                kept[kept.index(twin)] = obj
+                dropped.append((twin['id'], obj['id']))
             else:
                 dropped.append((obj['id'], twin['id']))
     return kept, dropped
+
+
+def footprint_area(obj):
+    """Mask footprint length x width in mm^2; 0 when the scan did not give one."""
+    size = obj.get('estimated_footprint_mm') or (0.0, 0.0)
+    return float(size[0]) * float(size[1])
 
 
 def zone_rank(obj, arm):

@@ -29,7 +29,7 @@ from .model import LIMITS_DEG, LEFT_LIMITS_DEG
 from .clearance import ArmClearance
 from .coordinated_route import (ALL_JOINTS, ARM_JOINTS, ordered_endpoint, ordered_points, safe_sections,
                                 continuous_sections, independent_path_valid,
-                                independent_arms_valid, dense_path,
+                                independent_arms_valid, dense_path, sampled_arm_path,
                                 chord_deviation)
 
 # 2026-12-03 (user decision): measured joints shake by more than 0.5 deg even while an arm
@@ -38,6 +38,13 @@ from .coordinated_route import (ALL_JOINTS, ARM_JOINTS, ordered_endpoint, ordere
 # from one fresh sample when it is within SETTLED_REUSE_DEG of where the arm stopped
 # (3 deg, the same number as the arm-moved check during gripper motion).
 STATIONARY_DEG = 1.0
+# 12-16 user: B enter / B return sections of a stored path (planned with a wide margin) are
+# sent without the arm-to-arm check (too slow); if they touch, the user deletes that path.
+# The app marks them with this trajectory.header.frame_id. Motion monitoring stays (user).
+B_STORED_PATH = 'b_stored_path'
+# 12-16 user: after a pick, the return from the lift pose to see_center cannot touch the
+# other arm -> sent without the arm-to-arm check, the same as a B stored-path section.
+PICK_RETURN = 'pick_return_see_center'
 SETTLED_REUSE_DEG = 3.0
 
 
@@ -1220,6 +1227,7 @@ class ExecutionGate(Node):
         with self.guard:
             lane = self.lanes[peer]
             peer_target = lane['target'] if lane is not None and lane['target'] is not None else None
+            peer_b = lane is not None and lane.get('b_stored', False) and peer_target is not None
         peer_path = [peer_now] if peer_target is None else [peer_now, tuple(peer_target)]
         own_path = [own_start, tuple(own_target)]
         if len(peer_path) == 1:
@@ -1231,6 +1239,16 @@ class ExecutionGate(Node):
                 checked[key] = self._combined_valid(q)
             return checked[key]
         valid.many = lambda states: self._combined_valid_many(states, checked)
+        if peer_b:
+            # 12-16 user (가): the other arm runs a stored B path section (planned with a wide
+            # margin, the other arm at its pick poses): own path x its pose now and its section
+            # end only, not its whole straight path (12:24 run: 7.5 s, both arms stood).
+            own = sampled_arm_path([q + (0.0,)*6 for q in own_path], 0)
+            peers = [peer_now, tuple(peer_target)]
+            states = [o + p if side == 'left' else p + o for o in own for p in peers]
+            self.get_logger().info(f'{side} joint goal: {peer} on a B stored path; '
+                                   'checked against its pose now and its section end')
+            return (valid.many(states) if states else True), True
         left, right = (own_path, peer_path) if side == 'left' else (peer_path, own_path)
         return independent_arms_valid(left, right, valid), peer_target is not None
 
@@ -1250,7 +1268,9 @@ class ExecutionGate(Node):
                 handle.canceled() if handle.is_cancel_requested else handle.abort()
             return result
         try:
+            t_request = time.monotonic()     # 12-16 user: per-goal time log (멈춤 줄이기 0단계)
             measured = self._wait_arm_stable(handle, side)
+            t_stable = time.monotonic()
             target = self._arm_goal_target(handle.request.trajectory, measured, side)
             own_target = tuple(target[offset:offset+6])
             if max(abs(a-b) for a, b in zip(measured[offset:offset+6], own_target)) <= 1e-4:
@@ -1260,11 +1280,20 @@ class ExecutionGate(Node):
                 return result
             self.dispatch_lock.acquire()
             dispatching = True
+            frame = handle.request.trajectory.header.frame_id
+            stored_b = frame in (B_STORED_PATH, PICK_RETURN)
             with self.guard:
                 self.lanes[side]['target'] = own_target
+                self.lanes[side]['b_stored'] = stored_b
             started = time.monotonic()
-            self.get_logger().info(f'{side} joint goal: checking against the other arm path')
-            ok, peer_moving = self._arm_goal_path_valid(side, measured, own_target)
+            if stored_b:
+                self.get_logger().info(f'{side} ' + ('pick return to see_center' if frame == PICK_RETURN
+                                                     else 'B stored-path section')
+                                       + ': no arm-to-arm check (12-16)')
+                ok, peer_moving = True, False
+            else:
+                self.get_logger().info(f'{side} joint goal: checking against the other arm path')
+                ok, peer_moving = self._arm_goal_path_valid(side, measured, own_target)
             if not ok and peer_moving:
                 # The other arm's remaining path blocks this one: wait for it to
                 # stop, then check again from the new measured state.
@@ -1285,6 +1314,7 @@ class ExecutionGate(Node):
             command = list(measured)
             command[offset:offset+6] = own_target
             self.settled_ref[side] = None
+            t_sent = time.monotonic()
             pending = self.drag_hybrid_clients[side].send_goal_async(
                 self._section_goal(side, [measured, tuple(command)]))
             with self.guard:
@@ -1306,6 +1336,9 @@ class ExecutionGate(Node):
             reply_future = remote.get_result_async()
             deadline = time.monotonic() + 130.0
             last_fresh = time.monotonic()
+            # 12-16 user: time log only (no behavior change): first / last measured movement.
+            moved_start = tuple(measured[offset:offset+6])
+            moved_prev, first_move, last_move = moved_start, None, None
             while not reply_future.done():
                 if handle.is_cancel_requested:
                     raise RuntimeError(f'{side} joint goal canceled')
@@ -1324,7 +1357,14 @@ class ExecutionGate(Node):
                     continue
                 if not self._combined_valid(now):
                     raise RuntimeError('Measured arms entered a MoveIt collision state')
+                own_now = tuple(now[offset:offset+6])
+                if first_move is None and max(abs(a-b) for a, b in zip(own_now, moved_start)) > math.radians(.5):
+                    first_move = time.monotonic()
+                if max(abs(a-b) for a, b in zip(own_now, moved_prev)) > math.radians(.2):
+                    last_move = time.monotonic()
+                moved_prev = own_now
                 time.sleep(.05)
+            t_result = time.monotonic()
             reply = reply_future.result()
             if (reply.status != GoalStatus.STATUS_SUCCEEDED or
                     reply.result.error_code != FollowJointTrajectory.Result.SUCCESSFUL):
@@ -1336,6 +1376,18 @@ class ExecutionGate(Node):
             if max(abs(a-b) for a, b in zip(reached[offset:offset+6], own_target)) > math.radians(10.0):
                 raise RuntimeError(f'Measured {side} arm is outside the Pi goal tolerance')
             self.settled_ref[side] = tuple(reached[offset:offset+6])
+            t_done = time.monotonic()
+            def at(t, ref):
+                return '-' if t is None or ref is None else f'{t-ref:.2f}'
+            pi_text = reply.result.error_string
+            pi_kind = ('stopped short' if 'stopped short' in pi_text else
+                       'reached' if 'reached' in pi_text else pi_text[:40])
+            self.get_logger().info(
+                f'TIME goal {side}: stationary wait {t_stable-t_request:.2f} s, check+send '
+                f'{t_sent-t_stable:.2f} s, moving after {at(first_move, t_sent)} s, moved '
+                f'{at(last_move, first_move)} s, Pi result {at(t_result, last_move)} s after the '
+                f'last movement ({pi_kind}), next sample {t_done-t_result:.2f} s, total '
+                f'{t_done-t_request:.2f} s')
             handle.succeed()
             result.error_code = FollowJointTrajectory.Result.SUCCESSFUL
             result.error_string = f'{side} joint goal completed'
@@ -1492,6 +1544,7 @@ class ExecutionGate(Node):
                     copy.deepcopy(handle.request.trajectory.points[-1])]
             if kind == 'arm':
                 self.settled_ref[side] = None
+            t_sent = time.monotonic()      # 12-16 user: gripper time log
             st.pending = client.send_goal_async(
                 remote_goal, feedback_callback=lambda msg: handle.publish_feedback(msg.feedback))
             sent = True
@@ -1563,6 +1616,10 @@ class ExecutionGate(Node):
                     response = remote_result.result()
                     result = response.result
                     if response.status == GoalStatus.STATUS_SUCCEEDED and result.error_code == 0:
+                        if kind == 'gripper':
+                            self.get_logger().info(
+                                f'TIME gripper {side}: Pi result {time.monotonic()-t_sent:.2f} s '
+                                f'after send ({result.error_string[:60]})')
                         handle.succeed()
                     else:
                         self.faulted = True

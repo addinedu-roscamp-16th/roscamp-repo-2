@@ -13,6 +13,24 @@ import time
 
 GRIP_EMPTY_EXIT = 76
 GRIP_DROPPED_EXIT = 77
+# 12-16 user (가): the TCP after fine alignment is outside the reach grid (G descent would
+# find no IK): the worker returns this arm to see_center (nothing held) and exits with this.
+UNREACHABLE_EXIT = 78
+
+
+def reach_grid_ok(side, xy_mm):
+    """multi_pick/reach_check._cell without its imports: the 10 mm reach grid
+    (config/reach_grid_20261202.json, right_base_link mm) says `side` reaches xy."""
+    import json
+    from pathlib import Path
+    grid = json.loads((Path(__file__).resolve().parents[2] / 'config' /
+                       'reach_grid_20261202.json').read_text())
+    xs, ys, step = grid['x_mm'], grid['y_mm'], grid['step_mm']
+    i = int(round((xy_mm[0] - xs[0]) / step))
+    j = int(round((xy_mm[1] - ys[0]) / step))
+    if not (0 <= i < len(xs) and 0 <= j < len(ys)):
+        return False
+    return bool(grid[side][j][i])
 GRIP_WAIT_S = 2.0
 OPEN_POSITION = 0.535          # same open value as return_see_center.py
 

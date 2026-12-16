@@ -34,6 +34,7 @@ def dashed_line(image, start, end, color, thickness=1, dash=8, gap=6):
 
 
 
+FINE_MAX_M = .02          # 12-16 user (다): fine move limit per axis
 MENTOS_STILL_S = 1.0      # 12-07: Mentos search once this arm is still this long, no detection
 MENTOS_STILL_DEG = 0.5
 
@@ -280,11 +281,24 @@ class AutoFineMixin:
         target = json.loads(self.preview_file.read_text())
         # 12-09 mnms: the target z was raised for the approach; the fine scale uses the real plane.
         z_object = (target['center_xyz_mm'][2] - float(target.get('approach_extra_mm', 0.0))) / 1000.
-        model_delta = roi_translation(roi, axis, transforms[side_index], self.camera_K,
-            self.camera_DIST, z_object, max_distance=.01, target_pixel_xy=target_px)
-        # Search uses the same Y correction and sign as a detected box below range.
-        direction_sign = self.fine_direction_signs[axis]
-        delta = model_delta * direction_sign
+        # 12-16 user (다): one fine move up to 20 mm per axis (was 10 mm); the blind Mentos
+        # search keeps 10 mm.
+        limit = .01 if search else FINE_MAX_M
+        if axis == 'xy':
+            # 12-16 user (나): both axes out of range -> the x and y corrections in one move
+            # (the same per-axis calculation and sign as two single-axis moves).
+            parts = {a: roi_translation(roi, a, transforms[side_index], self.camera_K,
+                                        self.camera_DIST, z_object, max_distance=limit,
+                                        target_pixel_xy=target_px) for a in ('x', 'y')}
+            model_delta = parts['x'] + parts['y']
+            direction_sign = {a: self.fine_direction_signs[a] for a in ('x', 'y')}
+            delta = parts['x'] * direction_sign['x'] + parts['y'] * direction_sign['y']
+        else:
+            model_delta = roi_translation(roi, axis, transforms[side_index], self.camera_K,
+                self.camera_DIST, z_object, max_distance=limit, target_pixel_xy=target_px)
+            # Search uses the same Y correction and sign as a detected box below range.
+            direction_sign = self.fine_direction_signs[axis]
+            delta = model_delta * direction_sign
         if np.linalg.norm(delta[:2]) < .003:
             if getattr(self.auto_fine_detector, 'vertex', False) and not search:
                 # 12-10 user (가), mnms only: the narrow y range (202..240) left the vertex a
@@ -342,7 +356,7 @@ class AutoFineMixin:
 
     def maybe_auto_fine(self):
         if (not self.args.auto_fine or self.auto_fine_paused or
-                self.execute_phase not in ('fine_y', 'fine_x', 'fine_done') or
+                self.execute_phase not in ('fine_y', 'fine_x', 'fine_xy', 'fine_done') or
                 self.motion_child is not None or self.preview_file is None):
             return
         if self.fine_wait is None:
@@ -424,6 +438,8 @@ class AutoFineMixin:
                 self._auto_fine_ok(stable)
                 return
             axis = 'y' if not ok_y else 'x'
+            if not ok_x and not ok_y and not getattr(self.auto_fine_detector, 'vertex', False):
+                axis = 'xy'     # 12-16 user (나); mnms vertex steps stay one axis at a time
             x, y, w, h = detection.get('box', detection.get('bbox'))
             roi = (x, y, x + w, y + h)
             if getattr(self.auto_fine_detector, 'vertex', False):

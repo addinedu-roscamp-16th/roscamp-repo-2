@@ -1098,7 +1098,7 @@ class SAMYawApp(AutoFineMixin):
                 cv2.rectangle(panel,a,b,(0,255,255),2)
             cv2.rectangle(panel,(0,0),(PANEL_W,32),(20,20,20),-1)
             status='FROZEN' if self.frozen is not None else ('LIVE' if self.cameras[idx].is_live() else 'WAITING')
-            cv2.putText(panel, f'{("LEFT","RIGHT")[idx]} | UDP {self.cameras[idx].port} | {status}',
+            cv2.putText(panel, f'{("LEFT ARM CAM","RIGHT ARM CAM")[idx]} | UDP {self.cameras[idx].port} | {status}',
                         (9,22),cv2.FONT_HERSHEY_SIMPLEX,.55,(255,255,255),1)
             panels.append(panel)
         out=np.hstack(panels)
@@ -1106,7 +1106,7 @@ class SAMYawApp(AutoFineMixin):
         controls = ('1: chocolate | 2: Mentos | R: recapture | Q: quit'
                     if self.preview_file is not None and self.selected_object_type is None
                     else 'AUTO GRASP + LIFT | S: stop | R: recapture | Q: quit'
-                    if self.args.auto_fine and self.execute_phase in ('fine_x', 'fine_y', 'fine_j6', 'fine_done')
+                    if self.args.auto_fine and self.execute_phase in ('fine_x', 'fine_y', 'fine_xy', 'fine_j6', 'fine_done')
                     else 'S: stop | C: return | R: recapture | Q: quit'
                     if self.args.auto_fine and self.execute_phase in ('descend', 'close', 'lift', 'grasp', 'done')
                     else 'E: approach | R: recapture | Q: quit')
@@ -1131,10 +1131,14 @@ class SAMYawApp(AutoFineMixin):
             return
         axis = self.fine_request['axis']
         roi = self.fine_request['roi_xyxy']
-        pixel = (roi[0] + roi[2]) / 2 if axis == 'x' else roi[1]
-        target_pixel = self.fine_request['target_pixel_xy'][0 if axis == 'x' else 1]
+        target_xy = self.fine_request['target_pixel_xy']
+        if axis == 'xy':    # 12-16 user (나): both axes in one move
+            error_px = [(roi[0] + roi[2]) / 2 - target_xy[0], roi[1] - target_xy[1]]
+        else:
+            pixel = (roi[0] + roi[2]) / 2 if axis == 'x' else roi[1]
+            error_px = pixel - target_xy[0 if axis == 'x' else 1]
         self.last_fine_observation = {
-            'axis': axis, 'pixel_error_px': pixel - target_pixel,
+            'axis': axis, 'pixel_error_px': error_px,
             'target_pixel_xy': self.fine_request['target_pixel_xy'],
             'start_joints_rad': self.fine_request['start_joints_rad'],
             'capture_id': self.capture_id}
@@ -1268,7 +1272,7 @@ class SAMYawApp(AutoFineMixin):
         camera = self.cameras[0 if self.args.arm == 'left' else 1]
         if camera.is_live():
             frame = camera.frame.copy()
-            if self.args.auto_fine and self.execute_phase in ('fine_y', 'fine_x', 'fine_j6', 'fine_done'):
+            if self.args.auto_fine and self.execute_phase in ('fine_y', 'fine_x', 'fine_xy', 'fine_j6', 'fine_done'):
                 return self.auto_fine_view(frame)
             return frame
         frame = np.zeros((PANEL_H, PANEL_W, 3), dtype=np.uint8)
@@ -2393,7 +2397,7 @@ def main(*, max_state_change_deg=1.0, pause_key=False):
             elif key in (ord('o'), ord('O')):
                 app.start_open_gripper()
             elif key==ord('e'):
-                if app.execute_phase in ('fine_y', 'fine_x', 'fine_j6'):
+                if app.execute_phase in ('fine_y', 'fine_x', 'fine_xy', 'fine_j6'):
                     print('Fine alignment is automatic; E does not start a manual ROI move.', flush=True)
                 elif app.execute_phase == 'fine_done':
                     print('Fine alignment complete. Press G for grasp preview or R to recapture.', flush=True)

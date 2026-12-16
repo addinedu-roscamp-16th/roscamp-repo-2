@@ -57,8 +57,22 @@ def b_return_flag(arm):
     return base.Path.home() / '.cache' / f'jetcobot_b_return_{arm}'
 
 
+def b_return_plan(arm):
+    """12-16 (user "응"): the B return worker writes which path it runs and how far it is
+    (lane_case_dual.b_return_plan, same path); deleted with the flag."""
+    return base.Path.home() / '.cache' / f'jetcobot_b_return_plan_{arm}'
+
+
+def b_enter_flag(arm):
+    """12-16 (aside): made by the B enter worker while the other arm's B return stands
+    aside for it (lane_case_dual.b_enter_flag, same path); deleted when that worker exits."""
+    return base.Path.home() / '.cache' / f'jetcobot_b_enter_{arm}'
+
+
 for _arm in ('left', 'right'):       # a flag left by a stopped app is stale
     b_return_flag(_arm).unlink(missing_ok=True)
+    b_return_plan(_arm).unlink(missing_ok=True)
+    b_enter_flag(_arm).unlink(missing_ok=True)
 
 
 # 12-07 user (매칭 (가), "해보고 안 나아지면 되돌림"): stereo-matched points come only from the
@@ -554,20 +568,39 @@ class DualAApp(_LaneState, LaneApp):
         # the other arm waited ~25 s after its fine was OK.
         return self._each_lane(super().maybe_auto_grasp)
 
+    ARM_CAMERA_WINDOW = 'Arm camera | {} arm'
+
     def approach_camera_frame(self):
-        busy = [arm for arm in ('left', 'right') if self._lane_busy(arm)]
-        if self.dual is None or len(busy) < 2:
-            return super().approach_camera_frame()
-        me, frames = self._lane, {}
+        """12-16 user: one window per arm, open only while that arm does A, named and
+        labelled with the arm (was: 'Approach camera' for the left or only arm plus a
+        ' | RIGHT' window that stayed open)."""
+        shown = self.__dict__.setdefault('_arm_camera_windows', set())
+        me = self._lane
         try:
-            for arm in busy:
-                self._lane = arm
-                frames[arm] = super().approach_camera_frame()
+            for arm in ('left', 'right'):
+                name = self.ARM_CAMERA_WINDOW.format(arm.upper())
+                frame = None
+                if self._lane_busy(arm):
+                    self._lane = arm
+                    frame = super().approach_camera_frame()
+                if frame is None:
+                    if arm in shown:
+                        shown.discard(arm)
+                        try:
+                            base.cv2.destroyWindow(name)
+                        except Exception:
+                            pass
+                    continue
+                frame = frame.copy()
+                text = f'{arm.upper()} ARM CAMERA'
+                for color, width in (((0, 0, 0), 5), ((255, 255, 255), 2)):
+                    base.cv2.putText(frame, text, (10, frame.shape[0] - 14),
+                                     base.cv2.FONT_HERSHEY_SIMPLEX, .9, color, width)
+                base.cv2.imshow(name, frame)
+                shown.add(arm)
         finally:
             self._lane = me
-        if frames.get('right') is not None:     # Q4: second window for the right arm
-            base.cv2.imshow(sam.APPROACH_CAMERA_WINDOW + ' | RIGHT', frames['right'])
-        return frames.get('left')
+        return None              # the base 'Approach camera' window is not used here
 
     # ---------------------------------------------- Q2: one arm fails -> both stop
     def pause_motion(self, reason='operator pressed P', *, stage=None, retry_fine=False):
@@ -661,10 +694,21 @@ class DualAApp(_LaneState, LaneApp):
         b_return_flag(arm).touch()
         print(f'R1 RETURN SLOT: {arm} B return worker {self.place_child.pid} runs in its own slot; '
               + ('basket already free.' if released else
-                 f'basket is freed when the arm moves > {self.RETURN_MOVED_DEG:g} deg off pre_place.'),
+                 'basket is freed now (12-16: the next B enter starts with this return).'),
               flush=True)
         self.place_child = self.place_stage = None
         self.place_log_reader = self.place_log_writer = None
+        if not released:
+            # 12-16 user: the other arm's B enter (see_center -> pre_place) goes together with
+            # this B return (pre_place -> see_center); was: after this arm moved 3 deg.
+            self._release_basket(arm, 'goes')
+
+    def _finish_custom(self, child, stage):
+        if stage == 'STAGE2_ENTER':
+            # 12-16 (aside): one B enter at a time (the basket), so both flags may go.
+            for side in ('left', 'right'):
+                b_enter_flag(side).unlink(missing_ok=True)
+        return super()._finish_custom(child, stage)
 
     def _release_basket(self, arm, why):
         run = self._return_runs()[arm]
@@ -674,7 +718,7 @@ class DualAApp(_LaneState, LaneApp):
         if self.work.basket_owner == arm:
             self.work.basket_owner = None
         print(f'R1 BASKET FREE: {arm} B return {why}; the next placement may start '
-              '(the gate checks its B path against this return).', flush=True)
+              '(stored B paths: no arm-to-arm check, 12-16).', flush=True)
         if self.held_jobs and self.place_child is None and not self.operator_paused:
             job = self.held_jobs[0]
             try:
@@ -707,6 +751,7 @@ class DualAApp(_LaneState, LaneApp):
             run['writer'].close()
             del runs[arm]
             b_return_flag(arm).unlink(missing_ok=True)
+            b_return_plan(arm).unlink(missing_ok=True)
             print(f'STATE STAGE2_RETURN ({arm}) worker exit={code}', flush=True)
             if code != 0:
                 self._return_failed_now(arm, run, f'STAGE2_RETURN worker exit={code}')
@@ -840,7 +885,55 @@ class DualAApp(_LaneState, LaneApp):
         finally:
             self.c_next, self.place_next = self.place_next, saved
 
+    # ------------------------------ B enter prestart, own slot per arm (12-16 user "수정안대로")
+    # The B enter worker is prestarted when the grasp starts (MultiApp.start_grasp). It used to
+    # share place_next with the other arm's prestarted B return and was skipped then, so it started
+    # cold after the basket was freed (12-16 10:37 run: 5.4 s setup while the left B return ended).
+    def _enter_next(self):
+        return self.__dict__.setdefault('_enter_next_slots', {})    # arm -> prestarted B enter
+
+    def _prestart_place(self, job, stage):
+        if stage != 'STAGE2_ENTER':
+            return super()._prestart_place(job, stage)
+        slots = self._enter_next()
+        arm = job['arm']
+        saved, self.place_next = self.place_next, slots.pop(arm, None)
+        try:
+            if self.place_next is not None:
+                self._drop_place_next('a newer B enter prestart')
+            super()._prestart_place(job, stage)
+        finally:
+            if self.place_next is not None:
+                slots[arm] = self.place_next
+            self.place_next = saved
+
+    def _drop_enter_next(self, why, arm=None):
+        slots = self._enter_next()
+        for side in ([arm] if arm is not None else list(slots)):
+            nxt = slots.pop(side, None)
+            if nxt is None:
+                continue
+            saved, self.place_next = self.place_next, nxt
+            try:
+                self._drop_place_next(why)
+            finally:
+                self.place_next = saved
+
+    def _grip_result(self, code):
+        self._drop_enter_next('nothing held', self.active_arm)   # was: place_next check in base
+        return super()._grip_result(code)
+
     def _take_place_next(self, stage, args, folder):
+        arm = base.job_arm(args) if stage == 'STAGE2_ENTER' else None
+        if arm is not None and arm in self._enter_next():
+            slots = self._enter_next()
+            saved, self.place_next = self.place_next, slots.pop(arm)
+            try:
+                return super()._take_place_next(stage, args, folder)
+            finally:
+                if self.place_next is not None:   # not taken (other folder): keep it for later
+                    slots[arm] = self.place_next
+                self.place_next = saved
         if stage != 'STAGE3_PLACE' or self.c_next is None:
             return super()._take_place_next(stage, args, folder)
         saved, self.place_next, self.c_next = self.place_next, self.c_next, None
@@ -869,6 +962,7 @@ class DualAApp(_LaneState, LaneApp):
     def stop_motion(self):
         super().stop_motion()
         self._drop_c_next('stop requested')
+        self._drop_enter_next('stop requested')
         if self._keep_returns and self._return_runs():
             print(f'R1: other arm failed without moving; B return of '
                   f'{"/".join(self._return_runs())} goes on.', flush=True)

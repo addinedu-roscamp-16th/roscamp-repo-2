@@ -429,7 +429,7 @@ class LaneApp(ScanApp):
 
     def _fine_resumable(self, recovery):
         phase = recovery.get('phase')
-        return phase in ('fine_x', 'fine_y', 'fine_done') or (
+        return phase in ('fine_x', 'fine_y', 'fine_xy', 'fine_done') or (
             phase == 'approach' and self.preview_file is not None and
             (self.preview_file.parent / 'approach_complete.json').exists())
 

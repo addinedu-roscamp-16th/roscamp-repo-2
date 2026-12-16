@@ -550,6 +550,76 @@ class CPrestartTests(unittest.TestCase):
         self.assertEqual(self.app.place_next, {'name': 'other arm B enter'})
 
 
+class BEnterPrestartTests(unittest.TestCase):
+    """12-16: B enter prestarted in its own slot per arm, beside the other arm's B return."""
+
+    def setUp(self):
+        app = make3()
+        app.place_next = {'name': 'left B return', 'arm': 'left', 'stage': 'STAGE2_RETURN'}
+        app.dropped = []
+        app._drop_place_next = lambda why: (app.dropped.append((app.place_next, why)),
+                                            setattr(app, 'place_next', None))
+        self.app = app
+
+    def _patch(self, name, func):
+        saved = getattr(d.LaneApp, name)
+        setattr(d.LaneApp, name, func)
+        self.addCleanup(setattr, d.LaneApp, name, saved)
+
+    def test_prestart_beside_the_other_arm_b_return(self):
+        def start(self_, job, stage):
+            self.assertIsNone(self_.place_next)      # own slot while starting
+            self_.place_next = {'name': 'right B enter', 'arm': job['arm'], 'stage': stage}
+        self._patch('_prestart_place', start)
+        self.app._prestart_place({'arm': 'right', 'folder': None}, 'STAGE2_ENTER')
+        self.assertEqual(self.app._enter_next()['right']['name'], 'right B enter')
+        self.assertEqual(self.app.place_next['name'], 'left B return')   # untouched
+        self.assertEqual(self.app.dropped, [])
+
+    def test_take_enter_of_that_arm_and_restore(self):
+        self.app._enter_next()['right'] = {'name': 'right B enter'}
+
+        def take(self_, stage, args, folder):
+            self.assertEqual(self_.place_next, {'name': 'right B enter'})
+            self_.place_next = None
+            return True
+        self._patch('_take_place_next', take)
+        self.assertTrue(self.app._take_place_next('STAGE2_ENTER', ['--arm', 'right'], None))
+        self.assertEqual(self.app._enter_next(), {})
+        self.assertEqual(self.app.place_next['name'], 'left B return')
+
+    def test_not_taken_stays_for_later(self):
+        self.app._enter_next()['right'] = {'name': 'right B enter'}
+        self._patch('_take_place_next', lambda self_, stage, args, folder: False)
+        self.assertFalse(self.app._take_place_next('STAGE2_ENTER', ['--arm', 'right'], None))
+        self.assertEqual(self.app._enter_next(), {'right': {'name': 'right B enter'}})
+        self.assertEqual(self.app.dropped, [])
+
+    def test_other_arm_enter_goes_through_place_next(self):
+        self.app._enter_next()['right'] = {'name': 'right B enter'}
+        seen = []
+        self._patch('_take_place_next', lambda self_, stage, args, folder: seen.append(self_.place_next))
+        self.app._take_place_next('STAGE2_ENTER', ['--arm', 'left'], None)
+        self.assertEqual(seen[0]['name'], 'left B return')
+        self.assertIn('right', self.app._enter_next())
+
+    def test_newer_prestart_of_same_arm_drops_the_old(self):
+        self.app._enter_next()['right'] = {'name': 'old'}
+        self._patch('_prestart_place', lambda self_, job, stage: setattr(
+            self_, 'place_next', {'name': 'new'}))
+        self.app._prestart_place({'arm': 'right', 'folder': None}, 'STAGE2_ENTER')
+        self.assertEqual(self.app.dropped, [({'name': 'old'}, 'a newer B enter prestart')])
+        self.assertEqual(self.app._enter_next()['right'], {'name': 'new'})
+
+    def test_drop_on_stop_and_on_empty_grip(self):
+        self.app._enter_next().update(left={'name': 'L'}, right={'name': 'R'})
+        self.app._drop_enter_next('nothing held', 'right')
+        self.assertEqual(self.app.dropped, [({'name': 'R'}, 'nothing held')])
+        self.app._drop_enter_next('stop requested')
+        self.assertEqual(self.app._enter_next(), {})
+        self.assertEqual(self.app.place_next['name'], 'left B return')
+
+
 class StaleSnapshotTests(unittest.TestCase):
     def test_stale_after_alignment_retries_once(self):
         calls = []

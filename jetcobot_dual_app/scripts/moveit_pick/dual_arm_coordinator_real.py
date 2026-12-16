@@ -110,6 +110,11 @@ class DualArmCoordinator:
         self.plan_time=plan_time;self.max_plans=max_plans;self.planning_budget=planning_budget
         self.sub=self.node.create_subscription(JointState,'/jetcobot_dual/joint_states',self.receive,10)
         self.fk = self.node.create_client(GetPositionFK, '/jetcobot_dual/compute_fk')
+        # 12-16: IK client made now (during start-up) so its first call is not on a new client.
+        from held_object import cached_client
+        from joint_goal import IK_SERVICE
+        from moveit_msgs.srv import GetPositionIK
+        cached_client(self.node, GetPositionIK, IK_SERVICE)
         self.planner=self.node.create_client(GetMotionPlan,'/jetcobot_dual/plan_kinematic_path')
         self.validity=self.node.create_client(GetStateValidity,'/jetcobot_dual/check_state_validity')
         self.clients={s:ActionClient(self.node,FollowJointTrajectory,f'/jetcobot_dual/guarded_{s}_controller/follow_joint_trajectory') for s in SIDES}

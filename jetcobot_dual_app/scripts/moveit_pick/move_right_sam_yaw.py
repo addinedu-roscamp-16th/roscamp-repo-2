@@ -246,7 +246,7 @@ def main():
     ap.add_argument('--above-mm', type=float, default=40.)
     ap.add_argument('--align-dx-mm', type=float, default=None)
     ap.add_argument('--align-dy-mm', type=float, default=None)
-    ap.add_argument('--fine-axis', choices=('y', 'x', 'j6'), default=None)
+    ap.add_argument('--fine-axis', choices=('y', 'x', 'xy', 'j6'), default=None)
     ap.add_argument('--fine-j6-deg', type=float, default=None,
                     help='12-10 mnms: fine step that rotates J6 only by this many degrees')
     ap.add_argument('--fine-joint-goal', action='store_true',
@@ -673,14 +673,16 @@ def main():
         # check compares against it (a chosen tilt is intended, not an error).
         return goal, np.asarray(quat, dtype=float)
 
-    def run_joint_goal(goal, label):
+    def run_joint_goal(goal, label, frame_id=''):
         from joint_goal import JOINT_GOAL_ACTION, endpoint_request
         client = ActionClient(node, FollowJointTrajectory, JOINT_GOAL_ACTION)
         if not client.wait_for_server(timeout_sec=8.0):
             raise RuntimeError('Combined execution gate unavailable')
         sent = time.monotonic()
         joint_current.update(moved_first=None, moved_last=None, anchor=None)
-        wrapped = run_action(client, endpoint_request(goal), label, 150.)
+        request = endpoint_request(goal)
+        request.trajectory.header.frame_id = frame_id   # gate marker; '' = normal check
+        wrapped = run_action(client, request, label, 150.)
         if args.fine_axis:
             done = time.monotonic()
             first, last = joint_current.get('moved_first'), joint_current.get('moved_last')
@@ -1158,6 +1160,26 @@ def main():
                       f'down {down_mm:.1f} mm', flush=True)
                 if descend_pos[2] < args.min_z_m or np.linalg.norm(descend_pos) > args.max_radius_m:
                     raise RuntimeError(f'Descent target outside configured workspace: {descend_pos.tolist()}')
+                xy_mm = (pose.position.x * 1000.0, pose.position.y * 1000.0)
+                if args.joint_goal_pick and not grip_check.reach_grid_ok(args.arm, xy_mm):
+                    # 12-16 user (가): fine alignment moved the TCP where this arm cannot
+                    # descend (18:48 run: stereo -148 mm, after fine -124 mm; IK none). This arm
+                    # goes back to see_center alone; the app skips the item (the other arm
+                    # keeps working; was: both arms paused).
+                    from return_see_center import parse_see_center
+                    from rcl_interfaces.srv import GetParameters
+                    params = node.create_client(GetParameters,
+                                                '/jetcobot_dual/move_group/get_parameters')
+                    if not params.wait_for_service(timeout_sec=5.0):
+                        raise RuntimeError('MoveIt semantic model unavailable')
+                    response = await_future(params.call_async(GetParameters.Request(
+                        names=['robot_description_semantic'])), 8.0)
+                    center = parse_see_center(response.values[0].string_value)[args.arm]
+                    print(f'G UNREACHABLE: TCP after fine at ({xy_mm[0]:.0f}, {xy_mm[1]:.0f}) mm '
+                          f'is outside the {args.arm} reach grid; back to see_center, no descent.',
+                          flush=True)
+                    run_joint_goal(center, 'RETURN TO SEE_CENTER (unreachable)')
+                    return grip_check.UNREACHABLE_EXIT
                 descent_plan_tolerance_mm = min(args.pos_tolerance_mm, 2.0)
                 # 12-04 user decision (가): orientation the descent was sent with (tilted when the
                 # IK chose a tilt); the endpoint check below measures against this one.
@@ -1375,7 +1397,9 @@ def main():
                         run_joint_goal(center, 'PICK RETURN TO SEE_CENTER (nothing held)')
                     print(f'PICK MISSED (attempt {grip.get("attempt", 1)}).', flush=True)
                     return grip_check.GRIP_EMPTY_EXIT
-                run_joint_goal(center, 'PICK RETURN TO SEE_CENTER')
+                # 12-16 user: holding the object, this return cannot touch the other arm ->
+                # no arm-to-arm check (execution_gate.PICK_RETURN).
+                run_joint_goal(center, 'PICK RETURN TO SEE_CENTER', 'pick_return_see_center')
                 if grip and grip_check.grip_state(node, args.arm, spin, 'at see_center') == 'empty':
                     grip_check.release(node, args.arm, spin, await_future)
                     print('PICK DROPPED before see_center.', flush=True)
