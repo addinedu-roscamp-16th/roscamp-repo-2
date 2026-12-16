@@ -27,6 +27,8 @@ for pkg in "${packages[@]}"; do
   rsync -a --no-times --checksum --delete "$tmp/$pkg/" "$host:~/nav2fleet_ws/src/$pkg/"
 done
 rsync -a "$tmp/$kit/" "$host:~/nav2fleet_real/"
+# 볼트 거르기(AVOID=observe|drive)는 팀원 podeamr의 파일 하나만 실행 묶음 옆에 둔다(podeamr 전체는 YOLO 모델이라 뺀다)
+git -C "$repo" show "HEAD:pode/podeamr/lidar_filtered_pub.py" | ssh "$host" 'cat > ~/nav2fleet_real/lidar_filtered_pub.py'
 
 # pode_turn_band(NAV_CTL=tb)는 따로 빌드한다: 그것이 실패해도 나머지 패키지와 NAV_CTL=a3g는 그대로다(사용자 12-13 15:40)
 echo "복사 끝. 로봇에서 두 번 나눠 빌드한다(1이 나머지 전부, 2가 NAV_CTL=tb용. 2가 실패해도 1과 NAV_CTL=a3g는 그대로):"
