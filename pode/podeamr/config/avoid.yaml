@@ -1,0 +1,33 @@
+# 회피 노드 avoid_node 기본값(회피 문제정의 4.3). 판단 값은 원본 sensor_fusion_avoid_learn_fleet.py의
+# declare_parameter 기본값(pinky1.yaml과 같음) 그대로다. 안전 값(거리 · 속도 · 끊김)은 느슨하게 바꾸지 않는다.
+# 토픽은 상대 이름으로 코드에 고정(로봇 이름 공간이 붙음)이라 로봇마다 따로 둘 필요가 없다.
+/**:
+  ros__parameters:
+    # ---- 원본 값 그대로 ----
+    camera_hfov_deg: 62.0
+    yolo_image_size: 640
+    yolo_confidence: 0.5
+    cluster_distance_threshold: 0.15
+    cluster_min_points: 2
+    cluster_max_gap_deg: 1.5
+    yolo_match_margin_deg: 3.0
+    detection_timeout: 1.0
+    scan_timeout: 1.0
+    ema_alpha: 0.3
+    tracking_angle_threshold_deg: 8.0
+    tracking_distance_threshold: 0.30
+    target_switch_distance_margin: 0.07
+    linear_speed: 0.05
+    avoid_angular_speed: 0.35
+    avoid_distance: 0.15
+    release_distance: 0.20
+    person_stop_distance: 0.20
+    # ---- 문서 4.3에서 더함 ----
+    model_path: ""            # 비면 share/podeamr/models/best.pt
+    device: ""                # 비면 GPU가 있으면 cuda:0, 없으면 cpu
+    lidar_yaw_deg: 180.0      # 라이다 0°와 로봇 정면이 이루는 각(회피 S0에서 TF로 확인)
+    image_rotate_180: true    # YOLO 전에 영상을 180° 돌림(원본과 같음)
+    image_timeout: 0.5        # 영상이 이만큼 안 오면 NO_CAMERA로 정지
+    control_hz: 10.0          # 판단 · 출력 타이머
+    debug_image: false        # avoidance/debug_image 발행
+    detect_range_m: 1.0       # vision/detections에 넣을 덩어리의 최대 거리
