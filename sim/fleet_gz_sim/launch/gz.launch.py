@@ -118,6 +118,10 @@ ARGS = {
                         " 간격 자리의 얇은 원판(몸 안쪽). 비면 real"),
     "lidar_noise": ("", "라이다 거리 잡음 표준편차(m). 실물(서 있는 pode2의 scan)에서 잰 값은 0.001~0.002."
                         " 비면 cleaners가 있을 때 0.003, 없으면 모델 기본값 0.02"),
+    "avoidance_switch": ("false", "true면 로봇마다 회피 속도 선택기(drive_selector)와 LiDAR 회피 노드를"
+                                  " 띄우고 pode_fsm 회피 스위치를 켠다(one_pode.launch.py와 같은 연결)"),
+    "avoidance_demo_path": ("false", "회피 시연: Nav2 전역 경로가 상자를 우회하지 않게 전역 장애물 층을 끈다."
+                                     " avoidance_switch:=true keepout:=false와 함께 사용"),
     "scan_filter_aisles": ("", "true면 스캔 거르개의 띠에 진열대 옆 좁은 통로(폭 0.45 m 이하)도 넣는다:"
                                " 통로의 벽·진열대 면에 붙은 라이다 점이 costmap에서 빠진다."
                                " 비면 cleaners가 있을 때 true, 없으면 false"),
@@ -403,6 +407,13 @@ def _start(context):
                              value("battery_low_pct"))
     max_speed = launch_parts.speed_of(value("nav_max_speed"))
     nav_overrides = overrides_of(value("nav_overrides"))
+    switch = flag(value("avoidance_switch"), "avoidance_switch")
+    demo_path = flag(value("avoidance_demo_path"), "avoidance_demo_path")
+    if demo_path and (not switch or keepout or not obstacles_file):
+        raise ValueError("avoidance_demo_path needs avoidance_switch:=true, keepout:=false,"
+                         " and an obstacles schedule")
+    if demo_path:
+        nav_overrides = launch_parts.with_avoidance_demo_path(nav_overrides)
     late = late_of(value("nav_late"), poses)
     # low_battery가 있을 때만 pode_fsm이 sim_stand_in의 배터리를 본다
     battery = has_low_battery(data, scenario_seed)
@@ -440,7 +451,8 @@ def _start(context):
                                                      if battery else ""),
                                       follow_wall=robot in walls, fsm_extra=fsm_extra,
                                       amcl_offset=amcl_offsets.get(robot), sim_amcl=sim_amcl,
-                                      goal_controller="" if robot in cleaner_names else goal_controller)
+                                      goal_controller="" if robot in cleaner_names else goal_controller,
+                                      avoidance_switch=switch)
     if value("rviz") == "fleet":
         actions += fleet_rviz(robots, layout)
     actions.append(Node(package="fleet_gz_sim", executable="sim_stand_in", name="sim_stand_in",

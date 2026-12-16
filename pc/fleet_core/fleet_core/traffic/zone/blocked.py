@@ -28,8 +28,10 @@ class Blocked:
         ep = m.watch.blocked
         self._note_self_recovery(m, now)
         p = self.params
+        # 회피 중이면 자가 복구 한도 대신 회피 한도를 본다
+        limit = p.avoidance_limit_s if m.report.avoiding else p.self_recovery_limit_s
         long_recovery = (ep.self_recovery_since is not None
-                         and now - ep.self_recovery_since > p.self_recovery_limit_s)
+                         and now - ep.self_recovery_since > limit)
         stuck = m.report.robot_state == BLOCKED or long_recovery
         if not stuck or m.goal is None or m.goal.kind == DOCK:
             if not stuck:

@@ -83,6 +83,7 @@ class FleetParams:
     dispatch_retry_wait_s: float = 2.0
     dispatch_retry_limit: int = 3
     self_recovery_limit_s: float = 45.0
+    avoidance_limit_s: float = 160.0
     traffic_mode: str = "zones"
     nav_speed_mps: float = 0.12
     nav_eta_speed_ratio: float = 1.0  # 기록 호환 기본값

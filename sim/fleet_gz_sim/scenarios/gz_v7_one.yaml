@@ -1,0 +1,22 @@
+# Gazebo 배치 v7: Pode 1대(P-1 출발), 주문 3건. 관제 + 한 대 회피 연동 시험용. 시각은 Gazebo 시계 0부터.
+#   ros2 launch fleet_gz_sim gz.launch.py layout:=v7 scenario:=gz_v7_one obstacles:=v7_corridor_box \
+#     avoidance_switch:=true avoidance_demo_path:=true keepout:=false lidar_noise:=0.005 sim_dock_stub:=true
+map: v7
+seed: 65
+timeout_s: 1800
+stock: {arm_left: {A: 20, B: 20}, arm_right: {C: 20, D: 20}}
+orders:
+  - {at_s: 0, id: R-001, items: {A: 1, C: 1}}
+  - {at_s: 20, id: R-002, items: {B: 1}}
+  - {at_s: 40, id: R-003, items: {D: 1}}
+robots:
+  pode1: {start: P-1}
+arm: {seconds_per_item: 4.0, swap_seconds: 8.0, fail_rate: 0.0}
+dock: {duration_s: 3.0, error_cm: 1.0}
+faults: []
+expect:
+  all_orders_finished: true
+  orders_shipped: 3
+  orders_partial: 0
+  orders_held: 0
+  events_include: [ORDER_BOUND, ORDER_SHIPPED]

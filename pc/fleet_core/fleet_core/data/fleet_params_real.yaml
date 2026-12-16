@@ -57,6 +57,7 @@ battery_charged_pct: 80.0     # 이 값 이상이 되면 다시 일을 받는다
 dispatch_retry_wait_s: 2.0    # 출고 호출이 실패하면 이만큼 뒤 다시 보낸다
 dispatch_retry_limit: 3       # 출고 호출 실패가 이 수를 넘으면 ERROR(DISPATCH_FAILED)
 self_recovery_limit_s: 45.0   # RECOVERING이 이만큼 넘게 이어지면 BLOCKED로 본다
+avoidance_limit_s: 160.0      # RECOVERING + AVOIDING(회피 노드가 모는 중)은 이 한도로 본다. pode_fsm avoidance_timeout_s(150)보다 길게
 traffic_mode: zones           # 교통 층: zones(구역 허락)만 있다
 # ---- 구역 교통 층(traffic/zone) ----
 nav_speed_mps: 0.12           # 넓은 구역(Nav2 goal)의 ETA와 길 비용 속도

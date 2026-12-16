@@ -12,6 +12,7 @@ from fleet_core.common.commands import (
     OpenTripIn,
     OrderRecord,
 )
+from fleet_core.traffic.mission import AVOIDING
 from fleet_interfaces.action import Dock, FillBasket, MoveTo, Retreat, SwapBasket
 from fleet_interfaces.msg import (
     ArmState,
@@ -180,7 +181,12 @@ def robot_local_yield(msg) -> str:
 
 # ERROR일 때만 사유를 넘긴다(격리 사건 글, RQ-F3). 다른 상태의 detail은 빈 문자열
 def robot_error_detail(msg) -> str:
-    return msg.detail if msg.state == msg.STATE_ERROR else ""
+    if msg.state == msg.STATE_ERROR:
+        return msg.detail
+    # 회피 중 표시는 RECOVERING과 함께 올 때만 넘긴다(관제는 이때 자가 복구 한도 대신 회피 한도를 본다)
+    if msg.state == msg.STATE_RECOVERING and msg.detail == AVOIDING:
+        return AVOIDING
+    return ""
 
 
 # 명령 유실(H1 · H2) 사유 코드만 넘긴다. 다른 detail은 빈 문자열

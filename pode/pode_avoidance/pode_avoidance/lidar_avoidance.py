@@ -132,8 +132,9 @@ ARC_YAW_TOL = math.radians(3)
 ARC_BONUS = 0.015
 NEXT_ANGLES = (0, -15, 15, -30, 30, -45, 45, -60, 60, -90, 90)
 NEXT_DISTANCES = (0.10, 0.05)
-ALIGN_TOL = math.radians(3)
+ALIGN_TOL = math.radians(10)  # 12-16: 3°는 합류 정렬이 잘 안 맞아 넓힘. Nav2 제자리 회전 시작(29°)보다 작게
 DIST_TOL = 0.005
+REJOIN_POS_TOL = 0.10  # 12-16: 합류점 3 cm는 0.15~0.25 m 걸음으로 맞추기 어려워 넓힘. 나머지는 Nav2가 맞춘다
 DRY_RUN = os.getenv('AMR_ENABLE_MOTION', '0') != '1'
 SCAN_TOPIC = os.getenv('AMR_SCAN_TOPIC', 'scan')
 ODOM_TOPIC = os.getenv('AMR_ODOM_TOPIC', 'odom')
@@ -844,6 +845,12 @@ class SensorFusion(Node):
             if response.stopped:
                 self.control_session = ''
                 self.rejoin_pose = None
+                # 12-16: 실패(BLOCKED) · 인계 요청 상태가 남으면 다음 회피 요청을 받아도 움직이지 않는다.
+                # 다음 회피는 FORWARD에서 새로 시작한다(실패 기억은 회피 시작 때 비운다)
+                self.avoid_state = 'FORWARD'
+                self.handoff_reason = None
+                self.avoid_direction = 0.0
+                self.reference_yaw = None
                 self.set_status('IDLE')
                 response.accepted = True
                 response.reason = ''
@@ -1113,13 +1120,19 @@ class SensorFusion(Node):
                     bx = lx + 0.017 * math.cos(base_yaw)
                     by = ly + 0.017 * math.sin(base_yaw)
                     rx, ry, rh = self.rejoin_pose
-                    if math.hypot(rx - bx, ry - by) > 0.03:
-                        self.reference_yaw = math.atan2(ry - by, rx - bx)
+                    # 12-16: 제어 루프의 yaw · reference_yaw는 odom 방향이다. 지도 방향을 넣을 때는
+                    # 지금 지도 방향과 odom 방향의 차이만큼 빼서 odom 방향으로 바꾼다
+                    map_to_odom = normalize_angle(base_yaw - yaw)
+                    # 12-16: 경로 진행 방향으로 합류점을 이미 지났으면 되돌아가지 않고 방향 정렬만 한다
+                    passed = (bx - rx) * math.cos(rh) + (by - ry) * math.sin(rh) > 0.0
+                    if not passed and math.hypot(rx - bx, ry - by) > REJOIN_POS_TOL:
+                        self.reference_yaw = normalize_angle(
+                            math.atan2(ry - by, rx - bx) - map_to_odom)
                         self.request_replan('Continue to rejoin point')
                         return
                     heading_error = normalize_angle(rh - base_yaw)
                     if abs(heading_error) > ALIGN_TOL:
-                        self.reference_yaw = rh
+                        self.reference_yaw = normalize_angle(rh - map_to_odom)
                         self.avoid_state = 'ALIGN'
                         return
                     if not self.is_stopped():

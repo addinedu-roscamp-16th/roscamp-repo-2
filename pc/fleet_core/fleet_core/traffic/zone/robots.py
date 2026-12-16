@@ -94,6 +94,7 @@ class Report:
     last_seen: float = 0.0
     local_yield: str = ""
     obstacle: tuple | None = None
+    avoiding: bool = False  # RECOVERING + detail AVOIDING: 회피 노드가 바퀴를 몰고 있다
 
 
 # ---- 고장, 통신, 자세 의심 상태 ----

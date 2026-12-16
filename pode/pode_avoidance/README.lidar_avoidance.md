@@ -37,7 +37,7 @@ ros2 launch pode_avoidance lidar_avoidance.launch.py namespace:=pode1
 
 ## 한 대 Gazebo 스위치 시험 (2026-12-15)
 
-`one_pode.launch.py`의 `avoidance_switch`는 기본 `false`다. 시험할 때만 `true`로 켠다. Nav2의 속도는 `cmd_vel_nav`, 회피 속도는 `cmd_vel_avoid`로 분리되고 `drive_selector`만 최종 `cmd_vel`을 낸다. 시작 시 선택기는 STOP이며 FSM이 오도메트리 정지를 확인한 뒤 NAV로 바꾼다. 후보 장애물의 몸체 간격이 25cm 이내면 FSM이 STOP → Nav2 goal 취소 → 회피 PREPARE → AVOID 선택 → START 순서로 진행한다. 회피 기동은 LiDAR 측정 거리 15cm 이하에서 시작한다. `DONE`은 합류점 위치 3cm 이내, 경로 방향 3° 이내, 정지 뒤에만 낸다. 그 뒤 STOP → 회피 STOP → NAV 선택 → 같은 NavigateToPose 목표 재전송을 한다.
+`one_pode.launch.py`의 `avoidance_switch`는 기본 `false`다. 시험할 때만 `true`로 켠다. Nav2의 속도는 `cmd_vel_nav`, 회피 속도는 `cmd_vel_avoid`로 분리되고 `drive_selector`만 최종 `cmd_vel`을 낸다. 시작 시 선택기는 STOP이며 FSM이 오도메트리 정지를 확인한 뒤 NAV로 바꾼다. 후보 장애물의 몸체 간격이 25cm 이내면 FSM이 STOP → Nav2 goal 취소 → 회피 PREPARE → AVOID 선택 → START 순서로 진행한다. 회피 기동은 LiDAR 측정 거리 15cm 이하에서 시작한다. `DONE`은 합류점 위치 10cm 이내(경로 진행 방향으로 합류점을 이미 지났으면 위치는 보지 않음), 경로 방향 10° 이내, 정지 뒤에만 낸다. 그 뒤 STOP → 회피 STOP → NAV 선택 → 같은 NavigateToPose 목표 재전송을 한다.
 
 ```bash
 source /opt/ros/jazzy/setup.bash

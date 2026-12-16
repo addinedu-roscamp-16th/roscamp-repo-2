@@ -1,0 +1,7 @@
+# 배치 v7 남쪽 통로: 관제가 nav_goal로 보내는 E-3 -> Q2 구간(O_OUT/E-1 -> Q2) 위에 상자를 둔다.
+# 관제 + 한 대 회피 연동 시험용(gz.launch.py scenario:=gz_v7_one avoidance_switch:=true).
+# fraction 0.4는 x 약 1.05, y 약 0.20. 상자를 북쪽(진행 왼쪽)으로 6 cm 옮겨 남쪽 벽 쪽 통과 폭을 넓게 둔다.
+# 진열대 쪽 틈은 약 6 cm라 그쪽으로는 지나갈 수 없다.
+size_m: [0.08, 0.08, 0.25]
+obstacles:
+  - {at_s: 30, link: [E-3, Q2], fraction: 0.4, lateral_m: 0.06, duration_s: 1800}

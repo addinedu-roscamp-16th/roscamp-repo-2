@@ -6,6 +6,7 @@ import math
 from fleet_core.fleet_map import NAV_GOAL, RETREAT
 from fleet_core.traffic.mission import (
     AT_STATION,
+    AVOIDING,
     COMM_LOST,
     DOCK,
     ERROR,
@@ -39,6 +40,7 @@ class Progress:
         m.report.robot_state = state
         m.report.obstacle = obstacle
         m.report.local_yield = local_yield if state == SELF_RECOVERING else ""
+        m.report.avoiding = state == SELF_RECOVERING and detail == AVOIDING
         self._note_battery(m, battery)
         if state == LOCALIZING:
             if m.result_lost_at is not None:

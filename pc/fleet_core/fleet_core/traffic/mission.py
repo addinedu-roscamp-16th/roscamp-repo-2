@@ -22,6 +22,9 @@ NO_FAULT = "NONE"
 BASKET_CHECK = "BASKET_CHECK"  # 바구니 확인 대기 표시의 fault_reason 값 (C-01 F-18)
 # ---- 로봇이 보고하는 주행 상태와 묶음 ----
 SELF_RECOVERING = "RECOVERING"
+# 로봇이 LiDAR 회피 노드에 바퀴를 넘긴 동안 RECOVERING과 함께 RobotState.detail에 싣는 글.
+# pode_fsm node.py의 AVOIDING과 같은 글
+AVOIDING = "AVOIDING"
 ON_A_GOAL = ("MOVING", "DOCKING", SELF_RECOVERING)
 BLOCKED = "BLOCKED"
 LOCALIZING = "LOCALIZING"
