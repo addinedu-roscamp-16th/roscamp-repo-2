@@ -675,12 +675,45 @@ def dual_path_section_return(coord, client, arm, trajectory, label):
         return False
     print(f'{label}: stored path in {len(sections)} straight section(s) '
           f'(found in {time.monotonic()-started:.1f} s), no arm-to-arm check.', flush=True)
+    if len(sections) > 1:
+        # 12-16 멈춤 줄이기 2단계 (S6): all section ends in one goal; the Pi passes through
+        # them without stopping and settles only at the last (execution_gate.B_STORED_VIA).
+        print(f'{label}: {len(sections)} sections in one goal, through the section ends '
+              'without stopping.', flush=True)
+        crc.wait_action(coord, client, via_goal(arm, coord.state(), sections), f'{label} sections',
+                        timeout=600.0)
+        return True
     for number, joints in enumerate(sections, 1):
         print(f'{label}: stored-path section {number}/{len(sections)}.', flush=True)
         goal = lc.single_goal(arm, joints)
         goal.trajectory.header.frame_id = B_STORED_PATH
         crc.wait_action(coord, client, goal, f'{label} section {number}', timeout=600.0)
     return True
+
+
+B_STORED_VIA = 'b_stored_path_via'   # execution_gate.B_STORED_VIA (12-16 멈춤 줄이기 S6)
+VIA_CHECK_RAD_S = 0.07   # below the gate's 0.08 rad/s trajectory check (12-17)
+
+
+def via_goal(arm, state, sections):
+    """One lane goal: the arm's pose now at 0 s, then every section end. 12-17 fix: times
+    follow the largest joint move at VIA_CHECK_RAD_S so the gate's trajectory check
+    (0.08 rad/s, first point = measured) passes; the gate sends the Pi only the section
+    ends and the Pi moves at its own speed (these times are not used for motion)."""
+    from builtin_interfaces.msg import Duration
+    from trajectory_msgs.msg import JointTrajectoryPoint
+    names = lc.arm_joints(arm)
+    goal = lc.single_goal(arm, sections[0])
+    rows = [[float(state[n]) for n in names]] + [[float(j[n]) for n in names] for j in sections]
+    points, t = [], 0.0
+    for k, row in enumerate(rows):
+        if k:
+            t += max(max(abs(a-b) for a, b in zip(row, rows[k-1])) / VIA_CHECK_RAD_S, 0.1)
+        points.append(JointTrajectoryPoint(
+            positions=row, time_from_start=Duration(sec=int(t), nanosec=int((t % 1) * 1e9))))
+    goal.trajectory.points = points
+    goal.trajectory.header.frame_id = B_STORED_VIA
+    return goal
 
 
 class _NoStraight:

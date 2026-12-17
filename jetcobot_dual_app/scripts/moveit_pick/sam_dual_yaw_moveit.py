@@ -356,6 +356,7 @@ class LivePoses:
                        for j in ET.parse(urdf_path).getroot().findall('joint')}
         self.T_right_left, _ = urdf_base_transforms(urdf_path)
         self.samples = {}
+        self.history = {}    # 12-17: last few samples per arm (sam_multi_dual_a stillness check)
         rclpy.init()
         self.node = rclpy.create_node('dual_roi_measured_joints')
         self.subs = [self.node.create_subscription(
@@ -376,6 +377,8 @@ class LivePoses:
             q[name] = float(value)
         stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
         self.samples[side] = (time.monotonic(), stamp, q)
+        self.history.setdefault(side, []).append(self.samples[side])
+        del self.history[side][:-6]
 
     def poll(self):
         # Drain a bounded number of callbacks, including both subscriptions.
@@ -1793,6 +1796,12 @@ class SAMYawApp(AutoFineMixin):
             self.motion_log_reader = self.motion_log_writer = self.motion_child = None
             self.status = 'GRIPPER OPEN WORKER FAILED'
 
+    def _spawn_motion_worker(self, cmd, logpath):
+        """Start the MoveIt plan/execute worker (12-17: a method so sam_multi_dual_a.py can hand
+        the command to a worker started before; here unchanged)."""
+        return subprocess.Popen(cmd, stdout=self.motion_log_writer, stderr=subprocess.STDOUT,
+                                start_new_session=True)
+
     def approach_command(self, preview, execute=False):
         worker = Path(__file__).with_name('move_dual_sam_yaw_real.py')
         cmd = [str(self.args.motion_python), str(worker),
@@ -1902,9 +1911,7 @@ class SAMYawApp(AutoFineMixin):
         try:
             self.motion_log_writer = logpath.open('w')
             self.motion_log_reader = logpath.open('r')
-            self.motion_child = subprocess.Popen(
-                cmd, stdout=self.motion_log_writer, stderr=subprocess.STDOUT,
-                start_new_session=True)
+            self.motion_child = self._spawn_motion_worker(cmd, logpath)
             print(f'MoveIt {self.motion_stage} worker PID={self.motion_child.pid}, log={logpath}', flush=True)
         except Exception as exc:
             print('Worker failed to start:', exc, flush=True)

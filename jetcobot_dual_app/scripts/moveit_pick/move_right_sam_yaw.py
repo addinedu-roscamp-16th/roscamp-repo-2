@@ -47,6 +47,10 @@ from held_object import GRASP_LOWER_MM  # noqa: E402
 import grip_check  # noqa: E402
 
 
+
+class DescentIKNone(RuntimeError):
+    """12-17: no descent IK candidate at all (app: skipped like outside the reach grid)."""
+
 def grasp_tcp_target_z_m(side, object_type=None):
     """Descent TCP Z target. object_type (target file 'object_type') may lower it."""
     return (GRASP_FLOOR_Z_MM + GRASP_CLOSED_TIP_ABOVE_FLOOR_MM +
@@ -659,8 +663,8 @@ def main():
             if margin >= DESCENT_LIMIT_MARGIN_DEG:
                 break
         if best is None:
-            raise RuntimeError(f'No direct IK solution for {args.arm} TCP goal '
-                               f'(also tilted up to {DESCENT_TILT_DEG[-1]:g} deg)')
+            raise DescentIKNone(f'No direct IK solution for {args.arm} TCP goal '
+                                f'(also tilted up to {DESCENT_TILT_DEG[-1]:g} deg)')
         margin, joint, label, goal, quat = best
         room = ('' if margin >= DESCENT_LIMIT_MARGIN_DEG else
                 f'; no candidate had {DESCENT_LIMIT_MARGIN_DEG:g} deg, using the farthest')
@@ -1013,6 +1017,15 @@ def main():
                         fine_time('IK + checks before the goal')
                         run_joint_goal(goal_joint, 'FINE IK GOAL')
                         fine_time('gate goal done (check + Pi motion + arrival)')
+                        # 12-17 user (가): 17:21 the Pi said "reached" (goal within its 5 deg
+                        # tolerance) but no joint moved -> the same goal once more; still
+                        # nothing -> the 0.5 mm check below stops as before.
+                        moved_now = fresh_state()
+                        if max(abs(moved_now[name] - measured[name]) for name in expected) < math.radians(0.2):
+                            print('FINE: no joint moved 0.2 deg after the goal; sending the same '
+                                  'goal once more.', flush=True)
+                            run_joint_goal(goal_joint, 'FINE IK GOAL (again)')
+                            fine_time('gate goal again done')
                     else:
                         max_joint_delta = max(abs(goal_joint[name]-measured[name]) for name in expected)
                         duration = max(5., max_joint_delta / .07)
@@ -1161,7 +1174,8 @@ def main():
                 if descend_pos[2] < args.min_z_m or np.linalg.norm(descend_pos) > args.max_radius_m:
                     raise RuntimeError(f'Descent target outside configured workspace: {descend_pos.tolist()}')
                 xy_mm = (pose.position.x * 1000.0, pose.position.y * 1000.0)
-                if args.joint_goal_pick and not grip_check.reach_grid_ok(args.arm, xy_mm):
+
+                def back_unreachable(why):
                     # 12-16 user (가): fine alignment moved the TCP where this arm cannot
                     # descend (18:48 run: stereo -148 mm, after fine -124 mm; IK none). This arm
                     # goes back to see_center alone; the app skips the item (the other arm
@@ -1176,19 +1190,27 @@ def main():
                         names=['robot_description_semantic'])), 8.0)
                     center = parse_see_center(response.values[0].string_value)[args.arm]
                     print(f'G UNREACHABLE: TCP after fine at ({xy_mm[0]:.0f}, {xy_mm[1]:.0f}) mm '
-                          f'is outside the {args.arm} reach grid; back to see_center, no descent.',
-                          flush=True)
+                          f'{why}; back to see_center, no descent.', flush=True)
                     run_joint_goal(center, 'RETURN TO SEE_CENTER (unreachable)')
                     return grip_check.UNREACHABLE_EXIT
+
+                if args.joint_goal_pick and not grip_check.reach_grid_ok(args.arm, xy_mm):
+                    return back_unreachable(f'is outside the {args.arm} reach grid')
                 descent_plan_tolerance_mm = min(args.pos_tolerance_mm, 2.0)
                 # 12-04 user decision (가): orientation the descent was sent with (tilted when the
                 # IK chose a tilt); the endpoint check below measures against this one.
                 descent_quat = quat
                 if args.joint_goal_pick:
                     from joint_goal import joint_goal_result
-                    descent_goal, descent_quat = (descent_ik_goal(descend_pos, quat, current)
-                                                  if abs(down_mm) >= 5.0 else
-                                                  ({n: current[n] for n in expected}, quat))
+                    try:
+                        descent_goal, descent_quat = (descent_ik_goal(descend_pos, quat, current)
+                                                      if abs(down_mm) >= 5.0 else
+                                                      ({n: current[n] for n in expected}, quat))
+                    except DescentIKNone as exc:
+                        # 12-17 user: inside the grid but no descent IK at all (17:45: grid is
+                        # straight-down, no yaw, no collision -> generous at its edge) -> same as
+                        # outside the grid.
+                        return back_unreachable(f'has no descent IK ({exc})')
                     direct = joint_goal_result(current, descent_goal)
                     result = SimpleNamespace(planned_trajectory=direct.trajectory,
                                              trajectory_start=direct.trajectory_start)
@@ -1890,6 +1912,37 @@ def _release_ros_context():
         rclpy.shutdown()
 
 
+def _warmup(arm):
+    """12-17 user (fine 서버 미리 준비): sent by the app when the scan's see_center return starts.
+    Imports what main() imports, makes this arm's ROS node and lets it find the services and the
+    gate action a fine step uses, so the first fine step after a server (re)start does not wait
+    for them. No arm or gripper command."""
+    started = time.monotonic()
+    from rclpy.action import ActionClient
+    from control_msgs.action import FollowJointTrajectory
+    from moveit_msgs.srv import GetPositionFK, GetPositionIK
+    import moveit_msgs.action, moveit_msgs.msg, geometry_msgs.msg, shape_msgs.msg  # noqa: F401
+    import std_srvs.srv, example_interfaces.srv, rcl_interfaces.srv  # noqa: F401
+    try:
+        from jetcobot_dual_control.execution_gate import validate_trial  # noqa: F401
+    except ImportError:
+        from jetcobot_dual_real.execution_gate import validate_trial  # noqa: F401
+    from joint_goal import JOINT_GOAL_ACTION
+    node, _, _ = _ros_context(arm, 'left' if arm == 'right' else 'right')
+    found = []
+    for name, kind in (('/jetcobot_dual/compute_fk', GetPositionFK),
+                       ('/jetcobot_dual/compute_ik', GetPositionIK)):
+        client = node.create_client(kind, name)
+        found.append(client.wait_for_service(timeout_sec=5.))
+        node.destroy_client(client)
+    action = ActionClient(node, FollowJointTrajectory, JOINT_GOAL_ACTION)
+    found.append(action.wait_for_server(timeout_sec=5.))
+    action.destroy()
+    print(f'WARMUP {arm}: ROS node ready, FK/IK/gate found={found} in '
+          f'{time.monotonic()-started:.2f} s', flush=True)
+    return 0
+
+
 def _run_main_like_cli():
     try:
         return int(main() or 0)
@@ -1944,7 +1997,14 @@ def serve_worker(arm, max_requests=60, idle_s=900.0):
                 sys.argv = [str(Path(__file__))] + request['argv']
                 sys.stdout = sys.stderr = stream
                 try:
-                    code = _run_main_like_cli()
+                    if request['argv'][:1] == ['--warmup']:     # 12-17: see _warmup
+                        try:
+                            code = _warmup(arm)
+                        except Exception as exc:
+                            print(f'WARMUP {arm} ERROR {type(exc).__name__}: {exc}', flush=True)
+                            code = 1
+                    else:
+                        code = _run_main_like_cli()
                 finally:
                     active[0] = False
                     sys.stdout, sys.stderr = real_out, real_err
@@ -2022,6 +2082,9 @@ if __name__ == '__main__':
         forwarded = run_via_server(sys.argv[1:])
         if forwarded is not None:
             sys.exit(forwarded)
+    if sys.argv[1:2] == ['--warmup']:     # 12-17: only meaningful for the worker server
+        print('WARMUP: no worker server; nothing to prepare.', flush=True)
+        sys.exit(0)
     try:
         sys.exit(main())
     except KeyboardInterrupt:

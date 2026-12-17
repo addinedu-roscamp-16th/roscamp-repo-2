@@ -28,7 +28,12 @@ HARDWARE_LIMIT_MARGIN_DEG = 2.0  # Existing joint-limit and movement-envelope ma
 # 12-07 user decision (나): an SDK goal that moved and then stood still this long within this
 # many degrees of the target ends as success ("stopped short", errors logged); the PC checks
 # the result (pick descent: TCP within 10 mm). Inside goal_tolerance_deg: unchanged.
-STOPPED_SHORT_S = 1.0
+STOPPED_SHORT_S = 0.5   # 12-16 멈춤 줄이기 2단계 (S3): was 1.0 (one 2 Hz sample apart is enough)
+# 12-16 멈춤 줄이기 2단계 (S6): the PC gate marks a stored B path of several sections with
+# this trajectory.header.frame_id; the points between start and end are passed through
+# (next command once within goal_tolerance, no settle); only the last point is settled.
+VIA_FRAME = 'via'
+VIA_POINT_TIMEOUT_S = 30.0
 STOPPED_SHORT_DEG = 10.0
 
 
@@ -624,8 +629,8 @@ class SDKGoalBridge(HardwareBridge):
                         stable_since = time.monotonic()
                     last_value = measured
                     stopped_samples = stopped_samples + 1 if moving == 0 else 0
-                    close_confirmed = close_contact and time.monotonic() - stable_since >= 0.75
-                    open_confirmed = open_reached and time.monotonic() - stable_since >= 0.75 and stopped_samples >= 2
+                    close_confirmed = close_contact and time.monotonic() - stable_since >= 0.5   # S8: was 0.75
+                    open_confirmed = open_reached and time.monotonic() - stable_since >= 0.5 and stopped_samples >= 2   # S9: was 0.75
                     if close_confirmed or open_confirmed:
                         if close_confirmed and moving != 0:
                             self.mc.gripper_stop()
@@ -662,7 +667,8 @@ class SDKGoalBridge(HardwareBridge):
 
     def validated(self, request):
         points=super().validated(request)
-        sdk_goal_target(points)
+        if request.trajectory.header.frame_id != VIA_FRAME:   # S6: via goals are not one line
+            sdk_goal_target(points)
         return points
 
     def execute(self, handle):
@@ -683,7 +689,8 @@ class SDKGoalBridge(HardwareBridge):
         sent=False
         try:
             points=SDKGoalBridge.validated(self, handle.request)
-            target=sdk_goal_target(points)
+            via=handle.request.trajectory.header.frame_id==VIA_FRAME
+            target=tuple(points[-1][1]) if via else sdk_goal_target(points)
             initial=self.current()
             active=[i for i,(a,b) in enumerate(zip(initial,target)) if abs(a-b)>math.radians(.2)]
             self.get_logger().warning(
@@ -693,6 +700,38 @@ class SDKGoalBridge(HardwareBridge):
                 result.error_code=0
                 result.error_string='Canceled before motion command'
                 return result
+            # S6: pass through the section ends, then the last point as before.
+            via_points=[q for _,q in points[1:-1]] if via else []
+            for number,waypoint in enumerate(via_points,1):
+                sent=True
+                self.mc.send_angles([round(math.degrees(q),2) for q in waypoint],speed,_async=True)
+                via_deadline=time.monotonic()+VIA_POINT_TIMEOUT_S
+                while True:
+                    if handle.is_cancel_requested:
+                        self.stop_arm()
+                        handle.canceled()
+                        result.error_code=0
+                        result.error_string='SDK goal canceled; stop requested'
+                        return result
+                    sample=self.motion_sample()
+                    if sample is None:
+                        time.sleep(.1)
+                        continue
+                    _,actual=sample
+                    if any(abs(a-b)>math.radians(self.max_move_deg+HARDWARE_LIMIT_MARGIN_DEG)
+                           for a,b in zip(actual,initial)):
+                        raise RuntimeError('Actual position left SDK goal movement envelope')
+                    for value,(low,high) in zip(actual,LIMITS_DEG):
+                        if not math.radians(low-HARDWARE_LIMIT_MARGIN_DEG)<=value<=math.radians(high+HARDWARE_LIMIT_MARGIN_DEG):
+                            raise RuntimeError('Actual feedback exceeds hardware limits')
+                    if all(abs(a-b)<=self.goal_tolerance for a,b in zip(actual,waypoint)):
+                        break
+                    if time.monotonic()>via_deadline:
+                        raise RuntimeError(f'SDK via point {number} not reached in '
+                                           f'{VIA_POINT_TIMEOUT_S:g} s')
+                    time.sleep(.05)
+                self.get_logger().info(f'SDK GOAL via point {number}/{len(via_points)} passed '
+                                       '(no settle)')
             if active:
                 sent=True
                 if len(active)==1:

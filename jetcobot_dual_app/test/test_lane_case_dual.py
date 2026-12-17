@@ -702,3 +702,20 @@ class SplitTests(unittest.TestCase):
             d.lc.single_goal = d.lc.single_goal_saved
             d.SPLIT.clear()
         self.assertEqual(events, [0.4, 'between', 1.0])
+
+
+class ViaGoalTests(unittest.TestCase):
+    """12-16 멈춤 줄이기 2단계 (S6): several stored-path sections go as one marked goal."""
+
+    def test_via_goal(self):
+        names = d.lc.arm_joints('left')
+        sections = [{n: 0.1 * k for n in names} for k in (1, 2, 3)]
+        goal = d.via_goal('left', {n: 0.0 for n in names}, sections)
+        self.assertEqual(goal.trajectory.header.frame_id, d.B_STORED_VIA)
+        pts = goal.trajectory.points
+        self.assertEqual([round(p.positions[0], 6) for p in pts], [0.0, 0.1, 0.2, 0.3])
+        times = [p.time_from_start.sec + p.time_from_start.nanosec / 1e9 for p in pts]
+        self.assertEqual(times[0], 0.0)
+        for k in range(1, len(pts)):   # 12-17: passes the gate's 0.08 rad/s check
+            step = max(abs(a-b) for a, b in zip(pts[k].positions, pts[k-1].positions))
+            self.assertLess(step / (times[k] - times[k-1]), 0.08)

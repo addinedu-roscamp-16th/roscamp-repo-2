@@ -200,6 +200,7 @@ def install_abort_key():
 class MultiApp(sam.SAMYawApp):
     instance = None           # for the Enter key hook (install_abort_key)
     abort_returning = False   # Enter force abort: see_center return running
+    abort_pending = False     # 12-17 user: Enter while workers stop -> the return starts by itself
     # Team fleet link defaults (class level so every instance has them; set only with --fleet).
     fleet = None
     fleet_placed = 0          # STAGE3_PLACE successes (gripper opened above the basket)
@@ -2078,6 +2079,23 @@ class MultiApp(sam.SAMYawApp):
             goal['dropped'] = goal.get('dropped', 0) + 1
             self._fleet_count(goal['dropped_by'], [class_name])
 
+    def _fleet_spare_for(self, obj, arm):
+        """12-17 user: a spare of obj's kind that an arm reaches (this arm's side first), taken
+        out of fleet_spares. None without a fleet goal or such a spare."""
+        if self.fleet_goal is None or not self.fleet_spares:
+            return None
+        from reach_check import reach_of
+        kind = obj.get('class_name')
+        options = [o for o in self.fleet_spares
+                   if o.get('class_name') == kind and any(reach_of(o).values())]
+        if not options:
+            return None
+        spare = self._order_by_side(options, [arm])[0]
+        self.fleet_spares = [o for o in self.fleet_spares if o['id'] != spare['id']]
+        reach = reach_of(spare)
+        spare['assigned_arm'] = arm if reach.get(arm) else ('right' if arm == 'left' else 'left')
+        return spare
+
     def _grip_result(self, code):
         """Grasp worker: nothing held after the 5 cm lift (EMPTY) or at see_center (DROPPED)."""
         arm, obj = self.active_arm, self.active_object
@@ -2087,12 +2105,21 @@ class MultiApp(sam.SAMYawApp):
         if code == UNREACHABLE_EXIT:
             # 12-16 user (가): the worker took this arm back to see_center; skip the item
             # like the 3rd miss (PICK_FAILED at the goal end); the other arm goes on.
+            # 12-17 user: a recognised spare of the same kind takes its place (an arm reaches
+            # it); filled by spares -> the goal can still end success.
+            spare = self._fleet_spare_for(obj, arm)
             goal = self.fleet_goal
-            if goal is not None:
-                goal['pick_failed'] = True
-                self._fleet_count(goal.setdefault('pick_failed_by', {}), [obj.get('class_name')])
-            print(f'STATE GRIP: {arm} cannot reach {obj["id"]} after fine alignment -> skipped '
-                  '(PICK_FAILED at the goal end); no pause.', flush=True)
+            if spare is not None:
+                self.queue.append(spare)
+                print(f'FLEET: {arm} skipped {obj["id"]} (cannot reach after fine alignment); '
+                      f'spare {spare["id"]} queued for {spare["assigned_arm"]} '
+                      f'({len(self.fleet_spares)} spare left); no pause.', flush=True)
+            else:
+                if goal is not None:
+                    goal['pick_failed'] = True
+                    self._fleet_count(goal.setdefault('pick_failed_by', {}), [obj.get('class_name')])
+                print(f'STATE GRIP: {arm} cannot reach {obj["id"]} after fine alignment -> skipped '
+                      '(PICK_FAILED at the goal end); no pause.', flush=True)
         elif code == GRIP_EMPTY_EXIT:
             obj['grip_misses'] = misses = int(obj.get('grip_misses', 0)) + 1
             # The descent marker blocks a new descent and counts the item as held (uncertain).
@@ -2200,6 +2227,7 @@ class MultiApp(sam.SAMYawApp):
         })
 
     def poll_motion(self):
+        self._poll_abort_pending()
         if self.fleet is not None:
             self._fleet_tick()
         if self.self_recovery is not None:
@@ -2432,19 +2460,27 @@ class MultiApp(sam.SAMYawApp):
 
     # ---------------------------------------------- Enter = developer force abort
     def operator_abort(self):
-        if not self.operator_paused:
-            print('ABORT: press P first; Enter force abort works only while PAUSED.', flush=True)
-            return
+        # 12-17 user: Enter always resets, top priority (was: P first, workers stopped, and the
+        # gate cleared only when the app had marked it latched -> 17:47 "gripper open goal
+        # rejected" after a pair stop).
         if self.abort_returning:
             print('ABORT: already returning to see_center.', flush=True)
             return
-        if (self.motion_child is not None or self.place_child is not None or
-                (self.bg and self.bg['child'] is not None)):
-            print('ABORT: wait for the running worker to stop, then press Enter again.', flush=True)
+        if not self.operator_paused:
+            print('ABORT: Enter while running -> pause first (like P), then the force abort.',
+                  flush=True)
+            self.pause_motion('operator pressed Enter (force abort)')
+        if self._abort_workers_running():
+            if not self.abort_pending:
+                print('ABORT: workers are stopping; the see_center return starts by itself '
+                      'when they end (no need to press Enter again).', flush=True)
+            self.abort_pending = True
             return
+        self.abort_pending = False
         # 12-02 user decision: P during a motion (e.g. B) latches the gate; clear it first, like
         # the self-recovery U. Blocking (the app window freezes until the gate answers; OK'd).
-        if self.fleet_gate_latched and not self._abort_reset_gate():
+        # 12-17 user: always (the gate answers "already unlocked" when it is not latched).
+        if not self._abort_reset_gate():
             return
         # 12-02 user decision: the held item is dropped at see_center (grippers open).
         print('ABORT: developer force abort -> both arms see_center, open grippers '
@@ -2455,6 +2491,14 @@ class MultiApp(sam.SAMYawApp):
             return
         self.abort_returning = True
 
+    def _abort_workers_running(self):
+        return (self.motion_child is not None or self.place_child is not None or
+                bool(self.bg and self.bg['child'] is not None))
+
+    def _poll_abort_pending(self):
+        if self.abort_pending and not self._abort_workers_running():
+            self.operator_abort()
+
     def _abort_reset_gate(self):
         """Clear the gate fault latch before the abort return. True when cleared."""
         from std_srvs.srv import SetBool
@@ -2462,11 +2506,16 @@ class MultiApp(sam.SAMYawApp):
         if client is None:
             client = self._gate_reset_client = self.live_poses.node.create_client(
                 SetBool, GATE_RESET_SERVICE)
+        # 12-17: a client made just now needs discovery first -> wait for it (same limit).
+        deadline = time.monotonic() + GATE_RESET_WAIT_SEC
+        while not client.service_is_ready() and time.monotonic() < deadline:
+            self.live_poses.poll()
+            time.sleep(0.05)
         if not client.service_is_ready():
-            print(f'ABORT: gate fault latched and {GATE_RESET_SERVICE} not found; '
+            print(f'ABORT: {GATE_RESET_SERVICE} not found; '
                   'clear it (fault) and press Enter again.', flush=True)
             return False
-        print('ABORT: gate fault latched -> clearing it first (app waits).', flush=True)
+        print('ABORT: clearing the gate latch first (always on Enter; app waits).', flush=True)
         future = client.call_async(SetBool.Request(data=True))
         deadline = time.monotonic() + GATE_RESET_WAIT_SEC
         while not future.done() and time.monotonic() < deadline:

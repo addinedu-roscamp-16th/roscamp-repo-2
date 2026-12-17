@@ -38,6 +38,7 @@ Logs: R1 RETURN SLOT, R1 BASKET FREE, R1 RETURN DONE, R1 RETURN FAILED.
 Logs: DUAL A PAIR START, DUAL A: ... waiting for ..., DUAL A: both approaches sent, DUAL A PAUSE
 """
 import copy
+import json
 import math
 import os
 import signal
@@ -48,6 +49,16 @@ from sam_multi_scan import base, sam, MULTI
 from sam_multi_lane import LaneApp
 from pair_check import PairChecker
 from reach_check import reach_of
+
+
+# 12-17 user (docs/설계안_A_일꾼_미리띄우기_2026-12-17.md): A plan/execute workers started when
+# the scan's see_center return starts; they connect, then wait for their go file.
+A_IDLE_WAIT_S = 100.0        # same as the scan's idle worker (sam_multi_scan.IDLE_RETRY_MIN_S)
+A_IDLE_SCRIPT = base.HERE.parent / 'moveit_pick' / 'move_dual_sam_yaw_real_idle.py'
+A_LANE_SCRIPT = 'move_dual_sam_yaw_real_lane.py'
+# 12-17 user: the fine/grasp worker server (move_right_sam_yaw.py, one per arm) restarts after a
+# code change, 15 min idle or 60 steps; the first step then waited 2.7-5 s for ROS. Warm it up here.
+FINE_WORKER = base.HERE.parent / 'moveit_pick' / 'move_right_sam_yaw.py'
 
 
 def b_return_flag(arm):
@@ -479,8 +490,11 @@ class DualAApp(_LaneState, LaneApp):
             return super().start_next_object()
         self.dual = {'ready': set(), 'go': False}
         self.work.allow_second = True
+        t_pair = time.monotonic()      # 12-17 user: time log only
         try:
             super().start_next_object()
+            print(f'TIME A start {head["assigned_arm"]} (first of the pair): '
+                  f'{time.monotonic()-t_pair:.2f} s', flush=True)
             if not self.queue or self.queue[0] is head or self.motion_child is None:
                 self.dual = None          # first arm did not start; retried as before
                 return
@@ -490,7 +504,11 @@ class DualAApp(_LaneState, LaneApp):
                 return
             first_arm = self._lane
             self._use_lane(second['assigned_arm'], force=True)
+            t_second = time.monotonic()
             super().start_next_object()
+            print(f'TIME A start {second["assigned_arm"]} (second of the pair): '
+                  f'{time.monotonic()-t_second:.2f} s, {time.monotonic()-t_pair:.2f} s after the '
+                  'first began', flush=True)
             if self.queue and self.queue[0] is second:
                 print('DUAL A: second arm did not start; one arm as before.', flush=True)
                 self.dual = None
@@ -523,6 +541,179 @@ class DualAApp(_LaneState, LaneApp):
                 print('DUAL A: both approaches sent.', flush=True)
         return super().start_motion(execute=execute)
 
+    # ---------------------------------------------- 12-17 A workers started early
+    def _a_idle(self):
+        return self.__dict__.setdefault('_a_idle_workers', {})   # (arm, 'plan'|'exec') -> entry
+
+    def _a_idle_maybe_start(self):
+        scan = getattr(self, 'scan', None)
+        if not scan or scan.get('moving_to') != 'center' or scan.get('a_idle'):
+            return
+        scan['a_idle'] = True
+        if self._estop_refuse('A idle workers', quiet=True):
+            return
+        self._a_idle_stop('new scan')
+        self._a_idle_folder = scan['folder']
+        stamp = base.datetime.now().strftime('%Y%m%d_%H%M%S_%f')
+        for arm in ('left', 'right'):
+            for kind in ('plan', 'exec'):
+                self._a_idle_spawn(arm, kind)
+        print(f'A IDLE: {len(self._a_idle())} workers started with the see_center return '
+              f'(connect now, wait for go); logs in {scan["folder"]}', flush=True)
+        self._fine_warmup(scan['folder'], stamp)
+
+    def _a_idle_spawn(self, arm, kind):
+        folder = self._a_idle_folder
+        # 12-17 user: every A (not only the scan's first) uses one -> a new one replaces a used
+        # one; unique go file and node name (11-20: two nodes with one name lost replies).
+        self._a_idle_count = n = getattr(self, '_a_idle_count', 0) + 1
+        go = folder / f'.a_idle_go_{arm}_{kind}_{n}'
+        go.unlink(missing_ok=True)
+        stamp = base.datetime.now().strftime('%Y%m%d_%H%M%S_%f')
+        path = folder / f'a_idle_{arm}_{kind}_{n}_{stamp}.log'
+        log = path.open('w')
+        env = dict(os.environ, JETCOBOT_COORD_NODE=f'dual_arm_coordinator_{arm}_idle{kind}{n}')
+        try:
+            child = subprocess.Popen(
+                [str(self.args.motion_python), str(A_IDLE_SCRIPT), '--go-file', str(go),
+                 '--wait-s', str(A_IDLE_WAIT_S)],
+                stdout=log, stderr=subprocess.STDOUT, start_new_session=True, env=env)
+        except Exception as exc:
+            log.close()
+            print(f'A IDLE: {arm} {kind} worker not started ({exc}); starts as before.',
+                  flush=True)
+            return
+        self._a_idle()[arm, kind] = {'child': child, 'log': log, 'go': go, 'path': path}
+        return child
+
+    def _fine_warmup(self, folder, stamp):
+        """12-17 user: ask both arms' fine worker servers to get ready (no motion)."""
+        for arm in ('left', 'right'):
+            path = folder / f'fine_warmup_{arm}_{stamp}.log'
+            try:
+                with path.open('w') as log:
+                    subprocess.Popen([str(self.args.motion_python), str(FINE_WORKER),
+                                      '--warmup', '--arm', arm],
+                                     stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                     start_new_session=True)
+            except Exception as exc:
+                print(f'FINE WARMUP: {arm} not started ({exc}); first fine step as before.',
+                      flush=True)
+                continue
+            print(f'FINE WARMUP: {arm} worker server getting ready; log={path}', flush=True)
+
+    def _a_idle_stop(self, why):
+        workers = self._a_idle()
+        if not workers:
+            return
+        for (arm, kind), entry in list(workers.items()):
+            child = entry['child']
+            if child.poll() is None:
+                try:
+                    os.killpg(child.pid, signal.SIGTERM)
+                    child.wait(timeout=3)
+                except (OSError, subprocess.TimeoutExpired) as exc:
+                    print(f'A IDLE: {arm} {kind} worker {child.pid} exit unconfirmed ({exc}).',
+                          flush=True)
+            entry['log'].close()
+        print(f'A IDLE: unused workers ended ({why}): '
+              f'{", ".join(f"{a} {k}" for a, k in workers)}', flush=True)
+        workers.clear()
+
+    # 12-17 user: time log only (where an A start spends its time)
+    def _wait_arms_still(self, *args, side=None, **kwargs):
+        started = time.monotonic()
+        # 12-17 user (docs/설계안_팔정지확인_줄이기_2026-12-17.md): the samples already received
+        # show the arm(s) still -> no new 1.5 s wait. Otherwise, and for require_new_samples, as before.
+        if not kwargs.get('require_new_samples') and self._recent_still(side):
+            print(f'TIME A start {side or "both"}: arms-still wait 0.00 s (recent samples still)',
+                  flush=True)
+            return True
+        result = super()._wait_arms_still(*args, side=side, **kwargs)
+        print(f'TIME A start {side or "both"}: arms-still wait {time.monotonic()-started:.2f} s '
+              f'(still={result})', flush=True)
+        return result
+
+    STILL_SAMPLES = 3          # distinct messages, ~1 s at 2 Hz
+    STILL_SPAN_S = 0.5         # first to last received at least this far apart
+    STILL_MAX_AGE_S = 1.5      # every one received within this (same as the stale limit)
+    STILL_TOL_DEG = 0.3        # neighbour difference (same as _wait_arms_still)
+
+    def _recent_still(self, side):
+        live = getattr(self, 'live_poses', None)
+        if live is None:
+            return False
+        live.poll()
+        history = getattr(live, 'history', {})
+        now = time.monotonic()
+        for arm in ((side,) if side else ('left', 'right')):
+            rows = history.get(arm, [])[-self.STILL_SAMPLES:]
+            if len(rows) < self.STILL_SAMPLES:
+                return False
+            if any(now - received > self.STILL_MAX_AGE_S for received, _, _ in rows):
+                return False
+            if len({stamp for _, stamp, _ in rows}) < len(rows):
+                return False             # the same Pi message twice
+            if rows[-1][0] - rows[0][0] < self.STILL_SPAN_S:
+                return False
+            for (_, _, a), (_, _, b) in zip(rows, rows[1:]):
+                if max(abs(math.degrees(a[n] - b[n])) for n in a) > self.STILL_TOL_DEG:
+                    return False
+        return True
+
+    def _write_object_target(self, *args, **kwargs):
+        started = time.monotonic()
+        result = super()._write_object_target(*args, **kwargs)
+        print(f'TIME A start: target file {time.monotonic()-started:.2f} s', flush=True)
+        return result
+
+    def _finish_operator_abort(self, returned):
+        # 12-17 user: the abort reset only the current arm's A state; 17:24 the next order's
+        # left start found the old order's phase there ("Select the object after a successful
+        # stereo match") -> PLAN pause. Both arms are at see_center now: the other arm starts
+        # fresh like its first use (copy of the current arm + FRESH, _use_lane).
+        result = super()._finish_operator_abort(returned)
+        if returned:
+            for arm, lane in self._lanes.items():
+                child = lane.get('motion_child') if lane else None
+                if arm != self._lane and lane and (child is None or child.poll() is not None):
+                    self._lanes[arm] = {}
+                    print(f'ABORT: {arm} A state cleared too.', flush=True)
+            self.dual = None
+        return result
+
+    def _fleet_estop(self, command):
+        result = super()._fleet_estop(command)
+        self._a_idle_stop('ESTOP')
+        return result
+
+    def _spawn_motion_worker(self, cmd, logpath):
+        kind = 'exec' if '--execute-saved-plan' in cmd else 'plan'
+        entry = (self._a_idle().pop((self._lane, kind), None)
+                 if self.execute_phase == 'approach' and base.Path(cmd[1]).name == A_LANE_SCRIPT
+                 else None)
+        if entry is not None:
+            child = entry['child']
+            if child.poll() is None:
+                go = entry['go']
+                tmp = go.with_name(go.name + '.tmp')
+                tmp.write_text(json.dumps({'argv': [str(c) for c in cmd[2:]], 'log': str(logpath)}))
+                tmp.replace(go)
+                entry['log'].close()
+                print(f'A IDLE: using the {self._lane} {kind} worker {child.pid} (connected '
+                      f'already); before go: {entry["path"]}', flush=True)
+                # 12-17 user: the next A of this arm gets one ready too (while items remain).
+                if self.queue and getattr(self, '_a_idle_folder', None) is not None:
+                    new = self._a_idle_spawn(self._lane, kind)
+                    if new is not None:
+                        print(f'A IDLE: new {self._lane} {kind} worker {new.pid} for the next A.',
+                              flush=True)
+                return child
+            entry['log'].close()
+            print(f'A IDLE: {self._lane} {kind} worker ended (exit={child.returncode}); '
+                  f'starting one as before; log={entry["path"]}', flush=True)
+        return super()._spawn_motion_worker(cmd, logpath)
+
     def _dual_tick(self):
         dual = self.dual
         if dual is None:
@@ -554,11 +745,95 @@ class DualAApp(_LaneState, LaneApp):
             self._lane = busy[0]
         call()
 
+    def _abort_workers_running(self):
+        # 12-17 user: Enter waits for every arm's workers (both A lanes, B returns).
+        if super()._abort_workers_running():
+            return True
+        for arm, lane in self._lanes.items():
+            child = lane.get('motion_child') if arm != self._lane and lane else None
+            if child is not None and child.poll() is None:
+                return True
+        return any(run['child'].poll() is None for run in self._return_runs().values())
+
+    def _poll_abort_pending(self):
+        pass                      # once per poll, outside the lane loop (below)
+
     def poll_motion(self):
+        if self.abort_pending:
+            super()._poll_abort_pending()
+        self._a_idle_maybe_start()
         self._warm_pair_check()
         self._poll_returns()
+        for arm in ('left', 'right'):
+            self._next_pick_on_return(arm)
         self._each_lane(super().poll_motion)
         self._dual_tick()
+
+    # 12-17 user (docs/설계안_복귀즉시_다음집기_2026-12-17.md): an arm idle at see_center
+    # (B return done, item skipped, or not used yet) starts the next item it reaches at
+    # once; the other arm in A -> only when the pair check is OK. Was: only the base idle
+    # start (one condition set, 16:55 3rd item never started).
+    NEXT_PICK_RETRY_S = 0.5
+
+    def _next_pick_wait(self, arm, reason):
+        said = self.__dict__.setdefault('_next_pick_said', {})
+        if said.get(arm) != reason:
+            said[arm] = reason
+            print(f'NEXT PICK {arm}: waiting ({reason})', flush=True)
+
+    def _next_pick_on_return(self, arm):
+        if (not self.queue_started or not self.queue or self.dual is not None or
+                self.operator_paused or self.work.stopped or self._scanning()):
+            return
+        if self.work.arms.get(arm) not in ('idle', 'pick_waiting') or self._lane_busy(arm):
+            return
+        if arm in self._return_runs() or any(job['arm'] == arm for job in self.held_jobs):
+            return
+        if self.bg is not None and self.bg.get('arm') == arm:
+            return                    # its background plan is adopted as before
+        retry = self.__dict__.setdefault('_next_pick_retry', {})
+        if time.monotonic() < retry.get(arm, 0.0):
+            return
+        retry[arm] = time.monotonic() + self.NEXT_PICK_RETRY_S
+        pick = next((o for o in self.queue if o.get('assigned_arm') == arm), None)
+        if pick is None:
+            # 12-17 18:08: not an item this arm already failed to plan (it went back and forth
+            # 13 times: plan failure -> other arm, NEXT PICK -> this arm again).
+            pick = next((o for o in self.queue if reach_of(o).get(arm)
+                         and arm not in o.get('plan_failed_arms', ())), None)
+        if pick is None:
+            self._next_pick_wait(arm, 'nothing left it reaches')
+            return
+        peer = _other(arm)
+        peer_obj = self._lanes.get(peer, {}).get('active_object') if self._lanes.get(peer) else None
+        owners = getattr(self.work, 'owners', None)
+        in_a = peer in owners if owners is not None else self.work.pick_owner == peer
+        if in_a and peer_obj is None:
+            self._next_pick_wait(arm, f'{peer} holds the pick slot')
+            return
+        if in_a:
+            left, right = (pick, peer_obj) if arm == 'left' else (peer_obj, pick)
+            ok, reason = self._pair_checker().check(left, right, self._object_type_of(left),
+                                                    self._object_type_of(right))
+            if not ok:
+                self._next_pick_wait(arm, f'{peer} in A with {peer_obj["id"]}; pair check NO '
+                                          f'for {pick["id"]}: {reason}')
+                return
+        if pick.get('assigned_arm') != arm:
+            print(f'NEXT PICK {arm}: takes {pick["id"]} (was {pick.get("assigned_arm")}; '
+                  f'{arm} reaches it too)', flush=True)
+            pick['assigned_arm'] = arm
+        self.queue.remove(pick)
+        self.queue.insert(0, pick)
+        self.__dict__.setdefault('_next_pick_said', {}).pop(arm, None)
+        print(f'NEXT PICK {arm}: {pick["id"]} now ({peer} '
+              f'{"in A, pair check OK" if in_a else self.work.arms.get(peer)})', flush=True)
+        self._use_lane(arm, force=True)
+        self.work.allow_second = in_a
+        try:
+            self.start_next_object()
+        finally:
+            self.work.allow_second = False
 
     def maybe_auto_fine(self):
         return self._each_lane(super().maybe_auto_fine)
@@ -604,6 +879,7 @@ class DualAApp(_LaneState, LaneApp):
 
     # ---------------------------------------------- Q2: one arm fails -> both stop
     def pause_motion(self, reason='operator pressed P', *, stage=None, retry_fine=False):
+        self._a_idle_stop(f'pause: {reason}')
         me = self._lane
         peer = _other(me)
         # 12-07 fix 3: the other arm failed without moving (pick plan, or B enter before any
@@ -806,7 +1082,20 @@ class DualAApp(_LaneState, LaneApp):
     def _poll_self_recovery(self):
         if self.operator_paused and self._returns_running():
             return       # fix 3: a kept B return is still moving; U after it (no attempt used)
-        return super()._poll_self_recovery()
+        ran = self.self_recovery is not None and self.operator_paused
+        result = super()._poll_self_recovery()
+        if ran and self.self_recovery is None and not self.operator_paused:
+            # 12-17 user: the base U turns auto-execute back on for the current arm only;
+            # 17:25 the pair's left plan then waited for E and the right waited for the left.
+            value = bool(self.queue_auto_started or MULTI.auto_execute)
+            for arm, lane in self._lanes.items():
+                if (arm == self._lane or not lane or lane.get('active_arm') is None or
+                        lane.get('auto_execute_pending') or not value):
+                    continue
+                if lane.get('motion_stage') == 'PLAN' or lane.get('motion_child') is None:
+                    lane['auto_execute_pending'] = True
+                    print(f'STATE: self-recovery: {arm} plan executes by itself too.', flush=True)
+        return result
 
     def recover_fine(self, recovery, **kwargs):
         # 12-07 user (나): a fine retry looks at the live camera, so its 120 s limit counts from
@@ -960,6 +1249,7 @@ class DualAApp(_LaneState, LaneApp):
             self.place_next = saved
 
     def stop_motion(self):
+        self._a_idle_stop('stop requested')
         super().stop_motion()
         self._drop_c_next('stop requested')
         self._drop_enter_next('stop requested')
