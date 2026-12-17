@@ -194,6 +194,15 @@ def camera_x_to_angle(x_pixel, image_width):
     )
 
 
+def median_small(values):
+    """np.median과 같은 값(홀수면 가운데, 짝수면 가운데 둘의 평균)을 numpy 호출 없이 낸다(점마다 불려 Pi에서 무거웠음)."""
+    ordered = sorted(values)
+    middle = len(ordered) // 2
+    if len(ordered) % 2:
+        return float(ordered[middle])
+    return float((ordered[middle - 1] + ordered[middle]) / 2)
+
+
 def cast_map_rays(scan, cells, resolution, origin, lidar):
     """카메라 시야 안 빔마다 지도 위로 광선을 쏴, 지도가 예상하는 거리와 측정 거리를 비교한다.
 
@@ -440,7 +449,7 @@ class SensorFusion(Node):
                       for offset in range(-2, 3)
                       if (index + offset) % len(scan.ranges) in residuals]
             if len(nearby) >= 3:
-                smoothed[index] = float(np.median(nearby))
+                smoothed[index] = median_small(nearby)
         baseline = float(np.percentile(list(smoothed.values()), 25)) if smoothed else 0.0
         reference = (map_cell, smoothed, baseline, unmapped_returns, uncertain,
                      (translation.x, translation.y, yaw),

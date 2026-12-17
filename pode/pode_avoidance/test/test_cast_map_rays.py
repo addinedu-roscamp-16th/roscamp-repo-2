@@ -104,3 +104,10 @@ def test_lidar_outside_the_map_marks_beams_uncertain():
     new = la.cast_map_rays(scan, cells, 0.01, (-0.15, -0.15, 0.0), (5.0, 5.0, 0.0))
     assert new == old_cast(scan, cells, 0.01, (-0.15, -0.15, 0.0), (5.0, 5.0, 0.0))
     assert not new[0] and new[2]
+
+
+@pytest.mark.parametrize('seed', range(200))
+def test_median_small_matches_numpy(seed):
+    rng = random.Random(seed)
+    values = [rng.uniform(-0.5, 0.5) for _ in range(rng.choice([3, 4, 5]))]
+    assert la.median_small(values) == float(np.median(values))
