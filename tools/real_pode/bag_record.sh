@@ -7,6 +7,7 @@
 # BAG_MPPI_A3=f(A3f) 또는 e(A3e)면 MPPI 판 토픽을 더한다(기본 끔): <블록>/compute_ms, <블록>/delay_comp_pred,
 #   controller_selector, navigate_to_pose/_action/status(숨은 토픽이라 함께 켠다), plan_keep/decision(keeper 판단)
 # BAG_COSTMAP=1이면 전역 · 지역 costmap(costmap, costmap_updates)을 더한다(기본 끔, 기록만)
+# BAG_LEAN이 비었거나 1이면 particle_cloud를 뺀다(0이면 담는다). 판정 도구는 이 토픽을 읽지 않는다
 # BAG_MAX_BYTES는 bag 한 조각의 최대 크기(바이트, --max-bag-size). 기본 90000000(사용자 12-12 지시: 월요일 bag은
 #   90 MB로 잘라 녹화). 0이면 자르지 않는다(옛 동작)
 # 새 토픽을 잡는 데 몇 초 걸리므로 start.sh보다 먼저 켠다. 디스커버리 서버를 쓰면 SUPER=1로 전체 그래프를 본다
@@ -70,6 +71,11 @@ case $1 in
       1) topics+='|global_costmap/costmap|global_costmap/costmap_updates'
          topics+='|local_costmap/costmap|local_costmap/costmap_updates' ;;
       *) echo "bad BAG_COSTMAP: use 1 (or unset/0)"; exit 2 ;;
+    esac
+    case ${BAG_LEAN:-1} in
+      0) ;;
+      1) topics=${topics/|particle_cloud/} ;;
+      *) echo "bad BAG_LEAN: use 0 or 1"; exit 2 ;;
     esac
     max_bytes=${BAG_MAX_BYTES-90000000}
     [[ $max_bytes =~ ^(0|[1-9][0-9]*)$ ]] ||

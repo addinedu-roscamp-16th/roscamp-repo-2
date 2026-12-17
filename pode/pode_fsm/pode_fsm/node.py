@@ -22,11 +22,17 @@ from rclpy.clock import Clock, ClockType
 from rclpy.event_handler import PublisherEventCallbacks, SubscriptionEventCallbacks
 from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor, SingleThreadedExecutor
 from rclpy.node import Node
-from rclpy.qos import QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
+from rclpy.qos import (
+    DurabilityPolicy,
+    QoSProfile,
+    ReliabilityPolicy,
+    qos_profile_sensor_data,
+)
 from rclpy.time import Time
 from sensor_msgs.msg import BatteryState
 from std_msgs.msg import Float32, Header
 from std_srvs.srv import Trigger
+from tf2_msgs.msg import TFMessage
 from tf2_ros import Buffer, TransformException, TransformListener
 
 from pode_fsm.admin import AdminState
@@ -123,6 +129,10 @@ class PodeFsmNode(Node):
         declare("free_heading_goal_checker_id", "free_heading_goal_checker")
         declare("progress_checker_id", "progress_checker")
         declare("odom_topic", "odom")
+        # 주면 /tf와 odom 대신 이 토픽(pode_pose_relay/PoseRelay)에서 자세와 속도를 받는다
+        declare("pose_relay_topic", "")
+        # true면 제어 · 상태 · 마커를 타이머 하나로 돌린다(주 실행기를 덜 깨운다)
+        declare("lean_timers", False)
         declare("costmap_topic", "local_costmap/costmap")
         declare("speed_limit_topic", "speed_limit")
         declare("battery_topic", "")
@@ -285,18 +295,24 @@ class PodeFsmNode(Node):
                                     locked=lambda: self._admin.lock)
         # ---- 제어, 상태, 마커 타이머 시작 ----
         steady = Clock(clock_type=ClockType.STEADY_TIME)
-        self.create_timer(1.0 / float(get("control_rate_hz").value), self._tick,
-                          callback_group=group, clock=steady)
-        self.create_timer(1.0 / float(get("state_rate_hz").value), self._publish_state,
-                          callback_group=group, clock=steady)
-        self.create_timer(MARKER_PERIOD_S, self._publish_markers, callback_group=group,
-                          clock=steady)
+        control_s = 1.0 / float(get("control_rate_hz").value)
+        state_s = 1.0 / float(get("state_rate_hz").value)
+        if get("lean_timers").value:
+            self._slow_jobs = [SlowJob(state_s, self._publish_state, control_s / 2),
+                               SlowJob(MARKER_PERIOD_S, self._publish_markers, control_s / 2)]
+            self.create_timer(control_s, self._tick_all, callback_group=group, clock=steady)
+        else:
+            self.create_timer(control_s, self._tick, callback_group=group, clock=steady)
+            self.create_timer(state_s, self._publish_state, callback_group=group, clock=steady)
+            self.create_timer(MARKER_PERIOD_S, self._publish_markers, callback_group=group,
+                              clock=steady)
         if self._start is not None:
             self._start_timer = self.create_timer(START_CHECK_PERIOD_S, self._check_start,
                                                   callback_group=group, clock=steady)
         # 보조 스레드는 맨 끝에 띄운다: 앞에서 초기화가 실패하면 스레드가 남지 않는다
+        relay = get("pose_relay_topic").value
         self._inputs = FrequentInputs(self, self._tf, get("odom_topic").value, self._on_odom,
-                                      plan_input)
+                                      plan_input, (relay, self._on_twist) if relay else None)
         if self._actions is not None:
             self._actions.start()
         mode =" (NO MOTION: goals succeed after a wait, nothing drives)" if no_motion else ""
@@ -409,7 +425,9 @@ class PodeFsmNode(Node):
             self._peer_xy = [(p.x, p.y) for p in peers if p.name != self.robot_id]
 
     def _on_odom(self, msg: Odometry) -> None:
-        t = msg.twist.twist
+        self._on_twist(msg.twist.twist)
+
+    def _on_twist(self, t) -> None:
         self._speed = (math.hypot(t.linear.x, t.linear.y), t.angular.z)
 
     # ---- 따라가는 길: 줄이기는 잠금 밖, 구간 확인과 보낼지 판단은 잠금 안 ----
@@ -851,6 +869,15 @@ class PodeFsmNode(Node):
                                    " and Nav2 is active")
         self._fsm.set_nav_ready(self._nav_ready)
 
+    # ---- 타이머 하나로 돌리기(lean_timers): 제어 뒤에 때가 된 상태 · 마커를 낸다 ----
+    def _tick_all(self) -> None:
+        self._tick()
+        with self._lock:  # 박자가 겹쳐 불려도 한 번만 낸다
+            now = time.monotonic()
+            ready = [job for job in self._slow_jobs if job.due(now)]
+        for job in ready:
+            job.run()
+
     # ---- 제어 주기: 미뤄 둔 결과 처리 후 tick ----
     def _tick(self) -> None:
         with self._lock:
@@ -961,6 +988,26 @@ class PodeFsmNode(Node):
         self._state_pub.publish(msg)
 
 
+# ---- 빠른 박자에 얹어 도는 느린 일 ----
+class SlowJob:
+    """빠른 박자마다 due를 불러 period_s마다 한 번 참을 받는다. slack_s는 박자가 흔들려도 되는 폭."""
+
+    def __init__(self, period_s: float, run, slack_s: float = 0.0):
+        self._period, self._slack, self.run = period_s, slack_s, run
+        self._next = None
+
+    def due(self, now: float) -> bool:
+        if self._next is None:
+            self._next = now + self._period
+            return False
+        if now < self._next - self._slack:
+            return False
+        self._next += self._period
+        if self._next <= now:  # 오래 멈췄으면 밀린 만큼 몰아서 하지 않는다
+            self._next = now + self._period
+        return True
+
+
 # ---- 실체가 적은 보조 노드와 그 전용 실행기 스레드 ----
 class SideNode:
     """주 노드는 실체가 많아 깨어날 때마다 wait set을 다시 만드는 비용이 크다.
@@ -1001,18 +1048,25 @@ class SideNode:
 
 # ---- 자주 오는 입력(TF, odom)을 받는 보조 노드 ----
 class FrequentInputs:
-    """가장 자주 오는 /tf, odom을 보조 노드가 받는다. plan이 있으면 따라가는 길(약 1 Hz)도."""
+    """가장 자주 오는 /tf, odom을 보조 노드가 받는다. plan이 있으면 따라가는 길(약 1 Hz)도.
+    relay(토픽, 속도 콜백)를 주면 /tf, odom 대신 자세 중계 하나를 받아 같은 buffer에 넣는다."""
 
-    def __init__(self, owner: Node, buffer: Buffer, odom_topic: str, on_odom, plan=None):
+    def __init__(self, owner: Node, buffer: Buffer, odom_topic: str, on_odom, plan=None,
+                 relay=None):
         # 주 노드가 쓰던 이름(이름공간, 다시 잇기 포함) 그대로 받는다
         tf_name = owner.resolve_topic_name("/tf")
         static_name = owner.resolve_topic_name("/tf_static")
         self._side = SideNode(owner, "inputs", cli_args=[
             "--ros-args", "-r", f"/tf:={tf_name}", "-r", f"/tf_static:={static_name}"])
         self.node = self._side.node
-        self._listener = TransformListener(buffer, self.node)
-        self.node.create_subscription(Odometry, owner.resolve_topic_name(odom_topic), on_odom,
-                                      qos_profile_sensor_data)
+        self._listener = None
+        if relay is not None:
+            topic, on_twist = relay
+            self._take_relay(owner.resolve_topic_name(topic), static_name, buffer, on_twist)
+        else:
+            self._listener = TransformListener(buffer, self.node)
+            self.node.create_subscription(Odometry, owner.resolve_topic_name(odom_topic),
+                                          on_odom, qos_profile_sensor_data)
         if plan is not None:
             # 이미 깨어 있는 작은 노드에 둔다: 주 노드 wait set에 실체를 더하지 않는다
             topic, on_plan = plan
@@ -1022,9 +1076,36 @@ class FrequentInputs:
                 event_callbacks=SubscriptionEventCallbacks(use_default_callbacks=False))
         self._side.start()
 
+    def _take_relay(self, topic: str, static_name: str, buffer: Buffer, on_twist) -> None:
+        from pode_pose_relay.msg import PoseRelay  # 이 패키지가 없어도 기본 모드는 돈다
+        stamps = {}  # 변환마다 마지막으로 넣은 시각
+
+        def on_relay(msg) -> None:
+            for t in (msg.map_to_odom, msg.odom_to_base):
+                # 시각이 같은 변환을 다시 넣으면 tf2가 매번 경고한다
+                if stamps.get(t.child_frame_id) != t.header.stamp:
+                    stamps[t.child_frame_id] = t.header.stamp
+                    buffer.set_transform(t, "pose_relay")
+            on_twist(msg.twist)
+
+        def on_static(msg) -> None:
+            for t in msg.transforms:
+                buffer.set_transform_static(t, "tf_static")
+
+        quiet = SubscriptionEventCallbacks(use_default_callbacks=False)
+        self.node.create_subscription(
+            PoseRelay, topic, on_relay,
+            QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE), event_callbacks=quiet)
+        # 고정 변환(라이다 자리)은 시작 자리 확인이 쓴다
+        self.node.create_subscription(
+            TFMessage, static_name, on_static,
+            QoSProfile(depth=100, durability=DurabilityPolicy.TRANSIENT_LOCAL),
+            event_callbacks=quiet)
+
     def destroy(self) -> None:
         self._side.shutdown()
-        self._listener.unregister()
+        if self._listener is not None:
+            self._listener.unregister()
         self._side.destroy()
 
 
