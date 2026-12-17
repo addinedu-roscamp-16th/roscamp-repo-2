@@ -33,6 +33,7 @@ from sensor_msgs.msg import Image
 from geometry_msgs.msg import PointStamped, Twist
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.qos import QoSProfile, DurabilityPolicy, ReliabilityPolicy
+from rclpy.duration import Duration
 from rclpy.time import Time
 from tf2_ros import Buffer, TransformListener, TransformException
 from pode_avoidance.footprint_geometry import signed_footprint_distance
@@ -153,6 +154,10 @@ MAP_PROTRUSION_BEAMS = 3
 # 묶음 점 가운데 이 비율 이상이 지도보다 튀어나오면, 지도 칸 가까이 있어도(벽에 붙은 상자) new로 본다
 MAP_PROTRUSION_FRACTION = float(os.getenv('AMR_MAP_PROTRUSION_FRACTION', '0.8'))
 MAP_CONFIRM_SCANS = 3
+# 스캔 시각의 TF가 아직 안 왔으면 이만큼 기다린다(0이면 기다리지 않음). 회피가 되면 줄인다
+MAP_TF_WAIT_S = float(os.getenv('AMR_MAP_TF_WAIT_S', '0.5'))
+# 판단 시간 요약 로그 간격(s)
+TIMING_LOG_S = 5.0
 # Only for the isolated one_pode scene. A real fleet zone grant must replace this.
 DEMO_ZONE_APPROVED = os.getenv('AMR_DEMO_ZONE_APPROVED', '0') == '1'
 
@@ -283,6 +288,9 @@ class SensorFusion(Node):
         self.map_log_time = 0.0
         self.map_warning_time = 0.0
         self.map_tf_error = ''
+        self.last_tf_wait_s = 0.0
+        self.timing = self.new_timing()
+        self.timing_log_time = time.monotonic()
         decision_log_path = os.getenv('AMR_DECISION_LOG')
         self.decision_log = open(decision_log_path, 'a', buffering=1) if decision_log_path else None
         if MAP_FILTER:
@@ -331,7 +339,13 @@ class SensorFusion(Node):
         info, distances, map_frame, cells = self.static_map
         try:
             stamp = Time.from_msg(scan.header.stamp) if key != (0, 0) else Time()
-            transform = self.tf_buffer.lookup_transform(map_frame, scan.header.frame_id, stamp)
+            started = time.monotonic()
+            try:
+                transform = self.tf_buffer.lookup_transform(
+                    map_frame, scan.header.frame_id, stamp,
+                    timeout=Duration(seconds=MAP_TF_WAIT_S))
+            finally:
+                self.last_tf_wait_s = time.monotonic() - started
         except TransformException as error:
             self.map_tf_error = str(error)
             return None
@@ -400,6 +414,38 @@ class SensorFusion(Node):
                       round(math.degrees(yaw), 1)))
         self.scan_reference_cache = (key, reference)
         return reference
+
+    @staticmethod
+    def new_timing():
+        return {'calls': 0, 'scans': set(), 'map_unavailable': 0,
+                'scan_age_s': [], 'prep_s': [], 'tf_wait_s': [], 'classify_s': []}
+
+    def record_timing(self, scan_key, values, unavailable):
+        timing = self.timing
+        timing['calls'] += 1
+        timing['scans'].add(scan_key)
+        timing['map_unavailable'] += unavailable
+        for name, value in values.items():
+            timing[name].append(value)
+        now = time.monotonic()
+        if now - self.timing_log_time < TIMING_LOG_S:
+            return
+        def stats(items):
+            if not items:
+                return None
+            items = sorted(items)
+            return {'median': round(items[len(items) // 2], 3), 'max': round(items[-1], 3)}
+        record = {
+            'window_s': round(now - self.timing_log_time, 1),
+            'calls': timing['calls'],
+            'scans': len(timing['scans']),
+            'map_unavailable': timing['map_unavailable'],
+            **{name: stats(timing[name])
+               for name in ('scan_age_s', 'prep_s', 'tf_wait_s', 'classify_s')},
+        }
+        self.get_logger().info('[AVOID TIMING] ' + json.dumps(record))
+        self.timing = self.new_timing()
+        self.timing_log_time = now
 
     def classify_cluster(self, cluster, scan):
         reference = self.map_reference(scan)
@@ -1555,10 +1601,16 @@ class SensorFusion(Node):
         # Map classification is only used to request control for a new object.
         # After START, the original LiDAR avoidance drives without map gates.
         if MAP_FILTER and self.control_phase != 'STARTED':
+            classify_started = time.monotonic()
+            scan_age = (self.get_clock().now() - Time.from_msg(scan.header.stamp)).nanoseconds / 1e9
+            self.last_tf_wait_s = 0.0
             classified = []
             for candidate in obstacle_candidates:
                 result = self.classify_cluster(candidate['cluster'], scan)
                 if result is None:
+                    self.record_timing(
+                        (scan.header.stamp.sec, scan.header.stamp.nanosec),
+                        {'scan_age_s': scan_age, 'tf_wait_s': self.last_tf_wait_s}, 1)
                     if now - self.map_warning_time >= 1.0:
                         self.get_logger().warn(
                             '[MAP UNAVAILABLE] stopping until map and TF are ready: '
@@ -1568,6 +1620,13 @@ class SensorFusion(Node):
                     return
                 candidate['map_match'] = result
                 classified.append(candidate)
+            timing = {
+                'scan_age_s': round(scan_age, 3),
+                'prep_s': round(classify_started - now, 3),
+                'tf_wait_s': round(self.last_tf_wait_s, 3),
+                'classify_s': round(time.monotonic() - classify_started - self.last_tf_wait_s, 3),
+            }
+            self.record_timing((scan.header.stamp.sec, scan.header.stamp.nanosec), timing, 0)
             new_candidates = [item for item in classified
                               if item['map_match'][0] == 'new']
             scan_key = (scan.header.stamp.sec, scan.header.stamp.nanosec)
@@ -1616,6 +1675,7 @@ class SensorFusion(Node):
                                  'hold_fixed'),
                     'confirmation_scans': self.pending_new[1] if self.pending_new else 0,
                     'clusters': summary,
+                    'timing': timing,
                 }
                 line = json.dumps(record)
                 self.get_logger().info('[OBSTACLE DECISION] ' + line)

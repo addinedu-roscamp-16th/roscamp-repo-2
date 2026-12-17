@@ -196,6 +196,7 @@ class PodeFsmNode(Node):
         self._avoid_nav_future = None
         self._latest_nav_path = None
         self._avoid_rejoin_warn_at = 0.0
+        self._avoid_ignored_at = 0.0
         # 12-16 재발동 방지: 회피가 실패한 목적지와 자리. 같은 목적지로 가는 동안 그 자리 0.3 m 안에서는
         # 회피 후보를 받지 않는다(관제 재시도는 같은 목적지의 새 goal이라 목적지로 가른다)
         self._avoid_failed = None
@@ -471,16 +472,21 @@ class PodeFsmNode(Node):
         if not self._avoid_enabled or not msg.detected or msg.obstacle_kind != 'object':
             return
         with self._lock:
-            if self._avoid is not None or not self._avoid_nav_selected:
+            if self._avoid is not None:
+                return
+            if not self._avoid_nav_selected:
+                self._avoid_ignored('drive selector has not accepted NAV')
                 return
             g = self._fsm._active
             if not isinstance(g, NavGoal):
+                self._avoid_ignored(f'active goal is {type(g).__name__}, not NavGoal')
                 return
             if self._avoid_failed is not None:
                 target, spot = self._avoid_failed
                 pose = self._pose()
                 if (pose is not None and math.dist(target, g.target[:2]) <= AVOID_SAME_TARGET_M
                         and math.dist(spot, pose[:2]) <= AVOID_RETRY_CLEAR_M):
+                    self._avoid_ignored('within 0.3 m of the last failed avoidance')
                     return
                 self._avoid_failed = None
             rejoin = self._avoid_rejoin(msg.obstacle_map)
@@ -492,12 +498,21 @@ class PodeFsmNode(Node):
                 return
             future = self._drive_request('STOP')
             if future is None:
+                self._avoid_ignored('drive selector service is not ready')
                 return
             self._avoid = {'phase': 'stop', 'future': future, 'goal': g,
                            'seq': g.seq, 'session': str(uuid.uuid4()),
                            'rejoin': rejoin, 'since': time.monotonic()}
             self._avoid_nav_selected = False
             self.get_logger().info(f"avoidance requested for nav goal #{g.seq}")
+
+    def _avoid_ignored(self, reason):
+        """회피 후보(detected, object)를 받지 않은 이유를 2 s에 한 번 남긴다(진단용)."""
+        now = time.monotonic()
+        if now - self._avoid_ignored_at >= 2.0:
+            self.get_logger().warn(
+                f'avoidance candidate ignored: {reason} (state {self._fsm.state()})')
+            self._avoid_ignored_at = now
 
     def _on_avoid_state(self, msg):
         with self._lock:
