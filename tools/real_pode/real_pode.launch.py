@@ -71,7 +71,7 @@ def _avoid_switch(context):
 
 
 def _one_core(context, executable):
-    core = LaunchConfiguration("avoid_core").perform(context).strip()
+    core = context.launch_configurations.get("avoid_core", "").strip()
     if not core:
         return []
     if core not in ("0", "1", "2", "3"):
@@ -84,7 +84,8 @@ def _avoidance(context):
     # ---- observe: 판단 로그만(Nav2가 cmd_vel로 달린다). drive: 선택기가 cmd_vel의 유일한 움직임 발행자 ----
     # avoidance_host:=pc면 볼트 거르기와 회피 노드는 PC(avoid_pc.sh)가 띄우고, 로봇에는 선택기만 남는다
     mode = _avoidance_mode(context)
-    host = LaunchConfiguration("avoidance_host").perform(context).strip().lower()
+    # 인자를 선언하지 않고 _avoidance만 부르는 launch(시험 포함)는 기본(robot)과 같다
+    host = context.launch_configurations.get("avoidance_host", "robot").strip().lower()
     if host not in AVOID_HOSTS:
         raise ValueError(f"avoidance_host must be one of {', '.join(AVOID_HOSTS)}, not '{host}'")
     if mode == "off":

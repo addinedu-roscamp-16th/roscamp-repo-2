@@ -65,14 +65,15 @@ def test_avoidance_refuses_the_wall_band_filter_on_the_same_topic(real):
 
 
 def test_the_bolt_filter_is_found_in_the_repo_on_the_pc(real):
-    assert real._bolt_filter_path() == REPO / "pode" / "podeamr" / "lidar_filtered_pub.py"
+    import avoid_nodes  # real_pode.launch.py가 KIT를 sys.path에 넣는다
+    assert avoid_nodes.bolt_filter_path() == REPO / "pode" / "podeamr" / "lidar_filtered_pub.py"
 
 
-def parts(real, mode):
+def parts(real, mode, **more):
     pytest.importorskip("ament_index_python")
     from ament_index_python.packages import PackageNotFoundError
     try:
-        return real._avoidance(context(avoidance=mode))
+        return real._avoidance(context(avoidance=mode, **more))
     except PackageNotFoundError:
         pytest.skip("pode_avoidance is not built")
 
@@ -102,9 +103,25 @@ def test_the_avoidance_parts(real, mode, motion, selector):
     assert bool([a for a in out if isinstance(a, Node)]) is selector
 
 
+@pytest.mark.parametrize("mode, selector", [("observe", False), ("drive", True)])
+def test_avoidance_host_pc_leaves_only_the_selector_on_the_robot(real, mode, selector):
+    # 12-17: 볼트 거르기와 회피 노드는 PC(avoid_pc.sh)가 띄운다
+    from launch.actions import ExecuteProcess, IncludeLaunchDescription
+    from launch_ros.actions import Node
+    out = parts(real, mode, avoidance_host="pc", avoid_core="3")
+    assert not [a for a in out if isinstance(a, IncludeLaunchDescription)]
+    assert not [a for a in out if isinstance(a, ExecuteProcess) and not isinstance(a, Node)]
+    assert bool([a for a in out if isinstance(a, Node)]) is selector
+
+
+def test_an_unknown_avoidance_host_stops_the_launch(real):
+    with pytest.raises(ValueError, match="avoidance_host"):
+        real._avoidance(context(avoidance="drive", avoidance_host="cloud"))
+
+
 def start(env, *args):
     clean = {k: v for k, v in os.environ.items()
-             if k not in ("AVOID", "CLEANER", "NO_MOTION", "PEER_ROBOTS")}
+             if k not in ("AVOID", "AVOID_HOST", "CLEANER", "NO_MOTION", "PEER_ROBOTS")}
     return subprocess.run(["bash", str(KIT / "start.sh"), *args], env={**clean, **env},
                           capture_output=True, text=True, timeout=30)
 
@@ -112,6 +129,8 @@ def start(env, *args):
 @pytest.mark.parametrize("env, message", [
     ({"AVOID": "yes"}, "bad AVOID"),
     ({"AVOID": "drive", "CLEANER": "1"}, "does not take CLEANER=1"),
+    ({"AVOID_HOST": "pc"}, "AVOID_HOST=pc needs AVOID"),
+    ({"AVOID": "drive", "AVOID_HOST": "cloud"}, "bad AVOID_HOST"),
 ])
 def test_start_refuses_bad_avoid_choices(env, message):
     done = start(env, "pode1", "0.12", "0.10", "1.5708")
