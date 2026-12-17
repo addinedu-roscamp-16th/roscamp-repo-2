@@ -1,0 +1,21 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>pode_cmd_watchdog</name>
+  <version>0.1.0</version>
+  <description>cmd_vel watchdog: sends zero velocity when a moving command is not renewed (C++ port of tools/real_pode/cmd_watchdog.py)</description>
+  <maintainer email="team@example.com">team-2</maintainer>
+  <license>Apache-2.0</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <depend>rclcpp</depend>
+  <depend>geometry_msgs</depend>
+
+  <test_depend>ament_cmake_gtest</test_depend>
+  <test_depend>ament_cmake_pytest</test_depend>
+  <test_depend>python3-pytest</test_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

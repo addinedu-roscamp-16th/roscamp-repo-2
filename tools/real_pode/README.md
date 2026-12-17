@@ -102,6 +102,25 @@ Nav2 goal을 모는 컨트롤러(FollowPathGoal)의 속도는 `nav2_params.yaml`
   `NO_MOTION=1 ./start.sh pode2 X Y YAW`로 바꿀 수 있다. `PEER_ROBOTS`, `DOCK_STUB`, `FIXED_LINE_CHECK`, `PLAN_KEEP`과 함께
   주면 거절한다(종료 2). 내릴 때는 `./stop.sh`.
 
+## CPU 줄이기 스위치 (2026-12-17)
+
+`start.sh` 앞에 환경 변수로 준다. 안 주면 아래 기본값이고 0을 주면 하나씩 꺼진다. 모두 끄면 launch 인자가 넣기 전과 같다.
+새 패키지 `pode_pose_relay`와 `pode_cmd_watchdog`를 빌드해야 한다(없으면 `start.sh`가 띄우기 전에 멈춘다).
+
+| 스위치 | 기본 | 하는 일 | 달라지는 점 |
+|---|---|---|---|
+| `NO_JSP` | 1 | joint_state_publisher를 띄우지 않는다 | 바퀴 · 캐스터 프레임 4개가 tf에 없다 |
+| `NO_JOINT_STATES` | `NO_JSP`를 따름 | bringup의 joint_states를 아무도 안 듣는 이름으로 돌린다(빈 tf가 사라진다) | `NO_JSP=0`과 함께 1을 주면 거절한다 |
+| `POSE_RELAY` | 1 | C++ 노드가 /tf와 odom을 메시지 하나로 묶어 pode_fsm에 20 Hz로 준다 | pode_fsm이 보는 자세가 평균 22~24 ms, 최대 약 0.11 s 늦다 |
+| `WATCHDOG_CPP` | 1 | cmd_vel 감시를 C++로 돌린다 | 규칙(0.4 s, 0.05 s마다 확인)은 같다 |
+| `NAV_LEAN` | 1 | Nav2 bond 토픽을 manager마다 나누고 박동을 0.1 s에서 0.5 s로 늘린다 | 끊김 판단 4.0 s는 그대로다 |
+| `AVOID_CORE` | 3 | `AVOID=observe`나 `drive`일 때 회피 노드를 그 코어에만 돌린다(0~3, 묶지 않기는 `off`) | 로그의 프로세스 이름이 `taskset-N`이 된다 |
+| `FSM_LEAN` | 0 | 1이면 pode_fsm의 제어 · 상태 · 마커를 타이머 하나로 돌린다 | 실물에서 이득이 뚜렷하지 않아 꺼 둔다 |
+| `BAG_LEAN` | 1 | `bag_record.sh`가 particle_cloud를 담지 않는다 | `start.sh`가 아니라 `bag_record.sh` 앞에 준다 |
+
+- 다른 폴더의 키트(`real_pode.launch.py`나 `pode_fsm.launch.py`)가 이 로봇에서 돌고 있으면 `start.sh`가 시작하지 않는다. 라이다 장치 자체를 보는 것은 아니라서 `bringup_only.launch.py`나 라이다 노드만 따로 띄운 것은 알아보지 못한다.
+- `stop.sh`는 TERM 뒤 20 s가 지나도 남은 프로세스를 KILL로 끝낸다. 제조사 bringup이 남았으면 KILL하지 않고 실패로 알린다.
+
 ## 알려진 한계
 
 - `stop.sh`는 그룹 안 어느 프로세스의 명령줄에 `real_pode.launch.py`나, `NO_MOTION=1 start.sh`가 쓰는 인자 순서의 `pode_fsm.launch.py namespace:=… no_motion:=true initial_x:=…`가 있는지만 본다. pid가 다시 쓰인 그룹에 그런 명령이 있으면 그 그룹도 내린다.

@@ -17,10 +17,17 @@
 #   12-10 도구가 넘기는 MPPI_A3=g는 NAV_CTL=a3g와 같다(둘을 함께 주면 거절)
 #   전역 계획기는 NAV_PLANNER=navfn|smac2d start.sh ...  (smac2d는 운반 로봇만, nav2_smac_planner가 깔려 있어야)
 #   local costmap 팽창은 LOCAL_INFLATION=<cost_scaling_factor>,<inflation_radius> start.sh ...  (예: 100,0.0875)
+# 로봇에서 도는 회피 노드는 3번 코어에만 돌린다(다른 코어는 AVOID_CORE=0~3, 묶지 않기는 AVOID_CORE=off. AVOID_HOST=pc면 쓰지 않는다)
 # LiDAR 회피(12-16, 기본 꺼짐)는 AVOID=observe|drive start.sh ...  (observe는 판단 로그만, 바퀴는 Nav2.
 #   drive는 회피 노드가 바퀴를 잡는다: 사람을 비운 시험장에서만. 청소 로봇 · NO_MOTION과는 함께 받지 않는다)
 #   AVOID_HOST=pc면 볼트 거르기와 회피 노드는 PC에서 avoid_pc.sh NAMESPACE observe|drive로 띄운다
 #   (로봇에는 선택기만. Pi 4에서는 길 찾기가 십수 초 걸려서, 12-17). 비었거나 robot이면 로봇에서 띄운다
+# joint_state_publisher는 기본으로 끈다(NO_JSP=0이면 다시 띄운다)  (joint_state_publisher:=false. 바퀴 · 캐스터 프레임 4개만 빠진다.
+#   청소 로봇도 받는다. NO_MOTION=1과는 함께 받지 않는다)
+# bringup 관절 상태도 기본으로 돌린다(NO_JOINT_STATES=0이면 그대로)  (bringup_joint_states:=false. 빈 tf가 사라진다.
+#   NO_JSP=1일 때만 받는다)
+# CPU 줄이기(FSM_LEAN만 빼고 기본 켬, 0을 주면 끈다): POSE_RELAY=1(자세 중계, pode_pose_relay), FSM_LEAN=1(pode_fsm 타이머 하나로),
+#   WATCHDOG_CPP=1(cmd_vel 감시 C++ 판, pode_cmd_watchdog), NAV_LEAN=1(Nav2 bond 배달 줄이기). 청소 로봇도 받는다. NO_MOTION=1과는 함께 받지 않는다
 # 동작 없음(설계 4.5)은 NO_MOTION=1 start.sh pode2 [X Y YAW]: pode_fsm만 띄우고 주행하지 않는다.
 #   자세를 안 주면 로봇별 주차 자리(v7 P-1~P-3)를 쓴다. stop.sh로 내린다.
 cd "$(dirname "$(readlink -f "$0")")" || exit 1
@@ -39,7 +46,8 @@ if [ -n "$nomo" ]; then
   [ -z "${NAV_CTL:-}${MPPI_A3:-}${NAV_PLANNER:-}${LOCAL_INFLATION:-}" ] ||
     { echo "NO_MOTION=1 does not take NAV_CTL/MPPI_A3/NAV_PLANNER/LOCAL_INFLATION (no Nav2, no wheels)"; exit 2; }
   [ -z "${AVOID:-}" ] || [ "$AVOID" = off ] || { echo "NO_MOTION=1 does not take AVOID (no Nav2, no wheels)"; exit 2; }
-  for v in DOCK_STUB FIXED_LINE_CHECK PLAN_KEEP CLEANER MPPI; do
+  for v in DOCK_STUB FIXED_LINE_CHECK PLAN_KEEP CLEANER MPPI NO_JSP NO_JOINT_STATES \
+      POSE_RELAY FSM_LEAN WATCHDOG_CPP NAV_LEAN; do
     case ${!v:-} in ''|0) ;; *) echo "NO_MOTION=1 does not take $v (no Nav2, no wheels)"; exit 2 ;; esac
   done
   if [ $# -eq 1 ]; then
@@ -107,6 +115,36 @@ case $mppi in
   1) mppi=true ;;
   *) echo "bad MPPI: use 1 (or unset/0)"; exit 2 ;;
 esac
+# NO_JSP는 비었거나 1이면 joint_state_publisher를 빼고(joint_state_publisher:=false), 0이면 그대로. 그 밖의 값은 거절한다
+nojsp=${NO_JSP:-1}
+case $nojsp in
+  0) nojsp= ;;
+  1) nojsp=false ;;
+  *) echo "bad NO_JSP: use 0 or 1"; exit 2 ;;
+esac
+# NO_JOINT_STATES는 1이면 bringup의 joint_states를 안 듣는 이름으로(bringup_joint_states:=false), 0이면 그대로. 비었으면 NO_JSP를 따른다
+nojs=${NO_JOINT_STATES:-${NO_JSP:-1}}
+case $nojs in
+  0) nojs= ;;
+  1) nojs=false ;;
+  *) echo "bad NO_JOINT_STATES: use 0 or 1"; exit 2 ;;
+esac
+if [ -n "$nojs" ] && [ -z "$nojsp" ]; then
+  echo "NO_JOINT_STATES=1 needs NO_JSP=1 (the maker launch cannot be remapped alone)"; exit 2
+fi
+# CPU 줄이기 스위치: 1이면 launch 인자를 더하고, 0이면 그대로. 그 밖의 값은 거절한다
+lean= leanpkg=
+lean_on() {  # NAME VALUE ARG [PACKAGE/실행 파일]
+  case $2 in
+    0) ;;
+    1) lean+=" $3"; [ -z "${4:-}" ] || leanpkg+=" $1:$4" ;;
+    *) echo "bad $1: use 0 or 1"; exit 2 ;;
+  esac
+}
+lean_on POSE_RELAY "${POSE_RELAY:-1}" pose_relay:=true pode_pose_relay/pose_relay
+lean_on FSM_LEAN "${FSM_LEAN:-0}" lean_timers:=true
+lean_on WATCHDOG_CPP "${WATCHDOG_CPP:-1}" watchdog_cpp:=true pode_cmd_watchdog/cmd_watchdog
+lean_on NAV_LEAN "${NAV_LEAN:-1}" nav_lean:=true
 # 청소 로봇은 Nav2 goal로 달리지 않아 잴 것이 없다
 if [ -n "$mppi" ] && [ -n "$wall" ]; then
   echo "MPPI=1 does not take CLEANER=1 (the cleaner drives no Nav2 goal)"; exit 2
@@ -153,6 +191,14 @@ case $avoidhost in
   pc) [ -n "$avoid" ] || { echo "AVOID_HOST=pc needs AVOID=observe or drive"; exit 2; } ;;
   *) echo "bad AVOID_HOST: use pc or robot (or unset)"; exit 2 ;;
 esac
+# AVOID_CORE는 로봇에서 도는 회피 노드를 묶을 코어다(비었으면 3, off면 묶지 않는다). AVOID_HOST=pc면 쓰지 않는다
+if [ -n "$avoid" ] && [ -z "$avoidhost" ]; then
+  case ${AVOID_CORE:-3} in
+    off) ;;
+    0|1|2|3) lean+=" avoid_core:=${AVOID_CORE:-3}" ;;
+    *) echo "bad AVOID_CORE: use 0~3 or off"; exit 2 ;;
+  esac
+fi
 nav=()
 [ -z "$goal" ] || nav=(--nav-ctl "$navctl")
 # NAV_PLANNER는 전역 계획기다. 비었거나 navfn이면 지금과 같고, smac2d면 GridBased를 Smac 2D로. 그 밖의 값은 거절한다
@@ -179,6 +225,10 @@ mkdir -p logs || exit 1
 # 동시에 두 번 시작하지 않게 잠근다(pid 파일이 써질 때까지 쥔다)
 exec 9> logs/start.lock || exit 1
 flock -n 9 || { echo "another start.sh is running; try again"; exit 1; }
+# 이 로봇에는 키트가 여러 폴더에 있다: 다른 폴더의 것이 돌고 있으면 띄우지 않는다
+if pgrep -f "([r]eal_pode|[p]ode_fsm)[.]launch[.]py namespace" > /dev/null; then
+  echo "real_pode is already running on this robot; stop it with the stop.sh of the folder it was started from"; exit 1
+fi
 if [ -s logs/launch.pid ] && pgrep -g "$(cat logs/launch.pid)" > /dev/null; then
   echo "already running (group $(cat logs/launch.pid)); run stop.sh first"; exit 1
 fi
@@ -198,6 +248,15 @@ if [ "$navctl" = tb ]; then
   [ -n "$tbpkg" ] || { echo "NAV_CTL=tb needs pode_turn_band built on this robot (cd ~/nav2fleet_ws &&" \
     "colcon build --packages-select pode_turn_band); not started. Use NAV_CTL=a3g instead"; exit 1; }
 fi
+# CPU 줄이기용 패키지도 빌드돼 있어야 한다. 없으면 launch 전에 멈춘다(동작 없음은 그 노드를 띄우지 않아 보지 않는다)
+[ -z "$nomo" ] || leanpkg=
+IFS=: read -ra prefixes <<< "${AMENT_PREFIX_PATH:-}"
+for need in $leanpkg; do
+  found= exe=${need#*:} pkg=${need#*:}; pkg=${pkg%/*}
+  for p in "${prefixes[@]}"; do [ -x "$p/lib/$exe" ] && found=1; done
+  [ -n "$found" ] || { echo "${need%%:*}=1 needs $pkg built on this robot (cd ~/nav2fleet_ws &&" \
+    "colcon build --packages-select $pkg); not started"; exit 1; }
+done
 log=logs/launch_$(date +%H%M%S).log
 rm -f logs/launch.pid
 # launch에는 잠금 fd를 넘기지 않는다
@@ -214,10 +273,13 @@ setsid bash -c 'echo $$ > logs/launch.pid
   [ -z "${11}" ] || extra+=(loc_trust:="${11}")
   [ -z "${12}" ] || extra+=(goal_controller:="${12}")
   [ -z "${13}" ] || extra+=(avoidance:="${13}")
-  [ -z "${14}" ] || extra+=(avoidance_host:="${14}")
+  [ -z "${14}" ] || extra+=(joint_state_publisher:="${14}")
+  [ -z "${15}" ] || extra+=(bringup_joint_states:="${15}")
+  extra+=(${16})
+  [ -z "${17}" ] || extra+=(avoidance_host:="${17}")
   exec ros2 launch ./real_pode.launch.py \
   namespace:="$1" initial_x:="$2" initial_y:="$3" initial_yaw:="$4" "${extra[@]}"' \
-  _ "$1" "$2" "$3" "$4" "$peers" "$dock" "$nomo" "$keep" "$wall" "$mppi" "$loc" "$goal" "$avoid" "$avoidhost" \
+  _ "$1" "$2" "$3" "$4" "$peers" "$dock" "$nomo" "$keep" "$wall" "$mppi" "$loc" "$goal" "$avoid" "$nojsp" "$nojs" "$lean" "$avoidhost" \
   > "$log" 2>&1 < /dev/null 9>&- &
 child=$!
 for _ in $(seq 50); do [ -s logs/launch.pid ] && break; sleep 0.1; done
@@ -239,6 +301,9 @@ if [ -n "$nomo" ]; then
 else
   echo "started (speed $speed m/s, group $(cat logs/launch.pid)), log $PWD/$log"
   [ -z "$goal" ] || echo "nav ctl $navctl: Nav2 goals start with $goal (FollowPathGoal stays selectable)"
+  [ -z "$nojsp" ] || echo "no joint_state_publisher: bringup without it (wheel and caster frames are not published)"
+  [ -z "$nojs" ] || echo "bringup joint_states moved to an unused name (no empty tf)"
+  [ -z "$lean" ] || echo "cpu lean on:$lean"
   [ "$navctl" != tb ] || echo "nav ctl tb: FollowPathMPPI_G_settle_A3_e_f_g is loaded too; switch back with the controller selector topic"
 fi
 # 다 올라올 때까지 기다리며 알린다(Nav2 active, 시작 자리 확인). 최대 READY_TIMEOUT초(기본 240)

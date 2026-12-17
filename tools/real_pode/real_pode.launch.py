@@ -20,14 +20,15 @@ from launch.actions import (
     SetLaunchConfiguration,
     Shutdown,
 )
-from launch.conditions import IfCondition
+from launch.conditions import IfCondition, UnlessCondition
 from launch.event_handlers import OnProcessExit
 from launch.launch_description_sources import (
     AnyLaunchDescriptionSource,
     PythonLaunchDescriptionSource,
 )
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import Command, LaunchConfiguration, PathJoinSubstitution, TextSubstitution
 from launch_ros.actions import Node, PushRosNamespace, SetParameter, SetRemap
+from launch_ros.substitutions import FindPackageShare
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -41,7 +42,7 @@ NAV2_ARGS = ("namespace", "use_sim_time", "map", "map_fine", "keepout_mask", "pa
              "avoidance_params_file", "initial_x", "initial_y", "initial_yaw",
              "peer_obstacles", "peer_robots", "log_level", "use_composition", "plan_keep",
              "follow_wall", "mppi_timed", "bt_after_plan_keep", "goal_controller",
-             "cmd_vel_output")
+             "cmd_vel_output", "pose_relay", "nav_lean")
 # pode_fsm.launch.py에 넘기는 인자
 FSM_ARGS = ("namespace", "use_sim_time", "heartbeat_timeout_s", "through_controller_id",
             "horizon_cap_mps", "battery_topic", "battery_type", "loc_trust", "avoidance_switch")
@@ -69,6 +70,16 @@ def _avoid_switch(context):
             SetLaunchConfiguration("avoidance_switch", "true" if drive else "false")]
 
 
+def _one_core(context, executable):
+    core = LaunchConfiguration("avoid_core").perform(context).strip()
+    if not core:
+        return []
+    if core not in ("0", "1", "2", "3"):
+        raise ValueError(f"avoid_core must be 0~3 or empty, not '{core}'")
+    return [SetLaunchConfiguration("launch-prefix", f"taskset -c {core}"),
+            SetLaunchConfiguration("launch-prefix-filter", executable)]
+
+
 def _avoidance(context):
     # ---- observe: 판단 로그만(Nav2가 cmd_vel로 달린다). drive: 선택기가 cmd_vel의 유일한 움직임 발행자 ----
     # avoidance_host:=pc면 볼트 거르기와 회피 노드는 PC(avoid_pc.sh)가 띄우고, 로봇에는 선택기만 남는다
@@ -85,7 +96,10 @@ def _avoidance(context):
                        + (f", avoidance node on the PC: run avoid_pc.sh {ns} {mode} there"
                           if host == "pc" else ""))]
     if host == "robot":
-        out += avoidance_nodes(ns, drive)
+        bolt, avoid = avoidance_nodes(ns, drive)
+        # 파이썬 스레드끼리 코어를 다투면 판단이 느려져, 회피 노드만 한 코어에 묶는다(비면 묶지 않음)
+        out += [bolt, *_one_core(context, "lidar_avoidance"), avoid,
+                SetLaunchConfiguration("launch-prefix", "")]
     if drive:
         out.append(Node(package="pode_avoidance", executable="drive_selector",
                         name="drive_selector", namespace=ns, output="screen",
@@ -105,6 +119,10 @@ def _fsm(context):
     # plan_keep을 선언하지 않고 _fsm만 부르는 launch는 기본(켬)과 같다
     keep = context.launch_configurations.get("plan_keep", "true")
     given["move_plan_source_topic"] = "plan_kept" if keep.strip().lower() == "true" else "plan"
+    # 자세 중계를 켜면 FSM도 /tf · odom 대신 그것을 받는다. 두 스위치 모두 선언하지 않은 launch에서는 끔
+    relay = context.launch_configurations.get("pose_relay", "false")
+    given["pose_relay_topic"] = "pose_relay" if relay.strip().lower() == "true" else ""
+    given["lean_timers"] = context.launch_configurations.get("lean_timers", "false")
     wall = value("follow_wall").strip().lower() == "true"
     if wall:  # 청소 로봇: through를 비워 앞 경로가 모두 controller_id(FollowWall)
         given["through_controller_id"] = ""
@@ -125,6 +143,50 @@ def _fsm(context):
         scoped.append(SetParameter("controller_id", FOLLOW_WALL))
     out.append(GroupAction([*scoped, include]) if scoped else include)
     return out
+
+
+def _bringup_without_jsp():
+    """핑키 bringup_robot.launch.xml을 joint_state_publisher만 빼고 펼친다(값은 원본과 같다).
+
+    jsp는 바퀴 · 캐스터 프레임 4개만 내고 한 코어의 16.7 %를 쓴다(12-15 실물 pode3).
+    """
+    text = TextSubstitution
+    # upload_robot.launch.py의 robot_state_publisher(namespace "", is_sim false, cam_tilt_deg 0)
+    rsp = Node(
+        package="robot_state_publisher", executable="robot_state_publisher",
+        name="robot_state_publisher", namespace=LaunchConfiguration("namespace"),
+        parameters=[{
+            "ignore_timestamp": False,
+            "use_sim_time": text(text="false"),
+            "robot_description": Command([
+                "xacro ",
+                PathJoinSubstitution([FindPackageShare("pinky_description"), "urdf/robot.urdf.xacro"]),
+                " namespace:=", text(text=""),
+                " is_sim:=", text(text="false"),
+                " cam_tilt_deg:=", text(text="0")]),
+            "frame_prefix": [text(text="")],
+        }])
+    lidar = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(PathJoinSubstitution(
+            [FindPackageShare("sllidar_ros2"), "launch", "sllidar_c1_launch.py"])),
+        launch_arguments={"serial_port": "/dev/ttyS0", "frame_id": "rplidar_link",
+                          "inverted": "false", "angle_compensate": "true",
+                          "scan_mode": "DenseBoost"}.items())
+    def bringup(**kwargs):
+        return Node(
+            package="pinky_bringup", executable="bringup",
+            parameters=[PathJoinSubstitution([FindPackageShare("pinky_bringup"), "config",
+                                              "pinky_params.yaml"]),
+                        {"wheel_radius": text(text="0.027")},
+                        {"wheel_separation": text(text="0.0961")}], **kwargs)
+
+    # bringup의 관절 이름은 URDF와 달라, robot_state_publisher가 받으면 빈 tf를 낸다.
+    # 끄면 아무도 안 듣는 이름으로 돌린다
+    joint_states = LaunchConfiguration("bringup_joint_states")
+    battery = Node(package="pinky_bringup", executable="battery_publisher")
+    return [rsp, lidar, bringup(condition=IfCondition(joint_states)),
+            bringup(condition=UnlessCondition(joint_states),
+                    remappings=[("joint_states", "joint_states_unused")]), battery]
 
 
 def generate_launch_description():
@@ -195,7 +257,26 @@ def generate_launch_description():
                               description="robot(기본)이면 볼트 거르기와 회피 노드를 로봇에서 띄운다."
                                           " pc면 로봇에는 선택기만 두고 둘은 PC의 avoid_pc.sh가"
                                           " 띄운다(Pi 4에서 길 찾기가 너무 느려서)"),
+        DeclareLaunchArgument("pose_relay", default_value="false",
+                              description="true면 C++ 자세 중계(pode_pose_relay)를 띄우고 pode_fsm이"
+                                          " /tf · odom 대신 그것을 듣는다"),
+        DeclareLaunchArgument("nav_lean", default_value="false",
+                              description="true면 Nav2 bond 토픽을 manager마다 나누고 노드 박동을"
+                                          " 0.5 s로(끊김 판단 4.0 s는 그대로)"),
+        DeclareLaunchArgument("lean_timers", default_value="false",
+                              description="true면 pode_fsm의 제어 · 상태 · 마커를 타이머 하나로"),
+        DeclareLaunchArgument("watchdog_cpp", default_value="false",
+                              description="true면 cmd_vel 감시를 C++ 판(pode_cmd_watchdog)으로"),
+        DeclareLaunchArgument("avoid_core", default_value="",
+                              description="0~3이면 lidar_avoidance를 그 코어에만 돌린다. 비면 묶지 않는다"),
         DeclareLaunchArgument("log_level", default_value="warn"),
+        DeclareLaunchArgument("joint_state_publisher", default_value="true",
+                              description="false면 제조사 bringup을 joint_state_publisher만 빼고"
+                                          " 펼친다(바퀴 · 캐스터 프레임 4개가 빠진다)"),
+        DeclareLaunchArgument("bringup_joint_states", default_value="true",
+                              description="false면 bringup의 joint_states를 아무도 안 듣는 이름으로"
+                                          " 돌린다(빈 tf가 사라진다."
+                                          " joint_state_publisher:=false와 함께만)"),
         # ---- 제조사 bringup ----
         GroupAction([
             PushRosNamespace(ns),
@@ -205,11 +286,18 @@ def generate_launch_description():
             # namespace를 붙인다). 우리 값이 그리로 새면 안 된다
             SetLaunchConfiguration("namespace", ""),
             IncludeLaunchDescription(AnyLaunchDescriptionSource(
-                str(bringup / "launch" / "bringup_robot.launch.xml"))),
+                str(bringup / "launch" / "bringup_robot.launch.xml")),
+                condition=IfCondition(arg("joint_state_publisher"))),
+            # 같은 범위 안에서 펼친다(scoped=False: 위 이름공간 · remap · namespace ""를 그대로 쓴다)
+            GroupAction(_bringup_without_jsp(), scoped=False,
+                        condition=UnlessCondition(arg("joint_state_publisher"))),
         ]),
         # ---- cmd_vel 감시 ----
         ExecuteProcess(cmd=["python3", str(HERE / "cmd_watchdog.py"), ["/", ns, "/cmd_vel"]],
-                       name="cmd_watchdog", output="screen"),
+                       name="cmd_watchdog", output="screen",
+                       condition=UnlessCondition(arg("watchdog_cpp"))),
+        Node(package="pode_cmd_watchdog", executable="cmd_watchdog", output="screen",
+             arguments=[["/", ns, "/cmd_vel"]], condition=IfCondition(arg("watchdog_cpp"))),
         # ---- 회피 스위치(Nav2 출력 이름, FSM avoidance_switch) ----
         OpaqueFunction(function=_avoid_switch),
         # ---- Nav2 + AMCL ----

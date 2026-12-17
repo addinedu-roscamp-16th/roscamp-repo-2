@@ -67,6 +67,12 @@ def generate_launch_description():
                               description="시작 자리 후보 '이름:x,y,도;...'(v7 P-1~P-3)"),
         DeclareLaunchArgument("loc_trust_threshold", default_value=str(TrustParams().threshold),
                               description="이 점수 이상이면 시작 자세를 믿는다(0~1)"),
+        DeclareLaunchArgument("pose_relay_topic", default_value="",
+                              description="주면 /tf와 odom 대신 이 토픽(pode_pose_relay가 내는"
+                                          " pose_relay)에서 자세와 속도를 받는다. 비면 끔"),
+        DeclareLaunchArgument("lean_timers", default_value="false",
+                              description="true면 제어 · 상태 · 마커를 타이머 하나로 돌린다"
+                                          "(횟수는 같고 깨어나는 횟수만 준다)"),
         # TODO(no-motion): 실주행으로 돌아가면 no_motion은 기본(false) 그대로 둔다
         DeclareLaunchArgument("no_motion", default_value="false",
                               description="true면 주행하지 않고 정해진 시간 뒤 목표를 성공시키고"
@@ -109,6 +115,9 @@ def generate_launch_description():
                 "loc_trust_recover": ParameterValue(LaunchConfiguration("loc_trust_recover"), value_type=bool),
                 "loc_trust_slots": ParameterValue(LaunchConfiguration("loc_trust_slots"), value_type=str),
                 "loc_trust_threshold": ParameterValue(LaunchConfiguration("loc_trust_threshold"), value_type=float),
+                "pose_relay_topic": ParameterValue(
+                    LaunchConfiguration("pose_relay_topic"), value_type=str),
+                "lean_timers": ParameterValue(LaunchConfiguration("lean_timers"), value_type=bool),
                 "no_motion": ParameterValue(LaunchConfiguration("no_motion"), value_type=bool),
                 "initial_x": ParameterValue(LaunchConfiguration("initial_x"), value_type=float),
                 "initial_y": ParameterValue(LaunchConfiguration("initial_y"), value_type=float),

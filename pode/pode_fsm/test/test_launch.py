@@ -70,3 +70,12 @@ def test_the_start_pose_check_is_on_by_default_and_reaches_the_node():
                        ("loc_trust_slots", "str"), ("loc_trust_threshold", "float")):
         assert f'"{name}": ParameterValue(LaunchConfiguration("{name}"), value_type={kind})' \
             in text
+
+
+def test_the_cpu_switches_are_off_by_default_and_reach_the_node():
+    d = defaults()
+    assert (d["pose_relay_topic"], d["lean_timers"]) == ("", "false")
+    text = LAUNCH.read_text(encoding="utf-8")
+    assert '"pose_relay_topic": ParameterValue(' in text
+    assert '"lean_timers": ParameterValue(LaunchConfiguration("lean_timers"), value_type=bool)' \
+        in text
