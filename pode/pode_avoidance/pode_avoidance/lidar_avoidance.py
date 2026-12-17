@@ -150,6 +150,8 @@ MAP_MATCH_M = float(os.getenv('AMR_MAP_MATCH_M', '0.06'))
 MAP_MATCH_RATIO = 0.7
 MAP_PROTRUSION_M = float(os.getenv('AMR_MAP_PROTRUSION_M', '0.035'))
 MAP_PROTRUSION_BEAMS = 3
+# 묶음 점 가운데 이 비율 이상이 지도보다 튀어나오면, 지도 칸 가까이 있어도(벽에 붙은 상자) new로 본다
+MAP_PROTRUSION_FRACTION = float(os.getenv('AMR_MAP_PROTRUSION_FRACTION', '0.8'))
 MAP_CONFIRM_SCANS = 3
 # Only for the isolated one_pode scene. A real fleet zone grant must replace this.
 DEMO_ZONE_APPROVED = os.getenv('AMR_DEMO_ZONE_APPROVED', '0') == '1'
@@ -411,6 +413,7 @@ class SensorFusion(Node):
         nearest = math.inf
         closest_point = None
         protruding = 0
+        protruding_total = 0
         max_run = 0
         open_run = 0
         max_open_run = 0
@@ -430,6 +433,7 @@ class SensorFusion(Node):
             residual = residuals.get(point['index'])
             if residual is not None and residual - baseline >= MAP_PROTRUSION_M:
                 protruding += 1
+                protruding_total += 1
                 max_run = max(max_run, protruding)
             else:
                 protruding = 0
@@ -440,16 +444,18 @@ class SensorFusion(Node):
                 open_run = 0
         ratio = matches / valid if valid else 0.0
         anomaly = max(max_run, max_open_run) >= MAP_PROTRUSION_BEAMS
+        protrusion_fraction = protruding_total / len(cluster) if cluster else 0.0
         if valid != len(cluster) or any(point['index'] in uncertain for point in cluster):
             kind = 'unknown'
-        elif anomaly and ratio >= MAP_MATCH_RATIO:
+        elif (anomaly and ratio >= MAP_MATCH_RATIO and
+              protrusion_fraction < MAP_PROTRUSION_FRACTION):
             kind = 'uncertain'
         elif anomaly:
             kind = 'new'
         else:
             kind = 'fixed'
         return (kind, ratio, nearest, closest_point, lidar_pose,
-                max_run, max_open_run, baseline)
+                max_run, max_open_run, baseline, protrusion_fraction)
 
     def destroy_node(self):
         if self.decision_log is not None:
@@ -1595,6 +1601,7 @@ class SensorFusion(Node):
                     'protrusion_beams': item['map_match'][5],
                     'unmapped_beams': item['map_match'][6],
                     'map_range_bias_m': round(item['map_match'][7], 3),
+                    'protrusion_fraction': round(item['map_match'][8], 2),
                 } for item in classified]
                 record = {
                     'time_s': round(now, 3),
