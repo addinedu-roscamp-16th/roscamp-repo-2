@@ -19,7 +19,7 @@ def test_direct_nav_goal_can_handoff_to_avoidance():
     fsm = SimpleNamespace(_active=goal, nav_goal_segment=lambda: None)
     node = SimpleNamespace(_lock=threading.RLock(), _fsm=fsm, _map_frame="map",
                            _plan=None, _latest_nav_path=None, _avoid_enabled=True,
-                           _avoid=None, _avoid_nav_selected=True,
+                           _avoid=None, _avoid_nav_selected=True, _avoid_failed=None,
                            _drive_request=lambda source: object(),
                            get_logger=lambda: SimpleNamespace(info=lambda _: None))
     node._avoid_rejoin = lambda obstacle: PodeFsmNode._avoid_rejoin(node, obstacle)

@@ -33,6 +33,7 @@ from sensor_msgs.msg import Image
 from geometry_msgs.msg import PointStamped, Twist
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.qos import QoSProfile, DurabilityPolicy, ReliabilityPolicy
+from rclpy.duration import Duration
 from rclpy.time import Time
 from tf2_ros import Buffer, TransformListener, TransformException
 from pode_avoidance.footprint_geometry import signed_footprint_distance
@@ -132,8 +133,9 @@ ARC_YAW_TOL = math.radians(3)
 ARC_BONUS = 0.015
 NEXT_ANGLES = (0, -15, 15, -30, 30, -45, 45, -60, 60, -90, 90)
 NEXT_DISTANCES = (0.10, 0.05)
-ALIGN_TOL = math.radians(3)
+ALIGN_TOL = math.radians(10)  # 12-16: 3°는 합류 정렬이 잘 안 맞아 넓힘. Nav2 제자리 회전 시작(29°)보다 작게
 DIST_TOL = 0.005
+REJOIN_POS_TOL = 0.10  # 12-16: 합류점 3 cm는 0.15~0.25 m 걸음으로 맞추기 어려워 넓힘. 나머지는 Nav2가 맞춘다
 DRY_RUN = os.getenv('AMR_ENABLE_MOTION', '0') != '1'
 SCAN_TOPIC = os.getenv('AMR_SCAN_TOPIC', 'scan')
 ODOM_TOPIC = os.getenv('AMR_ODOM_TOPIC', 'odom')
@@ -149,7 +151,13 @@ MAP_MATCH_M = float(os.getenv('AMR_MAP_MATCH_M', '0.06'))
 MAP_MATCH_RATIO = 0.7
 MAP_PROTRUSION_M = float(os.getenv('AMR_MAP_PROTRUSION_M', '0.035'))
 MAP_PROTRUSION_BEAMS = 3
+# 묶음 점 가운데 이 비율 이상이 지도보다 튀어나오면, 지도 칸 가까이 있어도(벽에 붙은 상자) new로 본다
+MAP_PROTRUSION_FRACTION = float(os.getenv('AMR_MAP_PROTRUSION_FRACTION', '0.8'))
 MAP_CONFIRM_SCANS = 3
+# 스캔 시각의 TF가 아직 안 왔으면 이만큼 기다린다(0이면 기다리지 않음). 회피가 되면 줄인다
+MAP_TF_WAIT_S = float(os.getenv('AMR_MAP_TF_WAIT_S', '0.5'))
+# 판단 시간 요약 로그 간격(s)
+TIMING_LOG_S = 5.0
 # Only for the isolated one_pode scene. A real fleet zone grant must replace this.
 DEMO_ZONE_APPROVED = os.getenv('AMR_DEMO_ZONE_APPROVED', '0') == '1'
 
@@ -184,6 +192,78 @@ def camera_x_to_angle(x_pixel, image_width):
             normalized_x * math.tan(math.radians(CAMERA_HFOV_DEG / 2.0))
         )
     )
+
+
+def median_small(values):
+    """np.median과 같은 값(홀수면 가운데, 짝수면 가운데 둘의 평균)을 numpy 호출 없이 낸다(점마다 불려 Pi에서 무거웠음)."""
+    ordered = sorted(values)
+    middle = len(ordered) // 2
+    if len(ordered) % 2:
+        return float(ordered[middle])
+    return float((ordered[middle - 1] + ordered[middle]) / 2)
+
+
+def cast_map_rays(scan, cells, resolution, origin, lidar):
+    """카메라 시야 안 빔마다 지도 위로 광선을 쏴, 지도가 예상하는 거리와 측정 거리를 비교한다.
+
+    돌려주는 것: (residuals {빔: 예상 - 측정}, 지도에 없는 곳에서 돌아온 빔, 지도 밖·모르는 칸으로 나간 빔).
+    빔마다 0.5칸 간격으로 칸을 하나씩 보던 Python 반복(12-17 Pi에서 판단 1.2 ~ 1.9 s)을
+    numpy 배열 한 번으로 바꿨다. 간격 · 최대 거리 · 판정과 결과 값은 예전 반복과 같다.
+    """
+    origin_x, origin_y, origin_yaw = origin
+    lidar_x, lidar_y, yaw = lidar
+    height, width = cells.shape
+    max_range = min(scan.range_max, 2.0)
+    step = resolution / 2
+    travels = []
+    travel = scan.range_min
+    while travel <= max_range:          # 예전 반복과 같은 덧셈 순서로 거리 칸을 만든다
+        travels.append(travel)
+        travel += step
+    indices, observed, cos_h, sin_h = [], [], [], []
+    for index, value in enumerate(scan.ranges):
+        if not math.isfinite(value) or not scan.range_min <= value <= scan.range_max:
+            continue
+        raw_angle = scan.angle_min + index * scan.angle_increment
+        if abs(math.degrees(lidar_to_robot_angle(raw_angle))) > CAMERA_HALF_FOV_DEG:
+            continue
+        heading = yaw + raw_angle
+        indices.append(index)
+        observed.append(value)
+        cos_h.append(math.cos(heading))
+        sin_h.append(math.sin(heading))
+    residuals = {}
+    unmapped_returns = set()
+    uncertain = set()
+    if not indices:
+        return residuals, unmapped_returns, uncertain
+    if not travels:
+        unmapped_returns.update(i for i, v in zip(indices, observed) if v < max_range)
+        return residuals, unmapped_returns, uncertain
+    t = np.asarray(travels)[None, :]
+    x = lidar_x + t * np.asarray(cos_h)[:, None]
+    y = lidar_y + t * np.asarray(sin_h)[:, None]
+    dx, dy = x - origin_x, y - origin_y
+    co, so = math.cos(origin_yaw), math.sin(origin_yaw)
+    col = np.floor((co * dx + so * dy) / resolution)
+    row = np.floor((-so * dx + co * dy) / resolution)
+    inside = (row >= 0) & (row < height) & (col >= 0) & (col < width)
+    value = np.full(row.shape, -1, dtype=np.int16)
+    value[inside] = cells[row[inside].astype(np.intp), col[inside].astype(np.intp)]
+    left = ~inside | (value < 0)
+    occupied = value >= 65
+    event = left | occupied
+    first = np.argmax(event, axis=1)
+    hit = event[np.arange(len(indices)), first]
+    for beam, index in enumerate(indices):
+        if not hit[beam]:
+            if observed[beam] < max_range:
+                unmapped_returns.add(index)
+        elif occupied[beam, first[beam]]:
+            residuals[index] = travels[first[beam]] - observed[beam]
+        else:
+            uncertain.add(index)
+    return residuals, unmapped_returns, uncertain
 
 
 class SensorFusion(Node):
@@ -280,6 +360,9 @@ class SensorFusion(Node):
         self.map_log_time = 0.0
         self.map_warning_time = 0.0
         self.map_tf_error = ''
+        self.last_tf_wait_s = 0.0
+        self.timing = self.new_timing()
+        self.timing_log_time = time.monotonic()
         decision_log_path = os.getenv('AMR_DECISION_LOG')
         self.decision_log = open(decision_log_path, 'a', buffering=1) if decision_log_path else None
         if MAP_FILTER:
@@ -328,7 +411,13 @@ class SensorFusion(Node):
         info, distances, map_frame, cells = self.static_map
         try:
             stamp = Time.from_msg(scan.header.stamp) if key != (0, 0) else Time()
-            transform = self.tf_buffer.lookup_transform(map_frame, scan.header.frame_id, stamp)
+            started = time.monotonic()
+            try:
+                transform = self.tf_buffer.lookup_transform(
+                    map_frame, scan.header.frame_id, stamp,
+                    timeout=Duration(seconds=MAP_TF_WAIT_S))
+            finally:
+                self.last_tf_wait_s = time.monotonic() - started
         except TransformException as error:
             self.map_tf_error = str(error)
             return None
@@ -351,45 +440,16 @@ class SensorFusion(Node):
                 return row, col
             return None
 
-        residuals = {}
-        unmapped_returns = set()
-        uncertain = set()
-        max_range = min(scan.range_max, 2.0)
-        step = info.resolution / 2
-        for index, observed in enumerate(scan.ranges):
-            if not math.isfinite(observed) or not scan.range_min <= observed <= scan.range_max:
-                continue
-            raw_angle = scan.angle_min + index * scan.angle_increment
-            if abs(math.degrees(lidar_to_robot_angle(raw_angle))) > CAMERA_HALF_FOV_DEG:
-                continue
-            heading = yaw + raw_angle
-            c, s = math.cos(heading), math.sin(heading)
-            predicted = None
-            left_known_map = False
-            travel = scan.range_min
-            while travel <= max_range:
-                cell = map_cell(translation.x + travel * c, translation.y + travel * s)
-                if cell is None or cells[cell] < 0:
-                    left_known_map = True
-                    break
-                if cells[cell] >= 65:
-                    predicted = travel
-                    break
-                travel += step
-            if predicted is not None:
-                residual = predicted - observed
-                residuals[index] = residual
-            elif left_known_map:
-                uncertain.add(index)
-            elif observed < max_range:
-                unmapped_returns.add(index)
+        residuals, unmapped_returns, uncertain = cast_map_rays(
+            scan, cells, info.resolution, (origin.position.x, origin.position.y, origin_yaw),
+            (translation.x, translation.y, yaw))
         smoothed = {}
         for index in residuals:
             nearby = [residuals[(index + offset) % len(scan.ranges)]
                       for offset in range(-2, 3)
                       if (index + offset) % len(scan.ranges) in residuals]
             if len(nearby) >= 3:
-                smoothed[index] = float(np.median(nearby))
+                smoothed[index] = median_small(nearby)
         baseline = float(np.percentile(list(smoothed.values()), 25)) if smoothed else 0.0
         reference = (map_cell, smoothed, baseline, unmapped_returns, uncertain,
                      (translation.x, translation.y, yaw),
@@ -397,6 +457,38 @@ class SensorFusion(Node):
                       round(math.degrees(yaw), 1)))
         self.scan_reference_cache = (key, reference)
         return reference
+
+    @staticmethod
+    def new_timing():
+        return {'calls': 0, 'scans': set(), 'map_unavailable': 0,
+                'scan_age_s': [], 'prep_s': [], 'tf_wait_s': [], 'classify_s': []}
+
+    def record_timing(self, scan_key, values, unavailable):
+        timing = self.timing
+        timing['calls'] += 1
+        timing['scans'].add(scan_key)
+        timing['map_unavailable'] += unavailable
+        for name, value in values.items():
+            timing[name].append(value)
+        now = time.monotonic()
+        if now - self.timing_log_time < TIMING_LOG_S:
+            return
+        def stats(items):
+            if not items:
+                return None
+            items = sorted(items)
+            return {'median': round(items[len(items) // 2], 3), 'max': round(items[-1], 3)}
+        record = {
+            'window_s': round(now - self.timing_log_time, 1),
+            'calls': timing['calls'],
+            'scans': len(timing['scans']),
+            'map_unavailable': timing['map_unavailable'],
+            **{name: stats(timing[name])
+               for name in ('scan_age_s', 'prep_s', 'tf_wait_s', 'classify_s')},
+        }
+        self.get_logger().info('[AVOID TIMING] ' + json.dumps(record))
+        self.timing = self.new_timing()
+        self.timing_log_time = now
 
     def classify_cluster(self, cluster, scan):
         reference = self.map_reference(scan)
@@ -410,6 +502,7 @@ class SensorFusion(Node):
         nearest = math.inf
         closest_point = None
         protruding = 0
+        protruding_total = 0
         max_run = 0
         open_run = 0
         max_open_run = 0
@@ -429,6 +522,7 @@ class SensorFusion(Node):
             residual = residuals.get(point['index'])
             if residual is not None and residual - baseline >= MAP_PROTRUSION_M:
                 protruding += 1
+                protruding_total += 1
                 max_run = max(max_run, protruding)
             else:
                 protruding = 0
@@ -439,16 +533,18 @@ class SensorFusion(Node):
                 open_run = 0
         ratio = matches / valid if valid else 0.0
         anomaly = max(max_run, max_open_run) >= MAP_PROTRUSION_BEAMS
+        protrusion_fraction = protruding_total / len(cluster) if cluster else 0.0
         if valid != len(cluster) or any(point['index'] in uncertain for point in cluster):
             kind = 'unknown'
-        elif anomaly and ratio >= MAP_MATCH_RATIO:
+        elif (anomaly and ratio >= MAP_MATCH_RATIO and
+              protrusion_fraction < MAP_PROTRUSION_FRACTION):
             kind = 'uncertain'
         elif anomaly:
             kind = 'new'
         else:
             kind = 'fixed'
         return (kind, ratio, nearest, closest_point, lidar_pose,
-                max_run, max_open_run, baseline)
+                max_run, max_open_run, baseline, protrusion_fraction)
 
     def destroy_node(self):
         if self.decision_log is not None:
@@ -844,6 +940,12 @@ class SensorFusion(Node):
             if response.stopped:
                 self.control_session = ''
                 self.rejoin_pose = None
+                # 12-16: 실패(BLOCKED) · 인계 요청 상태가 남으면 다음 회피 요청을 받아도 움직이지 않는다.
+                # 다음 회피는 FORWARD에서 새로 시작한다(실패 기억은 회피 시작 때 비운다)
+                self.avoid_state = 'FORWARD'
+                self.handoff_reason = None
+                self.avoid_direction = 0.0
+                self.reference_yaw = None
                 self.set_status('IDLE')
                 response.accepted = True
                 response.reason = ''
@@ -1113,13 +1215,19 @@ class SensorFusion(Node):
                     bx = lx + 0.017 * math.cos(base_yaw)
                     by = ly + 0.017 * math.sin(base_yaw)
                     rx, ry, rh = self.rejoin_pose
-                    if math.hypot(rx - bx, ry - by) > 0.03:
-                        self.reference_yaw = math.atan2(ry - by, rx - bx)
+                    # 12-16: 제어 루프의 yaw · reference_yaw는 odom 방향이다. 지도 방향을 넣을 때는
+                    # 지금 지도 방향과 odom 방향의 차이만큼 빼서 odom 방향으로 바꾼다
+                    map_to_odom = normalize_angle(base_yaw - yaw)
+                    # 12-16: 경로 진행 방향으로 합류점을 이미 지났으면 되돌아가지 않고 방향 정렬만 한다
+                    passed = (bx - rx) * math.cos(rh) + (by - ry) * math.sin(rh) > 0.0
+                    if not passed and math.hypot(rx - bx, ry - by) > REJOIN_POS_TOL:
+                        self.reference_yaw = normalize_angle(
+                            math.atan2(ry - by, rx - bx) - map_to_odom)
                         self.request_replan('Continue to rejoin point')
                         return
                     heading_error = normalize_angle(rh - base_yaw)
                     if abs(heading_error) > ALIGN_TOL:
-                        self.reference_yaw = rh
+                        self.reference_yaw = normalize_angle(rh - map_to_odom)
                         self.avoid_state = 'ALIGN'
                         return
                     if not self.is_stopped():
@@ -1536,10 +1644,16 @@ class SensorFusion(Node):
         # Map classification is only used to request control for a new object.
         # After START, the original LiDAR avoidance drives without map gates.
         if MAP_FILTER and self.control_phase != 'STARTED':
+            classify_started = time.monotonic()
+            scan_age = (self.get_clock().now() - Time.from_msg(scan.header.stamp)).nanoseconds / 1e9
+            self.last_tf_wait_s = 0.0
             classified = []
             for candidate in obstacle_candidates:
                 result = self.classify_cluster(candidate['cluster'], scan)
                 if result is None:
+                    self.record_timing(
+                        (scan.header.stamp.sec, scan.header.stamp.nanosec),
+                        {'scan_age_s': scan_age, 'tf_wait_s': self.last_tf_wait_s}, 1)
                     if now - self.map_warning_time >= 1.0:
                         self.get_logger().warn(
                             '[MAP UNAVAILABLE] stopping until map and TF are ready: '
@@ -1549,6 +1663,13 @@ class SensorFusion(Node):
                     return
                 candidate['map_match'] = result
                 classified.append(candidate)
+            timing = {
+                'scan_age_s': round(scan_age, 3),
+                'prep_s': round(classify_started - now, 3),
+                'tf_wait_s': round(self.last_tf_wait_s, 3),
+                'classify_s': round(time.monotonic() - classify_started - self.last_tf_wait_s, 3),
+            }
+            self.record_timing((scan.header.stamp.sec, scan.header.stamp.nanosec), timing, 0)
             new_candidates = [item for item in classified
                               if item['map_match'][0] == 'new']
             scan_key = (scan.header.stamp.sec, scan.header.stamp.nanosec)
@@ -1582,6 +1703,7 @@ class SensorFusion(Node):
                     'protrusion_beams': item['map_match'][5],
                     'unmapped_beams': item['map_match'][6],
                     'map_range_bias_m': round(item['map_match'][7], 3),
+                    'protrusion_fraction': round(item['map_match'][8], 2),
                 } for item in classified]
                 record = {
                     'time_s': round(now, 3),
@@ -1596,6 +1718,7 @@ class SensorFusion(Node):
                                  'hold_fixed'),
                     'confirmation_scans': self.pending_new[1] if self.pending_new else 0,
                     'clusters': summary,
+                    'timing': timing,
                 }
                 line = json.dumps(record)
                 self.get_logger().info('[OBSTACLE DECISION] ' + line)

@@ -83,6 +83,13 @@ def emit_logs(logger, out) -> None:
             logger.info(item.text)
 
 
+# 회피 중 RobotState.detail. fleet_core traffic/mission.py의 AVOIDING과 같은 글
+AVOIDING = "AVOIDING"
+# 재발동 방지: 같은 목적지로 보는 거리, 실패 자리에서 이만큼 벗어나면 다시 받는다
+AVOID_SAME_TARGET_M = 0.05
+AVOID_RETRY_CLEAR_M = 0.30
+
+
 # ---- Pode 상태 기계 노드 PodeFsmNode ----
 class PodeFsmNode(Node):
     def __init__(self, **kwargs):
@@ -189,6 +196,10 @@ class PodeFsmNode(Node):
         self._avoid_nav_future = None
         self._latest_nav_path = None
         self._avoid_rejoin_warn_at = 0.0
+        self._avoid_ignored_at = 0.0
+        # 12-16 재발동 방지: 회피가 실패한 목적지와 자리. 같은 목적지로 가는 동안 그 자리 0.3 m 안에서는
+        # 회피 후보를 받지 않는다(관제 재시도는 같은 목적지의 새 goal이라 목적지로 가른다)
+        self._avoid_failed = None
         self._avoid_enabled = bool(get("avoidance_switch").value) and not no_motion
         self._avoid_timeout_s = float(get("avoidance_timeout_s").value)
         if self._avoid_timeout_s <= 0:
@@ -461,11 +472,23 @@ class PodeFsmNode(Node):
         if not self._avoid_enabled or not msg.detected or msg.obstacle_kind != 'object':
             return
         with self._lock:
-            if self._avoid is not None or not self._avoid_nav_selected:
+            if self._avoid is not None:
+                return
+            if not self._avoid_nav_selected:
+                self._avoid_ignored('drive selector has not accepted NAV')
                 return
             g = self._fsm._active
             if not isinstance(g, NavGoal):
+                self._avoid_ignored(f'active goal is {type(g).__name__}, not NavGoal')
                 return
+            if self._avoid_failed is not None:
+                target, spot = self._avoid_failed
+                pose = self._pose()
+                if (pose is not None and math.dist(target, g.target[:2]) <= AVOID_SAME_TARGET_M
+                        and math.dist(spot, pose[:2]) <= AVOID_RETRY_CLEAR_M):
+                    self._avoid_ignored('within 0.3 m of the last failed avoidance')
+                    return
+                self._avoid_failed = None
             rejoin = self._avoid_rejoin(msg.obstacle_map)
             if rejoin is None:
                 now = time.monotonic()
@@ -475,12 +498,21 @@ class PodeFsmNode(Node):
                 return
             future = self._drive_request('STOP')
             if future is None:
+                self._avoid_ignored('drive selector service is not ready')
                 return
             self._avoid = {'phase': 'stop', 'future': future, 'goal': g,
                            'seq': g.seq, 'session': str(uuid.uuid4()),
                            'rejoin': rejoin, 'since': time.monotonic()}
             self._avoid_nav_selected = False
             self.get_logger().info(f"avoidance requested for nav goal #{g.seq}")
+
+    def _avoid_ignored(self, reason):
+        """회피 후보(detected, object)를 받지 않은 이유를 2 s에 한 번 남긴다(진단용)."""
+        now = time.monotonic()
+        if now - self._avoid_ignored_at >= 2.0:
+            self.get_logger().warn(
+                f'avoidance candidate ignored: {reason} (state {self._fsm.state()})')
+            self._avoid_ignored_at = now
 
     def _on_avoid_state(self, msg):
         with self._lock:
@@ -565,6 +597,13 @@ class PodeFsmNode(Node):
                 self._run(self._fsm._goals.send(episode['goal'], now, here))
             elif self._fsm._active is episode['goal']:
                 self._run(self._fsm._end_active('NAV_ABORTED', stop=True))
+            if episode.get('outcome') == 'FAILED':
+                pose = self._pose()
+                if pose is not None:
+                    self._avoid_failed = (tuple(episode['goal'].target[:2]), tuple(pose[:2]))
+                    self.get_logger().info(
+                        f"avoidance failed at ({pose[0]:.2f}, {pose[1]:.2f}): no retry for this "
+                        f"target within {AVOID_RETRY_CLEAR_M} m")
         return True
 
     def _send_plans(self, sends) -> None:
@@ -906,6 +945,10 @@ class PodeFsmNode(Node):
                 msg.detail = text
             if self._start_note:
                 msg.detail = self._start_note
+            if self._avoid is not None:
+                # 회피 노드에 바퀴를 넘긴 동안(정지 확인부터 NAV로 되돌릴 때까지) 관제에 알린다.
+                # 관제는 RECOVERING 동안 정지 · 출발 감시를 멈추고, AVOIDING이면 회피 한도를 본다
+                msg.state, msg.detail = RECOVERING, AVOIDING
         seen = self._obstacle_ahead(pose) if state == RobotState.STATE_BLOCKED else None
         if seen is not None:
             msg.obstacle_x, msg.obstacle_y = float(seen[0]), float(seen[1])

@@ -17,6 +17,8 @@
 #   12-10 도구가 넘기는 MPPI_A3=g는 NAV_CTL=a3g와 같다(둘을 함께 주면 거절)
 #   전역 계획기는 NAV_PLANNER=navfn|smac2d start.sh ...  (smac2d는 운반 로봇만, nav2_smac_planner가 깔려 있어야)
 #   local costmap 팽창은 LOCAL_INFLATION=<cost_scaling_factor>,<inflation_radius> start.sh ...  (예: 100,0.0875)
+# LiDAR 회피(12-16, 기본 꺼짐)는 AVOID=observe|drive start.sh ...  (observe는 판단 로그만, 바퀴는 Nav2.
+#   drive는 회피 노드가 바퀴를 잡는다: 사람을 비운 시험장에서만. 청소 로봇 · NO_MOTION과는 함께 받지 않는다)
 # 동작 없음(설계 4.5)은 NO_MOTION=1 start.sh pode2 [X Y YAW]: pode_fsm만 띄우고 주행하지 않는다.
 #   자세를 안 주면 로봇별 주차 자리(v7 P-1~P-3)를 쓴다. stop.sh로 내린다.
 cd "$(dirname "$(readlink -f "$0")")" || exit 1
@@ -34,6 +36,7 @@ if [ -n "$nomo" ]; then
   [ -z "${PEER_ROBOTS:-}" ] || { echo "NO_MOTION=1 does not take PEER_ROBOTS (no Nav2, no wheels)"; exit 2; }
   [ -z "${NAV_CTL:-}${MPPI_A3:-}${NAV_PLANNER:-}${LOCAL_INFLATION:-}" ] ||
     { echo "NO_MOTION=1 does not take NAV_CTL/MPPI_A3/NAV_PLANNER/LOCAL_INFLATION (no Nav2, no wheels)"; exit 2; }
+  [ -z "${AVOID:-}" ] || [ "$AVOID" = off ] || { echo "NO_MOTION=1 does not take AVOID (no Nav2, no wheels)"; exit 2; }
   for v in DOCK_STUB FIXED_LINE_CHECK PLAN_KEEP CLEANER MPPI; do
     case ${!v:-} in ''|0) ;; *) echo "NO_MOTION=1 does not take $v (no Nav2, no wheels)"; exit 2 ;; esac
   done
@@ -130,6 +133,17 @@ fi
 if [ -n "$goal" ] && [ -n "$wall" ]; then
   echo "NAV_CTL=$navctl does not take CLEANER=1 (the cleaner drives no Nav2 goal)"; exit 2
 fi
+# AVOID는 observe면 회피 판단만, drive면 회피가 바퀴를 잡는다. 비었거나 off면 끈다. 그 밖의 값은 거절한다
+avoid=${AVOID:-off}
+case $avoid in
+  off) avoid= ;;
+  observe|drive) ;;
+  *) echo "bad AVOID: use observe or drive (or unset/off)"; exit 2 ;;
+esac
+# 회피는 Nav2 goal 다리에서만 쓴다(청소 로봇은 Nav2 goal로 달리지 않는다)
+if [ -n "$avoid" ] && [ -n "$wall" ]; then
+  echo "AVOID=$avoid does not take CLEANER=1 (the cleaner drives no Nav2 goal)"; exit 2
+fi
 nav=()
 [ -z "$goal" ] || nav=(--nav-ctl "$navctl")
 # NAV_PLANNER는 전역 계획기다. 비었거나 navfn이면 지금과 같고, smac2d면 GridBased를 Smac 2D로. 그 밖의 값은 거절한다
@@ -190,9 +204,10 @@ setsid bash -c 'echo $$ > logs/launch.pid
   [ -z "${10}" ] || extra+=(mppi_timed:=true)
   [ -z "${11}" ] || extra+=(loc_trust:="${11}")
   [ -z "${12}" ] || extra+=(goal_controller:="${12}")
+  [ -z "${13}" ] || extra+=(avoidance:="${13}")
   exec ros2 launch ./real_pode.launch.py \
   namespace:="$1" initial_x:="$2" initial_y:="$3" initial_yaw:="$4" "${extra[@]}"' \
-  _ "$1" "$2" "$3" "$4" "$peers" "$dock" "$nomo" "$keep" "$wall" "$mppi" "$loc" "$goal" \
+  _ "$1" "$2" "$3" "$4" "$peers" "$dock" "$nomo" "$keep" "$wall" "$mppi" "$loc" "$goal" "$avoid" \
   > "$log" 2>&1 < /dev/null 9>&- &
 child=$!
 for _ in $(seq 50); do [ -s logs/launch.pid ] && break; sleep 0.1; done
@@ -215,4 +230,38 @@ else
   echo "started (speed $speed m/s, group $(cat logs/launch.pid)), log $PWD/$log"
   [ -z "$goal" ] || echo "nav ctl $navctl: Nav2 goals start with $goal (FollowPathGoal stays selectable)"
   [ "$navctl" != tb ] || echo "nav ctl tb: FollowPathMPPI_G_settle_A3_e_f_g is loaded too; switch back with the controller selector topic"
+fi
+# 다 올라올 때까지 기다리며 알린다(Nav2 active, 시작 자리 확인). 최대 READY_TIMEOUT초(기본 240)
+# 기본은 터미널에서 직접 칠 때만 기다린다(robots.sh 등 ssh로 부르면 예전처럼 바로 끝남). WAIT_READY=1 · 0으로 강제
+# 기다리는 것만 하고 launch는 건드리지 않는다: 시간을 넘겨도 launch는 계속 돈다
+wait_ready=${WAIT_READY:-}
+[ -n "$wait_ready" ] || { [ -t 1 ] && wait_ready=1 || wait_ready=0; }
+if [ "$wait_ready" != 0 ] && [ -z "$nomo" ]; then
+  group=$(cat logs/launch.pid)
+  want_trust=1; [ "$loc" = false ] && want_trust=
+  nav_ok=; trust_ok=; started_at=$SECONDS; limit=${READY_TIMEOUT:-240}
+  echo "waiting for Nav2 (up to ${limit} s; Ctrl+C only stops this wait, not the robot)..."
+  while :; do
+    if [ -z "$nav_ok" ] && grep -q "Nav2 is active" "$log"; then
+      nav_ok=1; echo "  [$((SECONDS - started_at)) s] Nav2 is active"
+    fi
+    if [ -n "$want_trust" ] && [ -z "$trust_ok" ] && grep -q "start pose trusted" "$log"; then
+      trust_ok=1; echo "  [$((SECONDS - started_at)) s] $(grep -m1 -o 'start pose trusted.*' "$log")"
+    fi
+    if [ -n "$nav_ok" ] && { [ -z "$want_trust" ] || [ -n "$trust_ok" ]; }; then
+      echo "READY: pode is up ($((SECONDS - started_at)) s). Start the PC fleet now."; break
+    fi
+    if grep -qE "Caught exception in launch|process has died" "$log"; then
+      echo "NOT READY: launch error, see $PWD/$log"
+      grep -m3 -E "Caught exception in launch|process has died" "$log" | cut -c1-200; exit 1
+    fi
+    if ! pgrep -g "$group" > /dev/null; then
+      echo "NOT READY: launch exited, see $PWD/$log"; exit 1
+    fi
+    if [ $((SECONDS - started_at)) -ge "$limit" ]; then
+      echo "NOT READY after ${limit} s (Nav2 ${nav_ok:-no}, start pose ${trust_ok:-no}); still running, see $PWD/$log"
+      exit 1
+    fi
+    sleep 1
+  done
 fi

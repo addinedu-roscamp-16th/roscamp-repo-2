@@ -27,6 +27,8 @@ def _node(context):
             'AMR_ENABLE_MOTION': motion,
             'AMR_EXTERNAL_SELECTOR_READY': value('external_selector_ready'),
             'AMR_CMD_TOPIC': topic,
+            # 실물: 볼트 점을 지운 podeamr lidar_filtered_pub 출력
+            'AMR_SCAN_TOPIC': value('scan_topic'),
             'AMR_DEMO_ZONE_APPROVED': value('isolated_zone_approved'),
         },
     )]
@@ -38,6 +40,7 @@ def generate_launch_description():
         'enable_motion': '0', 'cmd_topic': 'cmd_vel_avoid',
         'external_selector_ready': 'false',
         'isolated_zone_approved': '0',
+        'scan_topic': 'scan_filtered',
     }
     return LaunchDescription([
         *(DeclareLaunchArgument(k, default_value=v) for k, v in defaults.items()),
