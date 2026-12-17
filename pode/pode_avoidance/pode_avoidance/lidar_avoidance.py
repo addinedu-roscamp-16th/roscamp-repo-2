@@ -1142,6 +1142,9 @@ class SensorFusion(Node):
                 self.request_replan('No feasible corridor')
                 return
             sign, magnitude, travel, k = choice
+            # 12-17: 무진행 감시는 움직이라고 한 뒤부터 센다. 서서 길 찾던 시간(Pi에서 15 s)은 빼고,
+            # 계획이 정해진 지금(탐색이 끝난 시각)을 기준점으로 다시 잡는다
+            self.reset_progress(x, y, yaw, time.monotonic())
             self.turn_start = yaw
             self.goal_yaw = normalize_angle(yaw+math.radians(sign*magnitude))
             self.goal_travel = travel
