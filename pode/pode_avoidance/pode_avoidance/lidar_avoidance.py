@@ -158,6 +158,18 @@ MAP_CONFIRM_SCANS = 3
 MAP_TF_WAIT_S = float(os.getenv('AMR_MAP_TF_WAIT_S', '0.5'))
 # 판단 시간 요약 로그 간격(s)
 TIMING_LOG_S = 5.0
+# ---- 통과 폭 문(12-17): 새 장애물 옆 틈이 넓으면 Nav2에 맡기고, 좁을 때만 바퀴를 달라고 한다 ----
+# 0이면 예전처럼 새 장애물이 가까우면 늘 요청한다
+WIDTH_GATE = os.getenv('AMR_WIDTH_GATE', '1') == '1'
+# 장애물 옆 틈(장애물 끝에서 바깥 경계까지)이 이 값 이하인 쪽만 있으면 좁다고 본다. Nav2 몸 폭 0.112 m + 여유
+NARROW_GAP_M = float(os.getenv('AMR_NARROW_GAP_M', '0.20'))
+WIDTH_CONFIRM_SCANS = 3     # 좁음이 연속으로 이만큼 스캔에서 보여야 요청한다
+GAP_DEPTH_M = 0.10          # 앞면만 보이는 장애물의 깊이를 이만큼으로 본다(틈을 재는 x 구간)
+GAP_SIDE_M = 0.35           # 장애물 끝에서 옆으로 이만큼까지 경계를 찾는다
+GAP_MIN_FREE_BEAMS = 2      # 경계가 없을 때 이만큼 빔이 옆 칸을 지나가야 열렸다고 본다
+GAP_MAP_RADIUS_M = 0.6      # 이 반경 안의 지도 벽 칸도 경계로 쓴다(라이다가 가린 벽)
+# 넓다고 넘기지 않았는데 장애물 앞에서 바퀴가 이만큼 서 있으면(Nav2가 못 지나감) 폭과 관계없이 요청한다
+STALL_HANDOFF_S = float(os.getenv('AMR_STALL_HANDOFF_S', '2.0'))
 # Only for the isolated one_pode scene. A real fleet zone grant must replace this.
 DEMO_ZONE_APPROVED = os.getenv('AMR_DEMO_ZONE_APPROVED', '0') == '1'
 
@@ -266,6 +278,68 @@ def cast_map_rays(scan, cells, resolution, origin, lidar):
     return residuals, unmapped_returns, uncertain
 
 
+def scan_rays_robot(scan):
+    """스캔 빔을 로봇 좌표(x 앞, y 왼쪽)로. (x, y, dx, dy, reach, hit) 배열.
+
+    로봇 점 = LIDAR - r (cos a, sin a) (라이다가 180° 돌아 달림, lidar_to_robot_angle과 같다).
+    reach는 반사점까지 거리, 무반사(+inf)나 최대 거리 너머는 inf, 못 쓰는 값은 nan.
+    """
+    r = np.asarray(scan.ranges, dtype=float)
+    raw = scan.angle_min + np.arange(r.size) * scan.angle_increment
+    dx, dy = -np.cos(raw), -np.sin(raw)
+    hit = np.isfinite(r) & (r >= scan.range_min) & (r <= scan.range_max)
+    through = np.isposinf(r) | (np.isfinite(r) & (r > scan.range_max))
+    reach = np.where(hit, r, np.where(through, np.inf, np.nan))
+    rr = np.where(hit, r, 0.0)
+    return LIDAR_X + rr * dx, LIDAR_Y + rr * dy, dx, dy, reach, hit
+
+
+def free_beams(rays, x0, x1, y0, y1, range_max):
+    """상자 [x0,x1]x[y0,y1]을 끝까지 지나간(그 너머에서 반사되거나 무반사) 빔 수."""
+    _, _, dx, dy, reach, _ = rays
+    with np.errstate(divide='ignore', invalid='ignore'):
+        tx0, tx1 = (x0 - LIDAR_X) / dx, (x1 - LIDAR_X) / dx
+        ty0, ty1 = (y0 - LIDAR_Y) / dy, (y1 - LIDAR_Y) / dy
+        t_in = np.maximum(np.minimum(tx0, tx1), np.minimum(ty0, ty1))
+        t_out = np.minimum(np.maximum(tx0, tx1), np.maximum(ty0, ty1))
+        crosses = np.isfinite(t_in) & np.isfinite(t_out) & (t_out > np.maximum(t_in, 0.0))
+        passed = crosses & (t_out <= range_max) & (reach >= t_out)
+    return int(np.count_nonzero(passed))
+
+
+def side_gaps(obstacle, boundary, rays=None, range_max=math.inf):
+    """새 장애물 좌우의 틈(m). 로봇 좌표, y 왼쪽 양수.
+
+    obstacle: 장애물 점 (N,2). boundary: 그 밖의 점(다른 반사점 · 지도 벽 칸) (M,2).
+    장애물의 x 구간(앞면부터 보이는 뒤 끝, 적어도 GAP_DEPTH_M)에서 장애물 끝 바깥으로
+    GAP_SIDE_M 안의 가장 가까운 경계까지를 그쪽 틈으로 본다. 경계가 없으면 빔이 그 칸을
+    지나갔는지로 'open'(inf) · 'unknown'(None)을 가른다.
+    돌려줌: {'left', 'right', 'passable'}. passable은 두 쪽 중 넓은 값, 둘 다 모르면 None.
+    """
+    obstacle = np.asarray(obstacle, dtype=float).reshape(-1, 2)
+    boundary = np.asarray(boundary, dtype=float).reshape(-1, 2)
+    x0 = float(obstacle[:, 0].min())
+    x1 = max(float(obstacle[:, 0].max()), x0 + GAP_DEPTH_M)
+    inside = boundary[(boundary[:, 0] >= x0) & (boundary[:, 0] <= x1)]
+    out = {}
+    for name, sign in (('left', 1.0), ('right', -1.0)):
+        edge = float((sign * obstacle[:, 1]).max())
+        lateral = sign * inside[:, 1] - edge
+        near = lateral[(lateral > 0.0) & (lateral <= GAP_SIDE_M)]
+        if near.size:
+            out[name] = float(near.min())
+            continue
+        if rays is None:
+            out[name] = None
+            continue
+        y0, y1 = sorted((sign * edge, sign * (edge + GAP_SIDE_M)))
+        out[name] = (math.inf if free_beams(rays, x0, x1, y0, y1, range_max) >= GAP_MIN_FREE_BEAMS
+                     else None)
+    known = [v for v in (out['left'], out['right']) if v is not None]
+    out['passable'] = max(known) if known else None
+    return out
+
+
 class SensorFusion(Node):
 
     def __init__(self):
@@ -355,6 +429,9 @@ class SensorFusion(Node):
             Odometry, ODOM_TOPIC, self.odom_callback, qos_profile_sensor_data,
             callback_group=self.sensor_group)
         self.static_map = None
+        self.map_occupied = np.zeros((0, 2))
+        self.width = self.new_width_track()
+        self.width_log_time = 0.0
         self.scan_reference_cache = None
         self.pending_new = None
         self.map_log_time = 0.0
@@ -398,6 +475,15 @@ class SensorFusion(Node):
         distances = cv2.distanceTransform(free, cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
         self.static_map = (msg.info, distances * msg.info.resolution,
                            msg.header.frame_id, cells)
+        # 통과 폭 문이 경계로 쓰는 벽 칸 가운데(지도 좌표)
+        rows, cols = np.nonzero(cells >= 65)
+        o = msg.info.origin
+        oyaw = math.atan2(2 * (o.orientation.w * o.orientation.z + o.orientation.x * o.orientation.y),
+                          1 - 2 * (o.orientation.y ** 2 + o.orientation.z ** 2))
+        lx, ly = (cols + 0.5) * msg.info.resolution, (rows + 0.5) * msg.info.resolution
+        self.map_occupied = np.column_stack((
+            o.position.x + math.cos(oyaw) * lx - math.sin(oyaw) * ly,
+            o.position.y + math.sin(oyaw) * lx + math.cos(oyaw) * ly))
         self.scan_reference_cache = None
         self.get_logger().info(f'[MAP READY] {msg.info.width}x{msg.info.height} '
                                f'resolution={msg.info.resolution:.3f} frame={msg.header.frame_id}')
@@ -545,6 +631,84 @@ class SensorFusion(Node):
             kind = 'fixed'
         return (kind, ratio, nearest, closest_point, lidar_pose,
                 max_run, max_open_run, baseline, protrusion_fraction)
+
+    # ---- 통과 폭 문 ----
+    @staticmethod
+    def new_width_track():
+        return {'scan': None, 'narrow': 0, 'gaps': None, 'verdict': None, 'stall_since': None,
+                'reason': None}
+
+    def obstacle_gaps(self, selected, scan):
+        """선택된 새 장애물의 좌우 틈. 지도나 TF가 없으면 None."""
+        reference = self.map_reference(scan)
+        if reference is None:
+            return None
+        _, residuals, baseline, unmapped, _, (lx, ly, yaw), _ = reference
+        rays = scan_rays_robot(scan)
+        x, y, _, _, _, hit = rays
+        cluster = selected['cluster']
+        # 지도보다 튀어나온 점만 장애물로 본다(벽에 붙은 상자면 벽 점은 경계가 된다)
+        own = [p['index'] for p in cluster
+               if p['index'] in unmapped or
+               residuals.get(p['index'], -math.inf) - baseline >= MAP_PROTRUSION_M]
+        if not own:
+            own = [p['index'] for p in cluster]
+        mask = np.zeros(len(scan.ranges), dtype=bool)
+        mask[own] = True
+        obstacle = np.column_stack((x[mask & hit], y[mask & hit]))
+        if not len(obstacle):
+            return None
+        others = np.column_stack((x[~mask & hit], y[~mask & hit]))
+        walls = self.map_occupied
+        if len(walls):
+            dxm, dym = walls[:, 0] - lx, walls[:, 1] - ly
+            close = dxm * dxm + dym * dym <= GAP_MAP_RADIUS_M ** 2
+            c, sn = math.cos(yaw), math.sin(yaw)
+            px = c * dxm[close] + sn * dym[close]
+            py = -sn * dxm[close] + c * dym[close]
+            others = np.vstack((others, np.column_stack((LIDAR_X - px, LIDAR_Y - py))))
+        return side_gaps(obstacle, others, rays, scan.range_max)
+
+    def width_gate(self, selected, scan, now):
+        """가까운 새 장애물에 바퀴를 달라고 할지. (요청, 이유)."""
+        if not WIDTH_GATE or not MAP_FILTER or 'map_match' not in selected:
+            return True, 'gate_off'
+        track = self.width
+        key = (scan.header.stamp.sec, scan.header.stamp.nanosec)
+        if key != track['scan']:
+            track['scan'] = key
+            gaps = self.obstacle_gaps(selected, scan)
+            track['gaps'] = gaps
+            passable = gaps['passable'] if gaps else None
+            verdict = ('unknown' if passable is None else
+                       'narrow' if passable <= NARROW_GAP_M else 'wide')
+            track['verdict'] = verdict
+            track['narrow'] = track['narrow'] + 1 if verdict == 'narrow' else 0
+        if self.is_stopped():
+            track['stall_since'] = track['stall_since'] or now
+        else:
+            track['stall_since'] = None
+        stall = now - track['stall_since'] if track['stall_since'] is not None else 0.0
+        if track['narrow'] >= WIDTH_CONFIRM_SCANS:
+            want, reason = True, 'narrow'
+        elif track['verdict'] == 'unknown':
+            want, reason = True, 'unknown'
+        elif stall >= STALL_HANDOFF_S:
+            want, reason = True, 'stalled'
+        else:
+            want, reason = False, track['verdict']
+        if reason != track['reason'] or now - self.width_log_time >= 1.0:
+            gaps = track['gaps'] or {}
+            def m(v):
+                return None if v is None else ('open' if v == math.inf else round(v, 3))
+            self.get_logger().info('[WIDTH GATE] ' + json.dumps({
+                'handoff': want, 'reason': reason, 'passable_m': m(gaps.get('passable')),
+                'left_m': m(gaps.get('left')), 'right_m': m(gaps.get('right')),
+                'narrow_scans': track['narrow'], 'stall_s': round(stall, 1),
+                'narrow_gap_m': NARROW_GAP_M}))
+            self.width_log_time = now
+        track['reason'] = reason
+        return want, reason
 
     def destroy_node(self):
         if self.decision_log is not None:
@@ -1547,6 +1711,7 @@ class SensorFusion(Node):
             self.publish_invalid_distance()
             self.publish_candidate()
             self.pending_new = None
+            self.width = self.new_width_track()
             # 최신 스캔에서 전방 장애물이 보이지 않으면 직진
             if self.person_stop_active:
                 self.publish_cmd(0.0, 0.0)
@@ -1730,6 +1895,7 @@ class SensorFusion(Node):
                 self.map_log_time = now
             if not new_candidates:
                 self.publish_candidate()
+                self.width = self.new_width_track()
             if uncertain_near or map_unknown:
                 self.publish_cmd(0.0, 0.0)
                 return
@@ -1800,7 +1966,13 @@ class SensorFusion(Node):
         obstacle_angle = selected_obstacle['angle']
         obstacle_distance = selected_obstacle['distance']
         gap = self.obstacle_body_gap(obstacle_angle, obstacle_distance)
-        self.publish_candidate(gap <= HANDOFF_DISTANCE, obstacle_angle, obstacle_distance)
+        want = False
+        if gap <= HANDOFF_DISTANCE and self.control_phase != 'STARTED':
+            # 12-17: 옆 틈이 넓으면 Nav2가 돌아가게 두고, 좁거나 모르거나 Nav2가 멈추면 요청한다
+            want, _ = self.width_gate(selected_obstacle, scan, now)
+        elif self.control_phase != 'STARTED':
+            self.width = self.new_width_track()
+        self.publish_candidate(want, obstacle_angle, obstacle_distance)
 
         # ==================================
         # 타깃 전환 여부 확인
