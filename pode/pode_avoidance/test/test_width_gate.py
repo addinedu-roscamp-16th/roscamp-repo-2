@@ -151,3 +151,13 @@ def test_obstacle_gaps_uses_map_walls_hidden_from_lidar():
     gaps = node.obstacle_gaps({'cluster': cluster}, scan)
     assert math.isclose(gaps['left'], 0.17, abs_tol=0.01)
     assert gaps['right'] == math.inf
+
+
+def test_log_marks_handoff_change():
+    logged = []
+    node = gate_node([0.12] * 5)
+    node.get_logger = lambda: types.SimpleNamespace(info=logged.append)
+    for k in range(la.WIDTH_CONFIRM_SCANS):
+        node.width_gate(SEL, scans(k), 100.0 + k * 0.1)
+    # 이유(narrow)는 그대로여도 요청이 바뀐 순간은 남긴다
+    assert len(logged) == 2 and '"handoff": true' in logged[-1] and '"changed": true' in logged[-1]

@@ -636,7 +636,7 @@ class SensorFusion(Node):
     @staticmethod
     def new_width_track():
         return {'scan': None, 'narrow': 0, 'gaps': None, 'verdict': None, 'stall_since': None,
-                'reason': None}
+                'reason': None, 'want': None}
 
     def obstacle_gaps(self, selected, scan):
         """선택된 새 장애물의 좌우 틈. 지도나 TF가 없으면 None."""
@@ -697,7 +697,8 @@ class SensorFusion(Node):
             want, reason = True, 'stalled'
         else:
             want, reason = False, track['verdict']
-        if reason != track['reason'] or now - self.width_log_time >= 1.0:
+        changed = reason != track['reason'] or want != track.get('want')
+        if changed or now - self.width_log_time >= 1.0:
             gaps = track['gaps'] or {}
             def m(v):
                 return None if v is None else ('open' if v == math.inf else round(v, 3))
@@ -705,9 +706,10 @@ class SensorFusion(Node):
                 'handoff': want, 'reason': reason, 'passable_m': m(gaps.get('passable')),
                 'left_m': m(gaps.get('left')), 'right_m': m(gaps.get('right')),
                 'narrow_scans': track['narrow'], 'stall_s': round(stall, 1),
-                'narrow_gap_m': NARROW_GAP_M}))
+                'narrow_gap_m': NARROW_GAP_M, 'changed': changed}))
             self.width_log_time = now
         track['reason'] = reason
+        track['want'] = want
         return want, reason
 
     def destroy_node(self):
@@ -1967,10 +1969,13 @@ class SensorFusion(Node):
         obstacle_distance = selected_obstacle['distance']
         gap = self.obstacle_body_gap(obstacle_angle, obstacle_distance)
         want = False
-        if gap <= HANDOFF_DISTANCE and self.control_phase != 'STARTED':
+        if self.control_phase == 'STARTED':
+            # 회피하는 동안 선 시간은 Nav2가 못 지나간 시간이 아니다. 끝나면 새로 센다
+            self.width['stall_since'] = None
+        elif gap <= HANDOFF_DISTANCE:
             # 12-17: 옆 틈이 넓으면 Nav2가 돌아가게 두고, 좁거나 모르거나 Nav2가 멈추면 요청한다
             want, _ = self.width_gate(selected_obstacle, scan, now)
-        elif self.control_phase != 'STARTED':
+        else:
             self.width = self.new_width_track()
         self.publish_candidate(want, obstacle_angle, obstacle_distance)
 
