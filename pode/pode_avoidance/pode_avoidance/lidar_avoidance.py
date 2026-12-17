@@ -194,6 +194,69 @@ def camera_x_to_angle(x_pixel, image_width):
     )
 
 
+def cast_map_rays(scan, cells, resolution, origin, lidar):
+    """카메라 시야 안 빔마다 지도 위로 광선을 쏴, 지도가 예상하는 거리와 측정 거리를 비교한다.
+
+    돌려주는 것: (residuals {빔: 예상 - 측정}, 지도에 없는 곳에서 돌아온 빔, 지도 밖·모르는 칸으로 나간 빔).
+    빔마다 0.5칸 간격으로 칸을 하나씩 보던 Python 반복(12-17 Pi에서 판단 1.2 ~ 1.9 s)을
+    numpy 배열 한 번으로 바꿨다. 간격 · 최대 거리 · 판정과 결과 값은 예전 반복과 같다.
+    """
+    origin_x, origin_y, origin_yaw = origin
+    lidar_x, lidar_y, yaw = lidar
+    height, width = cells.shape
+    max_range = min(scan.range_max, 2.0)
+    step = resolution / 2
+    travels = []
+    travel = scan.range_min
+    while travel <= max_range:          # 예전 반복과 같은 덧셈 순서로 거리 칸을 만든다
+        travels.append(travel)
+        travel += step
+    indices, observed, cos_h, sin_h = [], [], [], []
+    for index, value in enumerate(scan.ranges):
+        if not math.isfinite(value) or not scan.range_min <= value <= scan.range_max:
+            continue
+        raw_angle = scan.angle_min + index * scan.angle_increment
+        if abs(math.degrees(lidar_to_robot_angle(raw_angle))) > CAMERA_HALF_FOV_DEG:
+            continue
+        heading = yaw + raw_angle
+        indices.append(index)
+        observed.append(value)
+        cos_h.append(math.cos(heading))
+        sin_h.append(math.sin(heading))
+    residuals = {}
+    unmapped_returns = set()
+    uncertain = set()
+    if not indices:
+        return residuals, unmapped_returns, uncertain
+    if not travels:
+        unmapped_returns.update(i for i, v in zip(indices, observed) if v < max_range)
+        return residuals, unmapped_returns, uncertain
+    t = np.asarray(travels)[None, :]
+    x = lidar_x + t * np.asarray(cos_h)[:, None]
+    y = lidar_y + t * np.asarray(sin_h)[:, None]
+    dx, dy = x - origin_x, y - origin_y
+    co, so = math.cos(origin_yaw), math.sin(origin_yaw)
+    col = np.floor((co * dx + so * dy) / resolution)
+    row = np.floor((-so * dx + co * dy) / resolution)
+    inside = (row >= 0) & (row < height) & (col >= 0) & (col < width)
+    value = np.full(row.shape, -1, dtype=np.int16)
+    value[inside] = cells[row[inside].astype(np.intp), col[inside].astype(np.intp)]
+    left = ~inside | (value < 0)
+    occupied = value >= 65
+    event = left | occupied
+    first = np.argmax(event, axis=1)
+    hit = event[np.arange(len(indices)), first]
+    for beam, index in enumerate(indices):
+        if not hit[beam]:
+            if observed[beam] < max_range:
+                unmapped_returns.add(index)
+        elif occupied[beam, first[beam]]:
+            residuals[index] = travels[first[beam]] - observed[beam]
+        else:
+            uncertain.add(index)
+    return residuals, unmapped_returns, uncertain
+
+
 class SensorFusion(Node):
 
     def __init__(self):
@@ -368,38 +431,9 @@ class SensorFusion(Node):
                 return row, col
             return None
 
-        residuals = {}
-        unmapped_returns = set()
-        uncertain = set()
-        max_range = min(scan.range_max, 2.0)
-        step = info.resolution / 2
-        for index, observed in enumerate(scan.ranges):
-            if not math.isfinite(observed) or not scan.range_min <= observed <= scan.range_max:
-                continue
-            raw_angle = scan.angle_min + index * scan.angle_increment
-            if abs(math.degrees(lidar_to_robot_angle(raw_angle))) > CAMERA_HALF_FOV_DEG:
-                continue
-            heading = yaw + raw_angle
-            c, s = math.cos(heading), math.sin(heading)
-            predicted = None
-            left_known_map = False
-            travel = scan.range_min
-            while travel <= max_range:
-                cell = map_cell(translation.x + travel * c, translation.y + travel * s)
-                if cell is None or cells[cell] < 0:
-                    left_known_map = True
-                    break
-                if cells[cell] >= 65:
-                    predicted = travel
-                    break
-                travel += step
-            if predicted is not None:
-                residual = predicted - observed
-                residuals[index] = residual
-            elif left_known_map:
-                uncertain.add(index)
-            elif observed < max_range:
-                unmapped_returns.add(index)
+        residuals, unmapped_returns, uncertain = cast_map_rays(
+            scan, cells, info.resolution, (origin.position.x, origin.position.y, origin_yaw),
+            (translation.x, translation.y, yaw))
         smoothed = {}
         for index in residuals:
             nearby = [residuals[(index + offset) % len(scan.ranges)]

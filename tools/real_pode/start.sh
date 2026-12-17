@@ -231,3 +231,37 @@ else
   [ -z "$goal" ] || echo "nav ctl $navctl: Nav2 goals start with $goal (FollowPathGoal stays selectable)"
   [ "$navctl" != tb ] || echo "nav ctl tb: FollowPathMPPI_G_settle_A3_e_f_g is loaded too; switch back with the controller selector topic"
 fi
+# 다 올라올 때까지 기다리며 알린다(Nav2 active, 시작 자리 확인). 최대 READY_TIMEOUT초(기본 240)
+# 기본은 터미널에서 직접 칠 때만 기다린다(robots.sh 등 ssh로 부르면 예전처럼 바로 끝남). WAIT_READY=1 · 0으로 강제
+# 기다리는 것만 하고 launch는 건드리지 않는다: 시간을 넘겨도 launch는 계속 돈다
+wait_ready=${WAIT_READY:-}
+[ -n "$wait_ready" ] || { [ -t 1 ] && wait_ready=1 || wait_ready=0; }
+if [ "$wait_ready" != 0 ] && [ -z "$nomo" ]; then
+  group=$(cat logs/launch.pid)
+  want_trust=1; [ "$loc" = false ] && want_trust=
+  nav_ok=; trust_ok=; started_at=$SECONDS; limit=${READY_TIMEOUT:-240}
+  echo "waiting for Nav2 (up to ${limit} s; Ctrl+C only stops this wait, not the robot)..."
+  while :; do
+    if [ -z "$nav_ok" ] && grep -q "Nav2 is active" "$log"; then
+      nav_ok=1; echo "  [$((SECONDS - started_at)) s] Nav2 is active"
+    fi
+    if [ -n "$want_trust" ] && [ -z "$trust_ok" ] && grep -q "start pose trusted" "$log"; then
+      trust_ok=1; echo "  [$((SECONDS - started_at)) s] $(grep -m1 -o 'start pose trusted.*' "$log")"
+    fi
+    if [ -n "$nav_ok" ] && { [ -z "$want_trust" ] || [ -n "$trust_ok" ]; }; then
+      echo "READY: pode is up ($((SECONDS - started_at)) s). Start the PC fleet now."; break
+    fi
+    if grep -qE "Caught exception in launch|process has died" "$log"; then
+      echo "NOT READY: launch error, see $PWD/$log"
+      grep -m3 -E "Caught exception in launch|process has died" "$log" | cut -c1-200; exit 1
+    fi
+    if ! pgrep -g "$group" > /dev/null; then
+      echo "NOT READY: launch exited, see $PWD/$log"; exit 1
+    fi
+    if [ $((SECONDS - started_at)) -ge "$limit" ]; then
+      echo "NOT READY after ${limit} s (Nav2 ${nav_ok:-no}, start pose ${trust_ok:-no}); still running, see $PWD/$log"
+      exit 1
+    fi
+    sleep 1
+  done
+fi
