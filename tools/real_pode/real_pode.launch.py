@@ -1,5 +1,6 @@
 """실물 Pode 한 대를 /<namespace> 안에서 띄운다: 제조사 bringup, cmd_vel 감시, Nav2 + AMCL, pode_fsm,
-(avoidance:=observe|drive면) 볼트 거르기 · LiDAR 회피 노드 · 바퀴 선택기.
+(avoidance:=observe|drive면) 볼트 거르기 · LiDAR 회피 노드 · 바퀴 선택기
+(avoidance_host:=pc면 앞의 둘은 PC의 avoid_pc.sh가 띄운다).
 
 하나라도 끝나면 전체를 내린다(bringup이 모터를 끈다).
 """
@@ -30,6 +31,7 @@ from launch_ros.actions import Node, PushRosNamespace, SetParameter, SetRemap
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+from avoid_nodes import AVOID_HOSTS, avoidance_nodes  # noqa: E402
 from make_params import horizon_cap  # noqa: E402
 
 MAPS = HERE / "maps"
@@ -46,16 +48,7 @@ FSM_ARGS = ("namespace", "use_sim_time", "heartbeat_timeout_s", "through_control
 FIXED = {"use_sim_time": "false", "use_composition": "true",
          "through_controller_id": "FollowPathThrough"}
 FOLLOW_WALL = "FollowWall"  # 청소 로봇의 다섯째 controller(pode_follow_wall)
-# 볼트 거르기(팀원 코드 podeamr, 고치지 않음): 로봇에는 deploy.sh가 이 폴더로, PC에서는 저장소 자리를 쓴다
-BOLT_FILTER = "lidar_filtered_pub.py"
 AVOID_MODES = ("off", "observe", "drive")
-
-
-def _bolt_filter_path() -> Path:
-    for path in (HERE / BOLT_FILTER, HERE.parents[1] / "pode" / "podeamr" / BOLT_FILTER):
-        if path.is_file():
-            return path
-    raise FileNotFoundError(f"{BOLT_FILTER} not found next to the launch file; run deploy.sh again")
 
 
 def _avoidance_mode(context) -> str:
@@ -78,28 +71,21 @@ def _avoid_switch(context):
 
 def _avoidance(context):
     # ---- observe: 판단 로그만(Nav2가 cmd_vel로 달린다). drive: 선택기가 cmd_vel의 유일한 움직임 발행자 ----
+    # avoidance_host:=pc면 볼트 거르기와 회피 노드는 PC(avoid_pc.sh)가 띄우고, 로봇에는 선택기만 남는다
     mode = _avoidance_mode(context)
+    host = LaunchConfiguration("avoidance_host").perform(context).strip().lower()
+    if host not in AVOID_HOSTS:
+        raise ValueError(f"avoidance_host must be one of {', '.join(AVOID_HOSTS)}, not '{host}'")
     if mode == "off":
         return []
     ns = LaunchConfiguration("namespace").perform(context).strip("/")
     drive = mode == "drive"
-    out = [
-        LogInfo(msg=f"real_pode: avoidance {mode}"
-                    + (" (wheels: selector, isolated test zone)" if drive else " (no wheels)")),
-        ExecuteProcess(cmd=["python3", str(_bolt_filter_path()), "--ros-args",
-                            "-r", f"__ns:=/{ns}", "-r", f"/scan:=/{ns}/scan",
-                            "-r", f"/scan_filtered:=/{ns}/scan_filtered"],
-                       name="bolt_filter", output="screen"),
-        IncludeLaunchDescription(
-            PythonLaunchDescriptionSource(str(Path(get_package_share_directory("pode_avoidance"))
-                                              / "launch" / "lidar_avoidance.launch.py")),
-            launch_arguments={"namespace": ns, "use_sim_time": "false",
-                              "enable_motion": "1" if drive else "0",
-                              "external_selector_ready": "true" if drive else "false",
-                              # 허가 영역 검사가 아직 없다: drive는 사람을 비운 시험장에서만 쓴다
-                              "isolated_zone_approved": "1" if drive else "0",
-                              "scan_topic": "scan_filtered"}.items()),
-    ]
+    out = [LogInfo(msg=f"real_pode: avoidance {mode}"
+                       + (" (wheels: selector, isolated test zone)" if drive else " (no wheels)")
+                       + (f", avoidance node on the PC: run avoid_pc.sh {ns} {mode} there"
+                          if host == "pc" else ""))]
+    if host == "robot":
+        out += avoidance_nodes(ns, drive)
     if drive:
         out.append(Node(package="pode_avoidance", executable="drive_selector",
                         name="drive_selector", namespace=ns, output="screen",
@@ -205,6 +191,10 @@ def generate_launch_description():
                                           " 판단만 하게 띄운다(바퀴는 Nav2). drive면 Nav2를 cmd_vel_nav로,"
                                           " 회피 노드가 움직이고 선택기가 cmd_vel을 낸다(사람을 비운"
                                           " 시험장에서만: 허가 영역 검사가 없다)"),
+        DeclareLaunchArgument("avoidance_host", default_value="robot",
+                              description="robot(기본)이면 볼트 거르기와 회피 노드를 로봇에서 띄운다."
+                                          " pc면 로봇에는 선택기만 두고 둘은 PC의 avoid_pc.sh가"
+                                          " 띄운다(Pi 4에서 길 찾기가 너무 느려서)"),
         DeclareLaunchArgument("log_level", default_value="warn"),
         # ---- 제조사 bringup ----
         GroupAction([
