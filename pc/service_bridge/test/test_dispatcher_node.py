@@ -322,13 +322,14 @@ def test_boot_id_change_writes_one_alert(spin, pool, conn, seeded):
     new = uuid.uuid4().hex
     central.set_state("CONNECTING", boot_id=new)
     assert _until(lambda: _restart_alerts(conn), 3)
-    # LATCHED는 깊이 1이라 너무 빨리 바꾸면 가운데 값을 건너뛴다
-    # (진짜 central은 단계마다 시간이 걸림)
-    time.sleep(0.3)
+    # LATCHED는 깊이 1이라 너무 빨리 바꾸면 가운데 값을 건너뛴다(진짜 central은 단계마다 시간이 걸림).
+    # 정해진 시간만 쉬면 느린 CI에서 건너뛰므로, 브리지가 앞 단계를 본 뒤에 다음 단계를 낸다
+    assert _until(lambda: views[-1:] == ["CONNECTING"], 3), views
     central.set_state("SYNCING")
-    time.sleep(0.3)
+    assert _until(lambda: views[-1:] == ["SYNCING"], 3), views
     central.set_state("RUNNING")
-    time.sleep(1.5)
+    assert _until(lambda: views[-1:] == ["RUNNING"], 3), views
+    time.sleep(1.0)  # 알림이 더 생기지 않는지
     assert _restart_alerts(conn) == [("INFO", {"old_boot_id": old, "new_boot_id": new})]
     assert _until(lambda: views == ["RUNNING", "CONNECTING", "SYNCING", "RUNNING"], 3), views
 

@@ -97,13 +97,18 @@ def test_close_closes_shared_pool_once():
     assert closed == [1.0]
 
 
-def test_same_database_through_different_dsn_strings(test_db):
-    # (Review Focus 5) 문자열이 달라도(127.0.0.1 · localhost) 같은 DB면 참.
-    # 이 PC의 .pgpass는 127.0.0.1에만 있어 localhost 쪽은 비밀번호를 직접 넣는다
+def _by_address(dbname: str) -> str:
+    """IFP_PG_DSN과 같은 서버를 주소(hostaddr)로 가리키는 다른 문자열. 비밀번호도 직접 넣는다.
+    시험 서버 주소를 박지 않는다: 이 PC는 127.0.0.1:55432, CI는 postgres:5432(IFP_PG_DSN 그대로)."""
     with psycopg.connect(_dsn("postgres")) as c:
-        password = c.info.password
-    a = psycopg.conninfo.make_conninfo(DSN, dbname=test_db, host="127.0.0.1")
-    b = psycopg.conninfo.make_conninfo(DSN, dbname=test_db, host="localhost", password=password)
+        hostaddr, password = c.info.hostaddr, c.info.password
+    return psycopg.conninfo.make_conninfo(DSN, dbname=dbname, hostaddr=hostaddr, password=password)
+
+
+def test_same_database_through_different_dsn_strings(test_db):
+    # (Review Focus 5) 문자열이 달라도(이름 · 주소) 같은 DB면 참
+    a = _dsn(test_db)
+    b = _by_address(test_db)
     assert a != b
     assert db_identity(a)[2] == test_db
     assert same_database(a, b) is True
@@ -149,8 +154,7 @@ def main_mod(monkeypatch):
 def test_main_refuses_same_db(monkeypatch, test_db, main_mod):
     import rclpy
     monkeypatch.setenv("IPONIC_DB_DSN", _dsn(test_db))
-    monkeypatch.setenv("IPONIC_DB_DSN_TEST",
-                       psycopg.conninfo.make_conninfo(DSN, dbname=test_db, host="127.0.0.1"))
+    monkeypatch.setenv("IPONIC_DB_DSN_TEST", _by_address(test_db))
     with pytest.raises(SystemExit, match="같은 DB"):
         main_mod.main()
     assert main_mod.built == []
