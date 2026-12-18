@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# PC 한 곳에서 실물 Pode 한 대 시험을 다 띄운다(12-18). gnome-terminal 창 하나에 탭 8개로 연다:
+# PC 한 곳에서 실물 Pode 한 대 시험을 다 띄운다(12-18). gnome-terminal 창 하나에 탭 7개로 연다:
 #   tools/real_pode/run_all.sh pode1            # 로봇 start.sh부터 전부
 #   ROBOT=0 tools/real_pode/run_all.sh pode1    # 로봇은 이미 떠 있음: 나머지만
 #   tools/real_pode/run_all.sh pode1 stop       # 전부 내림(디스커버리 서버는 남김)
-# 탭: ds(디스커버리 서버, 이미 있으면 건너뜀) · robot(ssh start.sh) · camera(ssh ~/cam_tx.sh)
-#     · fleet(pc.launch.py) · avoid · person · dock · rviz
+# 탭: ds(디스커버리 서버, 이미 있으면 건너뜀) · robot(ssh start.sh) · fleet(pc.launch.py) · avoid · person · dock · rviz
+# 로봇 카메라 송출(~/cam_tx.sh)은 사람이 로봇에서 직접 켜고 끈다(이 스크립트는 건드리지 않음).
 # fleet 탭은 READY 뒤 Enter를 눌러야 뜬다(뜨자마자 주문이 나가 로봇이 출발). robot 말고는 모두 로봇이 READY(Nav2 active + start pose trusted)일 때까지 기다렸다가 뜬다.
 #   (관제가 먼저 뜨면 로봇 위치를 10 s 안에 못 받아 "바구니 확인 대기"에 걸린다)
 # 바꿀 값: ROBOT_HOST(pinky@192.168.0.11) DS(192.168.0.15:11811) START_POSE("0.12 0.103 1.5708")
@@ -21,8 +21,8 @@ repo=$(readlink -f ../..)
 ssh_robot() { ssh -o BatchMode=yes -o ConnectTimeout=5 "$host" "$@"; }
 
 if [ "${2:-}" = stop ]; then
-  echo "robot: camera, start.sh"
-  ssh_robot 'pkill -f "cam_tx.sh|gst-launch-1.0 libcamerasrc"; cd ~/nav2fleet_real && ./stop.sh'
+  echo "robot: start.sh (camera is yours to stop)"
+  ssh_robot 'cd ~/nav2fleet_real && ./stop.sh'
   echo "PC: fleet, avoid, person, dock, rviz"
   pkill -INT -f "iponic_bringup pc.launch.py|avoid_pc.launch.py|person_pc.sh $ns|dock_pc.sh $ns" 2>/dev/null
   sleep 3
@@ -72,7 +72,6 @@ if [ "$robot" = 1 ]; then
 else
   mk robot "echo 'ROBOT=0: robot already running'; exec bash"
 fi
-mk camera 'wait_ready; ssh -t "$host" "bash -lic ~/cam_tx.sh"; hold'
 # 관제는 뜨자마자 주문을 내므로(로봇이 바로 출발) Enter를 누를 때 띄운다
 mk fleet "env_pc; wait_ready; read -rp 'Enter = start fleet (robot starts the order right away) ' _; source tools/real_pode/pc_env.sh
 ros2 launch iponic_bringup pc.launch.py use_fake:=true use_sim_clock:=false fake_robots:=none robots:=$ns \\
@@ -83,8 +82,8 @@ mk dock 'env_pc; wait_ready; sleep 8; tools/real_pode/dock_pc.sh "$ns"; hold'   
 mk rviz 'env_pc; wait_ready; RVIZ_MODE=robots tools/real_pode/rviz_pc.sh "$ns"; hold'
 
 args=()
-for t in ds robot camera fleet avoid person dock rviz; do
+for t in ds robot fleet avoid person dock rviz; do
   args+=(--tab --title="$t" --command="bash $dir/$t.sh")
 done
 gnome-terminal --window "${args[@]}" 2>/dev/null
-echo "opened 8 tabs for $ns (robot $host, discovery $ds, scripts $dir). stop: tools/real_pode/run_all.sh $ns stop"
+echo "opened 7 tabs for $ns (robot $host, discovery $ds, scripts $dir). stop: tools/real_pode/run_all.sh $ns stop"
