@@ -7,14 +7,14 @@
 # 로봇 카메라 송출(~/cam_tx.sh)은 사람이 로봇에서 직접 켜고 끈다(이 스크립트는 건드리지 않음).
 # fleet 탭은 READY 뒤 Enter를 눌러야 뜬다(뜨자마자 주문이 나가 로봇이 출발). robot 말고는 모두 로봇이 READY(Nav2 active + start pose trusted)일 때까지 기다렸다가 뜬다.
 #   (관제가 먼저 뜨면 로봇 위치를 10 s 안에 못 받아 "바구니 확인 대기"에 걸린다)
-# 바꿀 값: ROBOT_HOST(pinky@192.168.0.11) DS(192.168.0.15:11811) START_POSE("0.12 0.103 1.5708")
+# 바꿀 값: ROBOT_HOST(pinky@192.168.2.11) DS(192.168.2.20:11811, PC 유선) START_POSE("0.12 0.103 1.5708")
 #          SCENARIO(real_one_orders). 로봇에 비밀번호 없이 ssh가 되어야 한다.
 set -u
 cd "$(dirname "$(readlink -f "$0")")" || exit 1
 ns=${1:-}
 [[ $ns =~ ^pode[1-3]$ ]] || { echo "usage: run_all.sh pode1|pode2|pode3 [stop]"; exit 2; }
-host=${ROBOT_HOST:-pinky@192.168.0.11}
-ds=${DS:-192.168.0.15:11811}
+host=${ROBOT_HOST:-pinky@192.168.2.11}
+ds=${DS:-192.168.2.20:11811}
 pose=${START_POSE:-0.12 0.103 1.5708}
 scenario=${SCENARIO:-real_one_orders}
 repo=$(readlink -f ../..)
