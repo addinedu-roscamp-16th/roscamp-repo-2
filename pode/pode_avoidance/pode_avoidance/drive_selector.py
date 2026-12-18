@@ -6,6 +6,7 @@ import rclpy
 from fleet_interfaces.srv import SetDriveSource
 from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
+from std_msgs.msg import Bool
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy
 
@@ -16,6 +17,11 @@ class DriveSelector(Node):
         self.declare_parameter('input_timeout_s', 0.3)
         self.declare_parameter('stopped_speed_mps', 0.005)
         self.declare_parameter('stopped_turn_rps', 0.02)
+        # 12-18 사람 정지: person_stop(PC person_detector)이 참이면 어느 소스든 0을 낸다.
+        # 소식이 person_stale_s 넘게 없으면 무시하고(달림) 노란 경고만 남긴다(사용자 결정).
+        self.declare_parameter('person_stale_s', 0.5)
+        self.person = (False, None)              # (마지막 값, 받은 시각)
+        self.person_state = 'NONE'               # NONE | CLEAR | STOP | STALE: 바뀔 때 로그
         self.source = 'STOP'
         self.session_id = ''
         self.last = {'NAV': (None, 0.0), 'AVOID': (None, 0.0)}
@@ -26,11 +32,30 @@ class DriveSelector(Node):
         self.create_subscription(Twist, 'cmd_vel_nav', lambda m: self._input('NAV', m), qos)
         self.create_subscription(Twist, 'cmd_vel_avoid', lambda m: self._input('AVOID', m), qos)
         self.create_subscription(Odometry, 'odom', self._odom, qos)
+        self.create_subscription(Bool, 'person_stop', self._person, qos)
         self.create_service(SetDriveSource, 'drive_source', self._set)
         self.create_timer(0.05, self._tick)
 
     def _input(self, source, msg):
         self.last[source] = (msg, time.monotonic())
+
+    def _person(self, msg):
+        self.person = (bool(msg.data), time.monotonic())
+
+    def _person_blocks(self):
+        value, at = self.person
+        if at is None or time.monotonic() - at > self.get_parameter('person_stale_s').value:
+            state = 'NONE' if at is None else 'STALE'
+            if state == 'STALE':
+                self.get_logger().warn('person_stop stale: ignored (driving without person stop)',
+                                       throttle_duration_sec=5.0)
+        else:
+            state = 'STOP' if value else 'CLEAR'
+        if state != self.person_state:
+            log = self.get_logger().warn if state in ('STOP', 'STALE') else self.get_logger().info
+            log(f'[PERSON GATE] {self.person_state} -> {state} source={self.source}')
+            self.person_state = state
+        return state == 'STOP'
 
     def _odom(self, msg):
         t = msg.twist.twist
@@ -70,8 +95,9 @@ class DriveSelector(Node):
 
     def _tick(self):
         msg, at = self.last.get(self.source, (None, 0.0))
+        person = self._person_blocks()          # 소스와 상관없이 매번 판정(상태 로그 유지)
         if (msg is None or time.monotonic() - at > self.get_parameter('input_timeout_s').value
-                or self.source == 'STOP'):
+                or self.source == 'STOP' or person):
             msg = Twist()
         self.pub.publish(msg)
 

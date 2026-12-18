@@ -18,5 +18,6 @@ setup(
     zip_safe=True,
     entry_points={"console_scripts": [
         f"camera_rx = {PACKAGE}.camera_rx:main",
+        f"person_detector = {PACKAGE}.person_detector:main",
     ]},
 )
