@@ -18,8 +18,9 @@ mkdir -p logs || exit 1
 log=logs/person_pc_$1_$(date +%H%M%S).log
 echo "person_pc: $1 udp $port, model $model, stop ${PERSON_STOP_M:-0.20} m, log $PWD/$log"
 trap 'kill 0' INT TERM EXIT
-# camera_rx는 GStreamer가 든 시스템 OpenCV를 써야 해서 venv 경로를 붙이지 않는다
-ros2 run pode_vision camera_rx --ros-args -r __ns:=/"$1" -p robot:="$1" -p udp_port:=$port 2>&1 | tee -a "$log" &
+# camera_rx는 GStreamer가 든 시스템 OpenCV(/usr/lib/python3)를 써야 한다. venv 경로를 붙이지 않고,
+# ~/.local의 pip opencv(GStreamer 없음)가 먼저 읽히지 않게 PYTHONNOUSERSITE=1 (12-18 실물: 4000을 못 열었음)
+PYTHONNOUSERSITE=1 ros2 run pode_vision camera_rx --ros-args -r __ns:=/"$1" -p robot:="$1" -p udp_port:=$port 2>&1 | tee -a "$log" &
 PYTHONPATH=$PYTHONPATH:$sp ros2 run pode_vision person_detector --ros-args -r __ns:=/"$1" \
   -p model:="$model" -p stop_distance_m:="${PERSON_STOP_M:-0.20}" 2>&1 | tee -a "$log" &
 wait
