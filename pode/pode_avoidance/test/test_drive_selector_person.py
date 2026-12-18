@@ -98,3 +98,16 @@ def test_avoid_again_needs_same_session(node):
     other = SetDriveSource.Request(request_id=str(uuid.uuid4()), source='AVOID', session_id='s2')
     assert node._set(same, SetDriveSource.Response()).accepted
     assert node._set(other, SetDriveSource.Response()).reason == 'NOT_STOPPED'
+
+
+def test_state_changes_across_log_levels_do_not_crash(node):
+    # 12-18 실물: CLEAR(info) → STALE(warn)에서 rclpy가 ValueError를 내며 선택기가 죽었다
+    node.person = (False, time.monotonic())
+    _out(node)
+    node.person = (False, time.monotonic() - 1.0)
+    _out(node)
+    node.person = (True, time.monotonic())
+    _out(node)
+    node.person = (False, time.monotonic())
+    _out(node)
+    assert node.person_state == 'CLEAR'

@@ -54,8 +54,12 @@ class DriveSelector(Node):
         else:
             state = 'STOP' if value else 'CLEAR'
         if state != self.person_state:
-            log = self.get_logger().warn if state in ('STOP', 'STALE') else self.get_logger().info
-            log(f'[PERSON GATE] {self.person_state} -> {state} source={self.source}')
+            text = f'[PERSON GATE] {self.person_state} -> {state} source={self.source}'
+            # rclpy는 한 호출 자리에서 등급(info/warn)을 바꾸면 ValueError로 노드가 죽는다(12-18 실물): 자리를 나눈다
+            if state in ('STOP', 'STALE'):
+                self.get_logger().warn(text)
+            else:
+                self.get_logger().info(text)
             self.person_state = state
         return state == 'STOP'
 
