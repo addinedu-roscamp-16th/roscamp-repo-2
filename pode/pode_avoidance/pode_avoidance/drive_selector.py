@@ -77,13 +77,19 @@ class DriveSelector(Node):
             response.stopped = stopped
             return response
         reason = ''
-        if request.source not in ('STOP', 'NAV', 'AVOID', 'DOCK'):
+        # 12-18: 지금과 같은 소스를 다시 청하면(응답을 못 받아 다시 묻는 경우) 바꾸지 않고 받았다고 답한다.
+        # AVOID는 같은 회피(session_id)일 때만.
+        same = (request.source == self.source and request.source != 'STOP'
+                and (request.source != 'AVOID' or request.session_id == self.session_id))
+        if same:
+            pass
+        elif request.source not in ('STOP', 'NAV', 'AVOID', 'DOCK'):
             reason = 'UNKNOWN_SOURCE'
         elif request.source != 'STOP' and (self.source != 'STOP' or not self._stopped()):
             reason = 'NOT_STOPPED'
         elif request.source == 'AVOID' and not request.session_id:
             reason = 'SESSION_REQUIRED'
-        if not reason:
+        if not reason and not same:
             self.source = request.source
             self.session_id = request.session_id if request.source == 'AVOID' else ''
             if request.source in self.last:

@@ -13,6 +13,10 @@ export NAV2FLEET_WS_SETUP=${NAV2FLEET_WS_SETUP:-$(readlink -f ../..)/install/set
 source ./pc_env.sh || exit 1
 ros2 pkg prefix pode_dock > /dev/null 2>&1 || { echo "pode_dock is not built in $NAV2FLEET_WS_SETUP"; exit 1; }
 params=$(ros2 pkg prefix pode_dock)/share/pode_dock/config/dock.yaml
+# 12-18: 앞서 띄운 것이 남아 있으면 서버가 둘이 된다(도킹 목표를 둘이 받음). 남은 것부터 내린다
+if pgrep -f "dock_server --ros-args -r __ns:=/$1|dock_relay.py $1" > /dev/null; then
+  echo "already running for $1 (run_all.sh $1 stop, or close the old terminal):"; pgrep -af "dock_server --ros-args -r __ns:=/$1|dock_relay.py $1" | cut -c1-120; exit 1
+fi
 mkdir -p logs || exit 1
 log=logs/dock_pc_$1_$(date +%H%M%S).log
 echo "dock_pc: $1, params $params, log $PWD/$log"

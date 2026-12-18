@@ -77,3 +77,24 @@ def test_dock_needs_stop_first(node):
     node._stopped = lambda: True
     res = node._set(_req('DOCK'), SetDriveSource.Response())   # source NAV에서 바로는 안 됨
     assert not res.accepted and res.reason == 'NOT_STOPPED'
+
+
+def test_same_source_again_is_accepted_without_change(node):
+    from fleet_interfaces.srv import SetDriveSource
+    node._stopped = lambda: False                      # 달리는 중에도
+    go = Twist()
+    node.last['NAV'] = (go, time.monotonic())
+    res = node._set(_req('NAV'), SetDriveSource.Response())   # 이미 NAV
+    assert res.accepted and node.source == 'NAV'
+    assert node.last['NAV'][0] is go                   # 입력을 지우지 않음
+
+
+def test_avoid_again_needs_same_session(node):
+    from fleet_interfaces.srv import SetDriveSource
+    import uuid
+    node.source, node.session_id = 'AVOID', 's1'
+    node._stopped = lambda: False
+    same = SetDriveSource.Request(request_id=str(uuid.uuid4()), source='AVOID', session_id='s1')
+    other = SetDriveSource.Request(request_id=str(uuid.uuid4()), source='AVOID', session_id='s2')
+    assert node._set(same, SetDriveSource.Response()).accepted
+    assert node._set(other, SetDriveSource.Response()).reason == 'NOT_STOPPED'

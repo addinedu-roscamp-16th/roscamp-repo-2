@@ -14,6 +14,10 @@ venv=${YOLO_VENV:-$HOME/venv/yolo_world}
 sp=$(ls -d "$venv"/lib/python3*/site-packages 2>/dev/null | head -1)
 [ -n "$sp" ] || { echo "no site-packages in $venv (set YOLO_VENV)"; exit 1; }
 model=${PERSON_MODEL:-$HOME/pode_models/yolo11n.pt}
+# 12-18: 앞서 띄운 것이 남아 있으면 서버가 둘이 된다(도킹 목표를 둘이 받음). 남은 것부터 내린다
+if pgrep -f "pode_vision camera_rx --ros-args -r __ns:=/$1|person_detector --ros-args -r __ns:=/$1" > /dev/null; then
+  echo "already running for $1 (run_all.sh $1 stop, or close the old terminal):"; pgrep -af "pode_vision camera_rx --ros-args -r __ns:=/$1|person_detector --ros-args -r __ns:=/$1" | cut -c1-120; exit 1
+fi
 mkdir -p logs || exit 1
 log=logs/person_pc_$1_$(date +%H%M%S).log
 echo "person_pc: $1 udp $port, model $model, stop ${PERSON_STOP_M:-0.20} m, log $PWD/$log"

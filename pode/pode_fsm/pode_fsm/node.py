@@ -94,6 +94,9 @@ AVOIDING = "AVOIDING"
 # 재발동 방지: 같은 목적지로 보는 거리, 실패 자리에서 이만큼 벗어나면 다시 받는다
 AVOID_SAME_TARGET_M = 0.05
 AVOID_RETRY_CLEAR_M = 0.30
+# 12-18 실물: 선택기가 NAV를 받았는데 응답이 와이파이 너머 디스커버리 지연으로 FSM에 오지 못해
+# ("failed to send response (timeout)") FSM이 끝없이 기다리며 회피를 꺼 두었다. 이 시간 안에 답이 없으면 다시 묻는다
+NAV_REQUEST_TIMEOUT_S = 2.0
 
 
 # ---- Pode 상태 기계 노드 PodeFsmNode ----
@@ -204,6 +207,7 @@ class PodeFsmNode(Node):
         self._avoid = None
         self._avoid_nav_selected = False
         self._avoid_nav_future = None
+        self._avoid_nav_sent_at = 0.0
         self._latest_nav_path = None
         self._avoid_rejoin_warn_at = 0.0
         self._avoid_ignored_at = 0.0
@@ -547,6 +551,13 @@ class PodeFsmNode(Node):
         if episode is None:
             if not self._avoid_nav_selected and self._avoid_nav_future is None:
                 self._avoid_nav_future = self._drive_request('NAV')
+                self._avoid_nav_sent_at = now
+            if (self._avoid_nav_future is not None and not self._avoid_nav_future.done()
+                    and now - self._avoid_nav_sent_at > NAV_REQUEST_TIMEOUT_S):
+                self.get_logger().warn(
+                    f"drive selector NAV answer not received in {NAV_REQUEST_TIMEOUT_S:.0f} s: asking again")
+                self._avoid_nav_future = None   # 다음 주기에 새 request_id로 다시 묻는다
+                return False
             if self._avoid_nav_future is not None and self._avoid_nav_future.done():
                 try:
                     self._avoid_nav_selected = bool(self._avoid_nav_future.result().accepted)
