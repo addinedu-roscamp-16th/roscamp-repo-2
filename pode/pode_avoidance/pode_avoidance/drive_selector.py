@@ -24,13 +24,15 @@ class DriveSelector(Node):
         self.person_state = 'NONE'               # NONE | CLEAR | STOP | STALE: 바뀔 때 로그
         self.source = 'STOP'
         self.session_id = ''
-        self.last = {'NAV': (None, 0.0), 'AVOID': (None, 0.0)}
+        # 12-18 DOCK: PC 도킹 중계(dock_relay)가 STOP → DOCK → STOP → NAV로 바꾼다. 입력은 cmd_vel_dock
+        self.last = {'NAV': (None, 0.0), 'AVOID': (None, 0.0), 'DOCK': (None, 0.0)}
         self.odom = None
         self.seen = {}
         qos = QoSProfile(depth=10, reliability=ReliabilityPolicy.RELIABLE)
         self.pub = self.create_publisher(Twist, 'cmd_vel', qos)
         self.create_subscription(Twist, 'cmd_vel_nav', lambda m: self._input('NAV', m), qos)
         self.create_subscription(Twist, 'cmd_vel_avoid', lambda m: self._input('AVOID', m), qos)
+        self.create_subscription(Twist, 'cmd_vel_dock', lambda m: self._input('DOCK', m), qos)
         self.create_subscription(Odometry, 'odom', self._odom, qos)
         self.create_subscription(Bool, 'person_stop', self._person, qos)
         self.create_service(SetDriveSource, 'drive_source', self._set)
@@ -75,7 +77,7 @@ class DriveSelector(Node):
             response.stopped = stopped
             return response
         reason = ''
-        if request.source not in ('STOP', 'NAV', 'AVOID'):
+        if request.source not in ('STOP', 'NAV', 'AVOID', 'DOCK'):
             reason = 'UNKNOWN_SOURCE'
         elif request.source != 'STOP' and (self.source != 'STOP' or not self._stopped()):
             reason = 'NOT_STOPPED'
@@ -84,7 +86,8 @@ class DriveSelector(Node):
         if not reason:
             self.source = request.source
             self.session_id = request.session_id if request.source == 'AVOID' else ''
-            self.last['NAV' if request.source == 'NAV' else 'AVOID'] = (None, 0.0)
+            if request.source in self.last:
+                self.last[request.source] = (None, 0.0)
             self.pub.publish(Twist())
         response.accepted = not bool(reason)
         response.reason = reason

@@ -48,3 +48,32 @@ def test_stale_true_is_ignored(node):
 def test_never_received_drives(node):
     assert _out(node) == 0.1
     assert node.person_state == 'NONE'
+
+
+def _req(source):
+    from fleet_interfaces.srv import SetDriveSource
+    import uuid
+    return SetDriveSource.Request(request_id=str(uuid.uuid4()), source=source, session_id='')
+
+
+def test_dock_source_drives_from_cmd_vel_dock(node):
+    from fleet_interfaces.srv import SetDriveSource
+    node.source = 'STOP'
+    node._stopped = lambda: True
+    node.pub.publish = lambda _m: None
+    assert node._set(_req('DOCK'), SetDriveSource.Response()).accepted
+    sent = []
+    node.pub.publish = sent.append
+    go = Twist()
+    go.linear.x = 0.05
+    node.last['DOCK'] = (go, time.monotonic())
+    node.last['NAV'] = (Twist(), time.monotonic())
+    node._tick()
+    assert sent[-1].linear.x == 0.05
+
+
+def test_dock_needs_stop_first(node):
+    from fleet_interfaces.srv import SetDriveSource
+    node._stopped = lambda: True
+    res = node._set(_req('DOCK'), SetDriveSource.Response())   # source NAV에서 바로는 안 됨
+    assert not res.accepted and res.reason == 'NOT_STOPPED'
