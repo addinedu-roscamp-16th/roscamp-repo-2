@@ -5,7 +5,7 @@
 #   tools/real_pode/run_all.sh pode1 stop       # 전부 내림(디스커버리 서버는 남김)
 # 탭: ds(디스커버리 서버, 이미 있으면 건너뜀) · robot(ssh start.sh) · camera(ssh ~/cam_tx.sh)
 #     · fleet(pc.launch.py) · avoid · person · dock · rviz
-# robot 말고는 모두 로봇이 READY(Nav2 active + start pose trusted)일 때까지 기다렸다가 뜬다.
+# fleet 탭은 READY 뒤 Enter를 눌러야 뜬다(뜨자마자 주문이 나가 로봇이 출발). robot 말고는 모두 로봇이 READY(Nav2 active + start pose trusted)일 때까지 기다렸다가 뜬다.
 #   (관제가 먼저 뜨면 로봇 위치를 10 s 안에 못 받아 "바구니 확인 대기"에 걸린다)
 # 바꿀 값: ROBOT_HOST(pinky@192.168.0.11) DS(192.168.0.15:11811) START_POSE("0.12 0.103 1.5708")
 #          SCENARIO(real_one_orders). 로봇에 비밀번호 없이 ssh가 되어야 한다.
@@ -73,7 +73,8 @@ else
   mk robot "echo 'ROBOT=0: robot already running'; exec bash"
 fi
 mk camera 'wait_ready; ssh -t "$host" "bash -lic ~/cam_tx.sh"; hold'
-mk fleet "env_pc; wait_ready; source tools/real_pode/pc_env.sh
+# 관제는 뜨자마자 주문을 내므로(로봇이 바로 출발) Enter를 누를 때 띄운다
+mk fleet "env_pc; wait_ready; read -rp 'Enter = start fleet (robot starts the order right away) ' _; source tools/real_pode/pc_env.sh
 ros2 launch iponic_bringup pc.launch.py use_fake:=true use_sim_clock:=false fake_robots:=none robots:=$ns \\
   map_file:=v7 scenario:=$scenario monitor:=false 2>&1 | tee ~/fleet_real_\$(date +%m%d_%H%M%S).log; hold"
 mk avoid 'env_pc; wait_ready; tools/real_pode/avoid_pc.sh "$ns" drive; hold'
