@@ -135,6 +135,25 @@ def log_of(caplog):
 
 
 @pytest.fixture(autouse=True)
+def bridge_log_dir(tmp_path, monkeypatch):
+    """브리지 로그 파일은 시험마다 임시 폴더에 쓴다 (~/iponic_logs/bridge를 어지럽히지 않게).
+    끝나면 로그 설정과 관련 로거 상태를 되돌려 다음 시험이 새 파일을 쓰게 한다."""
+    from service_bridge import logging_setup
+    d = tmp_path / "bridge_logs"
+    monkeypatch.setenv(logging_setup.ENV_DIR, str(d))
+    names = ("service_bridge", "uvicorn.error", "uvicorn.access", "psycopg")
+    saved = {n: (logging.getLogger(n).level, logging.getLogger(n).propagate,
+                 logging.getLogger(n).disabled) for n in names}
+    yield d
+    logging_setup._reset_for_tests()
+    for n, (level, propagate, disabled) in saved.items():
+        lg = logging.getLogger(n)
+        lg.setLevel(level)
+        lg.propagate = propagate
+        lg.disabled = disabled
+
+
+@pytest.fixture(autouse=True)
 def comm_dir(tmp_path, monkeypatch):
     """통신 로그는 시험마다 임시 폴더에 쓴다 (~/iponic_logs/comm을 어지럽히지 않게).
     CommLog는 만들 때 DEFAULT_DIR을 읽으므로 노드를 만들기 전에 바꿔 둔다."""

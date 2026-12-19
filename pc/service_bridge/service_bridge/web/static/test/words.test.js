@@ -66,6 +66,18 @@ test("words: 거절 까닭(detail)은 사유 글 뒤에 붙임", () => {
   eq(commandText({ phase: "done", reason: "", detail: "무엇이든" }), "처리됨");   // 거절일 때만 붙임
 });
 
+test("words: 늦음 글은 보내는 중 · 기다리는 중에만 (C-2)", () => {
+  eq(words.COMMAND_TEXT.slow, "응답이 늦습니다. 다시 누르지 말고 기다려 주세요");
+  eq(commandText({ phase: "sending", slow: true }), words.COMMAND_TEXT.slow);
+  eq(commandText({ phase: "waiting", slow: true }), words.COMMAND_TEXT.slow);
+  eq(commandText({ phase: "sending", slow: false }), "보내는 중…");
+  eq(commandText({ phase: "waiting" }), "보내는 중…");
+  eq(commandText({ phase: "accepted", slow: true }), "로봇 관제가 받음 · 결과 기다림");
+  eq(commandText({ phase: "done", slow: true }), "처리됨");
+  eq(commandText({ phase: "error", reason: "BUSY", slow: true }), "보내지 못함: BUSY");
+  eq(commandText({ phase: "rejected", reason: "ORDER_STATE", slow: true }), "거절: 상태가 맞지 않음(ORDER_STATE)");
+});
+
 test("words: 주문 503 SERVICE_PAUSED", () => {
   eq(rejectMessage(503, { code: "SERVICE_PAUSED" }, {}), { text: "운영 준비 중입니다.", action: "paused" });
   eq(noticeText({ kind: "SERVICE_PAUSED", message: "아무 말" }), SERVICE_PAUSED_TEXT);
@@ -161,8 +173,36 @@ test("words: [중단] 확인 글", () => {
   eq(words.ABORT_CHECK_TEXT, "팔이 멈추고 작업 구역이 빈 것을 눈으로 확인함");
   eq(words.ABORT_INTRO_TEXT(3), "담은 것 3개는 출고, 0개면 취소");
   ok(!/fleet|central|bridge|DB/i.test(words.ABORT_INTRO_TEXT(0)));
-  eq(words.ABORT_REJECT_TEXT.FORCE_NOT_HELD, "지금은 중단할 수 없는 상태입니다. 실행 안내의 손 정리를 따르세요");
-  eq(words.ABORT_REJECT_TEXT.FORCE_UNKNOWN_ORDER, words.ABORT_REJECT_TEXT.FORCE_NOT_HELD);
+  eq(words.ABORT_REJECT_TEXT.ORDER_STATE, "지금은 중단할 수 없는 상태입니다. 실행 안내의 손 정리를 따르세요");
+  eq(words.ABORT_REJECT_TEXT.NOT_FOUND, words.ABORT_REJECT_TEXT.ORDER_STATE);
+});
+
+test("words: [중단] 거절 글의 키는 실제로 오는 까닭만", () => {
+  // fleet 거절 ORDER_STATE · NOT_FOUND(fleet_core commands.py), 웹 접수 404 UNKNOWN_TRIP. 옛 FORCE_* 키는 오지 않음
+  eq(Object.keys(words.ABORT_REJECT_TEXT).sort(), ["NOT_FOUND", "ORDER_STATE", "UNKNOWN_TRIP"]);
+  eq(words.ABORT_REJECT_TEXT.UNKNOWN_TRIP, words.ABORT_REJECT_TEXT.ORDER_STATE);
+});
+
+test("words: 다음 할 일 표는 사례 파일과 같음", async () => {
+  const cases = await (await fetch("./next_step_cases.json")).json();
+  ok(Array.isArray(cases), "사례 파일은 목록");
+  eq(Object.keys(words.NEXT_STEP_TEXT).sort(), cases.map(c => c.key).sort());
+  for (const c of cases) {
+    eq(words.NEXT_STEP_TEXT[c.key], c.text, c.key);
+    ok(/^pc\/[\w/.]+\.py:\d+$/.test(c.source), `${c.key} 근거: ${c.source}`);
+  }
+});
+
+test("words: 다음 할 일 표에 원인이 여럿인 까닭 · 내부 말 없음", () => {
+  for (const k of Object.keys(words.NEXT_STEP_TEXT)) {
+    ok(/^[a-z_]+:[A-Z_]+$/.test(k), `키 모양: ${k}`);
+    ok(!/:(ORDER_STATE|NOT_READY|INVALID_REQUEST)$/.test(k), `원인이 여럿인 까닭: ${k}`);
+  }
+  for (const t of Object.values(words.NEXT_STEP_TEXT)) ok(!/fleet|central|DB|[A-Z_]{4,}/.test(t), t);
+  // 표에 없는 짝은 할 일 없음 · 거절 글은 그대로
+  eq(words.nextStepText("reinstate", "ORDER_STATE"), null);
+  eq(words.nextStepText("reinstate", ""), null);
+  eq(commandText({ phase: "rejected", command: "reinstate", reason: "ORDER_STATE", detail: "x" }), "거절: 상태가 맞지 않음(ORDER_STATE) · x");
 });
 
 test("words: 시험 화면 글 (TM-13)", () => {

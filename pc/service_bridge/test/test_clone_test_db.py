@@ -11,7 +11,7 @@ import pytest
 from conftest import _dsn
 from psycopg.types.json import Jsonb
 from service_bridge.core.intake import place_order
-from service_bridge.core.types import OrderLine, OrderRequest
+from service_bridge.core.types import OrderLine, OrderRequest, PlaceError
 from service_bridge.tools import clone_test_db
 from service_bridge.tools.clone_test_db import (
     cleanup,
@@ -239,7 +239,7 @@ def test_prepare_refuses_operating_db_without_normal_dsn(monkeypatch):
         prepare_test_orders.main(["--account", "1", "--items", "mentos:1"])
 
 
-def test_prepare_unknown_account_still_pauses(test_db, monkeypatch, capsys):
+def test_prepare_unknown_account_keeps_run(test_db, monkeypatch, capsys):
     from service_bridge.tools import prepare_test_orders
     dsn = _dsn(test_db)
     with psycopg.connect(dsn, autocommit=True) as c:
@@ -250,7 +250,7 @@ def test_prepare_unknown_account_still_pauses(test_db, monkeypatch, capsys):
     assert prepare_test_orders.main(["--account", "99999", "--items", "mentos:1"]) == 1
     assert "UNKNOWN_ACCOUNT" in capsys.readouterr().err
     with psycopg.connect(dsn, autocommit=True) as c:
-        assert c.execute("SELECT run_mode, updated_by FROM run_state").fetchone() == ("PAUSE", None)
+        assert c.execute("SELECT run_mode FROM run_state").fetchone()[0] == "RUN"   # 0건이면 바꾸지 않음 (B-1)
         assert c.execute("SELECT count(*) FROM admin_action").fetchone()[0] == 0
 
 
@@ -304,12 +304,13 @@ def test_prepare_number_is_unknown(test_db, monkeypatch, capsys):
     assert prepare_test_orders.main(["--account", str(seeded["account_id"]), "--items", "3:2"]) == 1
     cap = capsys.readouterr()
     assert "모르는 상품: 3. 쓸 수 있는 이름: " in cap.err
-    assert "prepare_test_orders: 작업 모드 정지" in cap.out   # 다른 길과 같은 줄 (M12)
+    assert "prepare_test_orders: 넣은 주문이 없어 작업 상태를 바꾸지 않음" in cap.out
+    assert "작업 모드 정지" not in cap.out
     assert _order_count(dsn) == 0
-    assert _run_mode(dsn) == "PAUSE"
+    assert _run_mode(dsn) == "RUN"
 
 
-def test_prepare_unknown_name_no_orders_still_pauses(test_db, monkeypatch, capsys):
+def test_prepare_unknown_name_no_orders_keeps_run(test_db, monkeypatch, capsys):
     from service_bridge.tools import prepare_test_orders
     dsn, seeded = _prep_env(test_db, monkeypatch)
     assert prepare_test_orders.main(
@@ -318,7 +319,155 @@ def test_prepare_unknown_name_no_orders_still_pauses(test_db, monkeypatch, capsy
     assert "모르는 상품: 초코" in err
     assert "mentos(미니멘토스 레인보우)" in err
     assert _order_count(dsn) == 0
+    assert _run_mode(dsn) == "RUN"
+
+
+# ---- 0건이면 정지로 바꾸지 않음, --keep-run, 오류 보고 (7회차 후속 B-1) ----
+def _conn(dsn):
+    return psycopg.connect(dsn, autocommit=True)
+
+
+def _items(conn, kind="mentos", qty=1):
+    pid = conn.execute("SELECT product_id FROM product WHERE kind = %s", (kind,)).fetchone()[0]
+    return (OrderLine(pid, qty),)
+
+
+def _fail_second_place(monkeypatch, exc):
+    """첫 place_order는 진짜로 부르고(커밋), 두 번째에서 exc를 올린다."""
+    from service_bridge.tools import prepare_test_orders as tool
+    real = tool.place_order
+    calls = []
+
+    def fake(*a, **k):
+        calls.append(1)
+        if len(calls) == 2:
+            raise exc
+        return real(*a, **k)
+    monkeypatch.setattr(tool, "place_order", fake)
+    return tool
+
+
+def test_prepare_zero_placed_does_not_pause(test_db, monkeypatch):
+    from service_bridge.tools import prepare_test_orders as tool
+    dsn, seeded = _prep_env(test_db, monkeypatch)
+    with _conn(dsn) as c:
+        res = tool.prepare(c, seeded["account_id"], _items(c, qty=9999), 2)   # 재고 없음 거절
+    assert len(res) == 1 and isinstance(res[0], PlaceError)
+    assert _run_mode(dsn) == "RUN"
+
+
+def test_prepare_exception_before_any_order_does_not_pause(test_db, monkeypatch):
+    from service_bridge.tools import prepare_test_orders as tool
+    dsn, seeded = _prep_env(test_db, monkeypatch)
+
+    def boom(*a, **k):
+        raise psycopg.OperationalError("boom")
+    monkeypatch.setattr(tool, "place_order", boom)
+    with _conn(dsn) as c, pytest.raises(psycopg.OperationalError, match="boom") as ei:
+        tool.prepare(c, seeded["account_id"], _items(c), 2)
+    assert ei.value.placed == 0 and ei.value.pause_outcome == "NONE"
+    assert _run_mode(dsn) == "RUN"
+
+
+def test_prepare_exception_after_one_order_pauses(test_db, monkeypatch):
+    dsn, seeded = _prep_env(test_db, monkeypatch)
+    tool = _fail_second_place(monkeypatch, psycopg.OperationalError("boom"))
+    with _conn(dsn) as c, pytest.raises(psycopg.OperationalError, match="boom") as ei:
+        tool.prepare(c, seeded["account_id"], _items(c), 2)
+    assert ei.value.placed == 1 and ei.value.pause_outcome == "PAUSED" and ei.value.pause_error is None
+    assert _order_count(dsn) == 1
     assert _run_mode(dsn) == "PAUSE"
+
+
+def test_main_db_error_after_one_order_prints_pause(test_db, monkeypatch, capsys):
+    dsn, seeded = _prep_env(test_db, monkeypatch)
+    tool = _fail_second_place(monkeypatch, psycopg.OperationalError("boom"))
+    assert tool.main(["--account", str(seeded["account_id"]), "--items", "mentos:1", "--count", "2"]) == 1
+    cap = capsys.readouterr()
+    assert "DB 오류로 멈춤: boom" in cap.err and "넣은 주문 1건" in cap.err
+    assert "prepare_test_orders: 작업 모드 정지" in cap.err
+    assert _run_mode(dsn) == "PAUSE"
+
+
+def test_main_keep_run_db_error_after_one_order_keeps_run(test_db, monkeypatch, capsys):
+    dsn, seeded = _prep_env(test_db, monkeypatch)
+    tool = _fail_second_place(monkeypatch, psycopg.OperationalError("boom"))
+    assert tool.main(["--account", str(seeded["account_id"]), "--items", "mentos:1", "--count", "2",
+                      "--keep-run"]) == 1
+    err = capsys.readouterr().err
+    assert "넣은 주문 1건" in err and "작업 상태 그대로(진행 중이면 바로 배정됨)" in err
+    assert "작업 모드 정지" not in err
+    assert _run_mode(dsn) == "RUN"
+
+
+def test_prepare_order_and_pause_both_fail_keeps_original(test_db, monkeypatch):
+    dsn, seeded = _prep_env(test_db, monkeypatch)
+    tool = _fail_second_place(monkeypatch, psycopg.OperationalError("boom"))
+
+    def bad_pause(conn):
+        raise psycopg.OperationalError("pause")
+    monkeypatch.setattr(tool, "_pause", bad_pause)
+    with _conn(dsn) as c, pytest.raises(psycopg.OperationalError, match="boom") as ei:
+        tool.prepare(c, seeded["account_id"], _items(c), 2)
+    e = ei.value
+    assert e.placed == 1 and e.pause_outcome == "FAILED" and "pause" in str(e.pause_error)
+    assert _run_mode(dsn) == "RUN"
+
+
+def test_main_order_and_pause_both_fail_prints_both(test_db, monkeypatch, capsys):
+    dsn, seeded = _prep_env(test_db, monkeypatch)
+    tool = _fail_second_place(monkeypatch, psycopg.OperationalError("boom"))
+
+    def bad_pause(conn):
+        raise psycopg.OperationalError("pause")
+    monkeypatch.setattr(tool, "_pause", bad_pause)
+    assert tool.main(["--account", str(seeded["account_id"]), "--items", "mentos:1", "--count", "2"]) == 1
+    cap = capsys.readouterr()
+    assert "DB 오류로 멈춤: boom" in cap.err and "넣은 주문 1건" in cap.err
+    assert "작업 모드 정지 실패: pause" in cap.err
+    assert "작업 모드 정지" not in cap.out and "prepare_test_orders: 작업 모드 정지\n" not in cap.err
+    assert _run_mode(dsn) == "RUN"
+
+
+def test_prepare_final_pause_failure_tags_pause_error(test_db, monkeypatch):
+    from service_bridge.tools import prepare_test_orders as tool
+    dsn, seeded = _prep_env(test_db, monkeypatch)
+
+    def bad_pause(conn):
+        raise psycopg.OperationalError("pause")
+    monkeypatch.setattr(tool, "_pause", bad_pause)
+    with _conn(dsn) as c, pytest.raises(psycopg.OperationalError, match="pause") as ei:
+        tool.prepare(c, seeded["account_id"], _items(c), 1)
+    assert ei.value.placed == 1 and ei.value.pause_outcome == "FAILED" and ei.value.pause_error is ei.value
+
+
+def test_prepare_keep_run_does_not_pause(test_db, monkeypatch):
+    from service_bridge.tools import prepare_test_orders as tool
+    dsn, seeded = _prep_env(test_db, monkeypatch)
+    with _conn(dsn) as c:
+        res = tool.prepare(c, seeded["account_id"], _items(c), 2, keep_run=True)
+    assert len(res) == 2 and _order_count(dsn) == 2
+    assert _run_mode(dsn) == "RUN"
+
+
+def test_main_unknown_product_does_not_pause(test_db, monkeypatch, capsys):
+    from service_bridge.tools import prepare_test_orders
+    dsn, seeded = _prep_env(test_db, monkeypatch)
+    assert prepare_test_orders.main(["--account", str(seeded["account_id"]), "--items", "없는상품:1"]) == 1
+    cap = capsys.readouterr()
+    assert "작업 모드 정지" not in cap.out + cap.err
+    assert _run_mode(dsn) == "RUN"
+
+
+def test_main_keep_run_prints_state_kept(test_db, monkeypatch, capsys):
+    from service_bridge.tools import prepare_test_orders
+    dsn, seeded = _prep_env(test_db, monkeypatch)
+    assert prepare_test_orders.main(
+        ["--account", str(seeded["account_id"]), "--items", "mentos:1", "--keep-run"]) == 0
+    out = capsys.readouterr().out
+    assert "prepare_test_orders: 작업 상태 그대로(진행 중이면 바로 배정됨)" in out
+    assert "작업 모드 정지" not in out
+    assert _run_mode(dsn) == "RUN"
 
 
 def test_parse_named_items_shape_errors():

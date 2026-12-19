@@ -240,7 +240,7 @@ def test_hello_logs_one_info_line_per_hello(pool, log_of):  # R-10
     assert "boot_id=b2 -> 새 세션" in lines[2] and lines[2].endswith("epoch 2")
 
 
-# ---- 브리지 기본 실행의 로그 설정 (C-08 Codex 검토) ----
+# ---- 브리지 기본 실행의 로그 설정 (C-08 Codex 검토, C-3) ----
 @pytest.fixture
 def clean_bridge_logger():
     import logging
@@ -253,31 +253,34 @@ def clean_bridge_logger():
 
 
 def test_main_logging_emits_hello_info_without_raising_level(pool, clean_bridge_logger,
-                                                              monkeypatch):
+                                                              monkeypatch, tmp_path):
     import io
     import logging
-    import logging.config
-    import uvicorn.config
-    # main.py가 rclpy를 불러오므로 ROS 없는 CI pytest 작업에서는 건너뜀(ros 작업의 colcon test에서 돎)
-    pytest.importorskip("rclpy")
-    from service_bridge.main import _setup_logging
+
+    import uvicorn
+    from fastapi import FastAPI
+    from service_bridge.logging_setup import setup_logging
     # 시험 환경(launch 플러그인)은 로거를 propagate=False로 만든다. 실제 브리지 프로세스에서는
     # 켜져 있으므로 그 상태로 맞춰 둔다
     monkeypatch.setattr(logging.getLogger("service_bridge.core.hello"), "propagate", True)
     monkeypatch.setattr(logging.getLogger(), "level", logging.WARNING)  # 기본 실행의 루트 수준
-    _setup_logging()
-    # uvicorn.Config 기본 설정(dictConfig)을 적용해도 그대로여야 한다
-    logging.config.dictConfig(uvicorn.config.LOGGING_CONFIG)
-    _setup_logging()  # 두 번 불러도 브리지 핸들러는 하나
+    setup_logging(str(tmp_path))
+    # 운영과 같은 uvicorn 설정(로그 설정을 건드리지 않음)을 만들어도 그대로여야 한다
+    uvicorn.Config(FastAPI(), log_config=None, access_log=False)
+    setup_logging(str(tmp_path))  # 두 번 불러도 브리지 핸들러는 하나씩
     # pytest 로그 잡기 핸들러(LogCaptureHandler)도 붙을 수 있어 브리지가 단 것만 센다
     ours = [h for h in clean_bridge_logger.handlers if getattr(h, "_bridge_handler", False)]
-    assert len(ours) == 1
+    files = [h for h in clean_bridge_logger.handlers if getattr(h, "_bridge_file_handler", False)]
+    assert len(ours) == 1 and len(files) == 1
     assert clean_bridge_logger.propagate is False
     buf = io.StringIO()
     ours[0].setStream(buf)
     apply_hello(pool, HelloIn("fleet", "b1"), D())
+    files[0].flush()
     out = buf.getvalue()
     assert "Hello 받음: fleet boot_id=b1" in out and "[INFO]" in out
+    text = (tmp_path / "bridge.log").read_text()
+    assert "Hello 받음: fleet boot_id=b1" in text and "[INFO]" in text
 
 
 # ---- 옛 세대 보류 알림 (C-01 ④) ----

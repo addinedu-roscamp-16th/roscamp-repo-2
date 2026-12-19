@@ -5,6 +5,8 @@ import datetime
 import logging
 import re
 import threading
+import time
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -584,6 +586,29 @@ def create_app(db: DbHolder,
             close.bind(None)
 
     app = FastAPI(title="iponic order intake", lifespan=lifespan)
+
+    # ---- 요청마다 한 줄 (C-3): 메서드 · 경로 · 상태 · 걸린 시간 [· 쓰기는 Idempotency-Key] ----
+    http_log = logging.getLogger("service_bridge.http")
+
+    @app.middleware("http")
+    async def _request_line(request: Request, call_next):
+        t0 = time.perf_counter()
+        status = 500
+        try:
+            response = await call_next(request)
+            status = response.status_code
+            return response
+        finally:
+            ms = (time.perf_counter() - t0) * 1000
+            line = f"{request.method} {request.url.path} {status} {ms:.1f}ms"
+            if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+                key = "-"
+                try:
+                    key = str(uuid.UUID(request.headers.get("Idempotency-Key", "")))
+                except ValueError:
+                    pass
+                line += f" key={key}"
+            http_log.info(line)
     app.state.robots = robots
     app.state.central = central
     app.state.run_mode = run_mode

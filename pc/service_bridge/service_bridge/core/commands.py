@@ -45,15 +45,22 @@ def _apply(conn: psycopg.Connection, rep: CommandIn) -> CommandOut:
 
     # FOR UPDATE로 같은 request_id 보고가 차례로 처리돼 IR-62 "한 번만 확정"이 지켜진다
     row = conn.execute(
-        "SELECT action_id, robot_id, final_result FROM admin_action "
+        "SELECT action_id, robot_id, final_result, action, created_at FROM admin_action "
         "WHERE request_id = %s FOR UPDATE", (rep.request_id,)).fetchone()
     if row is None:
         return _late(conn, rep, rep.target or None, "NOT_FOUND")
-    action_id, row_robot, cur = row
+    action_id, row_robot, cur, row_action, row_at = row
 
     # 표 1번 줄(NULL) · 2번 줄(UNCONFIRMED 뒤 끝 상태): 확정은 여기서 한 번뿐 (IR-62)
     if cur is None or (cur == "UNCONFIRMED" and rep.result in FINAL):
         write_final(conn, action_id, rep)
+        # P-5: [수동 출고 완료]가 받아들여지면 같은 트랜잭션에서 그 Pode의 열린 교환 실패 알림을 닫는다.
+        # 행 · 보고 둘 다 맞아야 하고, 로봇은 행의 robot_id다
+        if (rep.result == "ACCEPTED" and row_action == "MANUAL_SHIP"
+                and rep.command == "manual_ship" and rep.target == row_robot):
+            n = close_swap_failed(conn, row_robot, row_at)
+            if n:
+                log.info("manual_ship %s ACCEPTED: SWAP_FAILED %d건 닫음", row_robot, n)
         # TIMEOUT 알림은 fleet 몫(W-31)이라 여기서 내지 않음
         return CommandOut(True, "APPLIED")
 
@@ -80,6 +87,17 @@ def write_final(conn: psycopg.Connection, action_id: int, rep: CommandIn) -> Non
         "INSERT INTO ws_event (type, data) VALUES ('command_result', %s)",
         (Jsonb({"request_id": rep.request_id, "command": rep.command, "target": rep.target,
                 "result": rep.result, "reason": rep.reason, "detail": rep.detail}),))
+
+
+def close_swap_failed(conn: psycopg.Connection, robot_id: str, before) -> int:
+    """그 로봇의 열린 SWAP_FAILED 알림 가운데 명령 행이 생긴 시각(before)까지 열린 것을 닫고 닫은 행 수를
+    돌려준다. resolved_by는 NULL(자동 해결). 명령 뒤에 열린 교환 실패는 새 실패라 열어 둔다(설계 4-2,
+    검토 12-18 경미 1: 결과 모름 뒤 늦은 ACCEPTED). alert_resolved 사건은 DB 트리거가 낸다.
+    """
+    return conn.execute(
+        "UPDATE alert SET status='RESOLVED', resolved_at=now() "
+        "WHERE code='SWAP_FAILED' AND robot_id=%s AND status='OPEN' AND created_at <= %s",
+        (robot_id, before)).rowcount
 
 
 # ---- 늦은 결과 알림 ----

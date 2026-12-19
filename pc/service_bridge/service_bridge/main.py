@@ -14,6 +14,7 @@ from service_bridge.core.db import DbHolder, dsns_from_env, same_database
 from service_bridge.core.estop import EStopState
 from service_bridge.core.mode_switch import ModeSwitcher, SwitchPorts
 from service_bridge.core.run_mode import RunModeView
+from service_bridge.logging_setup import setup_logging
 from service_bridge.ros.bridge_node import BridgeNode
 from service_bridge.web.app import create_app
 
@@ -79,23 +80,6 @@ def _web_address() -> tuple[str, int]:
             int(os.environ.get("IPONIC_WEB_PORT", str(DEFAULT_WEB_PORT))))
 
 
-# ---- Python 로그 설정 ----
-def _setup_logging() -> None:
-    """`service_bridge` 로거를 INFO로 stderr에 내보낸다(여러 번 불려도 핸들러는 하나).
-
-    설정이 없으면 루트에 핸들러가 없어 WARNING 이상만 나가고 Hello · central 감시의 INFO가 버려진다.
-    ROS 로그와 눈으로 맞춰 읽히게 형식을 비슷하게 한다. propagate는 꺼서 중복 출력을 막는다.
-    """
-    lg = logging.getLogger("service_bridge")
-    lg.setLevel(logging.INFO)
-    lg.propagate = False
-    if not any(getattr(h, "_bridge_handler", False) for h in lg.handlers):
-        h = logging.StreamHandler()
-        h.setFormatter(logging.Formatter("[%(levelname)s] [%(asctime)s] [%(name)s]: %(message)s"))
-        h._bridge_handler = True
-        lg.addHandler(h)
-
-
 # ---- SIGTERM ----
 class _Terminated(Exception):
     pass
@@ -132,7 +116,7 @@ def _spin(executor: MultiThreadedExecutor) -> None:
 
 
 def main(args=None):
-    _setup_logging()
+    setup_logging()
     # rclpy보다 먼저: 켜지 않을 때는 아무것도 만들지 않는다
     dsns = dsns_from_env()
     _check_two_dbs(dsns)
@@ -153,7 +137,7 @@ def main(args=None):
         thread.start()
         host, port = _web_address()
         # 끝나면 돌아온다: 앱 lifespan이 WS를 닫고 LISTEN을 멈춘 뒤
-        uvicorn.Server(uvicorn.Config(app, host=host, port=port)).run()
+        uvicorn.Server(uvicorn.Config(app, host=host, port=port, log_config=None, access_log=False)).run()
     except (KeyboardInterrupt, _Terminated):
         # SIGINT는 KeyboardInterrupt, SIGTERM은 _Terminated로 (uvicorn이 다시 낸 신호)
         pass

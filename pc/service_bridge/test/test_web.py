@@ -1,6 +1,8 @@
 """웹: 주문 접수 API · 스냅샷 · WS · LISTEN 시험 (설계 5 · 7)."""
 import asyncio
 import json
+import logging
+import re
 import threading
 import time
 import uuid
@@ -620,6 +622,17 @@ def test_admin_command_replay_same_answer_wakes_once(client, conn, seeded):
     again = _cmd(client, seeded, key=key, trip_id=trip)
     assert again.status_code == 202
     assert again.json() == first.json()
+    assert client.wake_cmd.count == 1
+    assert _admin_actions(conn) == 1
+
+
+def test_admin_manual_ship_replay_same_answer_wakes_once(client, conn, seeded):
+    key = str(uuid.uuid4())
+    first = _cmd(client, seeded, command="manual_ship", key=key, robot_id="pode2")
+    again = _cmd(client, seeded, command="manual_ship", key=key, robot_id="pode2")
+    assert first.status_code == again.status_code == 202
+    assert again.json() == first.json()
+    assert first.json()["target"] == "pode2"
     assert client.wake_cmd.count == 1
     assert _admin_actions(conn) == 1
 
@@ -2232,3 +2245,53 @@ def test_close_confirm_run_mode_follows_estop(client, conn, seeded, active, want
     r = _close(client, seeded, f"/{cid}/confirm", alerts=[])
     assert r.status_code == 202, r.json()
     assert r.json()["run_mode"] == want
+
+
+# ---- 요청 줄 (C-3) ----
+def _http_lines(cap):
+    return [r.getMessage() for r in cap.records if r.name == "service_bridge.http"]
+
+
+def test_request_line_for_get(client, seeded, log_of):
+    with log_of("service_bridge.http", logging.INFO) as cap:
+        r = client.get("/api/snapshot", params={"view": "customer",
+                                                "account_id": seeded["accounts"]["tester"]})
+    assert r.status_code == 200
+    line, = _http_lines(cap)
+    assert line.startswith("GET /api/snapshot 200 ")
+    assert re.search(r"\d+\.\dms", line) and "key=" not in line
+
+
+def test_request_line_for_post_has_uuid_key(client, conn, seeded, log_of):
+    trip = _held(client, conn, seeded)
+    k = str(uuid.uuid4())
+    with log_of("service_bridge.http", logging.INFO) as cap:
+        r = _cmd(client, seeded, key=k, trip_id=trip)
+    assert r.status_code == 202
+    line, = _http_lines(cap)
+    assert "POST /api/admin/commands/force_partial 202 " in line
+    assert line.endswith(f" key={k}")
+
+
+def test_request_line_non_uuid_key_is_dash(client, conn, seeded, log_of):
+    trip = _held(client, conn, seeded)
+    with log_of("service_bridge.http", logging.INFO) as cap:
+        r = _cmd(client, seeded, key="abc", trip_id=trip)
+    assert r.status_code == 400
+    line, = _http_lines(cap)
+    assert " 400 " in line and line.endswith(" key=-")
+
+
+def test_request_line_on_unhandled_error_is_500(client, monkeypatch, log_of):
+    import service_bridge.web.app
+
+    def boom(*_a, **_k):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(service_bridge.web.app, "read_command", boom)
+    with log_of("service_bridge.http", logging.INFO) as cap:
+        r = TestClient(client.app, raise_server_exceptions=False).get(
+            f"/api/admin/commands/{uuid.uuid4()}")
+    assert r.status_code == 500
+    line, = _http_lines(cap)
+    assert "GET /api/admin/commands/" in line and " 500 " in line

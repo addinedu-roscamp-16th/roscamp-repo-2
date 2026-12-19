@@ -137,6 +137,7 @@ export function noticeText(notice) {
 export const COMMAND_TEXT = {
   sending: "보내는 중…", waiting: "보내는 중…", accepted: "로봇 관제가 받음 · 결과 기다림",
   done: "처리됨", unknown: "결과 모름 (확인 필요)",
+  slow: "응답이 늦습니다. 다시 누르지 말고 기다려 주세요",   // 보낸 뒤 5초가 지나도 결과 없음(C-2, sending · waiting에만)
 };
 export const REJECT_REASON_TEXT = {
   ORDER_STATE: "상태가 맞지 않음", NOT_FOUND: "운반 건 없음", NOT_IMPLEMENTED: "처리 없음",
@@ -163,10 +164,27 @@ export function adminErrorText(code) {
   return Object.hasOwn(ADMIN_ERROR_TEXT, code) ? `${ADMIN_ERROR_TEXT[code]}(${code})` : code;
 }
 
-// 결과 글 한 줄: entry = {phase, reason, detail}. 거절이면 fleet이 보낸 까닭 글(detail)이 있을 때 뒤에 붙임
+// 거절 뒤 다음에 할 일 (C-1 설계 4-3). 키 = "명령:거절 까닭". 원인이 하나로 정해지는 짝만 넣는다:
+// 그 명령이 그 까닭을 내는 곳이 코드에 한 곳이고, 사람이 할 일이 하나이며, 화면까지 그 코드 그대로 오는 짝.
+// ORDER_STATE · NOT_READY · INVALID_REQUEST · 빈 까닭은 원인이 여럿이라 넣지 않고, 글에 이미 할 일이 있는
+// NOT_STOPPED · LOCK_RELEASED · ESTOP도 넣지 않는다. 항목마다 근거(파일:줄)는 test/next_step_cases.json에 둔다.
+// 2026-12-17 코드로 확인한 짝 가운데 이 기준을 채우는 것이 없어 비어 있다
+export const NEXT_STEP_TEXT = {};
+export function nextStepText(command, reason) {
+  const k = `${command}:${reason}`;
+  return Object.hasOwn(NEXT_STEP_TEXT, k) ? NEXT_STEP_TEXT[k] : null;
+}
+
+// 결과 글 한 줄: entry = {command, phase, reason, detail, slow}. 보내는 중 · 기다리는 중에 slow면 늦음 글. 거절이면 fleet이 보낸 까닭 글(detail)이 있을 때 뒤에 붙이고,
+// 명령 · 까닭 짝이 다음 할 일 표에 있으면 맨 끝에 붙임
 export function commandText(entry) {
-  if (entry.phase === "rejected") return "거절: " + commandRejectText(entry.reason) + (entry.detail && entry.reason !== "ESTOP" ? ` · ${entry.detail}` : "");
+  if (entry.phase === "rejected") {
+    const next = nextStepText(entry.command, entry.reason);
+    return "거절: " + commandRejectText(entry.reason) + (entry.detail && entry.reason !== "ESTOP" ? ` · ${entry.detail}` : "")
+      + (next ? ` · ${next}` : "");
+  }
   if (entry.phase === "error") return `보내지 못함: ${adminErrorText(entry.reason)}`;
+  if ((entry.phase === "sending" || entry.phase === "waiting") && entry.slow === true) return COMMAND_TEXT.slow;
   return Object.hasOwn(COMMAND_TEXT, entry.phase) ? COMMAND_TEXT[entry.phase] : entry.phase;
 }
 
@@ -194,6 +212,8 @@ export function parseHolds(message) {
 export const MARK_MISSING_LABEL = "보충 불가";
 // [다시 투입] 창에 덧붙는 줄: 그 Pode에 끝나지 않은 보류 건이 있을 때만(admin/state.js reinstateBlockedByHold)
 export const REINSTATE_HOLD_LINE = "이 Pode에 끝나지 않은 보류 건이 있습니다. 그 건을 먼저 끝내야 다시 투입할 수 있습니다.";
+// [다시 투입] 버튼을 끈 까닭 한 줄(C-1). 같은 판단(reinstateBlockedByHold)으로 창의 보내기도 막을 때 창에 보임
+export const REINSTATE_HOLD_NOTE = "끝나지 않은 보류 건이 있어 다시 투입할 수 없음 · 보류 건을 먼저 처리하세요";
 
 export const CONFIRM_TEXT = {
   force_partial: {
@@ -493,11 +513,12 @@ export const ABORT_ERROR_TEXT = {
   CHECK: "팔이 멈추고 작업 구역이 빈 것을 확인해야 합니다.", STAGE: "멈춘 단계를 골라 주세요.",
   NOTE: "사유를 5글자 이상 적어 주세요.", NETWORK: "서버에 닿지 못했습니다. 같은 창에서 다시 보내세요.",
 };
+// [중단] 거절 · 오류 키는 실제로 오는 까닭만: fleet 거절 ORDER_STATE · NOT_FOUND(fleet_core commands.py의
+// FORCE_NOT_HELD · FORCE_UNKNOWN_ORDER가 이 값), 웹 접수에서 운반 건을 못 찾은 404 UNKNOWN_TRIP
 export const ABORT_REJECT_TEXT = {
-  ORDER_STATE: "지금은 중단할 수 없는 상태입니다. 실행 안내의 손 정리를 따르세요",   // 실제 사유 코드(fleet_core FORCE_NOT_HELD)
-  NOT_FOUND: "지금은 중단할 수 없는 상태입니다. 실행 안내의 손 정리를 따르세요",     // 실제 사유 코드(FORCE_UNKNOWN_ORDER)
-  FORCE_NOT_HELD: "지금은 중단할 수 없는 상태입니다. 실행 안내의 손 정리를 따르세요",
-  FORCE_UNKNOWN_ORDER: "지금은 중단할 수 없는 상태입니다. 실행 안내의 손 정리를 따르세요",
+  ORDER_STATE: "지금은 중단할 수 없는 상태입니다. 실행 안내의 손 정리를 따르세요",
+  NOT_FOUND: "지금은 중단할 수 없는 상태입니다. 실행 안내의 손 정리를 따르세요",
+  UNKNOWN_TRIP: "지금은 중단할 수 없는 상태입니다. 실행 안내의 손 정리를 따르세요",
 };
 
 // ---- 비상정지 (설계 6장). 화면 글에 내부 이름 · 전문 용어를 쓰지 않음 ----

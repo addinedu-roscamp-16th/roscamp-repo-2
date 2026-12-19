@@ -1,6 +1,6 @@
 // ---- 관리자 화면 상태 계산 (순수 함수: 받은 상태를 고치지 않음) ----
-import { adminStatusText, adminColumn, manualShipText, robotWord, productName, centralText, CENTRAL_TEXT, commandText, COMMAND_LABEL, RUN_MODE_BUTTON, PAUSE_CONFIRM_TEXT, holdReasonText, alertCodeText, alertBodyText, alertTimeText, LEDGER_TYPE_TEXT, LEDGER_REASON_TEXT, LEDGER_TEXT,
-  CONFIRM_TEXT, REINSTATE_HOLD_LINE, MARK_MISSING_LABEL, RESUME_FILL_TEXT, MARK_MISSING_TEXT, PAUSE_HEAD_TEXT, ARM_UNKNOWN_TEXT, pauseReasonText,
+import { adminStatusText, adminColumn, manualShipText, robotWord, productName, centralText, CENTRAL_TEXT, commandText, COMMAND_TEXT, COMMAND_LABEL, RUN_MODE_BUTTON, PAUSE_CONFIRM_TEXT, holdReasonText, alertCodeText, alertBodyText, alertTimeText, LEDGER_TYPE_TEXT, LEDGER_REASON_TEXT, LEDGER_TEXT,
+  CONFIRM_TEXT, REINSTATE_HOLD_LINE, REINSTATE_HOLD_NOTE, MARK_MISSING_LABEL, RESUME_FILL_TEXT, MARK_MISSING_TEXT, PAUSE_HEAD_TEXT, ARM_UNKNOWN_TEXT, pauseReasonText,
   OUTBOUND_REASONS, OUTBOUND_TEXT, outboundErrorText,
   SWITCH_BUTTON_LABEL, SWITCH_MODE_NAME, SWITCH_CONFIRM_TEXT, TEST_BANNER_TEXT, SWITCH_MISSING_TEXT, SWITCH_PHASE_TEXT,
   SWITCH_PHASE_OTHER_TEXT, SWITCH_CANCEL_ERROR_TEXT, SWITCH_CANCEL_CONFIRM_TEXT, SWITCHING_TEXT, SWITCH_ERROR_TEXT, SWITCH_UNAVAILABLE_TEXT,
@@ -10,6 +10,7 @@ import { adminStatusText, adminColumn, manualShipText, robotWord, productName, c
 
 // ---- 처음 상태 ----
 export const COMMAND_WAIT_MS = 30000;               // 이 시간 뒤에도 waiting이면 GET으로 한 번 확인
+export const COMMAND_SLOW_MS = 5000;                // 보내기 시작 뒤 이 시간에도 결과가 없으면 응답 늦음 안내(C-2)
 export const OUTBOUND_WAIT_MS = 30000;              // 반출 창이 뺀 수 반영을 이만큼 기다려도 안 되면 [다시 읽기]
 export const FAULT_RESOLVED_ARMS = ["arm_left", "arm_right"]; // 로봇 관제 fault_resolved가 받는 대상(contract.yaml)
 export const MANUAL_SHIP_ARM = "arm_ship";          // [수동 출고 완료]가 붙는 출고 팔 카드 키(명령 칸 키 · 본문 대상은 고른 Pode)
@@ -139,9 +140,34 @@ function setCommand(s, key, patch) {
   return { ...s, commands: { ...s.commands, [key]: { ...s.commands[key], ...patch } } };
 }
 
-export function startCommand(s, key, command, requestId, variant = null, sentMissing = null) {
+// startedAt: 보내기 시작한 때(늦음 타이머가 자기 시작인지 가림), slow: 5초가 지나도 결과가 없음(C-2)
+export function startCommand(s, key, command, requestId, variant = null, sentMissing = null, now = Date.now()) {
   return { ...s, commands: { ...s.commands, [key]: { requestId, command, variant: variant || null, phase: "sending", reason: "",
-    sentMissing: sentMissing || null } } };
+    sentMissing: sentMissing || null, startedAt: now, slow: false } } };
+}
+
+// ---- 응답 늦음 안내 (C-2, 설계 4-4) ----
+const inFlight = (c) => !!c && (c.phase === "sending" || c.phase === "waiting");
+
+// 늦음 타이머가 울림: 그 시작(요청 번호 · 시작 때)의 명령이 아직 결과 전일 때만 slow. 그 밖에는 s 그대로
+export function markCommandSlow(s, key, requestId, startedAt) {
+  const c = s.commands[key];
+  if (!inFlight(c) || c.requestId !== requestId || c.startedAt !== startedAt) return s;
+  return setCommand(s, key, { slow: true });
+}
+
+// 열린 확인 창의 늦음 글. 칸 병합으로 끝난 칸에도 slow가 남을 수 있어(결과가 202보다 먼저 옴) 단계를 꼭 봄
+export function dialogSlowText(s, key, requestId) {
+  const c = s.commands[key];
+  return inFlight(c) && c.requestId === requestId && c.slow === true ? COMMAND_TEXT.slow : null;
+}
+
+// startCommand 바로 뒤에 불러, 202를 기다리기 전에 늦음 타이머를 걸고 post를 한 번 부름(그 약속을 그대로 돌려줌).
+// 30초 확인 타이머(COMMAND_WAIT_MS)와 따로 돎. clock은 시험이 가짜 시계를 넣는 자리
+export function sendWithSlowMark({ get, key, requestId, post, onSlow, clock = globalThis }) {
+  const { startedAt } = get().commands[key];
+  clock.setTimeout(() => onSlow(markCommandSlow(get(), key, requestId, startedAt)), COMMAND_SLOW_MS);
+  return post();
 }
 
 // sending일 때만 바꾼다(결과 사건이 202보다 먼저 왔으면 그 결과를 지킴).
@@ -199,7 +225,7 @@ export function applyCommandCheck(s, key, view) {
 export function commandView(s, key, kind, status) {
   const zones = kind === "robot" && confirmClearable(s, key) ? isolationZones(s, key) : undefined;
   const buttons = kind === "trip" ? tripButtons(s, { tripId: key, status })
-    : reinstatable(s, key) ? [button("reinstate_empty"), button("reinstate_none")]
+    : reinstatable(s, key) ? reinstateButtons(s, key)
     : confirmClearable(s, key) ? [{ ...button("confirm_clear"), disabled: zones === null }]
     : FAULT_RESOLVED_ARMS.includes(key) && status === "ERROR"
       ? [s.estop && s.estop.active === true ? { ...button("fault_resolved"), disabled: true, note: ESTOP_TEXT.faultBlocked } : button("fault_resolved")]
@@ -213,6 +239,12 @@ export function commandView(s, key, kind, status) {
     buttonNotes: [...new Set(buttons.map(b => b.note).filter(Boolean))],   // 꺼진 버튼의 까닭(같은 글은 하나)
     text: c ? (manualShipLine(s, c) || commandText(c)) : null,
   };
+}
+
+// [다시 투입] 두 버튼. 되살린 보류가 남으면 fleet이 거절하므로 둘 다 끄고 까닭 한 줄(C-1)
+function reinstateButtons(s, key) {
+  const blocked = reinstateBlockedByHold(s, key);
+  return ["reinstate_empty", "reinstate_none"].map(k => blocked ? { ...button(k), disabled: true, note: REINSTATE_HOLD_NOTE } : button(k));
 }
 
 // [운행 복귀 확인] 대상: 오류(ERROR)로 격리된 Pode (서비스 제외 · 바구니 확인 대기는 위 reinstatable이 먼저)
@@ -332,6 +364,17 @@ function afterText(t, rows) {
 // (manager.py has_revived_hold). 치움 · 격리로 생긴 보류는 Pode 없이 버튼으로 끝내므로 막지 않음(사용자 12-11 (가))
 export function reinstateBlockedByHold(s, robotId) {
   return Object.values(s.trips).some(t => t.status === "HELD" && t.revived && t.robot_id === robotId);
+}
+
+// 확인 창 d({key, kind, target, requestId, sent})에서 보내기 직전에 막을지(C-1). 창을 연 뒤 보류가 생기면
+// 카드 버튼만 꺼지고 창은 열려 있으므로 다시 본다. 건너뛰는 것은 이 창이 이미 보낸 요청(같은 요청 번호)의
+// 재전송뿐이다. commandRetry는 칸의 단계만 보므로, 그것만 보면 이전 창의 망 오류가 새 창의 처음 보내기를 통과시킨다
+export function reinstateSendBlocked(s, d) {
+  if (!d || (d.kind !== "reinstate_empty" && d.kind !== "reinstate_none")) return false;
+  if (!reinstateBlockedByHold(s, d.key)) return false;
+  const c = s.commands[d.key];
+  const resend = !!d.sent && !!c && c.requestId === d.requestId;
+  return !resend;
 }
 
 // holdBlocked: [다시 투입] 창에서만 쓰는 뜻(보류 건 안내 줄을 덧붙임)
@@ -724,13 +767,13 @@ export function abortPayload(form, s) {
     confirm: { method: "button", stage: form.stage, note, arm: abortArms(s, form.tripId), statement: ABORT_STATEMENT } };
 }
 
-// 줄 옆 결과 글: 기존 관리 명령 결과(commands)와 같은 칸을 쓰되 중단할 수 없는 거절 둘은 화면 글로
+// 줄 옆 결과 글: 기존 관리 명령 결과(commands)와 같은 칸을 쓰되 중단할 수 없는 거절 · 오류(ABORT_REJECT_TEXT 키)는 화면 글로
 export function abortResultText(s, tripId) {
   const c = s.commands[abortKey(tripId)];
   if (!c) return null;
   if (c.phase === "rejected" || c.phase === "error") {
     const t = s.trips[tripId];
-    if ((c.reason === "ORDER_STATE" || c.reason === "FORCE_NOT_HELD") && t && t.hold_reason === "ESTOP") return ESTOP_TEXT.abortHeld;
+    if (c.reason === "ORDER_STATE" && t && t.hold_reason === "ESTOP") return ESTOP_TEXT.abortHeld;
     if (Object.hasOwn(ABORT_REJECT_TEXT, c.reason)) return ABORT_REJECT_TEXT[c.reason];
   }
   return commandText(c);
@@ -982,8 +1025,8 @@ export function estopPressView(s) {
 }
 
 // 해제 명령을 보내는 중으로 바꿈. 칸에 그때의 정지 값(stamp)을 적어 둠(나중에 새 정지인지 가림)
-export function startRelease(s, requestId) {
-  const n = startCommand(s, ESTOP_KEY, "estop_release", requestId);
+export function startRelease(s, requestId, now = Date.now()) {
+  const n = startCommand(s, ESTOP_KEY, "estop_release", requestId, null, null, now);
   return setCommand(n, ESTOP_KEY, { stamp: (s.estop && s.estop.stamp) || null });
 }
 

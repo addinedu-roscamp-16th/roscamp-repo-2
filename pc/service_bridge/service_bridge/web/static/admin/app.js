@@ -2,11 +2,11 @@
 import { readParams, openSource, makeUuid } from "../common/source.js";
 import { modeText, OUTBOUND_TEXT, OUTBOUND_REASONS, productName, SWITCH_PANEL_TEXT, SWITCH_CANCEL_BUTTON_LABEL,
   ABORT_BUTTON_LABEL, ABORT_STAGES, ABORT_CHECK_TEXT, ABORT_INTRO_TEXT, ABORT_DIALOG_TEXT, ABORT_ERROR_TEXT,
-  TEST_SCREEN_TEXT, TEST_ERROR_TEXT, LEDGER_TEXT, forceValueText, forceKeyText, ESTOP_TEXT } from "../common/words.js";
+  TEST_SCREEN_TEXT, TEST_ERROR_TEXT, LEDGER_TEXT, forceValueText, forceKeyText, ESTOP_TEXT, REINSTATE_HOLD_NOTE } from "../common/words.js";
 import { initialState, applyMessage, columns, robotCards, centralBadge,
-  startCommand, applyCommandReply, applyCommandCheck, commandView, commandRetry, commandsToCheck, COMMAND_WAIT_MS,
+  startCommand, applyCommandReply, applyCommandCheck, commandView, commandRetry, commandsToCheck, COMMAND_WAIT_MS, sendWithSlowMark, dialogSlowText,
   runModeButton, runModeBadge, runModeRequest, applyRunModeReply, alertItems,
-  confirmOf, reinstateBlockedByHold, isolationZones, markMissingForm, manualShipForm, canSend, sendPayload,
+  confirmOf, reinstateBlockedByHold, reinstateSendBlocked, isolationZones, markMissingForm, manualShipForm, canSend, sendPayload,
   outboundToOpen, outboundForm, outboundResult, outboundKey, OUTBOUND_WAIT_MS,
   closeView, outboundAllowed, closeStartSig, closeRequestKey, countPayload, keepDrafts, savedCountsFor, needsRefill, refillDraft, sentFields, settleSaved, unsavedRows, leaveWarning, stockText, recountWarning, confirmAlertRows, closeAlertRowView, closeErrorText, countRowState, RECOUNT_WARN_TEXT, COUNT_GUIDE_TEXT, closeConfirmText, confirmCountsOf, ledgerHidden, ledgerNote, ledgerCells, ledgerReply, ledgerVisible, CLOSE_REASONS, ALERT_RESOLUTIONS, CLOSE_START_CONFIRM,
   applyRole, modeButtons, systemModeRequest, applySystemModeReply, cancelRequest, applyCancelReply, switchView, testBanner,
@@ -71,6 +71,12 @@ function commandBox(key, target, status, head, card = null) {
     box.append(t);
   }
   return box;
+}
+
+// 확인 창의 응답 늦음 줄(C-2): 글이 없으면(null) 숨김. 판단은 state.js dialogSlowText
+function showSlow(id, text) {
+  $(id).hidden = !text;
+  $(id).textContent = text || "";
 }
 
 // ---- 확인 창: 열 때 키 하나, [보내기]를 다시 눌러도 같은 키, 닫았다 열면 새 키 ----
@@ -155,6 +161,7 @@ function refreshDialog() {
     for (const r of $("dlg-podes").querySelectorAll("input")) { r.disabled = dlg.locked; r.checked = r.value === dlg.pode; }
   }
   $("dlg-send").disabled = !canSend(form);
+  showSlow("dlg-slow", dialogSlowText(s, dlg.key, dlg.requestId));
 }
 
 async function checkCommand(key, requestId) {
@@ -182,6 +189,12 @@ async function sendCommand() {
   if (!canSend(form)) return;
   const d = dlg;
   const { key, command, kind, requestId } = d;
+  // [다시 투입]: 창을 연 뒤 되살린 보류가 생겼으면 보내지 않고 까닭을 보임(같은 창 · 같은 요청 번호의 재전송은 통과, C-1)
+  if (reinstateSendBlocked(s, d)) {
+    $("dlg-error").textContent = REINSTATE_HOLD_NOTE;
+    $("dlg-error").hidden = false;
+    return;
+  }
   // 본문 · 보낸 뒤 기대하는 못 담음 수는 처음 보낼 때 한 번 만들어 창에 둠(같은 키로 다시 보내도 그대로).
   // 기대하는 못 담음 수는 받아들여지면 반출 창이 씀
   d.sent = sendPayload(s, d, form, accountId);
@@ -191,7 +204,8 @@ async function sendCommand() {
   $("dlg-error").hidden = true;
   s = startCommand(s, key, command, requestId, kind === "mark_missing" ? "mark_missing" : d.sent.variant || null, d.sent.sentMissing);
   render();
-  const res = await source.postCommand(command, body, requestId);
+  const res = await sendWithSlowMark({ get: () => s, key, requestId, post: () => source.postCommand(command, body, requestId),
+    onSlow: (n) => { s = n; render(); } });
   d.sending = false;
   s = applyCommandReply(s, key, res.status, res.body);
   render();
@@ -462,6 +476,7 @@ function openAbort(tripId) {
   $("ab-send").textContent = ABORT_DIALOG_TEXT.send;
   $("ab-send").disabled = false;
   $("ab-error").hidden = true;
+  showSlow("ab-slow", null);
   $("ab").showModal();
 }
 function closeAbort() { ab = null; $("ab").close(); }
@@ -476,7 +491,8 @@ async function sendAbort() {
   $("ab-error").hidden = true;
   s = startCommand(s, d.key, "abort_trip", d.requestId);
   render();
-  const res = await source.postCommand("abort_trip", p, d.requestId);
+  const res = await sendWithSlowMark({ get: () => s, key: d.key, requestId: d.requestId,
+    post: () => source.postCommand("abort_trip", p, d.requestId), onSlow: (n) => { s = n; render(); } });
   d.sending = false;
   s = applyCommandReply(s, d.key, res.status, res.body);
   render();
@@ -599,6 +615,7 @@ function refreshTest() {
   pv.classList.toggle("dlg-error", !!v.error);
   for (const id of ["tf-key", "tf-value", "tf-value-pick"]) $(id).disabled = !!tf.sent;
   $("tf-send").disabled = !!v.error || tf.sending || !source || accountId === null;
+  showSlow("tf-slow", dialogSlowText(s, testKey(tf.robotId), tf.requestId));
 }
 
 async function sendTest() {
@@ -619,7 +636,8 @@ async function sendTest() {
   refreshTest();
   s = startCommand(s, key, d.sent.command, d.requestId);
   render();
-  const res = await source.postTest(d.sent.path, d.sent.body, d.requestId);
+  const res = await sendWithSlowMark({ get: () => s, key, requestId: d.requestId,
+    post: () => source.postTest(d.sent.path, d.sent.body, d.requestId), onSlow: (n) => { s = n; render(); } });
   d.sending = false;
   s = applyCommandReply(s, key, res.status, res.body);
   render();
@@ -1007,7 +1025,8 @@ async function onEstopReleaseClick() {
   const requestId = makeUuid(globalThis.crypto);
   s = startRelease(s, requestId);
   render();
-  const res = await source.postCommand("estop_release", { account_id: accountId }, requestId);
+  const res = await sendWithSlowMark({ get: () => s, key: ESTOP_KEY, requestId,
+    post: () => source.postCommand("estop_release", { account_id: accountId }, requestId), onSlow: (n) => { s = n; render(); } });
   s = applyCommandReply(s, ESTOP_KEY, res.status, res.body);
   render();
   if (res.status === 202) setTimeout(() => checkCommand(ESTOP_KEY, requestId), COMMAND_WAIT_MS);
@@ -1105,6 +1124,7 @@ function render() {
   }
 
   renderEstop();
+  if (ab) showSlow("ab-slow", dialogSlowText(s, ab.key, ab.requestId));   // [중단] 창은 갱신 함수가 없어 여기서
   renderModeSwitch();
   renderTest();
   refreshTest();     // 확인 창이 열려 있으면 새 로봇 줄로 지금 값을 다시 셈

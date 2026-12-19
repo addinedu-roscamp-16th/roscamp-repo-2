@@ -26,7 +26,7 @@ central 쪽 `SubmitTrip` 처리는 `pc/central`에 있습니다.
 | central | `ros2 run central central` (브리지와 함께, 또는 `board_trips_stub`(DB 없는 브리지 대역: 목록 · `Hello` · `ReportTrip` · `ReportCommand` · `ReportEvent`에 답하고, 새 central `boot_id`마다 `SetRunMode`를 한 번 보냄. 기본 `RUN`, `--run-mode PAUSE`로 바꿈. `/system/mode`는 `--mode TEST|NORMAL`로 정하고 기본은 TEST를 냄)과 함께. 목록 서비스와 `/system/mode`가 보여야 실행 중이 됨. 주의: `board_trips_stub`은 진짜 브리지와 같은 도메인에서 띄우지 말 것) |
 | 시험 DB 만들기 (이름이 `_test`로 끝날 때만) | `python -m service_bridge.tools.setup_db` |
 | 시험 모드 DB 복제 · 정리 (시험 전마다, 관리 계정) | `IPONIC_DB_DSN=service=ifp_test IPONIC_DB_DSN_TEST=service=ifp_mode_test python -m service_bridge.tools.clone_test_db` (운영 DB를 덤프해 시험 모드 DB를 지우고 다시 만든 뒤 진행 건을 취소 · 넘기기 대기 비움 · 열린 알림 닫음 · 정지. 덤프는 `IPONIC_PG_EXEC`(기본 `docker exec -i db-pg-1`) 안에서. 같은 DB · 진행 중 마감 · `_test`가 아닌 대상이면 멈춤. 안내: [시험 모드 실행 안내](../../docs/시험_모드_실행_안내.md)) |
-| 시험 주문 준비 (복제 뒤) | `IPONIC_DB_DSN_TEST=service=ifp_mode_test python -m service_bridge.tools.prepare_test_orders --account 1 --items mygummy:2,참붕어빵:1 [--count 2]` (상품은 코드나 이름, 주문 번호 `T-YYYYMMDD-NNNN`, 끝에 작업 모드 정지) |
+| 시험 주문 준비 (복제 뒤) | `IPONIC_DB_DSN_TEST=service=ifp_mode_test python -m service_bridge.tools.prepare_test_orders --account 1 --items mygummy:2,참붕어빵:1 [--count 2] [--keep-run]` (상품은 코드나 이름, 주문 번호 `T-YYYYMMDD-NNNN`, 1건 이상 넣으면 끝에 작업 모드 정지, 0건이면 그대로. `--keep-run`은 진행 중인 시험에 더 넣을 때만: 정지하지 않음) |
 | 시험 DB 확인 (tmux 브리지 창이 브리지 앞에 부름) | `python -m service_bridge.tools.check_db [--wait 15]` (붙으면 0, 아니면 1과 할 일: DB가 없으면 `setup_db`, 서버가 없으면 `docker compose`. 서버가 켜지는 중이면 `--wait`초까지 다시 해 봄) |
 | 주문 보내기 | `python -m service_bridge.tools.order --account 1 --items 3:2,5:1 [--key <UUID>] [--url http://localhost:8000]` (202면 0으로 끝남) |
 | WS 보기 | `python -m service_bridge.tools.ws_watch --account 1` 또는 `--admin` (한 줄에 메시지 하나, JSON) |
@@ -192,9 +192,22 @@ FLEET_DOMAIN_ID=79 FLEET_LOCAL=1 source tools/net/net_ds.sh && export IPONIC_DB_
 
 fleet의 `Hello`를 처리해 커밋하면 INFO 한 줄: `Hello 받음: <node> boot_id=<id> -> 첫 세션 | 같은 boot_id 다시 보냄 | 새 세션 (이전 boot_id=<id>, epoch <n>), epoch <n>`(뒤의 epoch가 fleet에 돌려준 값). 진행 중 건이 있어 보류하면 WARN(`fleet 재시작: …`)이 바로 앞에 붙습니다. 거절 · DB 오류는 이 줄 없이 ERROR만 남습니다.
 
-`bridge`는 시작할 때 `service_bridge` 로거를 INFO로 stderr에 내보냅니다(`[INFO] [시각] [로거]: 내용`, 이 로거만 설정하고 `propagate`는 끔). 이 설정이 없으면 INFO가 버려집니다.
+`bridge`는 시작할 때 `service_bridge`와 `uvicorn.error` 로거를 INFO로, `psycopg`(DB 연결 끊김 · 재연결 경고)를 WARNING부터 stderr와 로그 파일에 내보냅니다(형식은 아래 "로그 파일" 절, 이 세 로거만 설정하고 `propagate`는 끔). 이 설정이 없으면 INFO가 버려집니다.
 
 `늦은 보고 <사유>: …` WARN은 알림(`LATE_REPORT`)이 커밋된 뒤에만 한 번 찍히고 끝에 `알림 저장 event_id=LATE:<trip>:<epoch>:<n>`이 붙습니다. 알림 저장이 실패하면 WARN 없이 같은 (trip, epoch, n)으로 ERROR `보고 반영 실패`만 남습니다.
+
+## 로그 파일
+
+- 줄 모양: `2026-12-17 19:43:02.123 [INFO] [service_bridge.core.hello] 내용` (시각 밀리초까지 · 수준 · 로거 이름 · 내용). 같은 줄이 stderr에도 나갑니다.
+- 위치: `~/iponic_logs/bridge/bridge.log`. 자정에 새 파일로 바꾸고 지난 파일은 `bridge.log.YYYY-MM-DD`로 14개까지 보관합니다. 폴더는 환경 변수 `IPONIC_BRIDGE_LOG_DIR`로 바꿉니다(없으면 위 기본값).
+- 폴더를 만들거나 파일을 열지 못하면 stderr에 경고 한 줄만 남기고 파일 없이(stderr로만) 계속 돕니다.
+- 요청 줄: HTTP 요청마다 로거 `service_bridge.http`가 한 줄을 남깁니다. 읽기는 `GET /api/snapshot 200 3.2ms`, 쓰기(`POST` · `PUT` · `PATCH` · `DELETE`)는 `POST /api/admin/commands/manual_ship 202 12.3ms key=<Idempotency-Key>`입니다. 키가 UUID가 아니거나 없으면 `key=-`. 처리 중 예외가 나면 상태 500으로 한 줄을 남깁니다. uvicorn 기본 접속 로그는 끕니다(WebSocket은 이 줄에 없음).
+- ROS 쪽 줄(`ReportCommand APPLIED …` 등)은 이 파일이 아니라 `~/.ros/log`에 있습니다. 두 파일은 요청 번호(`Idempotency-Key` = `request_id`)로 잇습니다.
+  ```bash
+  grep <uuid> ~/iponic_logs/bridge/bridge.log* $(ls -t ~/.ros/log/python*_*.log | head -5)
+  ```
+  `~/.ros/log/latest`는 `ros2 launch` 실행 폴더라서, `python -m service_bridge.main`으로 띄운 브리지의 rclpy 줄은 `~/.ros/log/python_<pid>_<ms>.log`에 남습니다. `bridge.log`는 오늘 치뿐이고 지난 날은 `bridge.log.YYYY-MM-DD`이므로 `bridge.log*`로 함께 찾습니다.
+- 같은 PC에서 브리지를 둘 띄우면 둘째에는 따로 `IPONIC_BRIDGE_LOG_DIR`을 줍니다. 둘이 같은 `bridge.log`를 쓰면 자정 파일 교체 때 한쪽 기록이 사라질 수 있습니다.
 
 ## 작업 모드 (로드맵 #9)
 
