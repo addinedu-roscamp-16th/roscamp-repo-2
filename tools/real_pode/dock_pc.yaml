@@ -1,0 +1,7 @@
+# dock_pc.sh가 pode_dock config/dock.yaml 위에 덮어쓰는 실물 값(12-19). dock.yaml은 바꾸지 않는다.
+/**:
+  ros__parameters:
+    # 0.3 → 0.7 s. 5 GHz에서도 영상 간격이 15 s에 한 번꼴로 0.3 s를 넘어(최대 313 ms)
+    # 작업대 도킹이 3번 모두 CAMERA_LOST로 실패했다. 대가: 영상이 끊긴 동안 최대 0.7 s 묵은 영상으로
+    # 움직인다(직진 상한 0.03 m/s면 약 2 cm). 마커를 놓쳤다고 보는 시간도 같이 0.7 s가 된다.
+    image_timeout_s: 0.7

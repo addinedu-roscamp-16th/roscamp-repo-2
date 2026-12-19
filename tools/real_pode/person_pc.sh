@@ -2,7 +2,7 @@
 # PC에서 로봇 한 대의 영상 받기(camera_rx) + 사람 정지 판단(person_detector)을 띄운다(Ctrl+C로 내린다):
 #   DISCOVERY_SERVER=192.168.0.15:11811 tools/real_pode/person_pc.sh pode1
 # 로봇 카메라 송출(UDP)은 따로 켜 둔다. 바퀴는 로봇의 drive_selector가 person_stop을 보고 막는다.
-# YOLO는 ~/venv/yolo_world의 ultralytics/torch를 쓴다(YOLO_VENV로 바꿈). 모델은 PERSON_MODEL(기본 ~/pode_models/yolo11n.pt).
+# YOLO는 ~/venv/yolo_world의 ultralytics/torch를 쓴다(YOLO_VENV로 바꿈). 모델은 PERSON_MODEL(기본 dev 학습 모델 pode/podeamr/models/best.pt: person · amr_pode · cart, 12-19. 전에는 ~/pode_models/yolo11n.pt).
 # 멈춤 거리는 PERSON_STOP_M(기본 0.20, 라이다 중심 기준). 기록은 tools/real_pode/logs/person_pc_<ns>_*.log
 cd "$(dirname "$(readlink -f "$0")")" || exit 1
 [ $# -eq 1 ] || { echo "usage: person_pc.sh NAMESPACE"; exit 2; }
@@ -13,7 +13,7 @@ ros2 pkg prefix pode_vision > /dev/null 2>&1 || { echo "pode_vision is not built
 venv=${YOLO_VENV:-$HOME/venv/yolo_world}
 sp=$(ls -d "$venv"/lib/python3*/site-packages 2>/dev/null | head -1)
 [ -n "$sp" ] || { echo "no site-packages in $venv (set YOLO_VENV)"; exit 1; }
-model=${PERSON_MODEL:-$HOME/pode_models/yolo11n.pt}
+model=${PERSON_MODEL:-$(readlink -f ../..)/pode/podeamr/models/best.pt}
 # 12-18: 앞서 띄운 것이 남아 있으면 서버가 둘이 된다(도킹 목표를 둘이 받음). 남은 것부터 내린다
 if pgrep -f "pode_vision camera_rx --ros-args -r __ns:=/$1|person_detector --ros-args -r __ns:=/$1" > /dev/null; then
   echo "already running for $1 (run_all.sh $1 stop, or close the old terminal):"; pgrep -af "pode_vision camera_rx --ros-args -r __ns:=/$1|person_detector --ros-args -r __ns:=/$1" | cut -c1-120; exit 1
