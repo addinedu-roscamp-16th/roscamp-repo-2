@@ -6,7 +6,7 @@
 #   - 단계 표시 줄 [PHONY_STAGE] EMPTY_PICKED / EMPTY_PLACED 추가 (PC 노드가 holding · put_empty_done을 정함).
 #   - KeyboardInterrupt(PC의 취소 = Ctrl-C)에도 mc.stop()을 부르도록 except를 BaseException으로.
 #
-# 주의 (원본 그대로라 남은 것): AMR_PLACE에서 그리퍼를 연 뒤 팔이 그 자리에 있다.
+# 2026-12-18: 놓기 전후에 AMR_SAFE(Pode 놓는 자리 바로 위)를 거친다. 놓은 뒤 팔은 AMR_SAFE에 있다.
 #   Pode가 떠나기 전에 팔이 비켜야 하는지(SH-T7)는 포니 담당 · 관제와 정할 일이라 동작을 더하지 않았다.
 #
 # 이 파일은 PC에서 import하지 않는다. Pi의 python으로만 실행된다 (pymycobot 필요).
@@ -52,6 +52,7 @@ SAFE_ANGLES = PARAMS["safe_angles"]
 PICK_NAME = PARAMS["pick_name"]
 PICK_ANGLES = PARAMS["pick_angles"]
 AMR_PLACE_ANGLES = PARAMS["amr_place_angles"]
+AMR_SAFE_ANGLES = PARAMS.get("amr_safe_angles")   # Pode 놓는 자리 바로 위. 없으면(옛 호출) 거치지 않음
 
 
 def read_angles(mc, retries=5):
@@ -175,14 +176,22 @@ def main():
         step = f"MOVE_{SAFE_NAME}_LIFT"                     # 5. SAFE로 들어 올리기
         wait_until_arrived(mc, f"{SAFE_NAME} - LIFT", SAFE_ANGLES)
 
-        step = "MOVE_AMR_PLACE"                             # 6. Pode 위 놓는 자리
+        if AMR_SAFE_ANGLES:                                 # 6. Pode 놓는 자리 바로 위
+            step = "MOVE_AMR_SAFE"
+            wait_until_arrived(mc, "AMR_SAFE", AMR_SAFE_ANGLES)
+
+        step = "MOVE_AMR_PLACE"                             # 7. Pode 위 놓는 자리
         wait_until_arrived(mc, "AMR_PLACE", AMR_PLACE_ANGLES)
 
-        step = "GRIPPER_OPEN_RELEASE"                       # 7. 놓기
+        step = "GRIPPER_OPEN_RELEASE"                       # 8. 놓기
         gripper_open(mc, "OPEN - RELEASE")
         print("[PHONY_STAGE] EMPTY_PLACED", flush=True)
 
-        step = "RETURN_HOME"                                # 8. 위로 빠진 뒤 HOME 복귀(home.py)
+        if AMR_SAFE_ANGLES:                                 # 9. 곧게 위로 빠지기
+            step = "MOVE_AMR_SAFE_RETREAT"
+            wait_until_arrived(mc, "AMR_SAFE - RETREAT", AMR_SAFE_ANGLES)
+
+        step = "RETURN_HOME"                                # 10. HOME 복귀(home.py)
         return_home(mc)                                     # noqa: F821
 
         step = "COMPLETE"

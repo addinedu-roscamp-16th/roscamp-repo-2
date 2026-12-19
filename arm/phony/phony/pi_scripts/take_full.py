@@ -1,7 +1,8 @@
 # ---- Pi에서 실행: 찬 바구니를 Pode(AMR)에서 집어 출고대에 놓기 (SwapBasket take_full 단계) ----
 #
 # 원본: 포니 담당 test_ros_pick_place.py 안의 ROBOT_CODE (2026-12-04 받은 것).
-# 동작 · 좌표 · 속도 · 도착 판정은 원본 그대로이다. 바꾼 것:
+# 동작 · 좌표 · 도착 판정은 원본 그대로이다(2026-12-19 사용자 확정 좌표와 같음). 바꾼 것:
+#   - 속도 50 → 30.
 #   - 설정 값(포트 · 속도)을 PC 노드가 PARAMS로 넣어 준다 (remote.py가 이 파일 앞에 PARAMS = {...}를 붙여 보냄).
 #   - 단계 표시 줄 [PHONY_STAGE] ...: PC 노드가 이 줄을 보고 holding · gripper · took_full을 정한다.
 #   - 원본의 try/except/finally를 main() 안으로 옮김. 실패하면 예외로 끝나서 종료 코드가 0이 아니다.
@@ -32,7 +33,7 @@ signal.signal(signal.SIGHUP, on_signal)
 PORT = PARAMS.get("port", "/dev/ttyUSB0")
 BAUD = PARAMS.get("baud", 1000000)
 
-SPEED = 50
+SPEED = 30
 GRIPPER_SPEED = 80
 GRIPPER_WAIT = 0.5
 

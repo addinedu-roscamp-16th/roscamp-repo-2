@@ -3,6 +3,8 @@ import json
 import os
 import time
 
+HOME = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]   # phony/pi_scripts/home.py의 HOME_ANGLES와 같게
+
 
 class MyCobot280:
     def __init__(self, port, baud):
@@ -15,10 +17,10 @@ class MyCobot280:
     def last_pose():
         """앞 프로그램이 두고 간 자세(기록의 마지막 이동 · 정지). 처음이면 HOME."""
         if not os.path.exists(os.environ["FAKE_ARM_LOG"]):
-            return [0.0] * 6
+            return list(HOME)
         with open(os.environ["FAKE_ARM_LOG"], encoding="utf-8") as f:
             poses = [r["value"] for r in map(json.loads, f) if r["cmd"] in ("move", "stop")]
-        return poses[-1] if poses else [0.0] * 6
+        return poses[-1] if poses else list(HOME)
 
     def log(self, name, value=None):
         with open(os.environ["FAKE_ARM_LOG"], "a", encoding="utf-8") as f:
@@ -38,7 +40,7 @@ class MyCobot280:
         self._go("move", coords)
 
     def send_angles(self, angles, speed):
-        if os.environ.get("FAKE_ARM_STUCK_AT_HOME_MOVE") and not any(angles):
+        if os.environ.get("FAKE_ARM_STUCK_AT_HOME_MOVE") and list(angles) == HOME:
             raise RuntimeError("fake arm refuses to go home")
         self._go("move", angles)
 

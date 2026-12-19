@@ -11,7 +11,7 @@ from phony import arm_home
 from phony_bench import Bench, setup_environment
 
 IDLE, ERROR, ESTOP = ArmState.STATE_IDLE, ArmState.STATE_ERROR, ArmState.STATE_ESTOP
-HOME = [0.0] * 6
+HOME = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
 AWAY = [50.0, 0, 0, 0, 0, 0]
 
 

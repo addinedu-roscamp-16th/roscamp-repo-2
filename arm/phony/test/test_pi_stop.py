@@ -12,7 +12,7 @@ from phony import remote
 
 HERE = Path(__file__).resolve().parent
 PUT = dict(side="LEFT", safe_name="SAFE", safe_angles=[10.0] * 6, pick_name="PICK",
-           pick_angles=[20.0] * 6, amr_place_angles=[30.0] * 6)
+           pick_angles=[20.0] * 6, amr_safe_angles=[25.0] * 6, amr_place_angles=[30.0] * 6)
 TRAJ = dict(side="LEFT", level=2, plan=[{"op": "move", "name": "A", "angles": [10.0] * 6},
                                         {"op": "move", "name": "B", "angles": [20.0] * 6}])
 SCRIPTS = [("take_full.py", {}), ("put_empty.py", PUT), ("put_empty_traj.py", TRAJ)]

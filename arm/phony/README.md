@@ -42,10 +42,9 @@ PC 노드가 Pi(`jetcobot@192.168.0.80`)에 ssh로 `phony/pi_scripts/*.py`를 �
 - `TODO(SH-T4)`: heartbeat 끊김 시 동작.
 - `TODO(SH-T7)`: `put_empty`는 Pode 위에서 그리퍼를 연 순간을 완료로 본다. 원본에 빠지는 동작이 없어 팔이 Pode 위에 남는다.
 - SH-T1: 한 번에 두 단계를 하면 관제 `swap_timeout_s` 60 s를 넘을 수 있다(입고 이동 속도 15, 이동마다 최대 45 s).
-- 1단 바구니 관절각은 아직 측정 전이다(`swap_node.py` `STACK_POSES`).
 - `/arm_ship/stand_box`는 열지 않는다(SH-S6). 강화학습 상자 세우기는 별도 노드(`arm/arm_stand_box`)가 열고 fleet이 직접 부른다. 이 패키지와는 아래 잠금 파일로만 이어진다.
 
-입고 관절각(`phony/inbound_poses.py`)의 근거인 2026-12-08 녹화는 `recordings/*.jsonl`에 있다. 실행에는 쓰지 않는다.
+입고 관절각은 `phony/inbound_poses.py` 한 곳에 있다(노드와 `vision_test` 공용, Pode 쪽 두 자세는 2026-12-19에 다시 정함). 집는 자세의 근거인 2026-12-08 녹화는 `recordings/*.jsonl`에 있다. 실행에는 쓰지 않는다.
 
 ## 빌드 · 실행
 

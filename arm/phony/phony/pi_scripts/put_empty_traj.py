@@ -1,10 +1,11 @@
-# ---- [테스트 폴더 전용] 입고: 녹화 궤적 관절각으로 빈 바구니를 집어 핑키 위에 놓기 ----
+# ---- 입고: 정해진 관절각 순서로 빈 바구니를 집어 Pode 위에 놓기 (노드 · vision_test 공용) ----
 #
 # 원본 pi_scripts/put_empty.py를 복사했다. read_angles · wait_until_arrived(도착 확인 · 시간 초과)
 # · gripper_open/close · 오류 처리(BaseException → mc.stop())는 원본 그대로이다. 바꾼 것:
 #   - 이동 순서를 PC가 PARAMS["plan"]으로 넣어 준다 (phony/inbound_poses.build_plan).
 #   - plan의 gripper 단계에 stage가 있으면 [PHONY_STAGE] 줄을 찍는다 (EMPTY_PICKED / EMPTY_PLACED).
 #   - 단계마다 [STEP i/n] 줄 (화면 표시용).
+#   - HOME에서 시작 · HOME 복귀(home.py)는 PARAMS["home"]이 있을 때만(노드의 return_home: true).
 #
 import signal
 import time
@@ -149,6 +150,9 @@ def main():
         time.sleep(0.5)
         print(f"[INIT_ANGLES] {read_angles(mc)}", flush=True)
 
+        step = "START_FROM_HOME"
+        start_from_home(mc)                                 # noqa: F821  HOME이 아니면 여기서 끝(home.py)
+
         for i, s in enumerate(PLAN, 1):
             step = s["name"]
             print(f"[STEP {i}/{len(PLAN)}] {step}", flush=True)
@@ -163,8 +167,13 @@ def main():
             if s.get("stage"):
                 print(f"[PHONY_STAGE] {s['stage']}", flush=True)
 
+        step = "RETURN_HOME"
+        return_home(mc)                                     # noqa: F821
+
         step = "COMPLETE"
         print("[COMPLETE] BASKET PLACE SUCCESS", flush=True)
+    except SystemExit:                                      # HOME이 아님: 팔에 보낸 것이 없다
+        raise
     except BaseException as error:  # KeyboardInterrupt(PC의 취소) 포함
         quiet_signals()
         stopped = mc is None                                # 연결 전이면 팔에 보낸 것이 없다

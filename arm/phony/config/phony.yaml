@@ -10,7 +10,7 @@ phony_arm_ship:
     camera_port: 5003                         # Pi가 보내는 RTP JPEG를 받는 PC UDP 포트
     target_side: LEFT                         # 빈 바구니 더미 우선 쪽
     fallback_to_other_side: true              # 우선 쪽이 비면 반대쪽
-    pick_level: 2                             # 2단만 실측됨
+    pick_level: 0                             # 0 = 인식한 바구니 수로 단 고르기, 1 · 2 = 고정
     vision_timeout_s: 10.0                    # 안정 판정까지 기다리는 시간, 넘으면 RECOGNITION_ERROR
     # 비상정지(contract 1.10): true면 /safety/estop에서 해제 값을 받기 전에는 움직이지 않는다.
     # 실물 · 연동 실행은 true. estop 노드가 없는 혼자 시험만 실행할 때 estop_required:=false

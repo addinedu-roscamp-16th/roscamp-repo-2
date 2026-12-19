@@ -11,7 +11,7 @@ import time
 
 HOME = PARAMS.get("home")                       # noqa: F821
 HOLD_FILE = ARM_LOCK_FILE + ".hold"             # noqa: F821  guard.py의 값
-HOME_ANGLES = [0.0] * 6
+HOME_ANGLES = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]   # 2026-12-18 저녁 J6 영점을 예전 -40° 자리로 다시 잡음 → 같은 물리 자세가 모두 0°
 HOME_MOVE_TIMEOUT_S = 45.0
 
 

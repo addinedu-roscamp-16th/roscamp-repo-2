@@ -1,6 +1,6 @@
 # ---- 입고(빈 바구니 → 핑키) 관절각: ~/inbound_trajectory 녹화(2026-12-08, 0.2s 간격)에서 뽑은 값 ----
 #
-# 입고 단독 시험(vision_test)용. swap_node.STACK_POSES · AMR_PLACE는 건드리지 않는다.
+# 노드(swap_node.py)와 입고 단독 시험(vision_test)이 함께 쓴다. 자세는 2026-12-19 사용자 확정 값.
 #
 # 층: 녹화 파일 _2 = 위층(잡는 높이 z≈218mm), _1 = 아래층(z≈164mm). 차이 ≈ 바구니 1개 높이.
 #   → 그 쪽 바구니가 2개 보이면 2(위층), 1개면 1(아래층) 관절각을 쓴다.
@@ -11,7 +11,7 @@
 #   TRANSIT: 더미 → 핑키로 도는 중간의 녹화 샘플. 관절각만 보내면(ABOVE→PINKY_ABOVE 직행)
 #            녹화 경로에서 47~86mm 벗어나서, 녹화에서 고른 경유점 1개를 넣었다 (넣으면 15~47mm,
 #            남은 차이는 대부분 녹화보다 높은 쪽 · 핑키 쪽 끝 자세 차이).
-#   PINKY_ABOVE / PLACE: left_1 녹화 (놓는 자리가 가장 안정적이던 녹화). 네 경우 공통.
+#   PINKY_ABOVE / PLACE: 녹화 값이 아니라 2026-12-19에 다시 정한 값. 네 경우 공통.
 from __future__ import annotations
 
 POSES = {
@@ -48,15 +48,10 @@ POSES = {
             ("TRANSIT", [-67.5, 5.8, -74.53, -26.27, 5.18, 19.86]),           # 27.8s, z≈224
             ("PINKY_HIGH", [3.69, 5.62, -74.53, -21.7, 15.02, 85.69]),        # 29.4s, z≈231
         ],
-        "PINKY_ABOVE": [5.71, -33.92, -74.35, 12.48, 12.91, 92.98], # 34.0s, z≈141
-        # PLACE: 녹화(36.4~41.0s 정지, z≈85) [5.27, -55.63, -73.82, 37.0, 13.18, 92.81]에서
-        #        로봇 바깥쪽 수평으로 10mm (시험에서 잘 됨, 사용자 결정으로 고정). 높이 · 그리퍼 방향 그대로
-        # 왼쪽(로봇이 앞을 볼 때 왼쪽, 수평)으로 10mm 더 (사용자 결정). 앞 10mm만 한 값: [4.77, -60.2, -63.59, 31.22, 13.16, 92.3]
-        "PLACE":   [7.0, -60.32, -63.82, 32.09, 13.25, 94.59],
     },
 }
-PINKY_ABOVE = [11.5, -30.1, -96.1, 43.1, 5.7, 98.2]       # z≈134, left_1 10s
-PLACE = [13.88, -41.3, -96.15, 53.34, 5.09, 97.47]        # z≈106, left_1 12.2~13.0s 정지
+PINKY_ABOVE = [16.61, -16.78, -47.9, -22.67, 9.49, 106.78]   # Pode 위 안전 위치 (2026-12-19 사용자 확정)
+PLACE = [16.52, -42.45, -98.78, 47.63, 9.22, 102.39]         # Pode 위 놓는 자리 (2026-12-19 사용자 확정)
 HOME = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]                     # 시작할 때 먼저 이동 · 끝난 뒤 복귀
 
 LEVEL_NAME = {2: "TOP(2)", 1: "BOTTOM(1)"}
@@ -72,7 +67,6 @@ def build_plan(side: str, level: int, use_transit: bool = True, start_home: bool
     """Pi 스크립트가 순서대로 실행할 단계 목록. move는 관절각 이동(도착 확인), gripper는 열기/닫기."""
     p = POSES[(side, level)]
     tag = f"{side}_{level}"
-    # 어느 자세(PICK · PLACE · PINKY_ABOVE)에서 HOME으로 가도 출발 높이보다 낮아지지 않음 (FK 확인)
     plan = [{"op": "move", "name": "HOME", "angles": HOME}] if start_home else []
     pinky_above = p.get("PINKY_ABOVE", PINKY_ABOVE)   # 경우별 값이 있으면 그것, 없으면 공통
     place = p.get("PLACE", PLACE)
@@ -98,7 +92,7 @@ def build_plan(side: str, level: int, use_transit: bool = True, start_home: bool
         {"op": "move", "name": "PINKY_ABOVE_RETREAT", "angles": pinky_above},
     ]
     plan += [{"op": "move", "name": f"{tag}_{name}", "angles": angles} for name, angles in p.get("POST", [])]
-    if start_home:   # PINKY_ABOVE → HOME: 출발 높이(z≈134)보다 낮아지지 않음 (FK 확인)
+    if start_home:
         plan.append({"op": "move", "name": "HOME_RETURN", "angles": HOME})
     return plan
 

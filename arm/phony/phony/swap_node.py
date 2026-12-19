@@ -48,7 +48,7 @@ from phony import remote
 from phony.admin import MODES, NOT_STOPPED, UNKNOWN_TARGET, AdminState, Reply
 from phony.contract import load_contract, to_ros_qos
 from phony.estop import RELEASED, STOPPED, EstopGate
-from phony.inbound_poses import PINKY_ABOVE
+from phony.inbound_poses import POSES, build_plan
 
 # ---- 사유 코드 (contract reason_codes에 있는 이름만, IR-05) ----
 REASON_CANCELED = SwapBasket.Result.REASON_CANCELED   # "CANCELED"
@@ -69,21 +69,15 @@ PHASE_PUT_EMPTY = "PUT_EMPTY"
 STATE_PERIOD_S = 0.2          # 약 5 Hz (IR-34)
 HEARTBEAT_GAP_S = 1.5         # 로그만 남기는 기준 (IR-10 표의 값). 끊겼을 때 동작은 TODO(SH-T4)
 
-# ---- 빈 바구니 더미 관절각 (vision_exc.py 원본 실측 값, J1~J6 도) ----
-# "임의 계산 금지: 실제 로봇에서 get_angles()로 읽은 값만 사용" (원본 주석)
-STACK_POSES = {
-    # (쪽, 단): (SAFE 이름, SAFE 관절각, PICK 이름, PICK 관절각)
-    ("LEFT", 2): ("LEFT_SAFE", [-81.38, -54.14, 25.32, -40.34, -3.86, 12.91],
-                  "LEFT_PICK", [-80.15, -48.16, -32.25, 2.46, 2.02, 5.0]),
-    ("RIGHT", 2): ("RIGHT_SAFE", [-97.29, -67.32, 21.35, -21.79, -2.1, -8.43],
-                   "RIGHT_PICK", [-95.27, -68.11, 15.02, -25.66, -2.02, -8.87]),
-    # 1단 바구니는 원본에서 아직 측정 전(None). 측정하면 여기 넣고 pick_level:=1로 쓴다.
-}
-AMR_PLACE = [14.06, -38.67, -106.25, 53.87, 11.25, 105.99]   # Pode 위 빈 바구니 놓는 자리
-
-# ---- HOME으로 돌아가기 전에 거칠 관절각 (return_home: true일 때만). 실물 검증 전의 후보 값이다 ----
+# ---- HOME으로 돌아가기 전에 거칠 관절각 (return_home: true일 때만) ----
 TAKE_FULL_HOME_VIA = []                # 출고대 위(OUTBOUND_ABOVE)에서 바로
-PUT_EMPTY_HOME_VIA = [PINKY_ABOVE]     # Pode 위에서 곧장 위로 빠진 뒤(입고 시험 도구와 같은 자세)
+PUT_EMPTY_HOME_VIA = []                # 입고 경로가 PINKY_ABOVE로 빠지며 끝나므로 바로
+
+
+def pick_level_for(side, left_count, right_count, forced_level=0):
+    """집을 단. 단 = 그쪽 바구니 수(forced_level > 0이면 그 단). 자세가 없는 단이면 None."""
+    level = forced_level or (left_count if side == "LEFT" else right_count)
+    return level if (side, level) in POSES else None
 
 
 @dataclass
@@ -139,7 +133,8 @@ class PhonyNode(Node):
         self.camera_port = int(self.declare_parameter("camera_port", 5003).value)
         self.target_side = str(self.declare_parameter("target_side", "LEFT").value).upper()
         self.fallback_to_other_side = bool(self.declare_parameter("fallback_to_other_side", True).value)
-        self.pick_level = int(self.declare_parameter("pick_level", 2).value)
+        # 0 = 인식한 바구니 수로 단을 고름. 1 · 2 = 그 단으로 고정(시험용)
+        self.pick_level = int(self.declare_parameter("pick_level", 0).value)
         self.vision_timeout_s = float(self.declare_parameter("vision_timeout_s", 10.0).value)
         self.estop_required = bool(self.declare_parameter("estop_required", True).value)
         self.arm_lock_file = self.declare_parameter(
@@ -154,9 +149,8 @@ class PhonyNode(Node):
             raise ValueError("SwapBasket is contracted only for arm_ship")
         if self.target_side not in ("LEFT", "RIGHT"):
             raise ValueError(f"target_side must be LEFT or RIGHT, got {self.target_side}")
-        for side in ("LEFT", "RIGHT"):
-            if (side, self.pick_level) not in STACK_POSES:
-                raise ValueError(f"{side} {self.pick_level}단 관절각이 아직 없습니다 (swap_node.py STACK_POSES)")
+        if self.pick_level not in (0, 1, 2):
+            raise ValueError(f"pick_level must be 0 (auto), 1 or 2, got {self.pick_level}")
 
         # ---- contract: fleet_interfaces 설치본의 contract.yaml (IR-01) ----
         contract_path = Path(get_package_share_directory("fleet_interfaces")) / "contract.yaml"
@@ -534,11 +528,18 @@ class PhonyNode(Node):
             f"[VISION] {detection.side} 맨 위 바구니 (LEFT={detection.left_count} RIGHT={detection.right_count}, "
             f"중심 픽셀 {x + w // 2},{y + h // 2}{', 반대쪽 자동 선택' if detection.fallback_used else ''})")
 
-        # 2) Pi에서 집어 놓기
-        safe_name, safe_angles, pick_name, pick_angles = STACK_POSES[(detection.side, self.pick_level)]
-        params = {"side": detection.side, "safe_name": safe_name, "safe_angles": safe_angles,
-                  "pick_name": pick_name, "pick_angles": pick_angles, "amr_place_angles": AMR_PLACE}
-        reason, seen = self._run_pi(job, "put_empty.py", self.put_empty_python, params, {
+        # 2) 바구니 수로 단 고르기. 그 단의 자세가 없으면 팔을 움직이지 않는다
+        level = pick_level_for(detection.side, detection.left_count, detection.right_count, self.pick_level)
+        if level is None:
+            self.get_logger().error("[VISION] 이 바구니 수에 맞는 자세가 없습니다 (inbound_poses.py POSES). "
+                                    "팔을 움직이지 않습니다")
+            return False, RECOGNITION_ERROR
+        self.get_logger().info(f"[VISION] {detection.side} {level}단을 집습니다")
+
+        # 3) Pi에서 집어 놓기. 순서와 자세는 inbound_poses.build_plan. HOME 이동은 home.py가 맡는다(return_home)
+        params = {"side": detection.side, "level": level,
+                  "plan": build_plan(detection.side, level, start_home=False)}
+        reason, seen = self._run_pi(job, "put_empty_traj.py", self.put_empty_python, params, {
             "EMPTY_PICKED": (True, ArmState.GRIPPER_CLOSED),
             "EMPTY_PLACED": (False, ArmState.GRIPPER_OPEN),
         }, PUT_EMPTY_HOME_VIA)
@@ -565,7 +566,7 @@ def main(args=None):
     executor.add_node(node)
     node.get_logger().info(
         f"Phony 시작: {node.arm_id}, Pi {node.robot_host}, 카메라 UDP {node.camera_port}, "
-        f"빈 바구니 {node.target_side} {node.pick_level}단 우선. set_mode를 받기 전 교환은 MODE_MISMATCH")
+        f"빈 바구니 {node.target_side} 우선, 단은 {node.pick_level or '바구니 수로'}. set_mode를 받기 전 교환은 MODE_MISMATCH")
     try:
         executor.spin()
     except KeyboardInterrupt:
