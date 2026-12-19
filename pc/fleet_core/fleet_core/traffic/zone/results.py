@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import math
 
-from fleet_core.common.commands import CancelCmd
+from fleet_core.common.commands import RESULT_ESTOP, CancelCmd
 from fleet_core.fleet_map import NAV_GOAL
 from fleet_core.traffic.mission import (
     AT_STATION,
@@ -20,6 +20,7 @@ from fleet_core.traffic.mission import (
     PATH_NOT_CONNECTED,
     RETREAT,
     ROBOT_DOCKED,
+    ROBOT_ESTOP,
     ROBOT_IDLE,
     ROBOT_TIMEOUT,
     TO_PARK,
@@ -39,6 +40,9 @@ class Results:
 
     def on_move_result(self, robot, goal_id, success, reason, last_done_seq=0) -> None:
         m = self._robots.get(robot)
+        if m is not None and reason == RESULT_ESTOP:
+            self._estop_result(m, goal_id)  # 청소 · 이동 갱신 · 결과 모름 갈래보다 먼저 (ES-09)
+            return
         if robot in self._cleaners:
             self._clean_turn_result(robot, goal_id, success)  # 집 칸 앞 바로 서기 goal이면 결과를 적는다
         if robot in self._cleaners and not self._clean_routed(robot):
@@ -59,6 +63,10 @@ class Results:
 
     # ---- 물러나기 결과와 도킹 결과 ----
     def on_retreat_result(self, robot, goal_id, success, reason="") -> None:
+        m = self._robots.get(robot)
+        if m is not None and reason == RESULT_ESTOP:
+            self._estop_result(m, goal_id)
+            return
         if robot in self._cleaners and not self._clean_routed(robot):
             self._clean_result(self._robots[robot], goal_id, success, reason or "RETREAT_FAILED")
             return
@@ -89,6 +97,10 @@ class Results:
 
     def on_dock_result(self, robot, goal_id, success, error_x_cm=0.0, error_y_cm=0.0,
                        error_yaw_deg=0.0) -> None:
+        m = self._robots.get(robot)
+        if not success and m is not None and self._estop_excused(m):
+            self._estop_result(m, goal_id)  # 정지에 걸린 Dock 실패: DOCK_FAILED로 세지 않는다 (ES-09 규칙 6)
+            return
         if robot in self._cleaners:
             # 청소 로봇 집 칸 마커 도킹(clean_home_dock). 끝 자리는 도착 확인이 본다
             self._clean_result(self._robots[robot], goal_id, success, "" if success else "DOCK_FAILED")
@@ -117,6 +129,10 @@ class Results:
 
     # ---- goal 거절, 미전송, 잃음 처리 ----
     def on_goal_rejected(self, robot, goal_id) -> None:
+        m = self._robots.get(robot)
+        if m is not None and self._estop_excused(m):
+            self._estop_result(m, goal_id)
+            return
         if robot in self._cleaners and not self._clean_routed(robot):
             self._clean_rejected(self._robots[robot], goal_id, "REJECTED")
             return
@@ -144,6 +160,10 @@ class Results:
                         m.name)
 
     def on_goal_lost(self, robot, goal_id) -> None:
+        m = self._robots.get(robot)
+        if robot in self._cleaners and m is not None and self._estop_excused(m):
+            self._estop_result(m, goal_id)  # 집 칸 Dock을 잃어도 청소 실패로 세지 않는다 (ES-09, P16)
+            return
         if robot in self._cleaners and not self._clean_routed(robot):
             self._clean_lost(self._robots[robot], goal_id)
             return
@@ -168,6 +188,9 @@ class Results:
     # ---- 결과 모름 정하기: 끝에서 IDLE이면 완료, 다른 곳이면 실패, 도킹은 도크 자세로, 기한 넘으면 격리 ----
     def _settle_lost(self, m, now: float, state: str = "") -> None:
         """state는 지금 들은 상태 보고. 비면 기한만 본다."""
+        if self._estop_excused(m):
+            self._estop_forget(m)  # 비상정지에 걸린 goal: 실패 · 격리(ROBOT_TIMEOUT)로 세지 않는다 (ES-09)
+            return
         if now - m.result_lost_at >= self.params.robot_timeout_settle_s:
             self._fail(m, ROBOT_TIMEOUT)
             self._cancel_goal(m)  # 이미 고장이던 로봇은 _fail이 취소하지 않는다
@@ -250,6 +273,40 @@ class Results:
         if m.route is not None:
             m.route.sent = m.route.done
 
+    # ---- 비상정지에 걸린 goal (ES-09): 실패 · 도착으로 보지 않고 goal만 잊는다. 단계 · 길은 그대로 ----
+    def _estop_excused(self, m) -> bool:
+        return self._estop_hold or m.report.robot_state == ROBOT_ESTOP
+
+    # ---- 비상정지로 서 있는 로봇: 막음 · ESTOP 보고에 더해 정지 뒤 판단(바구니 확인) 전까지. 기다림 감시가 세지 않는다 ----
+    def _estop_waits(self, m) -> bool:
+        return self._estop_excused(m) or m.estop_stopped
+
+    # ---- 물러나기 · 뒤 비기 기다림을 지금부터 다시 잰다(비상정지 풂 · 정지 뒤 판단, ES-09) ----
+    @staticmethod
+    def _restart_avoid_waits(m, now: float) -> None:
+        if m.avoid.retreat_since is not None:
+            m.avoid.retreat_since = now
+        if m.avoid.behind_since is not None:
+            m.avoid.behind_since = now
+
+    def _estop_forget(self, m) -> None:
+        self._forget_goal(m)
+        # 세지는 않지만 다시 보내기는 보통 재시도 간격을 둔다(막음 없이 ESTOP을 보고하는 로봇에 바로 다시 보내지 않게)
+        m.retry_at = self._clock() + self.params.move_retry_wait_s
+
+    def _estop_result(self, m, goal_id) -> None:
+        job = self._cleaners.get(m.name)
+        if job is not None and job.home_turn_goal == goal_id:
+            job.home_turn_goal = None  # 집 칸 앞 바로 서기 시도로 세지 않는다
+            job.home_turns = max(0, job.home_turns - 1)
+        mo = m.move_order
+        if m.goal is not None and m.goal.id == goal_id:
+            self._estop_forget(m)  # 되돌린 route.sent로 풂 뒤 남은 길을 다시 보낸다
+            if job is not None:
+                self._clean_reap(m, job)  # 청소 goal이면 청소 실패 · 미룸 셈 없이 거둔 것으로 정리한다
+        elif mo is not None and mo.before is not None and mo.before[0] == goal_id:
+            mo.before = None
+
     def _stands_at_end(self, m, behind: bool = False):
         """로봇이 서 있는 goal의 끝(끝 goal, 지나온 조각들). 여럿이면 가장 가까운 끝. 없으면 None."""
         goal = m.goal
@@ -311,6 +368,9 @@ class Results:
 
     # ---- 이동 실패 사유별 처리 ----
     def _move_failed(self, m, reason: str) -> None:
+        if self._estop_excused(m):
+            self._estop_forget(m)  # 정지에 걸린 실패(도착 확인 기한 NOT_AT_TARGET 포함)는 세지 않는다 (ES-09)
+            return
         behind = reason == "OBSTACLE_BEHIND"
         end = None if reason in (HEARTBEAT_LOST, NOT_AT_TARGET) else self._stands_at_end(m, behind)
         if end is not None:

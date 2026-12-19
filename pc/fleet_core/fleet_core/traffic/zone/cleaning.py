@@ -1197,8 +1197,8 @@ class Cleaning(CleanAvoid):
     def _clean_make_way(self, m, other, why: str) -> bool:
         """청소 로봇 m을 운반 로봇 other의 길에서 비키게 한다. 비켰거나 비키러 가면 True."""
         job, now, p = self._cleaners[m.name], self._clock(), self.params
-        if not self.running or not m.available or m.mode_wait or self._localizing(m):
-            return False  # 모드가 맞기 전 청소 로봇에는 비킬 goal도 내지 않는다 (RQ-F2)
+        if not self.running or not m.available or self._held(m) or self._localizing(m):
+            return False  # 모드가 맞기 전(비상정지 막음도) 청소 로봇에는 비킬 goal도 내지 않는다 (RQ-F2, ES-09)
         if job.stage not in (LINES, BACK, EDGE):
             return False
         if job.leg is not None and job.leg.kind in (YIELD, EDGE_BACK) and job.goal_id is not None:
@@ -1713,8 +1713,8 @@ class Cleaning(CleanAvoid):
 
     # ---- 보내기 ----
     def _clean_send(self, m, job, leg) -> None:
-        if m.mode_wait:
-            return  # 모드가 맞기 전에는 청소 goal을 내지 않는다. 맞은 뒤 다음 차례에 다시 고른다 (RQ-F2)
+        if self._held(m):
+            return  # 모드가 맞기 전(비상정지 막음도)에는 청소 goal을 내지 않는다. 맞은 뒤 다음 차례에 다시 고른다 (RQ-F2)
         goal_id = self._next_goal_id()
         self._tuck_drop(job)
         job.home_docking = False
@@ -1978,8 +1978,8 @@ class Cleaning(CleanAvoid):
             # 보고만 잠시 남은 것(hold): 진행점이 나아갔으니 기다림을 끝낸다
             job.blocked_since, job.blocked_at = now, s
             return
-        if now - job.blocked_since < self.params.clean_blocked_s or m.mode_wait:
-            return  # 모드가 맞기 전에는 우회 goal을 내지 않고 그대로 기다린다 (RQ-F2)
+        if now - job.blocked_since < self.params.clean_blocked_s or self._held(m):
+            return  # 모드가 맞기 전(비상정지 막음도)에는 우회 goal을 내지 않고 그대로 기다린다 (RQ-F2, ES-09)
         self._clean_cancel(m, job)
         why = f"blocked for {self.params.clean_blocked_s:.0f} s"
         if leg.kind == LINE:

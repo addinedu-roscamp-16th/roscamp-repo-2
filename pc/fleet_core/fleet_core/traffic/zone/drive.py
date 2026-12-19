@@ -29,8 +29,8 @@ class Drive:
         if self._localizing(m):
             self._wait_localizing(m)
             return
-        if (m.mode_wait or m.manual_hold) and m.goal is None:
-            return  # 모드가 맞을 때까지 새 goal을 내지 않는다. 보내지 않았으니 멈춤 감시도 재시도도 없다 (RQ-F2)
+        if self._held(m) and m.goal is None:
+            return  # 모드가 맞을 때까지(비상정지 막음 · 정지 뒤 확인 대기도) 새 goal을 내지 않는다. 보내지 않았으니 멈춤 감시도 재시도도 없다 (RQ-F2)
         if robot in self._cleaners:
             self._clean_step(m)
             return
@@ -125,7 +125,7 @@ class Drive:
     # ---- 주차하러 가다가 대기 자리가 비면 그리로 돌리기 ----
     def _leave_standby(self, m) -> bool:
         route, goal = m.route, m.goal
-        if (m.mode_wait or m.manual_hold or route is None or not route.standby or route.finished
+        if (self._held(m) or route is None or not route.standby or route.finished
                 or m.phase not in (TO_WORK, TO_OUTBOUND)):
             return False
         mo = m.move_order

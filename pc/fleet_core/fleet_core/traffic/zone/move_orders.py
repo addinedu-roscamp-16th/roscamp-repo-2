@@ -113,8 +113,8 @@ class MoveOrders:
                 if route.stale:
                     self._drop_route(m)
             return
-        if m.mode_wait or m.manual_hold:
-            return  # 수동 출고 승인 대기(C-05)도 같다. 모드가 맞기 전에는 order를 늘리지 않는다. base 끝에서 기다린다 (RQ-F2)
+        if self._held(m):
+            return  # 수동 출고 승인 대기(C-05) · 비상정지 막음(ES-09)도 같다. 모드가 맞기 전에는 order를 늘리지 않는다. base 끝에서 기다린다 (RQ-F2)
         p = self.params
         end = m.goal.edges
         if end < route.granted and route.edges[end].mode != DOCK_IN:

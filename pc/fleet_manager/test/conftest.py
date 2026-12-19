@@ -20,3 +20,21 @@ def _destroy_actions_with_the_node(monkeypatch):
             waitable.destroy()
         return real(self)
     monkeypatch.setattr(rclpy_node.Node, "destroy_node", destroy_node)
+
+
+# ---- 비상정지 값 넣기 (ES-09): 실제 구독 콜백 → 받은 편지함 → _on_estop ----
+# 노드는 /safety/estop 값을 받기 전에는 정지와 같이 goal을 보내지 않는다(규칙 2). goal을 기대하는 시험은
+# estop_clear로 EStop(active=False)를 먼저 넣는다. 그래프로 도는 시험은 시험 세계가 LATCHED로 낸다
+def send_estop(node, active, sec=1, drain=True, source="ADMIN"):
+    from fleet_interfaces.msg import EStop
+    topic = node.contract.name("estop")
+    [sub] = [s for s in node.subscriptions if s.topic_name == topic]
+    msg = EStop(active=bool(active), source=source)
+    msg.stamp.sec = int(sec)
+    sub.callback(msg)
+    if drain:
+        node._drain()
+
+
+def estop_clear(node):
+    send_estop(node, False)

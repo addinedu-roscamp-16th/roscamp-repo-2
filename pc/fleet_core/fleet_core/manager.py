@@ -18,10 +18,19 @@ from fleet_core.common.commands import (
     REJECT_NOT_STOPPED,
     REJECT_ORDER_STATE,
     REJECT_UNKNOWN_TARGET,
+    RESULT_ESTOP,
     START_POSE_RECOVERED,
     START_POSE_SUSPECT,
     SWAP,
+    DockCmd,
     EventOut,
+    FillCmd,
+    MoveCmd,
+    MoveOrderCmd,
+    ReportOrderCmd,
+    ReportTripCmd,
+    RetreatCmd,
+    SwapCmd,
 )
 from fleet_core.common.validate import (
     checked,
@@ -51,6 +60,9 @@ _BASKET_CHECK = "basket_check"
 
 
 # ---- FleetManager 생성: 교통, 주문, 팔 작업 코어 구성 ----
+# switch_waits의 까닭 가운데 "같은 묶음에서 막 생긴 주문 보고가 아직 tick()에 남음"(노드가 짧게는 경고하지 않음)
+SWITCH_WAIT_REPORTS = "order reports not taken out yet"
+
 class FleetManager(ManagerRoute, ManagerViews, ManagerRecord):
     def __init__(self, site, params, robots, clock, cleaners=()):
         self.site = site
@@ -373,7 +385,7 @@ class FleetManager(ManagerRoute, ManagerViews, ManagerRecord):
     def _reinstate_problem(self, robot, basket) -> tuple[str, str, str]:
         """(계약 거절 코드, 까닭, 길). 받아들이면 코드 · 까닭은 빈 값, 길은 격리 · 확인 대기 가운데 하나.
 
-        검사 순서: 모르는 로봇 → 입력 값 → 락 풀림 → 되살린 보류가 남음 → 격리된 채 주문이 묶임 →
+        검사 순서: 모르는 로봇 → 입력 값 → 락 풀림 → 되살린 보류 · ESTOP 보류가 남음 → 격리된 채 주문이 묶임 →
         격리 길로 풀 수 있나 → 확인 대기 길로 풀 수 있나. 둘 다 안 되면 더 알맞은 쪽의 까닭을 보인다.
         """
         problem = checked(robot_problem, robot, self.traffic.robots)
@@ -385,9 +397,10 @@ class FleetManager(ManagerRoute, ManagerViews, ManagerRecord):
         name = text(robot)
         if self.traffic.lock_released(name):
             return REJECT_LOCK_RELEASED, f"{name} has its lock released, lock it first", ""
-        # 되살린 보류가 끝난 뒤에만 다시 넣는다. 두 길 공통(RQ-F3)
+        # 되살린 보류 · ESTOP 보류가 끝난 뒤에만 다시 넣는다. 두 길 공통(RQ-F3, R2-09)
         if self.has_revived_hold(name):
-            return REJECT_ORDER_STATE, f"{name} still has a revived hold, finish it first", ""
+            return (REJECT_ORDER_STATE, f"{name} still has a revived or estop hold, finish it first",
+                    "")
         # 격리된 채 주문이 묶여 있으면 [치움]으로 먼저 판단한다(최종 리뷰 I2)
         order = "" if name in self.cleaners else self.orchestrator.bound_order_while_isolated(name)
         if order:
@@ -448,6 +461,72 @@ class FleetManager(ManagerRoute, ManagerViews, ManagerRecord):
         self.orchestrator.on_dispatch_gate(self._dispatch_gate)
         self._pump()
 
+    # ---- 비상정지 값 (ES-09): True 정지 · None 값 모름 · False 해제. 기록 한 줄로 재생된다 ----
+    def set_estop(self, active) -> None:
+        """비상정지 값을 넣는다. 노드가 /estop 값(또는 값 모름)을 받을 때 부른다.
+
+        - True(정지): 주문 코어가 진행 중 운반 건을 정지에 걸고(on_estop) → 교통 층이 모든 goal을 거두고
+          새 goal을 막은 뒤 → 아직 tick()이 내보내지 않은 goal을 버린다(_drop_unsent_goals, Critical 1).
+        - None(값 모름): 교통 층 막음 → 주문 코어 막음. 팔 goal(담기 · 교환)도 묻지 않는다(Critical 1).
+          하던 goal은 거두지 않고, 주문을 보류로 바꾸지도 않는다(규칙 1 · 2).
+        - False(해제): 막음을 푼다. 바구니 확인 대기 Pode는 제자리에서 기다리므로, 확인 대기로 둘 Pode는
+          이 입력보다 먼저 set_basket_check(True)로 표시해야 한다(Task 7 RELEASE 순서).
+        그 밖의 값은 거절하고 아무것도 바꾸지 않는다.
+        """
+        self._input("set_estop", active)
+        if not (active is True or active is False or active is None):
+            self._reject(f"estop refused: active must be true, false or null, not {active!r}")
+            return
+        if active:
+            self.orchestrator.on_estop()
+            self.traffic.set_estop_hold(True, stop=True)
+            self._pump()
+            self._drop_unsent_goals()
+        elif active is None:
+            self.traffic.set_estop_hold(True)
+            self.orchestrator.on_estop_block(True)
+            self._pump()
+        else:
+            self.traffic.set_estop_hold(False)
+            self.orchestrator.on_estop_block(False)
+            self._pump()
+
+    def _drop_unsent_goals(self) -> None:
+        """정지 전에 만들고 아직 tick()이 내보내지 않은 goal을 버린다(Critical 1).
+
+        로봇 goal(이동 · order · 도킹 · 물러나기)은 교통 층이 이미 거두어 잊었으므로 빼기만 한다. 그 id의
+        CancelCmd는 남겨도 노드에서 보낸 적 없는 goal이라 아무 일도 없다. 팔 goal(담기 · 교환)은 팔 작업
+        층에 사유 ESTOP 결과로 끝내어, 주문 코어가 정지 판단(_estop_report)을 하게 한다.
+        같은 입력 안의 일이라 기록 · 재생 결과가 같다.
+        """
+        robot_goals = (MoveCmd, MoveOrderCmd, DockCmd, RetreatCmd)
+        while True:
+            dropped = [c for c in self._out if isinstance(c, (*robot_goals, FillCmd, SwapCmd))]
+            if not dropped:
+                return
+            self._out = [c for c in self._out if not any(c is d for d in dropped)]
+            for c in dropped:
+                if isinstance(c, FillCmd):
+                    self.arm.on_fill_result(c.goal_id, False, {}, {}, RESULT_ESTOP)
+                elif isinstance(c, SwapCmd):
+                    self.arm.on_swap_result(c.goal_id, False, False, False, RESULT_ESTOP)
+            self._pump()
+
+    # ---- 해제 때 바구니 확인 대기로 둘 Pode: ESTOP 보류의 Pode와 판단 전 Pode (Critical 3). 조회만 ----
+    def hold_robots(self) -> frozenset:
+        return frozenset(self.orchestrator.estop_hold_robots())
+
+    # ---- 모드 전환 리셋을 미룰 까닭. 없으면 "" (Critical 2). 조회만 ----
+    def switch_waits(self) -> str:
+        """정지 판단이 팔 답을 기다리는 Pode가 있거나, 아직 tick()이 내보내지 않은 주문 보고가 남았으면
+        그 까닭(영어 로그 글). 둘 다 없으면 빈 글."""
+        undecided = self.orchestrator.estop_undecided()
+        if undecided:
+            return f"estop hold waits for the arm answer on {', '.join(undecided)}"
+        if any(isinstance(c, (ReportOrderCmd, ReportTripCmd)) for c in self._out):
+            return SWITCH_WAIT_REPORTS
+        return ""
+
     # ---- 다시 켠 뒤 열린 운반 건 되살리기 · 주문 리셋 (C-01) ----
     def recover_trips(self, board_ids, trips) -> bool:
         """재시작 뒤 central에서 받은 열린 운반 건으로 주문 상태를 되살린다 (C-01 RQ-F1).
@@ -496,8 +575,25 @@ class FleetManager(ManagerRoute, ManagerViews, ManagerRecord):
         if name in self.cleaners:
             self._reject(f"basket check refused: {name} is a cleaner, not a transport Pode", name)
             return
-        self.traffic.set_basket_check(name, bool(on))
+        self._mark_basket_check(name, bool(on))
+
+    def _mark_basket_check(self, name: str, on: bool) -> None:
+        self.traffic.set_basket_check(name, on)
+        self.orchestrator.on_basket_check(name, on)  # 확인 대기 Pode는 빈 바구니도 받으러 가지 않는다
         self._pump()
+
+    def _check_estop_holds(self) -> None:
+        """막음이 없을 때 ESTOP 보류 · 판단 전 Pode가 확인 대기가 아니면 확인 대기로 둔다(TT-120 검토 4-1).
+
+        보통은 풂(RELEASE) 때 노드가 이 Pode들을 확인 대기로 두므로(release_checks) 할 일이 없다. fleet
+        정지 없이 사유 ESTOP 팔 결과만 온 경우(팔이 스스로 멈춤 · 정지 값을 놓침)에는 풂이 오지 않아
+        Pode가 [다시 투입]도 [수동 출고 완료]도 못 하는 채 작업대를 막으므로, 같은 원칙으로 확인 대기에
+        둔다. 상태에서만 나오는 일이라 기록 · 재생 결과가 같다(입력 줄을 따로 남기지 않음)."""
+        if self.orchestrator._estop_block:
+            return
+        for name in sorted(self.orchestrator.estop_hold_robots()):
+            if name not in self.orchestrator._checking and name not in self.cleaners:
+                self._mark_basket_check(name, True)
 
     # ---- 로봇 모드가 맞기 전에는 그 Pode에 새 goal을 내지 않는다 (RQ-F2, IR-72) ----
     def set_mode_wait(self, robot, waiting) -> None:
@@ -608,6 +704,7 @@ class FleetManager(ManagerRoute, ManagerViews, ManagerRecord):
     # ---- 주기 처리: 코어를 순서대로 진행하고 나온 출력 반환 ----
     def tick(self) -> list:
         self._input("tick")
+        self._check_estop_holds()
         traffic = self.traffic
         now = self._time
         everyone_here = traffic.tick_begin(now)

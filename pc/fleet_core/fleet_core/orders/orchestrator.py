@@ -8,6 +8,9 @@
 `ROBOT_FAULT` 보류, 없으면 대기 주문으로 되돌린다. 격리되지 않은 로봇의 늦은 결과(`ArmLate`)는 무시한다.
 서비스 정지(`run_mode == "PAUSE"`, 설계 4.8)에서는 이미 묶인 주문만 끝까지 진행하고
 새 일(작업대 호출 · 묶기 · 빈 바구니 받으러 가기)은 막는다(`service_paused`).
+비상정지(ES-04)는 `on_estop`이 진행 중 운반 건을 정지에 걸고(`estop_caught`), 팔 답을 기다린 뒤
+`_judge_estop`이 담은 수와 상관없이 로봇에서 떨어진 `ESTOP` 보류로 한 번 보고한다. 전역 막음
+(`on_estop_block`) 동안 step은 아무것도 묻지 않는다.
 흐름은 같은 폴더의 pseudocode.md에 있다.
 
 FleetManager가 이 클래스를 하나 만들어 아래 입력 함수를 부르고, `take_output()`으로 명령을
@@ -33,10 +36,12 @@ from fleet_core.common.commands import (
     GATE_RECOVERY,
     HELD,
     HOLD_ARM_FAULT,
+    HOLD_ESTOP,
     HOLD_ROBOT_FAULT,
     NO_ROBOT,
     OPERATOR_ABORT,
     PARTIAL,
+    RESULT_ESTOP,
     SHIPPED,
     SWAP,
     TRIP_ASSIGNED,
@@ -145,6 +150,11 @@ class _RobotRecord:
     bound: int = 0  # 묶을 때마다 +1. 늦은 팔 결과가 같은 묶음인지 가리는 번호
     held: str = ""  # 팔 고장으로 붙잡혔으면 "ARM_FAULT"
     isolated: str = ""  # 교통 층이 격리했으면 그 이유(C-02). 치움 · 다시 투입에서 지워진다
+    # 이 Pode의 운반이 비상정지에 걸렸는지(ES-04). 켜져 있으면 팔 보고는 `_estop_report`로 간다.
+    # 팔 답을 기다리는 동안은 해제로 지우지 않는다(해제 뒤에 온 팔 답도 정지 판단으로 가게). 판단이
+    # 끝난 로봇은 막음을 풀 때(on_estop_block(False)) 지워지고, 새 일(묶기 · 출고 호출) · 바구니 확인 ·
+    # 치움 · 리셋 · 다시 투입에서도 지워진다.
+    estop_caught: bool = False
 
 
 class OrderOrchestrator(OrderRecovery):
@@ -201,10 +211,18 @@ class OrderOrchestrator(OrderRecovery):
         self._gate = frozenset()
         # 배정이 닫혀 거둔 WORK 호출 id. 거두기 전에 닿은 Pode의 늦은 답을 묶지 않고 놓아 주려고 둔다.
         self._withdrawn = set()
-        # 결과를 잃은 팔 작업(C-02, pseudocode 5장 "늦은 팔 결과"): goal id -> (로봇, 주문 id, bound).
-        # 치움이 아닌 ArmLost가 주문이 묶인 로봇에 오면 적는다. 격리된 로봇은 이 작업의 늦은 결과
-        # (ArmLate)나 치움을 기다린 뒤 판단한다. 치움 · 다시 투입 · 리셋에서 그 로봇 것을 지운다.
+        # 결과를 잃은 팔 작업(C-02, pseudocode 5장 "늦은 팔 결과"): goal id -> (로봇, 주문 id, bound,
+        # 잃을 때의 진행 수). 치움이 아닌 ArmLost가 주문이 묶인 로봇에 오면 적는다. 격리된 로봇은 이
+        # 작업의 늦은 결과(ArmLate)나 치움을 기다린 뒤 판단한다. 정지 보류(ESTOP)는 기다리지 않고 늦은
+        # 결과를 수량에만 넣는다(ES-04 결정 2). 치움 · 다시 투입 · 리셋에서 그 로봇 것을 지운다.
         self._lost = {}
+        # 비상정지 전역 막음(ES-04): 정지 중 · 값 모름 · 해제 뒤 PAUSE. 켜져 있으면 step이 아무것도
+        # 묻지 않는다(담기 · 교환 · 출고 호출 · 빈 바구니 받기 0). on_estop이 켜고 on_estop_block이 바꾼다.
+        self._estop_block = False
+        # 바구니 확인 대기(C-01 F-18 · ES-09) Pode. 매니저 set_basket_check가 교통 층 다음에 넣고, 확인 대기
+        # 길 [다시 투입](on_basket_checked) · 격리 길 [다시 투입](on_robot_reinstated)이 뺀다. 이 Pode는
+        # 바구니를 모르므로 빈 바구니를 받으러 가지 않는다(새 호출은 교통 층이 이미 주지 않음).
+        self._checking: set[str] = set()
         self._out = []
 
     @property
@@ -243,9 +261,9 @@ class OrderOrchestrator(OrderRecovery):
         on_board = {o.order_id for o in self._board}
         self._final &= on_board
         self._holds = {k: v for k, v in self._holds.items() if k in on_board}
-        # 되살린 보류 · 재배정 대기(_revived)는 이 정리와 뗀다(설계 5-2 2번). 주문판이 늦거나 한 번
-        # 비어 와도 지우지 않아야 다시 들어올 때 새 주문으로 다른 Pode에 묶이지 않는다.
-        keep = on_board | self._revived
+        # 되살린 보류 · 재배정 대기(_revived)와 ESTOP 보류(R2-09)는 이 정리와 뗀다(설계 5-2 2번).
+        # 주문판이 늦거나 한 번 비어 와도 지우지 않아야 다시 들어올 때 새 주문으로 다른 Pode에 묶이지 않는다.
+        keep = on_board | self._revived | {k for k in self._detached if self._like_revived(k)}
         self._detached = {k: v for k, v in self._detached.items() if k in keep}
         self._parked = {k: v for k, v in self._parked.items() if k in keep}
         self._carry_missing = {k: v for k, v in self._carry_missing.items() if k in on_board}
@@ -297,6 +315,12 @@ class OrderOrchestrator(OrderRecovery):
                     orec.stage = SWAPPING
                     orec.dispatch_failures = 0
                     orec.dispatch_retry_at = None
+                elif reason == RESULT_ESTOP:
+                    # 비상정지가 끝낸 호출(확인 대기로 풂 · 막음 중 거절): 지우기만 하고 실패로 세거나 다시
+                    # 부르지 않는다(TT-120 검토 12-18 2차). 확인 대기면 [다시 투입]이 바구니를 정하고, 아니면
+                    # 풂 뒤 빈 바구니 받기(_step_idle)가 다시 부른다. 세면 확인 대기 Pode가 2초 뒤 새 출고
+                    # 호출로 떠나 [다시 투입](EMPTY) 뒤 출고대로 헛걸음한다
+                    pass
                 else:
                     # 바로 다시 부르지 않고 dispatch_retry_wait_s(2.0 s) 뒤 step이 다시 부른다(고장
                     # 폭주 방지).
@@ -367,6 +391,17 @@ class OrderOrchestrator(OrderRecovery):
         # C-02: 격리된 로봇의 팔 답은 격리 뒤 판단으로 간다(진행 보고만 아래 보통 길).
         if rec.isolated and not isinstance(report, ArmFillProgress):
             self._isolated_report(rec, report)
+            return
+        # ES-04: 정지에 걸린 로봇의 팔 답은 정지 판단으로 간다(진행 보고만 아래 보통 길). 기다리던 답의
+        # 사유가 ESTOP이면 fleet의 정지보다 먼저 온 것이라 이 로봇도 정지에 걸린 것으로 본다.
+        if not isinstance(report, ArmFillProgress) and (
+                rec.estop_caught or (self._estop_result(report) and rec.asked in (ASK_FILL, ASK_SWAP))):
+            rec.estop_caught = True
+            self._estop_report(rec, report)
+            return
+        if self._estop_result(report):
+            # 기다리지 않던 ESTOP 결과(이미 버린 목표 등): 보통 길로 보내면 took_full이면 출고, 아니면
+            # ArmFailedCmd(재시도)가 될 수 있어 아무것도 하지 않는다. 결과 사건은 팔 작업 층이 이미 남긴다.
             return
         if isinstance(report, ArmDeclined):
             # 설계 4.4: 팔이 거절하면 asked만 비워 다음 step이 다시 묻게 한다. 보고는 내지 않는다.
@@ -521,7 +556,9 @@ class OrderOrchestrator(OrderRecovery):
     def _remember_lost(self, rec, report) -> None:
         """치움 · 격리로 버린 것(cleared)이 아닌 ArmLost를 주문이 묶인 로봇이면 `_lost`에 적는다."""
         if not report.cleared and rec.order is not None:
-            self._lost[report.goal_id] = (report.robot, rec.order.order_id, rec.bound)
+            # 잃을 때의 진행 수도 적는다: 늦은 결과가 이 수를 대체한다(_add_late_fill, P13)
+            self._lost[report.goal_id] = (report.robot, rec.order.order_id, rec.bound,
+                                          dict(rec.order.progress))
 
     def _forget_lost(self, robot) -> None:
         """robot의 결과를 잃은 작업 기록을 지운다(치움 · 다시 투입)."""
@@ -561,7 +598,8 @@ class OrderOrchestrator(OrderRecovery):
             rec.asked = ""
         elif isinstance(report, ArmSwapResult):
             rec.asked = ""
-            if report.took_full and rec.basket == FULL:
+            # 사유 ESTOP이면 took_full이어도 출고하지 않는다(정지로 멈춘 교환, ES-09 최종 리뷰 M-1)
+            if report.took_full and rec.basket == FULL and report.reason != RESULT_ESTOP:
                 self._ship_taken(robot, rec)
             if report.put_empty_done and rec.basket == NONE:
                 rec.basket = EMPTY
@@ -581,22 +619,42 @@ class OrderOrchestrator(OrderRecovery):
     def _on_late(self, report) -> None:
         """결과를 잃은 팔 작업의 늦은 결과(ArmLate). `_lost`에 없으면 무시한다.
 
-        격리된 로봇이고 주문 id · bound가 지금과 같을 때만 수량에 넣고 ARM_LATE_RESULT를 낸 뒤 격리 뒤
-        판단을 따진다. 격리되지 않은 로봇이면 꺼내기만 한다(늦은 placed_confirmed는 F-22 범위 밖).
+        주문이 정지 보류(떨어진 ESTOP 보류)면 수량만 넣는다(`_late_on_estop_hold`, ES-04 결정 2).
+        그 밖에는 격리된 로봇이고 주문 id · bound가 지금과 같을 때만 수량에 넣고 ARM_LATE_RESULT를 낸 뒤
+        격리 뒤 판단을 따진다. 담기 결과는 잃을 때의 진행 수를 대체한다(`_add_late_fill`, P13).
+        격리되지 않은 로봇이면 꺼내기만 한다(늦은 placed_confirmed는 F-22 범위 밖).
         늦은 결과로는 ReleaseCmd를 내지 않는다.
         """
         lost = self._lost.pop(report.goal_id, None)
         if lost is None:
             return
-        robot, order_id, bound = lost
+        robot, order_id, bound, moved = lost
+        h = self._detached.get(order_id)
+        if h is not None and h.reason == HOLD_ESTOP:
+            self._late_on_estop_hold(report, robot, order_id, h, moved)
+            return
         rec = self._robots.get(robot)
         if (rec is None or not rec.isolated or rec.order is None
                 or (rec.order.order_id, rec.bound) != (order_id, bound)):
+            gone = rec is None or rec.order is None or rec.order.order_id != order_id
+            if h is None and gone and self._late_moved_goods(report):
+                # 보류를 정리한 뒤 온 결과 등: 그 주문이 이 로봇에도 보류에도 없어 셀 곳이 없지만, 실제로 옮긴
+                # 것이 있으면 사건 한 줄은 남긴다(TT-120 검토 4-4). 수량 · 보고는 바꾸지 않는다(결정 2).
+                # 아직 그 주문을 쥔, 격리되지 않은 로봇의 늦은 결과는 예전대로 조용히 버린다(F-22 범위 밖)
+                self._out.append(EventOut(
+                    "WARN", "ARM_LATE_RESULT",
+                    f"{robot}: late {report.kind} result of goal {report.goal_id} not counted: "
+                    f"{order_id} is no longer held",
+                    robot, order_id))
             return
         b = rec.order
         if report.kind == FILL:
-            for item, n in (report.placed or {}).items():
+            # 격리 뒤에 잃었으면 진행 수가 아직 progress에 있다. 판단이 옮길 것을 먼저 옮기고(격리된
+            # 로봇은 step이 없고 잃은 뒤 진행 보고는 받지 않으므로 progress는 잃을 때의 것) 결과로 바꾼다.
+            for item, n in b.progress.items():
                 b.placed[item] = b.placed.get(item, 0) + n
+            b.progress = {}
+            self._add_late_fill(b.placed, report.placed or {}, moved)
             for item, n in (report.uncertain or {}).items():
                 b.uncertain[item] = b.uncertain.get(item, 0) + n
         elif report.took_full and rec.basket == FULL:
@@ -608,6 +666,13 @@ class OrderOrchestrator(OrderRecovery):
             f"{robot}: late {report.kind} result of goal {report.goal_id} counted for {order_id}",
             robot, order_id))  # C-09a: 운반 건 번호(order_id)를 채움
         self._judge_isolated(robot)
+
+    @staticmethod
+    def _late_moved_goods(report) -> bool:
+        """늦은 결과가 실제로 상품을 옮겼는지: 담은 수가 있거나 가득 찬 바구니를 내림."""
+        if report.kind == FILL:
+            return any(n > 0 for n in (report.placed or {}).values())
+        return bool(report.took_full)
 
     def _judge_isolated(self, robot) -> None:
         """격리 뒤 판단(pseudocode 5장). 격리됐고, 팔 답을 기다리지 않고, 이 로봇 · 지금 주문 ·
@@ -622,7 +687,7 @@ class OrderOrchestrator(OrderRecovery):
         if not rec.isolated or rec.asked:
             return
         b = rec.order
-        if b is not None and (robot, b.order_id, rec.bound) in self._lost.values():
+        if b is not None and any(v[:3] == (robot, b.order_id, rec.bound) for v in self._lost.values()):
             return
         if b is not None:
             for item, n in b.progress.items():
@@ -655,6 +720,193 @@ class OrderOrchestrator(OrderRecovery):
         rec.dispatch_retry_at = None
         rec.dispatch_reason = ""
         self._match_calls()
+
+    @staticmethod
+    def _add_late_fill(placed, late, moved) -> None:
+        """늦은 담기 결과(ArmLate FILL)의 담은 수를 placed에 넣는다(P13).
+
+        결과의 placed는 그 목표 몫 전체이고, 잃을 때의 진행 수 moved는 이미 placed로 옮겨져 있다
+        (ArmFault · 판단이 옮김). 그래서 품목마다 late - moved를 더해 옮긴 진행 수를 결과로 바꾼다.
+        결과가 진행 수보다 작으면 결과(팔이 확정한 수)를 따르고, 0 밑으로는 내려가지 않는다.
+        """
+        for item in dict.fromkeys([*late, *moved]):
+            placed[item] = max(0, placed.get(item, 0) + late.get(item, 0) - moved.get(item, 0))
+
+    # ---- 비상정지 (ES-04 · ES-09, 설계 5-1) ----
+    def on_estop_block(self, on: bool) -> None:
+        """비상정지 전역 막음을 켜거나 끈다(값 모름 · 정지 · 해제 뒤 PAUSE).
+
+        끌 때(실제 풂) 판단이 끝난 로봇(팔 답을 기다리지 않음)의 `estop_caught`를 지운다. 그래야 바구니를
+        모르는(NONE) Pode가 [작업 시작] 뒤 빈 바구니를 받으러 간다(설계 한계 6). 담기 · 교환 답을 기다리는
+        로봇은 그대로 둔다: 해제 뒤 온 팔 답도 정지 판단으로 간다.
+        출력 없음.
+        """
+        self._estop_block = bool(on)
+        if self._estop_block:
+            return
+        for rec in self._robots.values():
+            if rec.estop_caught and rec.asked not in (ASK_FILL, ASK_SWAP):
+                rec.estop_caught = False
+
+    def on_basket_check(self, robot, on: bool) -> None:
+        """바구니 확인 대기 표시를 켜고 끈다(매니저 set_basket_check). 모르는 로봇은 무시. 출력 없음."""
+        if robot not in self._robots:
+            return
+        if on:
+            self._checking.add(robot)
+        else:
+            self._checking.discard(robot)
+
+    def _undecided(self, rec) -> bool:
+        """정지에 걸리고 아직 판단 전인지: 담기 · 교환 답을 기다리거나 주문이 아직 묶여 있다."""
+        return rec.estop_caught and (rec.order is not None or rec.asked in (ASK_FILL, ASK_SWAP))
+
+    def estop_undecided(self) -> tuple[str, ...]:
+        """정지 판단이 팔 답을 기다리는 Pode 이름들(이름 순). 조회만(Critical 2, 전환 리셋 대기)."""
+        return tuple(sorted(r for r, rec in self._robots.items() if self._undecided(rec)))
+
+    def estop_hold_robots(self) -> frozenset:
+        """해제 때 바구니 확인 대기로 둘 Pode: 사유 ESTOP인 떨어진 보류의 Pode와 판단 전 Pode(Critical 3).
+        조회만."""
+        held = {h.robot for h in self._detached.values() if h.reason == HOLD_ESTOP and h.robot}
+        return frozenset(held | set(self.estop_undecided()))
+
+    def on_estop(self) -> None:
+        """비상정지가 걸렸을 때 불린다(설계 5-1). 전역 막음을 켜고 진행 중 운반 건을 정지에 건다.
+
+        격리된 Pode와 수동 출고 대기 Pode는 건드리지 않는다. 쉬던 Pode(주문 · stage · 출고 호출 · 팔
+        대기가 모두 없음)도 건드리지 않는다(P1). 나머지는 `estop_caught`를 켜고, 일시 중지 · [복구]
+        대기는 팔 작업을 버린 뒤(ArmDropCmd), 로봇마다 `_judge_estop`으로 판단한다. 담기 · 교환 답을
+        기다리는 로봇은 그 답이 온 뒤 판단한다.
+        낼 수 있는 출력: ArmDropCmd, ReportOrderCmd(HELD), DispatchCmd, CancelDispatchCmd.
+        """
+        self._estop_block = True
+        caught = []
+        for robot, rec in self._robots.items():
+            if rec.isolated or robot in self._manual:
+                continue
+            if (rec.order is None and not rec.stage and rec.outbound_goal is None
+                    and not rec.asked):
+                continue
+            rec.estop_caught = True
+            caught.append(robot)
+            if rec.asked in (ASK_PAUSED, ASK_RESUME) and rec.order is not None:
+                self._out.append(ArmDropCmd(robot, True, rec.order.order_id, rec.bound))
+                rec.asked = ""
+        for robot in caught:
+            self._judge_estop(robot)
+
+    @staticmethod
+    def _estop_result(report) -> bool:
+        """비상정지로 멈춘 담기 · 교환 결과(사유 ESTOP)인지."""
+        return (isinstance(report, (ArmFillResult, ArmSwapResult))
+                and report.reason == RESULT_ESTOP)
+
+    def _judge_estop(self, robot) -> None:
+        """정지 판단(설계 5-1). 정지에 걸렸고 담기 · 교환 답을 기다리지 않을 때만 한다.
+
+        잃은 결과(`_lost`)는 기다리지 않는다(결정 2, P2). 주문이 있으면 진행 수를 담은 수로 옮긴 뒤
+        담은 수와 상관없이 로봇에서 떨어진 ESTOP 보류로 한 번 보고한다(대기 주문으로 되돌리지 않음).
+        로봇에 묶인 보류(ARM_FAULT)였으면 사유만 바뀐다. 이미 떨어진 보류에 있는 id면 다시 보고하지
+        않는다. 주문 유무와 상관없이 held · stage를 지우고 basket을 NONE으로 둔다. 출고 호출 기록은 주문이
+        묶여 있었을 때만 지운다: 주문 없는 출고 호출(빈 바구니 받기)은 확인 대기가 아니면 교통 층이 풂 뒤
+        이어 가므로(v0.5 "이어 가기"), 그 도착 답을 받으려고 남긴다(TT-120 검토 3-1). 지우면 풂 뒤 새
+        호출이 겹쳐 BUSY로 거절되고 끝내 격리된다.
+        """
+        rec = self._robots[robot]
+        if not rec.estop_caught or rec.asked in (ASK_FILL, ASK_SWAP):
+            return
+        b = rec.order
+        if b is not None:
+            for item, n in b.progress.items():
+                b.placed[item] = b.placed.get(item, 0) + n
+            b.progress = {}
+            oid = b.order_id
+            self._holds.pop(oid, None)
+            if oid not in self._detached:
+                self._detached[oid] = _DetachedHold(
+                    robot, HOLD_ESTOP, dict(b.items), dict(b.placed), dict(b.missing),
+                    dict(b.uncertain))
+                self._out.append(ReportOrderCmd(
+                    oid, robot, HELD, dict(b.placed), self._remaining_of(b.items, b.placed),
+                    "estop", HOLD_ESTOP))
+            rec.order = None
+        rec.held = ""
+        rec.basket = NONE
+        rec.stage = ""
+        if b is not None:
+            rec.outbound_goal = None
+        rec.dispatch_failures = 0
+        rec.dispatch_retry_at = None
+        rec.dispatch_reason = ""
+        self._match_calls()
+
+    def _estop_report(self, rec, report) -> None:
+        """정지에 걸린 로봇의 팔 답. 성공 · 실패 · ArmFailedCmd · 보류 · 출고 갈래로 가지 않고 정지
+        판단으로 간다(`_isolated_report`와 같은 꼴).
+
+        교환 결과는 사유 · took_full과 상관없이 출고하지 않는다(P6): 바구니는 NONE으로 두고
+        ArmResetCmd · ReleaseCmd · ArmFailedCmd를 내지 않는다(팔 작업 층은 교환 ESTOP 뒤에도 마지막
+        작업을 남겨 두므로 ArmFailedCmd는 재시도가 된다). ArmFault · ArmDeclined는 held를 두지 않는다.
+        ArmFillPaused · ArmFillResumed는 무시한다.
+        """
+        robot = report.robot
+        b = rec.order
+        if isinstance(report, ArmFillResult):
+            # 묻지 않았던 결과는 버린 목표의 것이라 세지 않는다(보통 길과 같음)
+            if rec.asked != ASK_FILL:
+                return
+            rec.asked = ""
+            if b is not None:
+                for item, n in report.placed.items():
+                    b.placed[item] = b.placed.get(item, 0) + n
+                b.progress = {}
+                for item, n in report.uncertain.items():
+                    b.uncertain[item] = b.uncertain.get(item, 0) + n
+        elif isinstance(report, ArmFillPlaced):
+            # 정지 중 팔 재시작: 담은 수를 더하고 [복구] 대기를 버린다. 판단이 담은 수와 상관없이 보류한다
+            if b is None or rec.asked != ASK_FILL:
+                return
+            for item, n in report.placed.items():
+                b.placed[item] = b.placed.get(item, 0) + n
+            b.progress = {}
+            self._out.append(ArmDropCmd(robot, True, b.order_id, rec.bound))
+            rec.asked = ""
+        elif isinstance(report, ArmSwapResult):
+            rec.asked = ""
+        elif isinstance(report, (ArmFault, ArmDeclined)):
+            rec.asked = ""
+        elif isinstance(report, ArmLost):
+            if rec.asked in (ASK_FILL, ASK_SWAP):
+                rec.asked = ""
+            # 늦은 결과의 수량을 정지 보류에 넣으려고 적는다(기다리지는 않음, P11)
+            self._remember_lost(rec, report)
+        else:
+            return
+        self._judge_estop(robot)
+
+    def _late_on_estop_hold(self, report, robot, order_id, h, moved) -> None:
+        """정지 보류(떨어진 ESTOP 보류)가 된 주문의 늦은 팔 결과(결정 2, P11).
+
+        담기 결과는 수량만 넣는다(진행 수는 대체, P13). 버튼 보고의 답을 기다리는 중이 아니면 같은
+        상태 HELD를 다시 보고해 DB 수량을 고친다(브리지는 수량만 고치고 이력 줄을 쓰지 않음). 교환
+        결과는 took_full이어도 출고하지 않는다. 둘 다 ARM_LATE_RESULT(WARN)를 낸다.
+        낼 수 있는 출력: ReportOrderCmd(HELD), EventOut(WARN, ARM_LATE_RESULT).
+        """
+        self._out.append(EventOut(
+            "WARN", "ARM_LATE_RESULT",
+            f"{robot}: late {report.kind} result of goal {report.goal_id} recorded for {order_id}, "
+            "not shipped: emergency stop hold",
+            robot, order_id))
+        if report.kind != FILL:
+            return
+        self._add_late_fill(h.placed, report.placed or {}, moved)
+        for item, n in (report.uncertain or {}).items():
+            h.uncertain[item] = h.uncertain.get(item, 0) + n
+        if not h.pending:
+            self._out.append(ReportOrderCmd(
+                order_id, robot, HELD, dict(h.placed), self._remaining_of(h.items, h.placed),
+                "estop late arm result", HOLD_ESTOP))
 
     # ---- 운영자 조작 ----
     def on_force_ship(self, order_id) -> tuple[bool, str]:
@@ -707,6 +959,7 @@ class OrderOrchestrator(OrderRecovery):
         `_detached_command`). requeue_trip은 이 보류만 받는다.
         돌려주는 값: (받아들였는지, 거절 코드, 까닭). 응답은 곧바로 하고 팔 · Pode 동작을 기다리지
         않는다(IR-60). 재시작 뒤 되살린 HELD(FLEET_RESTART 포함)는 `_detached`라 위 떨어진 보류 길로 간다.
+        비상정지에 걸려 팔 답을 기다리는 로봇에 묶인 건은 ORDER_STATE로 거절한다(ES-04).
         낼 수 있는 출력: ArmDropCmd, ArmResetCmd, ReportTripCmd, ReportOrderCmd, ReleaseCmd,
         DispatchCmd.
         """
@@ -735,6 +988,11 @@ class OrderOrchestrator(OrderRecovery):
             # 격리 뒤 판단이 팔 답 · 늦은 결과를 기다리는 동안: Pode · 팔 명령을 내지 않는다(C-02)
             return (False, REJECT_ORDER_STATE,
                     f"{trip_id}: {robot} isolated, waiting for the arm result")
+        if rec.estop_caught:
+            # 정지 판단이 팔 답을 기다리는 동안: Pode · 팔 명령을 내지 않는다(ES-04). 판단 뒤에는 주문이
+            # 떨어진 보류(_detached)라 위 길로 간다.
+            return (False, REJECT_ORDER_STATE,
+                    f"{trip_id}: {robot} emergency stop, waiting for the arm answer")
         b = rec.order
         if rec.held == HOLD_ARM_FAULT and rec.stage == SWAPPING:
             # 교환 중 팔 고장: 이미 찬 바구니가 출고대에 있다. 팔만 초기화하고 다음 step이 교환을
@@ -913,7 +1171,14 @@ class OrderOrchestrator(OrderRecovery):
             for item, n in b.progress.items():
                 b.placed[item] = b.placed.get(item, 0) + n
             b.progress = {}
-            if _count(b.placed, b.uncertain) > 0:
+            if rec.estop_caught:
+                # 정지에 걸린 건은 담은 수와 상관없이 ESTOP 보류로 판단한다(ES-04). _judge_estop이 주문을
+                # 비우고 held · stage · OUTBOUND 기록을 지우며 basket을 NONE으로 둔 뒤 호출을 다시 맞추므로
+                # 아래 4단계 꼬리는 건너뛴다.
+                self._judge_estop(robot)
+                rec.estop_caught = False
+                return
+            elif _count(b.placed, b.uncertain) > 0:
                 # 2. 담은 것(쥐고 있던 상품 포함)이 있으면 보류(ROBOT_FAULT)로 보고하고 주문을 비운다.
                 # 다시 배정하지 않는다. 로봇에서 떨어진 보류라 수량과 함께 _detached에 둔다(설계 5-1).
                 self._holds.pop(b.order_id, None)
@@ -933,13 +1198,15 @@ class OrderOrchestrator(OrderRecovery):
                 self._out.append(EventOut("INFO", "ORDER_REQUEUED",
                                           f"{b.order_id}: {robot} was cleared", robot))
             rec.order = None
-        # 4. held · stage · OUTBOUND 기록을 지우고 호출을 다시 맞춘다. basket은 그대로.
+        # 4. held · stage · OUTBOUND 기록을 지우고 호출을 다시 맞춘다. basket은 그대로(주문이 있던 정지
+        # 갈래는 위에서 _judge_estop이 NONE으로 두고 끝남).
         rec.held = ""
         rec.stage = ""
         rec.outbound_goal = None
         rec.dispatch_failures = 0
         rec.dispatch_retry_at = None
         rec.dispatch_reason = ""
+        rec.estop_caught = False
         self._match_calls()
 
     def on_robot_reinstated(self, robot, basket) -> None:
@@ -955,6 +1222,7 @@ class OrderOrchestrator(OrderRecovery):
         # 새 묶음과 헷갈리지 않는다.
         old = self._robots[robot]
         self._forget_lost(robot)
+        self._checking.discard(robot)
         rec = _RobotRecord(basket=basket)
         rec.bound = old.bound
         self._robots[robot] = rec
@@ -1005,6 +1273,10 @@ class OrderOrchestrator(OrderRecovery):
         if rec.isolated:
             # 격리 Pode에 ManualShipReleaseCmd를 내지 않는다. [다시 투입]으로 푼다(C-02)
             return False, REJECT_ORDER_STATE, f"{robot} is isolated"
+        if rec.estop_caught:
+            # 정지에 걸린 Pode는 판단 앞뒤 모두 거절한다. 보류는 보류 버튼으로, Pode는 [다시 투입]으로 푼다
+            return (False, REJECT_ORDER_STATE,
+                    f"{robot}: emergency stop hold, clear it with the hold buttons and reinstate")
         if robot in self._manual:
             return False, REJECT_NOT_READY, "manual ship pending"
         b = rec.order
@@ -1071,6 +1343,8 @@ class OrderOrchestrator(OrderRecovery):
         낼 수 있는 출력: ArmFillCmd, ArmSwapCmd, ArmResetCmd, DispatchCmd, ReleaseCmd,
         ReportOrderCmd, RobotFaultCmd, EventOut.
         """
+        if self._estop_block:
+            return  # ES-04: 비상정지 · 값 모름 · 해제 뒤 PAUSE 동안 아무것도 묻지 않는다
         if robot in self._manual:
             return
         rec = self._robots.get(robot)
@@ -1142,8 +1416,11 @@ class OrderOrchestrator(OrderRecovery):
         # 길). 다른 쉬는 로봇은 아무것도 하지 않는다(다음 일은 열린 호출에 교통 층이 고를 때 온다).
         # 격리 로봇은 하지 않는다(pseudocode 1단계, [다시 투입]이 바구니를 정함). 설계 4.8: 정지
         # 중에는 이것도 새 일이라 하지 않는다(RUN으로 돌아오면 다음 step이 부른다). 위 OUTBOUND 재시도는 이미 시작한 일이라 정지 중에도 한다.
+        # 비상정지에 걸린 로봇도 하지 않는다(ES-04): 바구니를 모르므로 바구니 확인 · [다시 투입]이 정한다.
+        # 바구니 확인 대기 Pode(_checking)도 하지 않는다(ES-09): [다시 투입]이 바구니를 정할 때까지 선다.
         if (rec.order is None and rec.basket == NONE and rec.dispatch_failures == 0
-                and not rec.isolated and not self.service_paused):
+                and not rec.isolated and not rec.estop_caught and robot not in self._checking
+                and not self.service_paused):
             self._start_outbound(robot)
 
     # ---- 출력과 조회 ----
@@ -1223,7 +1500,9 @@ class OrderOrchestrator(OrderRecovery):
         on_dispatch_result가 받는다."""
         goal = self._next_call
         self._next_call += 1
-        self._robots[robot].outbound_goal = goal
+        rec = self._robots[robot]
+        rec.outbound_goal = goal
+        rec.estop_caught = False  # 새 일을 시작함(ES-04)
         self._out.append(DispatchCmd(goal, self._outbound, robot))
 
     # ---- 대기 주문과 열린 호출 ----
@@ -1246,6 +1525,7 @@ class OrderOrchestrator(OrderRecovery):
         rec.last_order_id = order.order_id
         rec.bound += 1
         rec.stage = FILLING
+        rec.estop_caught = False  # 새 일을 시작함(ES-04)
         self._out.append(EventOut("INFO", "ORDER_BOUND", order.order_id, robot))
         self._out.append(ReportTripCmd(order.order_id, robot, TRIP_ASSIGNED, {},
                                        dict(missing)))

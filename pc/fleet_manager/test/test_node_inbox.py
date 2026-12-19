@@ -120,9 +120,10 @@ def test_drained_events_are_recorded_in_order_and_replay_the_same(tmp_path):
     finally:
         node.destroy_node()
         rclpy.shutdown()
-    # 켜질 때 배정 닫기 · 모드 대기(RQ-F2)만 먼저 남고, 주문판은 틱에서 꺼낼 때 남는다
+    # 켜질 때 배정 닫기 · 비상정지 값 모름(ES-09 규칙 2) · 모드 대기(RQ-F2)만 먼저 남고,
+    # 주문판은 틱에서 꺼낼 때 남는다
     opening = [e["in"] for e in map(json.loads, before.splitlines()) if "in" in e]
-    assert opening == ["set_dispatch_gate", "set_mode_wait"]
+    assert opening == ["set_dispatch_gate", "set_estop", "set_mode_wait"]
     inputs = [e for e in map(json.loads, record.read_text(encoding="utf-8").splitlines())
               if "in" in e][len(opening):]
     assert [e["in"] for e in inputs[:3]] == ["on_order_board"] * 3

@@ -155,6 +155,10 @@ def test_contract_1_10_adds_the_safety_names_left_out_of_the_fake_check(contract
 def test_contract_1_10_estop_reason_rejects_and_holds(contract):
     assert "ESTOP" in contract.reason_codes["request_rejected"]
     assert "ESTOP" in contract.reason_codes["hold"]
+    from fleet_core.common import commands
+    from fleet_core.traffic import mission
+    assert commands.HOLD_ESTOP in contract.reason_codes["hold"]
+    assert commands.RESULT_ESTOP == mission.ROBOT_ESTOP == "ESTOP"
 
 
 def test_contract_1_10_estop_values_in_the_message_files():
@@ -172,6 +176,9 @@ def test_contract_1_10_estop_values_in_the_message_files():
         assert 'string STATE_ESTOP="ESTOP"' in (pkg / state).read_text(encoding="utf-8")
     for action in ("MoveTo", "Retreat", "FillBasket", "SwapBasket", "StandBox"):
         assert 'string REASON_ESTOP="ESTOP"' in (pkg / f"action/{action}.action").read_text(encoding="utf-8")
+    from fleet_core.common.commands import RESULT_ESTOP
+    for action in ("MoveTo", "Retreat", "FillBasket", "SwapBasket"):
+        assert f'string REASON_ESTOP="{RESULT_ESTOP}"' in (pkg / f"action/{action}.action").read_text(encoding="utf-8")
     # Dock 결과에는 사유 칸을 더하지 않음(12-15 결정)
     dock_result = re.split(r"^---$", (pkg / "action/Dock.action").read_text(encoding="utf-8"), flags=re.M)[1]
     assert "reason" not in dock_result

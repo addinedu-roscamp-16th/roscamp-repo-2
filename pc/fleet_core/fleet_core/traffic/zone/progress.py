@@ -14,6 +14,7 @@ from fleet_core.traffic.mission import (
     OUT_OF_SERVICE,
     PARKED,
     ROBOT_ERROR,
+    ROBOT_ESTOP,
     SELF_RECOVERING,
 )
 
@@ -64,6 +65,9 @@ class Progress:
             self._fail_on_error(m, state, detail)  # 이 보고로 올랐으면 바로 본다
         elif m.health.comm == COMM_LOST:
             self._begin_recovery(m)
+        elif state == ROBOT_ESTOP:
+            # 비상정지로 선 로봇: 위치만 받는다. 서 있는 것이 확실하므로 base 끝까지 갈 시간도 지운다 (ES-09, Q3)
+            m.base_until = 0.0
         elif not m.health.fault and not m.health.comm and robot in self._cleaners:
             self._clean_report(m, now)
         elif not m.health.fault and not m.health.comm:

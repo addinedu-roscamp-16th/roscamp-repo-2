@@ -9,6 +9,7 @@ import pytest
 rclpy = pytest.importorskip("rclpy")
 pytest.importorskip("fleet_interfaces")
 
+from conftest import estop_clear  # noqa: E402
 from fleet_core.common.commands import CancelCmd, FillCmd, SwapCmd  # noqa: E402
 from fleet_core.common.contract import to_ros_qos  # noqa: E402
 from fleet_interfaces.msg import RobotState, SystemMode  # noqa: E402
@@ -134,6 +135,7 @@ def node_with_spied_sends():
     fms = FleetManagerNode()
     fms._gate.discard("recovery")  # 복구는 test_node_recovery가 봄
     fms.core.set_dispatch_gate(fms._gate)
+    estop_clear(fms)  # 비상정지 값을 받기 전에는 담기 · 교환 goal도 막힌다(ES-09)
     sent, results, given_up = [], [], set()
     fms._send = lambda client, goal, key, *args, **kwargs: sent.append(key)
     fms.core.arm.holds = lambda goal_id: goal_id not in given_up

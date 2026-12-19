@@ -8,6 +8,7 @@ import pytest
 rclpy = pytest.importorskip("rclpy")
 pytest.importorskip("fleet_interfaces")
 
+from conftest import estop_clear  # noqa: E402
 from fleet_core.common.commands import MoveCmd, MoveOrderCmd, SegmentOut  # noqa: E402
 from fleet_interfaces.action import MoveTo  # noqa: E402
 from fleet_manager.fleet_manager_node import FleetManagerNode  # noqa: E402
@@ -35,6 +36,7 @@ def node():
     rclpy.init(args=["--ros-args", "-p", "robots:=[pode1]"])
     made = FleetManagerNode()
     made.core = MagicMock()
+    estop_clear(made)  # 비상정지 값을 받기 전에는 goal을 보내지 않는다(ES-09)
     made._move["pode1"] = MagicMock()
     yield made
     made.destroy_node()

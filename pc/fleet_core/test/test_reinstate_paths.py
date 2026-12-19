@@ -6,11 +6,11 @@ import sys
 from pathlib import Path
 
 import pytest
-from core_helpers import codes
+from core_helpers import cmds, codes
 from fleet_core.common.commands import OpenTripIn
 from fleet_core.common.params import load_params
 from fleet_core.manager import FleetManager
-from test_manager import SITE, call, drive, finish, make, report
+from test_manager import O1, SITE, call, drive, finish, make, report
 
 REPLAY = Path(__file__).parents[3] / "tools" / "replay.py"
 HELD_R1 = OpenTripIn("T-1", "HELD", "FLEET_RESTART", "r1", {"A": 1}, {"A": 1}, {})
@@ -70,7 +70,7 @@ def test_reinstate_waits_until_the_revived_hold_is_done_on_both_paths():
     # 확인 대기 길
     assert core.reinstate("r1", "EMPTY", "checked") is False
     assert core.last_reinstate_code == "ORDER_STATE"
-    assert "revived hold" in core.last_reinstate_reason
+    assert "revived or estop hold" in core.last_reinstate_reason
     assert core.traffic._robots["r1"].basket_check is True
     # 격리 길
     assert core.confirm_clear("r1", core.zones.held_by("r1"), "lifted") is not None
@@ -262,3 +262,55 @@ def test_on_order_board_says_whether_it_took_the_orders():
     assert core.on_order_board("RUN", []) is True
     assert core.on_order_board("NOPE", good) is False
     assert core.on_order_board("RUN", good + good) is False  # 같은 주문 두 번
+
+
+def _estop_while_filling():
+    """r1이 O-001을 담는 중(담기 답을 기다림)에 비상정지가 걸린 매니저와 담기 목표 번호."""
+    core, _ = make({"r1": "P-1"}, [O1])
+    out = drive(core, "r1", lambda: core.robot_view("r1")["order"] == "O-001")
+    goal = cmds(out, "FillCmd")[0].goal_id
+    core.set_estop(True)
+    core.tick()
+    core.set_basket_check("r1", True)
+    return core, goal
+
+
+@pytest.mark.parametrize("button, placed", [("requeue_trip", {}), ("force_ship", {"A": 1})])
+def test_reinstate_refused_with_estop_hold(button, placed):
+    core, goal = _estop_while_filling()
+    # 판단 전(담기 답을 기다림): 묶인 주문을 말없이 버리지 않게 거절
+    assert core.orchestrator._robots["r1"].asked == "fill"
+    assert core.reinstate("r1", "EMPTY", "before the arm answer") is False
+    assert core.last_reinstate_code == "ORDER_STATE"
+    assert "estop hold" in core.last_reinstate_reason
+    assert core.orchestrator.order_of("r1") == "O-001"
+    # 판단 뒤: 떨어진 ESTOP 보류가 남은 동안 거절
+    core.on_fill_result(goal, False, placed, {}, "ESTOP")
+    core.tick()
+    assert core.orchestrator._detached["O-001"].reason == "ESTOP"
+    assert core.has_revived_hold("r1")
+    assert core.reinstate("r1", "EMPTY", "hold left") is False
+    assert "estop hold" in core.last_reinstate_reason
+    # 양성 대조: 보류를 버튼으로 정리하고 답이 오면 받는다
+    if button == "force_ship":
+        assert core.force_ship("O-001") == (True, "")
+    else:
+        assert core.on_trip_command(button, "O-001") == (True, "", "")
+    assert core.reinstate("r1", "EMPTY", "before the answer") is False
+    core.on_report_applied("O-001", "APPLIED")
+    assert not core.has_revived_hold("r1")
+    assert core.reinstate("r1", "EMPTY", "checked") is True
+    assert core.last_reinstate_code == "" and core.traffic._robots["r1"].basket_check is False
+    out = core.tick()
+    assert len(events(out, "ROBOT_REINSTATED")) == 1
+
+
+def test_a_waiting_pode_without_an_estop_hold_is_taken_at_once():
+    # 음성 대조: 정지 중이라도 보류가 없는 확인 대기 Pode는 처음부터 받는다
+    core, _ = make({"r1": "P-1"})
+    core.orchestrator.on_estop()
+    core.tick()
+    core.set_basket_check("r1", True)
+    assert not core.has_revived_hold("r1")
+    assert core.reinstate("r1", "EMPTY", "checked") is True
+    assert len(events(core.tick(), "ROBOT_REINSTATED")) == 1

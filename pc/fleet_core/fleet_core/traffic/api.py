@@ -103,6 +103,11 @@ class TrafficApi(Protocol):
     def end_manual_hold(self, robot) -> None:
         """붙잡기를 끄고, 출고 배차가 있으면 CANCELED로 거두고, 스테이션 붙잡기를 푼다. 이후 보통 흐름이 대기 자리로 보낸다."""
 
+    def set_estop_hold(self, hold: bool, stop: bool = False) -> None:
+        """비상정지 막음을 켜고 끈다. 막음 동안 새 goal · 새 호출 0(이름을 댄 호출은 ESTOP으로 거절). stop이면 모든
+        로봇의 goal만 거두고 길 · 단계 · 점유 · 호출은 둔다. 풀면 바구니 확인 대기가 아닌 Pode는 남은 길을 이어 가고,
+        확인 대기 Pode는 제자리에서 기다린다(이름을 댄 호출은 ESTOP으로 끝냄)."""
+
     def set_dispatch_open(self, open_: bool) -> bool:
         """배정을 열거나 닫는다. 닫히면 열린 호출에 응할 로봇을 고르지 않는다. 바뀌었으면 True."""
 

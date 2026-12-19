@@ -57,6 +57,10 @@ class Health:
 
     def _resume(self, m) -> None:
         m.health.comm = ""
+        self._resume_route(m)
+
+    # ---- 서 있는 동안 지나간 칸을 위치로 다시 맞추고 남은 길을 다시 보내게 한다(통신 복구 · 비상정지 풂) ----
+    def _resume_route(self, m) -> None:
         self._reset_stall(m)
         route = m.route
         if route is None:
@@ -101,6 +105,7 @@ class Health:
         if m.goal:
             self._cancel_goal(m)
         m.route = None
+        m.estop_stopped = False  # 길을 버렸으니 풂 뒤 이어 갈 것도 없다 (ES-09)
         m.clear_n.clear()
         m.health.fault, m.health.fault_reason, m.health.comm = OUT_OF_SERVICE, note, ""
         m.called = m.hold = False

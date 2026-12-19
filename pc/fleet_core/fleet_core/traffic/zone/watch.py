@@ -11,6 +11,7 @@ from fleet_core.traffic.mission import (
     LOCALIZING,
     MOVE,
     PAUSE,
+    ROBOT_ESTOP,
     RUN,
     SELF_RECOVERING,
     STALLED,
@@ -26,7 +27,8 @@ class Watch:
         waiting = m.move_order is not None and m.move_order.waiting
         # 청소 로봇 집 칸 도킹은 goal 종류가 CLEAN이고 mode가 DOCK이다
         docking = m.goal is not None and DOCK in (m.goal.kind, m.goal.mode)
-        rests = m.report.robot_state in (BLOCKED, SELF_RECOVERING)
+        # 비상정지로 선 로봇(ROBOT_ESTOP)도 쉬는 것으로 본다 (ES-09)
+        rests = m.report.robot_state in (BLOCKED, SELF_RECOVERING, ROBOT_ESTOP)
         # 서비스 정지(PAUSE)에도 운반은 이어지므로 멈춤 감시는 계속 (팔 관제 합의 ⑦)
         if (m.goal is None or self._run_mode not in (RUN, PAUSE) or m.arrival_by is not None
                 or waiting
@@ -151,7 +153,7 @@ class Watch:
 
     def _to_parking(self, m, level: str, code: str, why: str, clear_of=None) -> bool:
         # step을 거치지 않는 길이라 LOCALIZING 로봇과 청소 로봇에는 보내지 않는다
-        if (m.goal is not None or m.mode_wait or m.manual_hold or self._localizing(m)
+        if (m.goal is not None or self._held(m) or self._localizing(m)
                 or m.name in self._cleaners):
             return False
         waited = self.grants.waiting().get(m.name)

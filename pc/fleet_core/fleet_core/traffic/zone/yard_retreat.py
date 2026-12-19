@@ -71,7 +71,10 @@ class YardRetreat:
 
     # ---- 물러나기를 너무 오래 못 하면 실패 처리 ----
     def _watch_retreat_wait(self, m, now: float) -> None:
+        # 비상정지로 선 동안(정지 뒤 판단 전 포함)은 실패로 세지 않는다. 풂 · 판단 때 retreat_since를 다시
+        # 잰다(set_estop_hold · set_basket_check, ES-09)
         if (not m.avoid.retreat_to or m.goal is not None or m.avoid.retreat_since is None
+                or self._estop_waits(m)
                 or now - m.avoid.retreat_since < self.params.blocked_timeout_s):
             return
         self._event("ERROR", "GOAL_FAILED", f"could not back out to {m.avoid.retreat_to} for "

@@ -18,6 +18,7 @@ import pytest
 rclpy = pytest.importorskip("rclpy")
 pytest.importorskip("fleet_interfaces")
 
+from conftest import estop_clear  # noqa: E402
 from fleet_core.common.commands import EventOut, MoveCmd, RetreatCmd  # noqa: E402
 from fleet_core.common.contract import to_ros_qos  # noqa: E402
 from fleet_core.fleet_map import load_fleet_map  # noqa: E402
@@ -25,6 +26,7 @@ from fleet_interfaces.action import Dock, FillBasket, MoveTo, Retreat, SwapBaske
 from fleet_interfaces.msg import (  # noqa: E402
     ArmState,
     AssignmentArray,
+    EStop,
     FleetEvent,
     MovePlan,
     OpenTrip,
@@ -95,6 +97,9 @@ class World(Node):
             FleetEvent, name("events"), self.events.append, to_ros_qos(contract.qos("events")))
         self.board = self.create_publisher(
             OrderBoard, name("order_board"), to_ros_qos(contract.qos("order_board")))
+        # estop 노드 자리(P8): 비상정지 아님을 LATCHED로 한 번 낸다. 값을 받기 전 노드는 goal을 보내지 않는다
+        self.estop_pub = self.create_publisher(EStop, name("estop"), to_ros_qos(contract.qos("estop")))
+        self.estop_pub.publish(EStop(active=False, source=EStop.SOURCE_ADMIN))
         self.state = self.create_publisher(
             RobotState, name("robot_state", pode=robot),
             to_ros_qos(contract.qos("robot_state")))
@@ -553,7 +558,8 @@ def test_a_command_loss_note_reaches_the_core_once_per_new_code():
     core = SimpleNamespace(on_robot_state=lambda *a: None,
                            on_robot_note=lambda robot, note: notes.append((robot, note)))
     node = SimpleNamespace(core=core, silent=lambda: False, _reachable=lambda _r: True,
-                           _pode_states={}, _lost_notes={}, _first_pose={}, _transports=["pode1"],
+                           _pode_states={}, _pode_heard={}, _lost_notes={}, _first_pose={},
+                           _transports=["pode1"],
                            _mode_sync=SimpleNamespace(on_state=lambda *a: None),
                            _observe_lock=lambda *a: None, _push_mode_waits=lambda: None,
                            _open_after_settle=lambda now: None)
@@ -762,6 +768,7 @@ def test_a_retreat_command_goes_to_the_retreat_action_and_its_result_back_to_the
     node = FleetManagerNode()
     try:
         node.core = MagicMock()
+        estop_clear(node)  # 비상정지 값을 받기 전에는 goal을 보내지 않는다(ES-09)
         client = MagicMock()
         node._retreat["pode1"] = client
         path = ((1.0, 2.0, 0.0), (1.0, 1.6, 0.0))

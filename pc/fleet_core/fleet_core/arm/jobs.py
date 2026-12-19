@@ -8,6 +8,7 @@ from fleet_core.common.commands import (
     FILL,
     REJECT_NOT_READY,
     REJECT_UNKNOWN_TARGET,
+    RESULT_ESTOP,
     RESUME_REFILL,
     RESUME_SET_PAUSE_OFF,
     SWAP,
@@ -19,8 +20,8 @@ from fleet_core.common.commands import (
     ArmFillPaused,
     ArmFillPlaced,
     ArmFillProgress,
-    ArmFillResumed,
     ArmFillResult,
+    ArmFillResumed,
     ArmLate,
     ArmLost,
     ArmResetCmd,
@@ -147,6 +148,11 @@ class ArmJobs:
         self._out.append(ArmFillResult(r.name, success, placed, reason, dict(missing),
                                        dict(confirmed), dict(uncertain or {}),
                                        held=bool(job.unlocked_holding)))
+        if reason == RESULT_ESTOP:
+            # 비상정지로 멈춘 담기: 고장도 재시도도 아니다. 주문 쪽이 보류로 돌린다 (ES-09)
+            r.last = None
+            self._update_stations()
+            return
         uncertain = dict(uncertain or {})
         if not success or job.unlocked_holding or any(c > 0 for c in uncertain.values()):
             self._judge_fill(r, job, reason, uncertain)
@@ -171,7 +177,7 @@ class ArmJobs:
                         r.name)
             return
         r.last, r.job = (r.job, reason), None
-        self._out.append(ArmSwapResult(r.name, took_full, put_empty_done))
+        self._out.append(ArmSwapResult(r.name, took_full, put_empty_done, reason))
 
     # ---- 팔 상태: ERROR로 바뀔 때만 한 번 반응한다 ----
     # ---- 팔 상태 끊김: 상태 모름, 그 작업대 배차를 막음 (팔 관제 합의 ⑥, 담기는 그대로) ----

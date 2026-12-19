@@ -64,7 +64,7 @@ def test_a_result_goes_to_the_orders_and_frees_the_robot():
     assert jobs.sent_at("r1") is None
     jobs, _, goal = started(ASK_SWAP)
     jobs.on_swap_result(goal.goal_id, False, True, False, "GRIPPER")
-    assert jobs.take_output() == [ArmSwapResult("r1", True, False)], "the orders judge it"
+    assert jobs.take_output() == [ArmSwapResult("r1", True, False, "GRIPPER")], "the orders judge it"
 
 
 def test_a_failed_attempt_is_counted_only_when_the_orders_say_so():
@@ -355,7 +355,7 @@ def test_a_swap_that_took_the_basket_and_failed_passes_the_take_on_before_the_re
     jobs.on_command(ArmFailedCmd("r1"))
     out = jobs.take_output()
     assert [type(c) for c in out] == [ArmSwapResult, EventOut] and codes(out) == ["SWAP_RETRY"]
-    assert out[0] == ArmSwapResult("r1", True, False)
+    assert out[0] == ArmSwapResult("r1", True, False, "GRIPPER")
 
 
 def test_removing_a_robot_cancels_its_goal_first():

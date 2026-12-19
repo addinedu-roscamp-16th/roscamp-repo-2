@@ -10,6 +10,7 @@ HELD = "HELD"
 CANCELED = "CANCELED"
 HOLD_ROBOT_FAULT = "ROBOT_FAULT"
 HOLD_ARM_FAULT = "ARM_FAULT"
+HOLD_ESTOP = "ESTOP"  # 비상정지로 멈춘 운반 건 (ES-09)
 # 강제 출고 거절은 계약 request_rejected 코드로 낸다
 FORCE_NOT_HELD = "ORDER_STATE"
 FORCE_ROBOT_FAULT = "NOT_READY"
@@ -241,6 +242,10 @@ class CancelDispatchCmd:
 GATE_MODE = "mode"
 GATE_RECOVERY = "recovery"
 GATE_MODE_SWITCH = "mode_switch"
+GATE_ESTOP = "estop"  # 비상정지 중 · 값 모름 (ES-09)
+
+# 이동 · 물러나기 · 담기 · 교환 결과 사유: 비상정지로 멈춤. 고장 · 재시도로 세지 않는다 (ES-09)
+RESULT_ESTOP = "ESTOP"
 
 
 @dataclass(frozen=True)
@@ -391,6 +396,7 @@ class ArmSwapResult:
     robot: str
     took_full: bool
     put_empty_done: bool
+    reason: str = ""  # 교환 결과 사유(비상정지면 ESTOP)
 
 
 @dataclass(frozen=True)

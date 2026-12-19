@@ -13,10 +13,12 @@ import rclpy
 from ament_index_python.packages import get_package_share_directory
 from fleet_core.common.commands import (
     CANCELED,
+    GATE_ESTOP,
     GATE_MODE_SWITCH,
     GATE_RECOVERY,
     HELD,
     NO_ANSWER,
+    RESULT_ESTOP,
     RESUME_SET_PAUSE_OFF,
     CancelCmd,
     CheckClearCmd,
@@ -33,13 +35,14 @@ from fleet_core.common.commands import (
 from fleet_core.common.contract import load_contract, to_ros_qos
 from fleet_core.common.params import REPORT_REPLY_LIMIT_S, load_params, timing_warnings
 from fleet_core.fleet_map import FILL
-from fleet_core.manager import FleetManager
+from fleet_core.manager import SWITCH_WAIT_REPORTS, FleetManager
 from fleet_core.traffic.site import load_site
 from fleet_interfaces.action import Dock, FillBasket, MoveTo, Retreat, SwapBasket
 from fleet_interfaces.msg import (
     ArmState,
     AssignmentArray,
     CentralState,
+    EStop,
     FleetEvent,
     MovePlan,
     OrderBoard,
@@ -87,6 +90,7 @@ from fleet_manager.admin import (
     judge_target,
     judge_test_only,
 )
+from fleet_manager.estop_block import EStopBlock, release_checks
 from fleet_manager.goal_tracker import GoalTracker
 from fleet_manager.inbox import Inbox
 from fleet_manager.mode_switch import MODE_SWITCHED, ModeSwitch
@@ -120,6 +124,9 @@ GATE_MODE = "mode"  # 배정을 닫는 이유: /system/mode를 아직 못 받음
 # 배정을 닫는 이유 GATE_MODE_SWITCH("mode_switch", 코어와 같은 이름): 시스템 모드가 바뀌어 주문 코어를
 # 리셋하고 새 epoch로 열린 운반 건을 다시 받는 중 (C-01 ⑤ RQ-F7). 되살리기 입력이 들어간 뒤 지운다
 MODE_WAIT_LOG_S = 5.0  # 모드를 받기 전 MODE_WAIT 로그 간격
+ESTOP_WAIT_LOG_S = 5.0  # /safety/estop 값을 받기 전 ESTOP_WAIT 로그 간격
+# 전환 시작 때 같은 묶음에서 막 생긴 주문 보고만 남았으면 이만큼은 경고 없이 기다린다(TT-120 검토 4-3(c))
+SWITCH_REPORT_GRACE_S = 5.0
 # 배정을 닫는 또 하나의 이유 GATE_RECOVERY("recovery", 코어와 같은 이름): 켜진 뒤 열린 운반 건을
 # 아직 못 되살림 (RQ-F1). 이때 관리자 버튼은 주문 코어가 NOT_READY로 거절한다(Q-17)
 RECOVERY_WAIT_LOG_S = 5.0  # 복구 중 RECOVERY_WAIT 로그 간격
@@ -154,6 +161,8 @@ EVENT_REPORT_CODES = (MODE_SWITCHED,)
 # 복구가 막혀 배정이 닫힌 채 남을 때 한 번 내는 사건 (ERROR, 관리자 알림. 사용자 결정 2026-12-11, contract 1.9).
 # 기다리는 동안의 RECOVERY_WAIT 로그는 알림으로 내지 않지만(알림 홍수), 사람이 손대야 풀리는 막힘은 알린다
 RECOVERY_BLOCKED = "RECOVERY_BLOCKED"
+# 비상정지 막음 중 보내지 않는 goal (로봇 이동 · 도킹 · 물러나기, 팔 담기 · 교환)
+GOAL_COMMANDS = (MoveCmd, MoveOrderCmd, DockCmd, RetreatCmd, FillCmd, SwapCmd)
 
 
 def _core_callback(method):
@@ -240,6 +249,7 @@ class FleetManagerNode(Node):
         self._last_zones = None
         self._last_assignments = None
         self._pode_states = {}
+        self._pode_heard: dict[str, float] = {}  # 로봇 상태를 마지막으로 받은 시각 (비상정지 해제 판정)
         self._lost_notes: dict[str, str] = {}
         self._replaced: dict = {}
         self._arm_states = {}
@@ -371,8 +381,16 @@ class FleetManagerNode(Node):
         # 열린 운반 건을 되살리고 바구니 확인 대기를 걸기 전에도 닫는다 (RQ-F1)
         self._gate = {GATE_MODE, GATE_RECOVERY}
         self.core.set_dispatch_gate(self._gate)
+        # 비상정지(ES-09): 값을 받기 전에는 정지와 같이 새 goal을 막는다(규칙 2). GATE_ESTOP은 정지를 받은 뒤
+        # 걸고, 해제 뒤 [작업 중지] → [작업 시작] 판을 세어(EStopBlock) 지운다
+        self._estop = EStopBlock()
+        self.core.set_estop(None)
+        self._switch_warning = None  # 리셋을 미룬 전환의 경고(MODE_SWITCH_INCOMPLETE), 낸 뒤 None
+        self._switch_wait_logged = ""  # 전환 리셋을 미룬 까닭 가운데 마지막으로 로그에 남긴 것
+        self._switch_quiet_until: float | None = None  # 막 생긴 보고만 남은 기다림에 경고하지 않는 끝
         self._push_mode_waits()
         self._mode_wait_logged_at: float | None = None
+        self._estop_wait_logged_at: float | None = None
         self._mode_came_at: float | None = None  # 시스템 모드를 받거나 바뀐 때 (배정 열기 기다림)
         self._held_arm_goals: list[FillCmd | SwapCmd] = []  # 팔의 모드 보고를 기다리는 담기 · 교환 목표
         self._set_mode = {r: self.create_client(SetMode, name("robot_set_mode", robot=r),
@@ -382,6 +400,8 @@ class FleetManagerNode(Node):
         self.create_subscription(SystemMode, name("system_mode"),
                                  partial(self._post, self._on_system_mode),
                                  self._qos("system_mode"), callback_group=inbox)
+        self.create_subscription(EStop, name("estop"), partial(self._post, self._on_estop),
+                                 self._qos("estop"), callback_group=inbox)
         core = self._core_group
         self.create_service(ConfirmClear, name("confirm_clear"), self._on_confirm_clear,
                             callback_group=core)
@@ -481,6 +501,7 @@ class FleetManagerNode(Node):
                 and msg.state != RobotState.STATE_LOCALIZING):
             self._first_pose[robot] = (msg.pose.x, msg.pose.y)
         self._pode_states[robot] = msg
+        self._pode_heard[robot] = time.monotonic()
         self._mode_sync.on_state(robot, msg.mode, msg.boot_id, time.monotonic())
         self._observe_lock(robot, msg)
         if not self.silent() and self._reachable(robot):
@@ -562,6 +583,54 @@ class FleetManagerNode(Node):
                 self._start_mode_switch(msg.mode)
         self._push_mode_waits()
 
+    # ---- 비상정지 (ES-09, /safety/estop) ----
+    # 막음 · 풂 판단은 ROS를 모르는 EStopBlock이 하고, 노드는 그 답대로 코어에 넣는다.
+    #   STOP: GATE_ESTOP → set_estop(True)(코어가 goal을 거두고 운반 건을 정지에 검) → 모드 보고를 기다리며
+    #         들고 있던 담기 · 교환 goal을 사유 ESTOP 결과로 끝냄(보내지 않음).
+    #   RELEASE: set_estop(None)(막음은 그대로) → 다시 투입 전에 확인이 필요한 Pode를 바구니 확인 대기로.
+    #         확인 대기를 set_estop(False)보다 먼저 걸어야 그 Pode가 옛 길을 다시 가지 않는다.
+    #   CLEAR: 정지를 본 적 없이 처음 받은 false. 막음을 바로 푼다.
+    # 해제 뒤 막음은 [작업 중지] → [작업 시작] 판(_on_order_board)이 와야 풀린다(set_estop(False)).
+    def _on_estop(self, msg: EStop) -> None:
+        action = self._estop.on_value(bool(msg.active))
+        detail = ""
+        if action == "STOP":
+            self._gate.add(GATE_ESTOP)
+            self.core.set_dispatch_gate(self._gate)
+            self.core.set_estop(True)
+            self._drop_held_arm_goals(RESULT_ESTOP)
+        elif action == "RELEASE":
+            self.core.set_estop(None)
+            checks = release_checks(self._transports, self.core.hold_robots(), self._latest_pose,
+                                    self._pose_stale, self._outside_rest_spot)
+            for robot in sorted(checks):
+                self.core.set_basket_check(robot, True)
+            detail = (f", basket check {sorted(checks)}, new goals wait for the order board "
+                      "to go PAUSE then RUN")
+        elif action == "CLEAR":
+            self.core.set_estop(False)
+        if action:
+            self.get_logger().info(
+                f"ESTOP {action} active={bool(msg.active)} source={msg.source}{detail}")
+
+    def _latest_pose(self, robot):
+        """가장 최근 로봇 상태의 위치. 상태가 없거나 위치를 잡는 중(LOCALIZING)이면 None."""
+        msg = self._pode_states.get(robot)
+        if msg is None or msg.state == RobotState.STATE_LOCALIZING:
+            return None
+        return msg.pose
+
+    def _pose_stale(self, robot) -> bool:
+        """그 위치를 믿을 수 없음: comm_timeout_s 넘게 상태가 없었거나 코어가 통신 끊김 · 복구 중으로 둠."""
+        heard = self._pode_heard.get(robot)
+        if heard is None or time.monotonic() - heard > self.core.params.comm_timeout_s:
+            return True
+        return bool(self.core.traffic.robot_view(robot).get("comm"))
+
+    def _outside_rest_spot(self, x: float, y: float) -> bool:
+        # 재시작 복구(F-18)와 같은 판정 · 허용 거리(도착 판정 거리)
+        return outside_rest_spot(self.site, x, y, self.core.params.arrival_tolerance_m)
+
     # ---- 모드 전환 리셋 (C-01 ⑤ RQ-F7 · F-20) ----
     # 시스템 모드(TEST ↔ NORMAL)가 바뀌면 central은 주문 DB를 새 모드 쪽으로 다시 맞춘다(SYNCING → RUNNING).
     # fleet은 프로세스를 다시 켜지 않고 "켜진 직후"와 같은 상태로 돌아가 재시작 복구 길을 한 번 더 탄다.
@@ -582,15 +651,22 @@ class FleetManagerNode(Node):
         self._switch.on_central_state(msg.state, time.monotonic())
 
     def _start_mode_switch(self, mode: str) -> None:
-        """배정을 닫고, 보고 대기열(TRIP · ORDER)이 비었으면 바로 리셋한다. 남았으면 경고 하나를 내고
-        멈춘다(대기열이 비는 첫 틱에 _step_mode_switch가 이어서 함)."""
+        """배정을 닫고 전환 시작만 적는다. 리셋은 이 받은 편지함 묶음을 다 처리한 뒤 _step_mode_switch가
+        판정한다(P14): 같은 묶음에 SystemMode보다 늦게 온 EStop(true)도 리셋 전에 반영되게."""
         self._gate.add(GATE_MODE_SWITCH)
         self.core.set_dispatch_gate(self._gate)
-        event = self._switch.start(mode, time.monotonic(), self._reports.idle())
-        if event is not None:
-            self._dispatch(event, self._now())
-            return
-        self._reset_for_switch(self._switch_from, mode)
+        # 리셋 전까지는 멈춘 전환과 같다(이번 central 동기화 전 판을 쓰지 않음). 경고는 틱에서 못 할 때만 낸다
+        now = time.monotonic()
+        self._switch_warning = self._switch.start(mode, now, False)
+        self._switch_wait_logged = ""
+        # 시작 때 보고 대기열이 비어 있었으면, 같은 묶음에서 막 생긴 보고만 남은 기다림은 잠깐 경고하지
+        # 않는다(TT-120 검토 4-3(c)). 이미 차 있었거나 정지 판단을 기다리면 예전처럼 첫 틱에 경고한다
+        self._switch_quiet_until = now + SWITCH_REPORT_GRACE_S if self._reports.idle() else None
+
+    def _switch_can_reset(self) -> bool:
+        """전환 리셋을 해도 되나: 보낼 운반 건 · 끝 상태 보고가 없고, 코어에 정지 판단이 팔 답을 기다리는
+        Pode나 아직 꺼내지 않은 주문 보고가 없다(Critical 2)."""
+        return self._reports.idle() and not self.core.switch_waits()
 
     def _reset_for_switch(self, prev: str | None, mode: str) -> None:
         """주문 코어 리셋 → 새 boot_id로 Hello → 새 epoch를 받으면 PR 3 복구 길(목록 부르기)로 다시 받는다.
@@ -602,6 +678,9 @@ class FleetManagerNode(Node):
         self._gate.add(GATE_RECOVERY)
         self.core.set_dispatch_gate(self._gate)
         self.core.reset_orders()
+        # 리셋 전에 본 [작업 중지]는 잊는다(R2-10): 도착 모드의 판에서 다시 PAUSE → RUN이 와야 풂.
+        # GATE_ESTOP은 지우지 않는다(규칙 5)
+        self._estop.forget_pause()
         # 새 boot_id: epoch를 비우고 Hello를 다시 한다. 답을 기다리던 옛 Hello는 버린다(늦은 답은 대기열이 무시)
         self._fleet_boot_id = str(uuid.uuid4())
         for key in self._reports.restart(self._fleet_boot_id):
@@ -628,20 +707,39 @@ class FleetManagerNode(Node):
             f"{self._fleet_boot_id}, dispatch closed until the open trips are back")
 
     def _step_mode_switch(self, now: float) -> None:
-        """틱마다: 멈춘 전환 이어 하기 → 되살렸으면 mode_switch 지우기 → 끝 · 30초 판단."""
-        # 보고 대기열이 비기를 기다리던 전환: 비는 첫 틱에 이어 하고 30초는 이때부터 다시 센다
-        if self._switch.waiting_queue and self._reports.idle():
-            self._switch.resume(now)
-            self.get_logger().info(
-                f"MODE_SWITCH report queue is empty now, going on with the switch to {self._switch.mode}")
-            self._reset_for_switch(self._switch_from, self._switch.mode)
+        """틱마다: 미룬 전환 리셋 판정 → 되살렸으면 mode_switch 지우기 → 끝 · 30초 판단."""
+        # 리셋을 기다리는 전환: 리셋해도 되는 첫 틱에 이어 하고 30초는 이때부터 다시 센다.
+        # 못 하면 경고(report queue not empty) 하나와 그 까닭 로그를 바뀔 때 한 줄
+        if self._switch.waiting_queue:
+            if self._switch_can_reset():
+                warned = self._switch_warning is None
+                self._switch_warning, self._switch_wait_logged = None, ""
+                self._switch.resume(now)
+                if warned:
+                    self.get_logger().info(
+                        f"MODE_SWITCH report queue is empty now, going on with the switch to "
+                        f"{self._switch.mode}")
+                self._reset_for_switch(self._switch_from, self._switch.mode)
+            else:
+                why = self.core.switch_waits()
+                quiet = (self._switch_quiet_until is not None and now < self._switch_quiet_until
+                         and why in ("", SWITCH_WAIT_REPORTS))
+                if self._switch_warning is not None and not quiet:
+                    event, self._switch_warning = self._switch_warning, None
+                    self._dispatch(event, self._now())
+                why = why or "report queue not empty"
+                if why != self._switch_wait_logged:
+                    self._switch_wait_logged = why
+                    self.get_logger().info(f"MODE_SWITCH to {self._switch.mode} waits: {why}")
         if self._switch.recovered and GATE_MODE_SWITCH in self._gate:
             self._gate.discard(GATE_MODE_SWITCH)
             self.core.set_dispatch_gate(self._gate)
         # 꺼진 로봇은 끝을 막지 않고 MODE_SWITCHED의 offline에 이름만 적는다. 켜진 채 새 모드를 보고하지 않은
         # 로봇은 끝을 막고, 30초가 지나면 MODE_SWITCH_INCOMPLETE의 missing에 이름이 들어간다
         unsettled, offline = self._mode_sync.switch_gaps(now)
-        event = self._switch.check(now, not self.core.dispatch_gate, unsettled, offline)
+        # 비상정지 막음(GATE_ESTOP)은 전환 끝을 막지 않는다(R2-04). 배정은 닫힌 채 둔다
+        event = self._switch.check(now, not (self.core.dispatch_gate - {GATE_ESTOP}), unsettled,
+                                   offline)
         if event is not None:
             self._dispatch(event, self._now())
 
@@ -705,11 +803,23 @@ class FleetManagerNode(Node):
         # 판정용 주문판(F-1)은 주문 코어가 받아들인 것만. 거절된 주문판으로 끝난 건을 가르지 않는다
         # 모드 전환 중에는 이번 전환의 central SYNCING → RUNNING 뒤 주문판만 목록 부르기에 묶는다 (F-20).
         # 이 주문판이 그 조건을 채울 수 있게 전환 판단에 먼저 넣는다 (Ruling M1)
-        if self.core.on_order_board(adapters.order_board_mode(msg),
-                                    adapters.order_board_orders(msg)):
+        # 비상정지 해제 뒤 막음 풂(규칙 4 · 5)도 같은 판만 센다: 받아들여졌고 이번 전환에서 쓸 수 있는 판.
+        # 해제 뒤 이 콜백으로 새로 받은 것만 센다(보관한 판을 다시 읽지 않음)
+        mode = adapters.order_board_mode(msg)
+        if self.core.on_order_board(mode, adapters.order_board_orders(msg)):
             self._switch.on_board(time.monotonic())
-            if self._switch.board_usable():
+            usable = self._switch.board_usable()
+            if usable:
                 self._open_trips.on_board(adapters.board_ids(msg))
+            if usable and self._estop.on_board(mode):
+                self._gate.discard(GATE_ESTOP)
+                self.core.set_dispatch_gate(self._gate)
+                self.core.set_estop(False)
+                self.get_logger().info(f"ESTOP block lifted by the order board {mode}")
+            elif usable and self._estop.run_before_pause:
+                # 해제 뒤 PAUSE/STOP 판 없이 RUN 판이 옴: 막음은 그대로(P9). 해제마다 한 번 알린다
+                self.get_logger().info("ESTOP_RELEASE_WAIT run board before pause after release: "
+                                       "press service stop then start")
 
     @_core_callback
     def _on_confirm_clear(self, request, response):
@@ -1022,6 +1132,12 @@ class FleetManagerNode(Node):
             self._mode_wait_logged_at = now
             self.get_logger().info("MODE_WAIT no /system/mode yet: dispatch closed, "
                                    "no goals to the robots (IR-73)")
+        # 비상정지 값을 아직 모르면 goal을 보내지 않는다(규칙 2). estop 노드 · 대역 없이 띄운 경우를 로그로 보인다
+        if self._estop.value is None and (self._estop_wait_logged_at is None
+                                          or now - self._estop_wait_logged_at >= ESTOP_WAIT_LOG_S):
+            self._estop_wait_logged_at = now
+            self.get_logger().info("ESTOP_WAIT no /safety/estop value yet: no goals to robots "
+                                   "or arms")
         self._push_mode_waits()
         self._open_after_settle(now)
         missing = set(self._mode_sync.no_server)
@@ -1362,6 +1478,11 @@ class FleetManagerNode(Node):
 
     # ---- 코어 명령 처리: 액션, 막힘 지점 확인, 취소, 주문 보고, 사건 ----
     def _dispatch(self, command, now: float) -> None:
+        # 마지막 입구(Critical 1): 정지 · 값 모름 · 해제 뒤 PAUSE 동안 goal은 보내지 않는다.
+        # 코어가 먼저 막으므로(set_estop) 여기 오면 코어가 막음 중 goal을 낸 것이다
+        if isinstance(command, GOAL_COMMANDS) and self._estop.blocks_goals:
+            self._goal_blocked(command, now)
+            return
         match command:
             case MoveCmd():
                 self._hold_replaced(command)
@@ -1397,6 +1518,22 @@ class FleetManagerNode(Node):
                 self._log_event(command)
                 self._queue_event(command, now)
 
+    def _goal_blocked(self, command, now: float) -> None:
+        """막음 중 goal을 보내지 않고 끝낸다. 로봇 goal은 보내지 못한 것으로(교통 층이 잊음, P12),
+        담기 · 교환은 사유 ESTOP 결과로(정지 판단으로 감)."""
+        self.get_logger().error(
+            f"{type(command).__name__} {command.goal_id} for {command.robot} came while the "
+            f"emergency stop blocks goals (value {self._estop.value}); not sent")
+        if isinstance(command, SwapCmd):
+            self.core.on_swap_result(command.goal_id, False, False, False, RESULT_ESTOP)
+        elif isinstance(command, FillCmd):
+            self.core.on_fill_result(command.goal_id, False, {}, {}, RESULT_ESTOP)
+        else:
+            # 취소를 뺀 새 이동이면 _send의 서버 없음 길처럼 그 앞 이동 goal을 취소한다
+            for goal_id in getattr(command, "replaces", ()) or ():
+                self._goals.cancel((command.robot, goal_id), now)
+            self.core.on_goal_not_sent(command.robot, command.goal_id)
+
     # ---- 담기 · 교환: 그 팔이 시스템 모드를 보고하기 전에는 보내지 않는다 (IR-72, PI-20, RQ-F2) ----
     def _arms_waiting(self, command) -> list[str]:
         arms = (command.arm,) if isinstance(command, SwapCmd) else (
@@ -1416,7 +1553,8 @@ class FleetManagerNode(Node):
             f"{self._mode_sync.system_mode}")
 
     def _release_arm_goals(self) -> None:
-        if not self._held_arm_goals:
+        # 비상정지 막음 중에는 들고 있는 goal도 보내지 않는다(정지 때 버리므로 보통 비어 있음)
+        if not self._held_arm_goals or self._estop.blocks_goals:
             return
         # 팔 ERROR · 초기화로 코어가 이미 포기한 목표는 취소 명령 없이 버린다
         for command in self._held_arm_goals:
@@ -1443,6 +1581,16 @@ class FleetManagerNode(Node):
         self._send(self._fill[command.station_id], adapters.fill_goal(command), key,
                    self._fill_done, self._fill_rejected,
                    feedback=partial(self._post, self._on_fill_feedback, key))
+
+    def _drop_held_arm_goals(self, reason: str) -> None:
+        """들고 있던 담기 · 교환 goal을 모두 보내지 않고 reason 결과로 끝낸다(취소 명령 없음, 비상정지)."""
+        held, self._held_arm_goals = self._held_arm_goals, []
+        for command in held:
+            self.get_logger().info(f"held arm goal {command.goal_id} dropped: {reason}")
+            if isinstance(command, SwapCmd):
+                self.core.on_swap_result(command.goal_id, False, False, False, reason)
+            else:
+                self.core.on_fill_result(command.goal_id, False, {}, {}, reason)
 
     def _drop_held_arm_goal(self, command) -> bool:
         """보내기 전에 취소된 담기 · 교환 목표는 버리고 취소된 결과로 끝낸다."""

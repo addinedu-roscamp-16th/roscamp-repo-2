@@ -15,6 +15,7 @@ from fleet_core.common.commands import (
     FORCE_UNKNOWN_ORDER,
     FORCED_PARTIAL,
     HELD,
+    HOLD_ESTOP,
     PARTIAL,
     REJECT_ORDER_STATE,
     SHIPPED,
@@ -23,6 +24,7 @@ from fleet_core.common.commands import (
     ArmDropCmd,
     ArmResetCmd,
     EventOut,
+    ReleaseCmd,
     ReportOrderCmd,
 )
 
@@ -100,9 +102,9 @@ class OrderRecovery:
     def on_reset(self) -> None:
         """모드 전환 리셋(설계 5-2 3번). 주문 쪽 기록을 비우고 Pode 기록은 둔다.
 
-        로봇마다 묶인 주문 · held · asked를 비우고 담는 중(FILLING)이면 쉼으로 돌린다. basket ·
-        bound · SWAPPING · outbound_goal · `_manual` · `_board`는 둔다. 새 DB 목록은 뒤이은
-        on_recover가 다시 채운다.
+        로봇마다 묶인 주문 · held · asked · 정지 표시(estop_caught)를 비우고 담는 중(FILLING)이면 쉼으로
+        돌린다. basket · bound · SWAPPING · outbound_goal · `_manual` · `_board`는 둔다. 새 DB 목록은
+        뒤이은 on_recover가 다시 채운다.
         팔 작업도 버린다(최종 리뷰 I1). 로봇마다:
         - 담기를 묻는 중 · 일시 중지 · [복구] 대기(asked fill · paused · resume_wait): ArmDropCmd로 팔 목표를
           취소하고 그 늦은 결과를 버리게 한다. 리셋 뒤에는 그 담기 결과를 받을 주문이 없다.
@@ -133,27 +135,58 @@ class OrderRecovery:
                 self._out.append(ArmResetCmd(robot))
             rec.order = None
             rec.held = ""
+            rec.estop_caught = False  # 정지 판단은 리셋 전에 끝난다(ES-04)
             if rec.asked != ASK_SWAP:
                 rec.asked = ""
             if rec.stage == FILLING:
                 rec.stage = ""
         self._match_calls()
 
+    def _like_revived(self, order_id: str) -> bool:
+        """되살린 보류처럼 다루는 떨어진 보류인지: 되살린 보류(`_revived`)거나 ESTOP 보류(R2-09).
+
+        쓰는 곳은 셋뿐이다: `has_revived_hold`, `_detached_applied`의 LATE_REPORT 규칙(보류 유지),
+        `on_order_board`의 정리 제외(keep). 그 밖에 `_revived`를 보는 곳은 되살린 보류만의 규칙이다.
+        """
+        h = self._detached.get(order_id)
+        return order_id in self._revived or (h is not None and h.reason == HOLD_ESTOP)
+
     def has_revived_hold(self, robot: str) -> bool:
-        """robot이 원래 Pode인 되살린 보류가 남아 있는지(조회, 기록하지 않음). [다시 투입] 검사용."""
-        return any(h.robot == robot for tid, h in self._detached.items() if tid in self._revived)
+        """robot이 원래 Pode인 되살린 보류 · ESTOP 보류가 남아 있는지(조회, 기록하지 않음). [다시 투입] 검사용.
+
+        정지에 걸려 아직 판단 전(팔 답을 기다리며 주문이 묶임)인 로봇도 참이다. 판단 전에 다시 넣으면
+        묶인 주문이 보고 없이 버려지므로 판단(ESTOP 보류)을 기다리게 한다(ES-04).
+        """
+        rec = self._robots.get(robot)
+        # 판단 전의 뜻은 주문 코어의 _undecided와 같다: 주문 없는 교환 · 담기 답을 기다려도 판단 전
+        # (TT-120 검토 3-2). 다시 넣으면 늦은 팔 답이 보통 길로 가 ARM_FAULT가 되거나 바구니를 덮는다
+        if rec is not None and self._undecided(rec):
+            return True
+        return any(h.robot == robot for tid, h in self._detached.items() if self._like_revived(tid))
 
     def on_basket_checked(self, robot: str, basket: str) -> None:
         """확인 대기 Pode의 [다시 투입]에서 관리자가 확인한 바구니(설계 5-5 6번).
 
         아는 로봇이고 basket이 EMPTY · NONE이면 기록한다. 그 밖은 무시(매니저가 먼저 거절).
-        출력 없음: NONE이면 다음 step이 빈 바구니를 받으러 간다.
+        NONE이면 다음 step이 빈 바구니를 받으러 간다.
+        낼 수 있는 출력: ReleaseCmd. 확인 대기(`_checking`)였고 주문 쪽 일이 없으며 바구니가 EMPTY인
+        Pode는 스테이션 붙잡기를 푼다. 작업대 · 출고대에서 정지 판단(`_judge_estop`)을 받은 Pode는 교통 층이
+        그 자리에 붙잡아 두므로, 풀지 않으면 [다시 투입](EMPTY) 뒤에도 새 호출을 받지 못하고 도크를 막는다
+        (ES-09). NONE이면 풀지 않는다: 다음 step의 빈 바구니 받기(이름을 댄 출고 호출)가 붙잡기를 풀고,
+        출고대에 선 채라면 도크를 떠났다 다시 들어오지 않고 그 자리에서 교환한다.
         """
         from fleet_core.orders.orchestrator import EMPTY, NONE
 
         rec = self._robots.get(robot)
         if rec is not None and basket in (EMPTY, NONE):
             rec.basket = basket
+            rec.estop_caught = False  # 관리자가 확인한 Pode는 정지 판단을 마침(ES-04)
+            checking = robot in self._checking
+            self._checking.discard(robot)  # 확인이 끝났으니 빈 바구니도 받으러 갈 수 있다(ES-09)
+            idle = (rec.order is None and rec.stage == "" and rec.outbound_goal is None
+                    and not rec.asked and robot not in self._manual)
+            if checking and idle and basket == EMPTY:
+                self._out.append(ReleaseCmd(robot))
 
     # ---- 떨어진 보류의 버튼 (설계 5-1 표, 5-2 4 · 9번) ----
     def _detached_command(self, command: str, trip_id: str) -> tuple[bool, str, str]:
@@ -161,13 +194,16 @@ class OrderRecovery:
 
         보고만 낸다: Pode · 팔 명령(`_finish_fill` · `_start_outbound` · ArmResetCmd · ReleaseCmd ·
         DispatchCmd)은 내지 않는다(설계 5-1). 주문 코어는 보류 직전 상태를 모르므로 담은 수(담은 수 +
-        uncertain)만 본다(4-2). 보고의 답이 오기 전(`pending`)에는 다시 받지 않는다.
+        uncertain)만 본다(4-2). 단 ESTOP 보류는 확정된 담은 수(placed)만 센다(R2-09). 그래서 담은
+        수가 0인 ESTOP 보류의 force_ship은 "담은 것이 없음"으로 거절된다(Q6 결정 12-17).
+        보고의 답이 오기 전(`pending`)에는 다시 받지 않는다.
         돌려주는 값: (받아들였는지, 거절 코드, 까닭). 낼 수 있는 출력: ReportOrderCmd, ReportTripCmd.
         """
         h = self._detached[trip_id]
         if h.pending:
             return False, REJECT_ORDER_STATE, f"{trip_id}: {h.pending} 보고의 답을 기다리는 중"
-        n = _count(h.placed, h.uncertain)
+        # ESTOP 보류는 확정된 담은 수만 센다(R2-09). 그 밖은 uncertain까지 센다(4-2)
+        n = _count(h.placed) if h.reason == HOLD_ESTOP else _count(h.placed, h.uncertain)
         if command == "requeue_trip":
             if n:
                 return False, REJECT_ORDER_STATE, f"{trip_id}: 담은 것이 있어 접수됨으로 되돌리지 않음"
@@ -199,14 +235,15 @@ class OrderRecovery:
     def _detached_applied(self, order_id: str, result: str) -> bool:
         """버튼이 낸 보고의 답(설계 5-1 "풀리는 때", 5-2 6번). 기다리던 보고면 처리하고 True.
 
-        되살린 보류(`_revived`)는 APPLIED · DUPLICATE일 때만 풀고, 그 밖(LATE_REPORT · 빈 값)이면
-        보류를 두고 다시 누를 수 있게 한다(`_final`에 넣지 않음). 치움 · 격리 보류는 어느 답이든 푼다.
+        되살린 보류(`_revived`)와 ESTOP 보류(`_like_revived`, R2-09)는 APPLIED · DUPLICATE일 때만 풀고,
+        그 밖(LATE_REPORT · 빈 값)이면 보류를 두고 다시 누를 수 있게 한다(`_final`에 넣지 않음).
+        치움 · 격리 보류는 어느 답이든 푼다.
         낼 수 있는 출력: DispatchCmd, CancelDispatchCmd(_match_calls).
         """
         h = self._detached.get(order_id)
         if h is None or not h.pending:
             return False
-        if order_id in self._revived and result not in _TAKEN:
+        if self._like_revived(order_id) and result not in _TAKEN:
             h.pending = ""
             return True
         del self._detached[order_id]

@@ -60,6 +60,7 @@ class ZoneBase:
         self._run_mode = RUN
         self._run_mode_seen = False  # 운영 상태를 한 번이라도 받았나
         self._dispatch_open = True  # 배정 열림. 닫히면 열린 호출에 아무도 응하지 않는다 (RQ-F2)
+        self._estop_hold = False  # 비상정지 막음(정지 · 값 모름): 새 goal과 새 호출을 내지 않는다 (ES-09)
         self._work_seen = False  # 주문판에 일이 한 번이라도 있었나
         self._started = None
         self._startup_warned = False
@@ -170,6 +171,15 @@ class ZoneBase:
         zone = self.site.zone_at(m.x, m.y)
         return zone is not None and self.site.zones[zone].kind == SHARED
 
+    # ---- 선 자리에서 길을 짤 수 있는가: _way처럼 경유 전용이 아닌 노드 위, 또는 SHARED 구역 안 (ES-09) ----
+    def _plannable(self, m) -> bool:
+        return (self._on_node(m) and not self.site.nodes[m.node].via) or self._in_yard(m)
+
+    # ---- 새 goal을 내지 않고 기다리는 로봇: 모드 대기 · 수동 출고 대기 · 비상정지 막음 · 정지 뒤 확인 대기 ----
+    def _held(self, m) -> bool:
+        return (m.mode_wait or m.manual_hold or self._estop_hold
+                or (m.estop_stopped and m.basket_check))
+
     # ---- 현재 주행 방식과 우선순위 ----
     def _mode(self, m) -> str:
         goal, route = m.goal, m.route
@@ -204,6 +214,7 @@ class ZoneBase:
         # 운행 제외(OUT_OF_SERVICE)인 로봇은 다시 격리하지 않는다 (F-4)
         if m.health.fault == OUT_OF_SERVICE:
             return
+        m.estop_stopped = False  # 고장인 동안은 goal을 내지 않는다. 풂 뒤 이어 갈 표시를 남기지 않는다
         first = m.health.fault != ERROR
         if first:
             m.health.fault_xy = (m.x, m.y)

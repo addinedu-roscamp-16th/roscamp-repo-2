@@ -32,6 +32,8 @@ TRAFFIC_VOCABULARY = {
     "MoveOrderCmd", "NO_ROBOT", "RetreatCmd", "RobotIsolated", "SegmentOut", "ZoneView",
     # 막힘 처리 보완: 관제가 로봇에게 묻는 CheckClear와 그 답
     "BLOCKED_AT", "CLEAR", "CheckClearCmd", "NO_ANSWER",
+    # 비상정지: 이동 · 물러나기 결과 사유 ESTOP은 세지 않는다 (ES-09)
+    "RESULT_ESTOP",
 }
 
 
