@@ -1,0 +1,200 @@
+# Phony 입출고 실행 방법 (2026.12.19)
+
+## 1. 코드 구성
+
+- swap_node.py : 입출고 전체 동작 및 중앙관제 연동
+- swap_basket_client.py : TEST 모드 설정 및 입출고 자동 요청
+- basket_vision.py : 빈 바구니 및 최상단 바구니 인식
+- inbound_preview.py : 실시간 비전 인식 화면 출력
+- inbound_poses.py : 입고 관절각 및 AMR 적재 위치
+- vision_test.py : 입고 단독 테스트
+- pi_scripts/take_full.py : 출고 로봇팔 제어
+- pi_scripts/put_empty_traj.py : 입고 로봇팔 제어
+- phony.launch.py : 기본 노드 및 관제 연동 실행
+- swap_basket.launch.py : 입출고 연속 동작 자동 실행
+- config/phony.yaml : 로봇 IP, 카메라 포트 등 설정
+
+## 2. 실행 환경
+
+- Ubuntu 24.04 / ROS 2 Jazzy
+- Raspberry Pi IP : 192.168.2.17
+- 노트북 IP : 192.168.2.21 (시험 당시 기준)
+- 카메라 UDP 포트 : 5003
+- 로봇팔 포트 : /dev/ttyUSB0
+- 관제 없는 단독 테스트 : ROS_DOMAIN_ID=84
+
+IP가 변경되었을 경우 실제 환경에 맞게 수정해야 함.
+
+fleet_interfaces와 팀 네트워크 설정 스크립트(net_ds.sh)는 별도로 설치되어 있어야 함.
+
+## 3. 코드 설치 및 빌드
+
+ZIP 압축을 해제하고 기존 ROS 2 작업 공간의 phony 패키지에 반영한다. 기존 패키지는 먼저 백업하고, 같은 작업 공간에 phony 패키지가 중복되지 않도록 한다.
+
+기존 작업 경로:
+~/phony_ws/src/phony_fleet/arm/phony
+
+[노트북 터미널]
+
+cd ~/phony_ws
+source /opt/ros/jazzy/setup.bash
+colcon build --symlink-install --packages-select fleet_interfaces phony
+source install/setup.bash
+
+## 4. 라즈베리파이 접속 및 카메라 송출
+
+[터미널 1 - Raspberry Pi 접속]
+
+ssh jetcobot@192.168.2.17
+
+[라즈베리파이에서 실행]
+
+gst-launch-1.0 -v 
+v4l2src device=/dev/video0 ! 
+video/x-raw,format=YUY2,width=640,height=480,framerate=30/1 ! 
+videoconvert ! video/x-raw,format=I420 ! 
+jpegenc quality=85 ! rtpjpegpay pt=26 ! 
+udpsink host=192.168.2.21 port=5003 sync=false
+
+※ host에는 카메라 영상을 수신할 노트북의 실제 IP를 입력한다.
+※ 카메라 송출 터미널은 종료하지 않는다.
+
+노트북 IP 확인:
+ip -4 -br addr
+
+## 5. 입출고 연속 자동 실행 (관제 없이)
+
+[터미널 2 - 노트북]
+
+source ~/phony_ws/install/setup.bash
+
+FLEET_DOMAIN_ID=84 FLEET_LOCAL=1 source ~/phony_ws/src/roscamp-repo-2/tools/net/net_ds.sh
+
+ros2 launch phony swap_basket.launch.py auto_start:=true target_side:=LEFT
+
+실행 순서:
+
+1) Phony 노드 시작
+2) TEST 모드 자동 설정
+3) AMR 위 찬 바구니 파지
+4) 찬 바구니 출고대로 이동
+5) 카메라 비전 화면 출력
+6) 최상단 빈 바구니 및 층수 인식
+7) 관절각 기반 빈 바구니 파지
+8) AMR 위 빈 바구니 적재
+9) HOME 복귀
+
+auto_start:=true 실행 시 실제 로봇팔이 자동으로 움직이므로 반드시 사전에 작업 영역, AMR 정지 상태, 초기 자세, 바구니 위치 및 비상정지 수단을 확인해야 한다.
+
+## 6. 출고 / 입고 개별 실행
+
+[터미널 2 - 노트북]
+
+source ~/phony_ws/install/setup.bash
+
+FLEET_DOMAIN_ID=84 FLEET_LOCAL=1 source ~/phony_ws/src/roscamp-repo-2/tools/net/net_ds.sh
+
+PHONY_VISION_PREVIEW=1 ros2 launch phony phony.launch.py
+
+[터미널 3 - 노트북]
+
+source ~/phony_ws/install/setup.bash
+
+FLEET_DOMAIN_ID=84 FLEET_LOCAL=1 source ~/phony_ws/src/roscamp-repo-2/tools/net/net_ds.sh
+
+TEST 모드 설정:
+
+ros2 service call /arm_ship/set_mode fleet_interfaces/srv/SetMode "{request_id: 'mode-1', mode: 'TEST'}"
+
+출고만 실행:
+
+ros2 action send_goal --feedback /arm_ship/swap_basket fleet_interfaces/action/SwapBasket "{order_id: 'test-take', robot_id: 'pode1', station_id: 'OUTBOUND', take_full: true, put_empty: false}"
+
+입고만 실행:
+
+ros2 action send_goal --feedback /arm_ship/swap_basket fleet_interfaces/action/SwapBasket "{order_id: 'test-put', robot_id: 'pode1', station_id: 'OUTBOUND', take_full: false, put_empty: true}"
+
+입출고 연속 실행:
+
+ros2 action send_goal --feedback /arm_ship/swap_basket fleet_interfaces/action/SwapBasket "{order_id: 'test-both', robot_id: 'pode1', station_id: 'OUTBOUND', take_full: true, put_empty: true}"
+
+## 7. 카메라 및 입고 단독 테스트
+
+기존 Phony 노드를 종료한 상태에서 실행한다.
+
+cd ~/phony_ws/src/phony_fleet/arm/phony
+source ~/phony_ws/install/setup.bash
+
+[카메라 및 최상단 바구니 인식만 확인]
+
+python3 -u -m phony.vision_test --view-only
+
+[비전 인식 및 입고 로봇팔 동작]
+
+python3 -u -m phony.vision_test
+
+SPACE : 안정적으로 인식되었을 때 입고 실행
+L : 왼쪽 바구니 우선
+R : 오른쪽 바구니 우선
+Q : 종료
+
+[관절각 및 전체 이동 순서 확인 - 로봇팔 동작 없음]
+
+python3 -m phony.vision_test --show-plan
+
+## 8. 중앙관제 연동 실행
+
+팀 디스커버리 서버 및 ROS Domain ID를 확인한 후 실행한다.
+
+source ~/phony_ws/install/setup.bash
+
+FLEET_DOMAIN_ID=6 FLEET_LOCAL=0 source ~/phony_ws/src/roscamp-repo-2/tools/net/net_ds.sh
+
+PHONY_VISION_PREVIEW=1 ros2 launch phony phony.launch.py
+
+관제 연동 시에는 swap_basket.launch.py의 auto_start:=true를 사용하지 않는다.
+
+관제에서 모드 설정 및 입출고 Action 요청을 전송한다.
+
+Action : /arm_ship/swap_basket
+Service : /arm_ship/set_mode
+Topic : /arm_ship/state
+
+## 9. 오류 발생 시 확인
+
+RECOGNITION_ERROR : 카메라 송출 및 바구니 인식 상태 확인
+MODE_MISMATCH : TEST 또는 NORMAL 모드 설정 확인
+PICK_FAILED : 로봇팔 이동, SSH 및 시리얼 연결 확인
+NO FRAME : 카메라 송출 대상 IP 및 UDP 5003 확인
+
+카메라 수신 확인:
+
+sudo timeout 5 tcpdump -ni any udp port 5003 -c 5
+
+카메라 포트 사용 확인:
+
+sudo ss -lunp | grep 5003
+
+기존 비전 테스트와 Phony 노드를 동시에 실행하지 않는다.
+
+출고 성공 후 입고만 실패했다면 출고까지 다시 요청하지 말고 실제 바구니 상태를 확인한 뒤 입고만 재시험한다.
+
+## 10. 현재 구현 사항
+
+- 출고 : TCP 좌표 기반 제어
+- 입고 : 비전 인식 및 관절각 기반 제어
+- 좌우 1단 / 2단 바구니 대응
+- 입출고 연속 동작
+- 실시간 최상단 바구니 인식 화면
+- AMR 적재 후 HOME 복귀
+- AMR 적재 위치 공통 적용
+
+AMR 안전 위치:
+[16.61, -16.78, -47.9, -22.67, 9.49, 106.78]
+
+AMR 적재 위치:
+[16.52, -42.45, -98.78, 47.63, 9.22, 102.39]
+
+※ 실제 작업 환경이 변경되면 관절각과 이동 경로를 다시 검증해야 함.
+※ 출고 관절각 기반 제어는 추후 수정 예정.
+※ 소프트웨어 취소 요청만으로 물리적 정지가 보장되지는 않으므로 비상정지 수단을 확보하고 시험할 것.
