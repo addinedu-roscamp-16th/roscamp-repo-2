@@ -29,19 +29,19 @@ PC 노드가 Pi(`jetcobot@192.168.0.80`)에 ssh로 `phony/pi_scripts/*.py`를 �
 | 다른 프로그램이 팔을 쓰는 중(상자 세우기용 Pi 중계 등) | 움직이지 않고 `NOT_READY`, 상태는 `IDLE` |
 | 움직이는 중에 끝났는데 Pi가 멈췄다고 답하지 않음(취소 · ssh 끊김) | 상태 `ERROR`. 사람이 확인하고 락 해제 → 잠금으로 풀 때까지 다음 교환은 `NOT_READY` |
 | `take_full` · `put_empty` 둘 다 false | `INVALID_REQUEST` |
-| 집기 · 놓기 · 이동 실패 | `PICK_FAILED`, 상태 `IDLE` (바구니를 쥐고 멈췄으면 `ERROR` + `ARM_FAULT`) |
+| 집기 · 놓기 · 이동 실패 | `PICK_FAILED`, 상태 `ERROR` (팔이 HOME 밖에 남음). 팔이 움직이기 전의 실패면 `IDLE` |
 | 빈 바구니 인식 실패(10 s) | `RECOGNITION_ERROR`, 팔 안 움직임 |
 | 취소 | Pi에 Ctrl-C → `mc.stop()`, `CANCELED` + 끝낸 단계 플래그 |
 | `success` | 요청한 단계를 모두 끝냈을 때만 true |
-| `ERROR` 복귀 | 관리자 락 해제(쥐고 있으면 `confirm_drop=true` 필요) → 손으로 정리 → 락 잠금 → `IDLE` (SH-F10) |
+| `ERROR` 복귀 | 관리자 락 해제(쥐고 있으면 `confirm_drop=true` 필요) → 손으로 정리 → **`ros2 run phony arm_home`으로 HOME 확인**(Pi의 `.hold`를 지움) → 락 잠금 → `IDLE` (SH-F10) |
 | `/fleet/heartbeat` | 구독해서 1.5 s 끊김을 로그로만 남김 (동작은 SH-T4 결정 뒤) |
 
 ## 아직 안 정해진 것 (코드에 `TODO`)
 
 - `TODO(SH-T3)`: 모드 전 목표를 결과 사유로 알릴지, 접수 거절로 할지.
 - `TODO(SH-T4)`: heartbeat 끊김 시 동작.
-- `TODO(SH-T7)`: `put_empty`는 Pode 위에서 그리퍼를 연 순간을 완료로 본다. 원본에 빠지는 동작이 없어 팔이 Pode 위에 남는다.
-- SH-T1: 한 번에 두 단계를 하면 관제 `swap_timeout_s` 60 s를 넘을 수 있다(입고 이동 속도 15, 이동마다 최대 45 s).
+- `TODO(SH-T7)`: `put_empty`는 팔이 HOME에 온 뒤 완료로 본다(`return_home: true`). 이 기준을 관제와 확정할 것.
+- SH-T1: 한 번에 두 단계를 하면 관제 `swap_timeout_s` 60 s를 넘는다(2026-12-19 실측 65 ~ 82 s). 관제 기본 설정도 arm_ship 120 s로 늘리기를 제안함. 실물 설정 `fleet_params_real.yaml`은 이미 120 s다.
 - `/arm_ship/stand_box`는 열지 않는다(SH-S6). 강화학습 상자 세우기는 별도 노드(`arm/arm_stand_box`)가 열고 fleet이 직접 부른다. 이 패키지와는 아래 잠금 파일로만 이어진다.
 
 입고 관절각은 `phony/inbound_poses.py` 한 곳에 있다(노드와 `vision_test` 공용, Pode 쪽 두 자세는 2026-12-19에 다시 정함). 집는 자세의 근거인 2026-12-08 녹화는 `recordings/*.jsonl`에 있다. 실행에는 쓰지 않는다.
@@ -90,9 +90,9 @@ cd ~/phony_ws && source ~/phody_fleet_ws/install/setup.bash && colcon build --sy
 Pi 스크립트는 팔에 연결하기 전에 `phony/pi_scripts/guard.py`로 잠금 파일(`arm_lock_file`)을 잡고, 팔 포트를 연 다른 프로그램이 있는지도 본다. 있으면 움직이지 않고 끝나고 교환은 `NOT_READY`다. 상자 세우기가 도는 동안이 여기에 걸린다.
 `<잠금 파일>.hold`가 있어도 같다. 상자 세우기가 팔을 상자 옆에 두고 끝났다는 표시다. **사람이 팔을 HOME으로 옮기고 `ros2 run phony arm_home`으로 확인해야 교환이 된다.** 다른 사용자 계정으로 켠 프로그램의 포트는 보이지 않으므로 Pi에서는 같은 계정을 쓴다.
 
-## HOME에서 시작하고 HOME으로 돌아오기 (`return_home`, 기본 꺼짐)
+## HOME에서 시작하고 HOME으로 돌아오기 (`return_home`, 기본 켜짐)
 
-**복귀 경로를 실물에서 검증하기 전에는 켜지 않는다.** 켜면 출고 · 입고 단계마다 아래대로 한다. HOME은 모든 관절 0도다.
+2026-12-19 실물 교환 3회(왼쪽 2단 · 왼쪽 1단 · 오른쪽 1단)로 확인한 경로라 기본으로 켠다. **끄지 않는다:** 끄면 입고가 출고대 위에서 바로 더미로 가는데, 실물로 확인하지 않은 길이다. 출고 · 입고 단계마다 아래대로 한다. HOME은 모든 관절 0도다.
 
 | 때 | 동작 |
 |---|---|
@@ -101,7 +101,8 @@ Pi 스크립트는 팔에 연결하기 전에 `phony/pi_scripts/guard.py`로 잠
 | 실패 · 취소 · 비상정지 · 끊김 · 복귀 실패 | 돌아가지 않고 그 자리에 멈춤. `ERROR`와 Pi의 `.hold`가 남아 다음 작업을 막음 |
 
 - `put_empty_done`은 팔이 HOME에 온 뒤에만 `true`다. 관제가 이 값을 보고 Pode를 출발시키기 때문이다(SH-T7). `took_full`은 내려놓았으면 복귀에 실패해도 `true`다.
-- 거칠 자세는 `swap_node.py`의 `TAKE_FULL_HOME_VIA` · `PUT_EMPTY_HOME_VIA`다. **아직 후보 값이다.**
+- 거칠 자세는 `swap_node.py`의 `TAKE_FULL_HOME_VIA` · `PUT_EMPTY_HOME_VIA`다. 지금은 둘 다 비어 있다(바로 HOME). 입고 경로는 `PINKY_ABOVE`로 빠지며 끝난다.
+- 상자 세우기 노드(`arm_stand_box`)의 `return_home`은 아직 기본이 꺼짐이다. 세우기 뒤에는 전과 같이 `.hold`가 남아, 사람이 `arm_home`으로 확인해야 교환이 된다.
 - 막힌 것을 풀 때: 팔 주변을 확인하고 `ros2 run phony arm_home`(확인만) 또는 `arm_home --move`(HOME으로 바로 움직임, 사람이 보면서). 그 뒤 `ERROR`면 락 해제 → 잠금.
 
 ## 시험 (가짜 로봇)

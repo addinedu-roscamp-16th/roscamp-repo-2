@@ -7,6 +7,7 @@ import time
 
 import pytest
 from fleet_interfaces.msg import ArmState
+from phony import arm_home
 from phony_bench import HERE, Bench, setup_environment
 
 ESTOP, IDLE, ERROR = ArmState.STATE_ESTOP, ArmState.STATE_IDLE, ArmState.STATE_ERROR
@@ -270,13 +271,15 @@ def test_an_unconfirmed_cancel_blocks_the_next_job(make, monkeypatch):
     blocked_until_a_person_checks(bench)
 
 
-def test_a_confirmed_cancel_is_ready_again(make):
-    bench = make(move_s=1.0)
+@pytest.mark.parametrize("return_home, after", [(False, IDLE), (True, ERROR)])
+def test_a_confirmed_cancel(make, return_home, after):
+    """return_home(기본)이면 팔이 HOME 밖에 남으므로 사람이 확인할 때까지 ERROR로 막는다."""
+    bench = make(move_s=1.0, return_home=return_home)
     goal = bench.swap()
     bench.wait_moves(1)
     goal.cancel()
     assert outcome(goal) == ("CANCELED", "CANCELED", NOTHING)
-    assert bench.state().state == IDLE
+    assert bench.state().state == after
 
 
 def test_losing_the_pi_while_moving_blocks_the_next_job(make):
@@ -344,6 +347,10 @@ def test_a_node_killed_during_a_swap_starts_again_in_error(make, tmp_path, monke
     again.estop(False)
     assert again.mode() == (True, "")
     blocked_until_a_person_checks(again)
+    assert outcome(again.swap())[1] == "NOT_READY", "the arm was left away from HOME"
+    values = {"robot_port": str(tmp_path / "arm_port"), "robot_baud": 1000000, "put_empty_python": sys.executable,
+              "arm_lock_file": str(tmp_path / "arm.lock"), "home_tolerance_deg": 5.0}
+    assert arm_home.run(values, True, "nobody@fake-pi", 10, lambda: False).home
     assert outcome(again.swap())[0] == "SUCCEEDED"
 
 

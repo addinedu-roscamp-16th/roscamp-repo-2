@@ -3,7 +3,7 @@
 # 관제 · 노드 없이 혼자 쓴다. 노드(swap_node)와 같은 코드를 그대로 불러 쓴다:
 #   - 인식 · 안정 판정: basket_vision (detect_baskets · choose_active_target · DetectionStabilizer · BasketCamera)
 #   - 관절각: (원본) swap_node.STACK_POSES · AMR_PLACE → (테스트 폴더 판) inbound_poses.py
-#   - 팔 동작: remote.run() → ssh -tt → Pi에서 pi_scripts/put_empty.py (노드 _run_pi와 같은 PARAMS)
+#   - 팔 동작: remote.run() → ssh -tt → Pi에서 pi_scripts/put_empty_traj.py (노드 _run_pi와 같은 PARAMS)
 # 그래서 여기서 본 인식 결과 · 팔 동작은 노드가 put_empty 요청을 받았을 때와 같다.
 # 이 파일은 위 모듈을 읽기만 하고 고치지 않는다.
 #
@@ -343,7 +343,7 @@ def parse_args(cfg):
                    help="우선 쪽이 비어도 반대쪽을 고르지 않음 (기본: phony.yaml fallback_to_other_side)")
     p.add_argument("--camera-port", type=int, default=int(cfg["camera_port"]))
     p.add_argument("--robot-host", default=cfg["robot_host"])
-    p.add_argument("--python", default=cfg["put_empty_python"], help="Pi에서 put_empty.py를 돌릴 python")
+    p.add_argument("--python", default=cfg["put_empty_python"], help="Pi에서 put_empty_traj.py를 돌릴 python")
     p.add_argument("--robot-port", default=cfg["robot_port"])
     p.add_argument("--baud", type=int, default=int(cfg["robot_baud"]))
     p.add_argument("--no-transit", action="store_true",
@@ -440,7 +440,7 @@ def main():
                 count = len(left) if side == "LEFT" else len(right)
                 info = {"left": left, "right": right, "side": side, "box": box, "stable": stable,
                         "fallback_used": fallback_used, "run": run, "reason": reason, "frame": frame,
-                        "count": count, "level": ip.level_for_count(count) if box is not None else None}
+                        "count": count, "level": ip.level_for_count(side, count) if box is not None else None}
 
             warning = ""
             if port_shared:

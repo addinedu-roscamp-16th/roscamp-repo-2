@@ -48,7 +48,7 @@ from phony import remote
 from phony.admin import MODES, NOT_STOPPED, UNKNOWN_TARGET, AdminState, Reply
 from phony.contract import load_contract, to_ros_qos
 from phony.estop import RELEASED, STOPPED, EstopGate
-from phony.inbound_poses import POSES, build_plan
+from phony.inbound_poses import build_plan, level_for_count
 
 # ---- 사유 코드 (contract reason_codes에 있는 이름만, IR-05) ----
 REASON_CANCELED = SwapBasket.Result.REASON_CANCELED   # "CANCELED"
@@ -72,12 +72,6 @@ HEARTBEAT_GAP_S = 1.5         # 로그만 남기는 기준 (IR-10 표의 값). �
 # ---- HOME으로 돌아가기 전에 거칠 관절각 (return_home: true일 때만) ----
 TAKE_FULL_HOME_VIA = []                # 출고대 위(OUTBOUND_ABOVE)에서 바로
 PUT_EMPTY_HOME_VIA = []                # 입고 경로가 PINKY_ABOVE로 빠지며 끝나므로 바로
-
-
-def pick_level_for(side, left_count, right_count, forced_level=0):
-    """집을 단. 단 = 그쪽 바구니 수(forced_level > 0이면 그 단). 자세가 없는 단이면 None."""
-    level = forced_level or (left_count if side == "LEFT" else right_count)
-    return level if (side, level) in POSES else None
 
 
 @dataclass
@@ -140,7 +134,7 @@ class PhonyNode(Node):
         self.arm_lock_file = self.declare_parameter(
             "arm_lock_file", "/tmp/jetcobot_serial.lock").value
         # true면 단계마다 HOME에서 시작하고 HOME을 확인한 뒤 끝낸다(home.py). 실물에서 경로를 검증하기 전에는 false
-        self.return_home = bool(self.declare_parameter("return_home", False).value)
+        self.return_home = bool(self.declare_parameter("return_home", True).value)
         self.home = {"tolerance_deg": float(self.declare_parameter("home_tolerance_deg", 5.0).value),
                      "speed": int(self.declare_parameter("home_speed", 15).value)}
         self.unfinished_file = Path(str(self.declare_parameter(
@@ -529,7 +523,8 @@ class PhonyNode(Node):
             f"중심 픽셀 {x + w // 2},{y + h // 2}{', 반대쪽 자동 선택' if detection.fallback_used else ''})")
 
         # 2) 바구니 수로 단 고르기. 그 단의 자세가 없으면 팔을 움직이지 않는다
-        level = pick_level_for(detection.side, detection.left_count, detection.right_count, self.pick_level)
+        count = detection.left_count if detection.side == "LEFT" else detection.right_count
+        level = level_for_count(detection.side, count, self.pick_level)
         if level is None:
             self.get_logger().error("[VISION] 이 바구니 수에 맞는 자세가 없습니다 (inbound_poses.py POSES). "
                                     "팔을 움직이지 않습니다")

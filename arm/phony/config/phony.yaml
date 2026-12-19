@@ -20,7 +20,8 @@ phony_arm_ship:
     # 작업 중이거나 ERROR인 동안 있는 파일. 노드를 켤 때 이 파일이 있으면 ERROR로 시작한다
     unfinished_file: ~/.local/state/iponic/phony_unfinished
     # true면 출고 · 입고 단계마다 HOME(모든 관절 0도)에서 시작하고, 정상으로 끝나면 HOME에 돌아가 확인한 뒤 끝낸다.
-    # 실패 · 취소 · 비상정지 때는 돌아가지 않고 사람을 기다린다. 복귀 경로를 실물에서 검증하기 전에는 false로 둔다
-    return_home: false
+    # 실패 · 취소 · 비상정지 때는 돌아가지 않고 사람을 기다린다. 실물로 확인한 경로(2026-12-19)가 true다.
+    # false면 입고가 출고대 위에서 바로 시작한다. 실물로 확인하지 않은 경로이니 끄지 않는다
+    return_home: true
     home_tolerance_deg: 5.0                   # HOME으로 볼 관절 오차
     home_speed: 15

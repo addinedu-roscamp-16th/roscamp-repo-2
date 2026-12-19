@@ -57,9 +57,10 @@ HOME = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]                     # 시작할 때 먼저
 LEVEL_NAME = {2: "TOP(2)", 1: "BOTTOM(1)"}
 
 
-def level_for_count(count: int) -> int | None:
-    """그 쪽에 보이는 바구니 개수 → 집을 층. 2개면 위층(2), 1개면 아래층(1). 그 밖은 None(동작 거부)."""
-    return count if count in (1, 2) else None
+def level_for_count(side: str, count: int, forced_level: int = 0) -> int | None:
+    """집을 단 = 그쪽에 보이는 바구니 수(forced_level > 0이면 그 단). 자세가 없는 단이면 None(동작 거부)."""
+    level = forced_level or count
+    return level if (side, level) in POSES else None
 
 
 def build_plan(side: str, level: int, use_transit: bool = True, start_home: bool = True,

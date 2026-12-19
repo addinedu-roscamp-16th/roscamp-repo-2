@@ -1,3 +1,7 @@
+# ==== 쓰지 않는 파일 (2026-12-19부터) ====
+# 노드(swap_node.py)와 vision_test는 put_empty_traj.py를 쓴다. 입고 동작을 고치려면 이 파일이 아니라
+# phony/inbound_poses.py(자세 · 순서)와 put_empty_traj.py(속도 · 도착 판정)를 고친다. 예전 동작 참고용으로만 남겨 둔다.
+#
 # ---- Pi에서 실행: 빈 바구니 더미 맨 위 바구니를 집어 Pode(AMR) 위에 놓기 (SwapBasket put_empty 단계) ----
 #
 # 원본: 포니 담당 vision_exc.py의 build_remote_robot_script() (2026-12-05, 아직 시험 중인 입고 코드).
