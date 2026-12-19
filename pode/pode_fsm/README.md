@@ -54,6 +54,7 @@ Pode 한 대의 이동·도킹 명령을 받아 Nav2로 넘기고 상태를 보�
 | 강제 입력 `nav_fail` = 횟수(시험 모드만) | 출발할 수 있는 새 이동을 움직이지 않고 `NAV_ABORTED`로 끝내며 하나씩 센다. 주문 갱신 · 도킹 · 물러나기 · 이동 조각이 없는 주문은 세지 않는다. 0이 되면 키가 빠진다 | RQ-F5 |
 | 강제 입력 `ERROR` = 사유(시험 모드만) | 상태 `ERROR`, `detail` `FORCED <사유>`를 먼저 알리고 서서 하던 목표를 `NAV_ABORTED`로 끝낸다. `CLEAR`하면 쉼 상태로 돌아가고 끝낸 목표는 이어 하지 않는다. 가짜 Pode는 바퀴만 멈추고 목표는 관제가 취소할 때까지 열어 둔다 | RQ-F5 |
 | 위치를 모름 | `LOCALIZING`. 이때 온 목표는 `NAV_ABORTED`. 실행 중에 위치를 잃으면 FollowPath를 취소해 세우고 `NAV_ABORTED` | 계약 3절 6번 |
+| 자세가 `pose_timeout_s`(1.0 s)보다 낡았는데 아직 LOCALIZING이 아님(낡은 때부터 다음 제어 박자까지) | `pose`를 비우고(0, 0, 0) `stamp`는 현재 시각. `hold_last_pose`(기본 끔, 키트 `POSE_HOLD=1`)를 켜면 마지막 자세를 그 자세의 시각으로 보낸다. 켜고 끔과 상관없이 5 s에 한 번 `stale pose` 경고를 찍는다 | `results/2026-12-17/pose_hold` |
 | 시작 뒤 Nav2 `follow_path`·`navigate_to_pose` 서버가 아직 안 보이거나, 보여도 Nav2가 아직 active가 아님(`lifecycle_manager_navigation/is_active`, 파라미터 `nav_active_service`. configure만 끝난 서버는 goal을 거절한다) | `LOCALIZING`. 이때 온 목표는 `NAV_UNAVAILABLE`. 한 번 준비되면 다시 보지 않는다 | 계약 3절 6번 |
 | 보낼 때 서버가 없음(FollowPath, NavigateToPose, 물러나기의 BackUp) | 세우고 `NAV_UNAVAILABLE`. 관제는 시도로 세지 않고 다시 보낸다 | 계약 3절 6번 |
 | `retreat`(제안) | 이동을 먼저 끝내고(`CANCELED`) FollowPath 결과가 오고 로봇이 선 뒤 물러난다. path가 비면 Nav2 BackUp으로 곧게, 있으면 그 경로를 후진 controller `reverse_controller_id`(기본 `FollowPathReverse`)로 따른다. 결과 reason은 `backup.reason_of` | Pode 계약 3절 10번 |

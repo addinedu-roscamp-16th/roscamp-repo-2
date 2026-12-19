@@ -79,3 +79,8 @@ def test_the_cpu_switches_are_off_by_default_and_reach_the_node():
     assert '"pose_relay_topic": ParameterValue(' in text
     assert '"lean_timers": ParameterValue(LaunchConfiguration("lean_timers"), value_type=bool)' \
         in text
+
+
+def test_hold_last_pose_is_off_by_default_and_reaches_the_node():
+    assert defaults()["hold_last_pose"] == "false"
+    assert '"hold_last_pose": ParameterValue(' in LAUNCH.read_text(encoding="utf-8")

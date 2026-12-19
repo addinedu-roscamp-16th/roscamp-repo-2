@@ -106,8 +106,10 @@ def _setup(context):
                 "monitor": LaunchConfiguration("monitor", default="true").perform(context),
                 "dock_wait_robots": LaunchConfiguration(
                     "dock_wait_robots", default="").perform(context),
-                "estop_stub": get("estop_stub"),
-                "estop_required": get("estop_required"),
+                # 기본값은 아래 DeclareLaunchArgument와 같게(선언을 거치지 않는 시험 · 포함 실행용)
+                "estop_stub": LaunchConfiguration("estop_stub", default="false").perform(context),
+                "estop_required": LaunchConfiguration(
+                    "estop_required", default="false").perform(context),
             }.items(),
         ))
     dock_nodes = _dock_robots(LaunchConfiguration("dock_wait_robots", default="").perform(context),
