@@ -156,6 +156,10 @@ MAP_PROTRUSION_FRACTION = float(os.getenv('AMR_MAP_PROTRUSION_FRACTION', '0.8'))
 MAP_CONFIRM_SCANS = 3
 # 스캔 시각의 TF가 아직 안 왔으면 이만큼 기다린다(0이면 기다리지 않음). 회피가 되면 줄인다
 MAP_TF_WAIT_S = float(os.getenv('AMR_MAP_TF_WAIT_S', '0.5'))
+# 12-21: 회피 끝 합류 확인에서 스캔 시각 TF가 늦으면 바로 실패하지 않는다. 가장 최근 TF(이만큼 안의 것)로
+# 보고, 그것도 없으면 REJOIN_TF_WAIT_S까지 멈춘 채 다시 본다(실물 17:58 TF 0.68 s 늦어 REJOIN_TF_UNAVAILABLE)
+REJOIN_TF_WAIT_S = 2.0
+REJOIN_TF_MAX_AGE_S = 2.0
 # 판단 시간 요약 로그 간격(s)
 TIMING_LOG_S = 5.0
 # ---- 통과 폭 문(12-17): 새 장애물 옆 틈이 넓으면 Nav2에 맡기고, 좁을 때만 바퀴를 달라고 한다 ----
@@ -414,6 +418,7 @@ class SensorFusion(Node):
         self.control_phase = 'IDLE'
         self.control_session = ''
         self.rejoin_pose = None
+        self.rejoin_tf_since = None   # 12-21: 합류 확인 TF를 기다리기 시작한 때
         self.odom_speed = None
         self.last_candidate_at = 0.0
         self.status_report = None
@@ -1092,6 +1097,7 @@ class SensorFusion(Node):
         elif request.command == 'START':
             if self.control_phase == 'PREPARED' and request.session_id == self.control_session:
                 self.control_phase = 'STARTED'
+                self.rejoin_tf_since = None
                 response.accepted = True
                 response.reason = ''
             else:
@@ -1175,6 +1181,41 @@ class SensorFusion(Node):
             'stamp': self.get_clock().now().to_msg().sec,
         }
         self.publish_status()
+
+    def rejoin_lidar_pose(self):
+        """12-21: 합류 확인용 지도 위 라이다 자세 (x, y, yaw).
+        스캔 시각 TF → 없으면 가장 최근 TF(REJOIN_TF_MAX_AGE_S 안) → 그것도 없으면 멈춘 채 다시 보고,
+        REJOIN_TF_WAIT_S가 지나면 REJOIN_TF_UNAVAILABLE로 인계를 요청한다."""
+        reference = self.map_reference(self.scan_data)
+        if reference is not None:
+            self.rejoin_tf_since = None
+            return reference[5]
+        map_frame = self.static_map[2]
+        try:
+            transform = self.tf_buffer.lookup_transform(
+                map_frame, self.scan_data.header.frame_id, Time())
+            age = (self.get_clock().now().nanoseconds
+                   - Time.from_msg(transform.header.stamp).nanoseconds) / 1e9
+            if age > REJOIN_TF_MAX_AGE_S:
+                raise TransformException(f'latest TF is {age:.2f} s old')
+        except TransformException as error:
+            self.map_tf_error = str(error)
+        else:
+            t, q = transform.transform.translation, transform.transform.rotation
+            yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
+            self.get_logger().info(f'[REJOIN TF] scan-time TF missing, using latest TF ({age:.2f} s old)')
+            self.rejoin_tf_since = None
+            return (t.x, t.y, yaw)
+        now = time.monotonic()
+        if self.rejoin_tf_since is None:
+            self.rejoin_tf_since = now
+            self.get_logger().warn(f'[REJOIN TF] no map TF, waiting up to {REJOIN_TF_WAIT_S:.0f} s: '
+                                   + self.map_tf_error[:160])
+        self.publish_cmd(0.0, 0.0)
+        if now - self.rejoin_tf_since >= REJOIN_TF_WAIT_S:
+            self.rejoin_tf_since = None
+            self.require_handoff('REJOIN_TF_UNAVAILABLE')
+        return None
 
     def require_handoff(self, reason, target=None, expanded=0):
         """Latch a stop and report the request; a fleet controller must accept it."""
@@ -1375,11 +1416,10 @@ class SensorFusion(Node):
                     if self.rejoin_pose is None:
                         self.require_handoff('REJOIN_UNAVAILABLE')
                         return
-                    reference = self.map_reference(self.scan_data)
-                    if reference is None:
-                        self.require_handoff('REJOIN_TF_UNAVAILABLE')
-                        return
-                    lx, ly, lidar_yaw = reference[5]
+                    pose = self.rejoin_lidar_pose()
+                    if pose is None:
+                        return   # TF를 기다리는 중(멈춤) 또는 2 s 넘어 인계 요청
+                    lx, ly, lidar_yaw = pose
                     base_yaw = normalize_angle(lidar_yaw - math.pi)
                     bx = lx + 0.017 * math.cos(base_yaw)
                     by = ly + 0.017 * math.sin(base_yaw)
