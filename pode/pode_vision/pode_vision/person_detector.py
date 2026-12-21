@@ -12,8 +12,13 @@
 - 흔들림 막기: `on_frames`장 연속 가까우면 켜고, `off_s` 동안 가까운 사람이 없으면 끈다.
 - 처리한 영상마다 한 번 낸다. 영상이 끊기면 내지 않는다(선택기가 오래된 값으로 보고 무시).
 - 영상은 ROS로 다시 내지 않는다(통신 부족, 사용자 결정). 판단은 로그로만 남긴다.
+- 12-21: 사람 상자의 방향 · 거리를 `person_detections`(String JSON)로도 낸다. 동적 회피(pode_dyn_avoid)가
+  v4.24 인식 형식 그대로 받는다: {"stamp_ns", "detections": [{class_name, confidence,
+  left_angle, right_angle(도, 로봇 기준 오른쪽 양수), height_frac, clipped, distance_m(라이다, 없으면 null)}]}.
+  camera_info를 받기 전에는 내지 않는다.
 """
 
+import json
 import math
 import time
 
@@ -22,7 +27,7 @@ import rclpy
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from sensor_msgs.msg import CameraInfo, Image, LaserScan
-from std_msgs.msg import Bool
+from std_msgs.msg import Bool, String
 
 PERSON_CLASS = 0  # COCO person
 SCAN_FRESH_S = 0.3
@@ -100,6 +105,7 @@ class PersonDetector(Node):
         self.model = YOLO(model_path)
         self.pub = self.create_publisher(
             Bool, "person_stop", QoSProfile(depth=10, reliability=ReliabilityPolicy.RELIABLE))  # contract CONTROL
+        self.pub_boxes = self.create_publisher(String, "person_detections", qos_profile_sensor_data)  # contract STATE(best_effort, depth 5)
         self.create_subscription(CameraInfo, "camera/camera_info", self._on_info, qos_profile_sensor_data)
         self.create_subscription(LaserScan, "scan", self._on_scan, qos_profile_sensor_data)
         self.create_subscription(Image, "camera/image_raw", self._on_image, qos_profile_sensor_data)
@@ -132,11 +138,19 @@ class PersonDetector(Node):
         if self.device:
             kwargs["device"] = self.device
         result = self.model(frame, **kwargs)[0]
-        near, best = False, None
+        near, best, boxes = False, None, []
         for b in result.boxes:
             x1, y1, x2, y2 = b.xyxy[0].tolist()
             dist = self._distance(x1, x2)
             frac = (y2 - y1) / float(msg.height)
+            if self.fx_cx is not None:
+                lo, hi = box_bearings(x1, x2, *self.fx_cx)
+                boxes.append({
+                    "class_name": "person", "confidence": float(b.conf[0]),
+                    "left_angle": math.degrees(min(lo, hi)), "right_angle": math.degrees(max(lo, hi)),
+                    "height_frac": frac,
+                    "clipped": bool(min(x1, y1, msg.width - x2, msg.height - y2) <= 2),
+                    "distance_m": dist})
             hit = dist <= self.stop_distance if dist is not None else frac >= self.near_frac
             near = near or hit
             if best is None or (hit, -(dist if dist is not None else 9.9)) > best[0]:
@@ -150,6 +164,9 @@ class PersonDetector(Node):
                 f"[PERSON] stop={stop} people={len(result.boxes)} dist={dist_txt} "
                 f"height_frac={frac:.2f} conf={conf:.2f}")
         self.pub.publish(Bool(data=stop))
+        if self.fx_cx is not None:
+            stamp_ns = msg.header.stamp.sec * 1_000_000_000 + msg.header.stamp.nanosec
+            self.pub_boxes.publish(String(data=json.dumps({"stamp_ns": stamp_ns, "detections": boxes})))
 
 
 def main():

@@ -14,6 +14,8 @@
 #   REAL_ARMS=1  팔은 따로 띄운 진짜 Phody · Phony(fake_arms:=none)
 #   둘 다 1이면 가짜가 없으니 use_fake:=false. 다른 PC · 팔은 이 PC의 디스커버리 서버(DS)에 도메인 6으로 붙어야 한다
 #   예: REAL_UI=1 REAL_ARMS=1 ROBOT=0 tools/real_pode/run_all.sh pode1
+# 회피(12-21 사본 시험): AVOID_IMPL=dyn이면 사람 인형은 v4.24 동적 회피, 그 밖은 지금 회피(avoid · person 탭).
+#   person 탭의 사람 정지(0.23 m)는 꺼진다. 기본(static)은 지금과 같다
 set -u
 cd "$(dirname "$(readlink -f "$0")")" || exit 1
 ns=${1:-}
@@ -24,6 +26,8 @@ pose=${START_POSE:-0.12 0.103 1.5708}
 scenario=${SCENARIO:-real_one_orders}
 real_ui=${REAL_UI:-0}
 real_arms=${REAL_ARMS:-0}
+avoid_impl=${AVOID_IMPL:-static}
+[[ $avoid_impl =~ ^(static|dyn)$ ]] || { echo "AVOID_IMPL takes static or dyn"; exit 2; }
 [[ $real_ui =~ ^[01]$ && $real_arms =~ ^[01]$ ]] || { echo "REAL_UI and REAL_ARMS take 0 or 1"; exit 2; }
 repo=$(readlink -f ../..)
 ssh_robot() { ssh -o BatchMode=yes -o ConnectTimeout=5 "$host" "$@"; }
@@ -32,9 +36,9 @@ if [ "${2:-}" = stop ]; then
   echo "robot: start.sh (camera is yours to stop)"
   ssh_robot 'cd ~/nav2fleet_real && ./stop.sh'
   echo "PC: fleet, avoid, person, dock, rviz"
-  pkill -INT -f "iponic_bringup pc.launch.py|avoid_pc.launch.py|person_pc.sh $ns|dock_pc.sh $ns" 2>/dev/null
+  pkill -INT -f "iponic_bringup pc.launch.py|avoid_pc.launch.py|dyn_pc.launch.py|person_pc.sh $ns|dock_pc.sh $ns" 2>/dev/null
   sleep 3
-  pkill -f "pode_vision camera_rx|person_detector --ros-args -r __ns:=/$ns|dock_server --ros-args -r __ns:=/$ns|dock_relay.py $ns|drive_source_marker.py $ns|odom_vs_amcl.py $ns|rviz2 -d /tmp" 2>/dev/null
+  pkill -f "pode_vision camera_rx|person_detector --ros-args -r __ns:=/$ns|dock_server --ros-args -r __ns:=/$ns|dock_relay.py $ns|dyn_switch --ros-args -r __ns:=/$ns|pode_dyn_avoid/v424.py|drive_source_marker.py $ns|odom_vs_amcl.py $ns|rviz2 -d /tmp" 2>/dev/null
   echo "done (discovery server left running)"
   exit 0
 fi
@@ -51,7 +55,7 @@ fi
 dir=$HOME/.cache/pode_run_all/$ns
 mkdir -p "$dir" || exit 1
 {
-  printf "repo='%s'; host='%s'; ns='%s'; ds='%s'; old_log='%s'\n" "$repo" "$host" "$ns" "$ds" "$old_log"
+  printf "repo='%s'; host='%s'; ns='%s'; ds='%s'; old_log='%s'; export AVOID_IMPL='%s'\n" "$repo" "$host" "$ns" "$ds" "$old_log" "$avoid_impl"
   cat <<'COMMON'
 env_pc() { cd "$repo" && export DISCOVERY_SERVER=$ds NAV2FLEET_WS_SETUP="$repo/install/setup.bash"; }
 wait_ready() {
@@ -104,4 +108,4 @@ for t in ds robot fleet avoid person dock rviz; do
   args+=(--tab --title="$t" --command="bash $dir/$t.sh")
 done
 gnome-terminal --window "${args[@]}" 2>/dev/null
-echo "opened 7 tabs for $ns (robot $host, discovery $ds, scripts $dir). stop: tools/real_pode/run_all.sh $ns stop"
+echo "opened 7 tabs for $ns (robot $host, discovery $ds, avoidance $avoid_impl, scripts $dir). stop: tools/real_pode/run_all.sh $ns stop"

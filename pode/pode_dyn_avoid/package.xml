@@ -1,0 +1,20 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>pode_dyn_avoid</name>
+  <version>0.1.0</version>
+  <description>12-21 사본 시험: 사람 인형이면 v4.24 동적 회피, 아니면 지금 회피(lidar_avoidance). FSM에는 회피 노드 하나로 보이는 전환 노드 dyn_switch.</description>
+  <maintainer email="team@example.com">team-2</maintainer>
+  <license>Apache-2.0</license>
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>fleet_interfaces</exec_depend>
+  <exec_depend>pode_avoidance</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>nav_msgs</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>tf2_ros</exec_depend>
+  <exec_depend>tf2_geometry_msgs</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
+  <test_depend>python3-pytest</test_depend>
+  <export><build_type>ament_python</build_type></export>
+</package>
