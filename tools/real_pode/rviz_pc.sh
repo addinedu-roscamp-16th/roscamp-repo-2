@@ -11,16 +11,22 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SUPER=1 source "$HERE/pc_env.sh" || exit 1
 MODE="${RVIZ_MODE:-all}"
 TMP="$(mktemp -d)"
+views=()
 trap 'kill $(jobs -p) 2>/dev/null || true; rm -rf "$TMP"' EXIT INT TERM
 if [ "$MODE" != robots ]; then
   python3 "$HERE/rviz_config.py" overview "$@" > "$TMP/overview.rviz"
   # map 틀이 있어야 해서 첫 로봇의 TF를 읽는다
   rviz2 -d "$TMP/overview.rviz" --ros-args -r "/tf:=/$1/tf" -r "/tf_static:=/$1/tf_static" &
+  views+=($!)
 fi
+for ns in "$@"; do   # 12-21: 로봇 위 바퀴 소스 글자(NAV · AVOID · DOCK · PERSON STOP)
+  python3 "$HERE/drive_source_marker.py" "$ns" &
+done
 if [ "$MODE" != overview ]; then
   for ns in "$@"; do
     python3 "$HERE/rviz_config.py" per "$ns" > "$TMP/$ns.rviz"
     rviz2 -d "$TMP/$ns.rviz" --ros-args -r "/tf:=/$ns/tf" -r "/tf_static:=/$ns/tf_static" &
+    views+=($!)
   done
 fi
-wait
+wait "${views[@]}"   # RViz 창이 다 닫히면 끝낸다(글자 노드는 trap이 내림)

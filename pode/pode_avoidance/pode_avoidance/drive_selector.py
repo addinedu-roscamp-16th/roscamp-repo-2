@@ -6,9 +6,9 @@ import rclpy
 from fleet_interfaces.srv import SetDriveSource
 from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
-from std_msgs.msg import Bool
+from std_msgs.msg import Bool, String
 from rclpy.node import Node
-from rclpy.qos import QoSProfile, ReliabilityPolicy
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 
 
 class DriveSelector(Node):
@@ -36,6 +36,12 @@ class DriveSelector(Node):
         self.create_subscription(Odometry, 'odom', self._odom, qos)
         self.create_subscription(Bool, 'person_stop', self._person, qos)
         self.create_service(SetDriveSource, 'drive_source', self._set)
+        # 12-21 RViz 표시용: 지금 바퀴를 쥔 소스(STOP · NAV · AVOID · DOCK, 사람 정지면 PERSON_STOP).
+        # contract LATCHED(늦게 켠 RViz 마커 노드도 마지막 값을 받음). 바뀔 때와 1 s마다 발행
+        latched = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
+                             durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        self.state_pub = self.create_publisher(String, 'drive_source_state', latched)
+        self.state_sent = (None, 0.0)            # (마지막으로 보낸 값, 보낸 시각)
         self.create_timer(0.05, self._tick)
 
     def _input(self, source, msg):
@@ -113,6 +119,13 @@ class DriveSelector(Node):
                 or self.source == 'STOP' or person):
             msg = Twist()
         self.pub.publish(msg)
+        self._publish_state('PERSON_STOP' if person else self.source)
+
+    def _publish_state(self, value):
+        now = time.monotonic()
+        if value != self.state_sent[0] or now - self.state_sent[1] >= 1.0:
+            self.state_pub.publish(String(data=value))
+            self.state_sent = (value, now)
 
 
 def main():

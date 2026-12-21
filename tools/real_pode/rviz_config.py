@@ -10,7 +10,13 @@ COLORS = ("255; 60; 60", "60; 200; 60", "60; 120; 255", "255; 200; 0")
 
 
 def per_robot(ns):
-    return NAV_RVIZ.read_text(encoding="utf-8").replace("<robot_namespace>", "/" + ns)
+    cfg = yaml.safe_load(NAV_RVIZ.read_text(encoding="utf-8").replace("<robot_namespace>", "/" + ns))
+    # 12-21: 로봇 위 바퀴 소스 글자(drive_source_marker.py). pode_nav.rviz(공용)는 그대로 둔다
+    cfg["Visualization Manager"]["Displays"].append(
+        {"Class": "rviz_default_plugins/Marker", "Name": "drive source", "Enabled": True,
+         "Namespaces": {}, "Topic": {"Value": f"/{ns}/drive_source_marker",
+                                     **_qos("Volatile", "Reliable")}})
+    return yaml.safe_dump(cfg, sort_keys=False, allow_unicode=True)
 
 
 def _qos(durability, reliability):

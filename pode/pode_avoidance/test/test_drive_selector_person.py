@@ -111,3 +111,17 @@ def test_state_changes_across_log_levels_do_not_crash(node):
     node.person = (False, time.monotonic())
     _out(node)
     assert node.person_state == 'CLEAR'
+
+
+def test_state_topic_follows_source_and_person(node):
+    states = []
+    node.state_pub.publish = lambda m: states.append(m.data)
+    node.pub.publish = lambda _m: None
+    node._tick()
+    node.person = (True, time.monotonic())
+    node._tick()
+    node.person = (False, time.monotonic())
+    node.source = 'AVOID'
+    node._tick()
+    node._tick()                                  # 같은 값은 1 s 안에 다시 보내지 않음
+    assert states == ['NAV', 'PERSON_STOP', 'AVOID']
