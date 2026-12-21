@@ -775,6 +775,12 @@ class DualAApp(_LaneState, LaneApp):
     # start (one condition set, 16:55 3rd item never started).
     NEXT_PICK_RETRY_S = 0.5
 
+    def _peer_in_a(self, arm):
+        """12-19 user: the other arm owns a pick slot (in A until lifted to see_center height)."""
+        owners = getattr(self.work, 'owners', None)
+        peer = _other(arm)
+        return peer in owners if owners is not None else self.work.pick_owner == peer
+
     def _next_pick_wait(self, arm, reason):
         said = self.__dict__.setdefault('_next_pick_said', {})
         if said.get(arm) != reason:
@@ -810,6 +816,12 @@ class DualAApp(_LaneState, LaneApp):
         in_a = peer in owners if owners is not None else self.work.pick_owner == peer
         if in_a and peer_obj is None:
             self._next_pick_wait(arm, f'{peer} holds the pick slot')
+            return
+        # 12-19 user: an item that failed while the other arm was in A is picked alone, and
+        # nothing starts beside an arm that picks such an item.
+        if in_a and (pick.get('single_only') or peer_obj.get('single_only')):
+            self._next_pick_wait(arm, f'{peer} in A with {peer_obj["id"]}; single only '
+                                      f'({pick["id"] if pick.get("single_only") else peer_obj["id"]})')
             return
         if in_a:
             left, right = (pick, peer_obj) if arm == 'left' else (peer_obj, pick)
@@ -922,10 +934,19 @@ class DualAApp(_LaneState, LaneApp):
         if (MULTI.concurrent_pick_place and stage == 'STAGE2_ENTER' and
                 child.returncode in (0, base.GRIP_DROPPED_EXIT) and self.held_jobs):
             arm = self.held_jobs[0]['arm']
-            if arm in self.work.owners and self.work.pick_owner != arm:
-                self.work.release(arm)   # the old check sees the current arm (still in A)
+            # 12-21 (O-20261219-0004): this method was shadowed by a second _finish_custom
+            # (12-16, B enter flags) and never ran; only LaneApp's release ran (pick_owner ==
+            # this arm), which misses this arm while the other arm is in A on its lane ->
+            # the slot stayed, a later B return failure paused this arm too (pick_owner) and
+            # U left it PAUSED, no fleet result. B entry done = this arm's A is over.
+            if arm in self.work.owners:
+                self.work.release(arm)
                 print(f'STATE PICK RELEASED by {arm.upper()}: reached pre_place (B entry done)',
                       flush=True)
+        if stage == 'STAGE2_ENTER':
+            # 12-16 (aside): one B enter at a time (the basket), so both flags may go.
+            for side in ('left', 'right'):
+                b_enter_flag(side).unlink(missing_ok=True)
         return super()._finish_custom(child, stage)
 
     # B worker (12-05 (가)): lane_case_dual.py = lane_case.py + B enter as a lane goal.
@@ -978,13 +999,6 @@ class DualAApp(_LaneState, LaneApp):
             # 12-16 user: the other arm's B enter (see_center -> pre_place) goes together with
             # this B return (pre_place -> see_center); was: after this arm moved 3 deg.
             self._release_basket(arm, 'goes')
-
-    def _finish_custom(self, child, stage):
-        if stage == 'STAGE2_ENTER':
-            # 12-16 (aside): one B enter at a time (the basket), so both flags may go.
-            for side in ('left', 'right'):
-                b_enter_flag(side).unlink(missing_ok=True)
-        return super()._finish_custom(child, stage)
 
     def _release_basket(self, arm, why):
         run = self._return_runs()[arm]

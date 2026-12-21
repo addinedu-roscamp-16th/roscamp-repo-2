@@ -612,9 +612,16 @@ def preplace_route(coord, state, arm, held_type, use_cache=True, *, from_center=
         if phase is None:
             return None
         phase['reusable'] = True
-        if use_cache:
+        # 12-19 user: store only a path that starts at see_center (same 3 deg as above). A U
+        # resume from mid-path planned from there was stored as see_center -> pre_place and,
+        # reversed for a B return, ended 86 deg off see_center (16:06 run).
+        away = max(abs(math.degrees(projected[n] - v)) for n, v in see_center.items())
+        if use_cache and away <= 3.0:
             _save_preplace_cache(phase, arm, held_type)
             print(f'{label}: path saved for reuse.', flush=True)
+        elif use_cache:
+            print(f'{label}: path not saved (starts {away:.1f} deg from see_center).',
+                  flush=True)
     phases.append(phase)
     return phases
 

@@ -2039,6 +2039,30 @@ class PostponeFailedPlanTests(unittest.TestCase):
             self.assertTrue(app._postpone_failed_plan(1))
         self.assertEqual([(o['id'], o['assigned_arm']) for o in app.queue], [('object_1', 'left')])
 
+    def test_other_arm_in_a_same_arm_alone_later(self):
+        # 12-19 user: failed while the other arm is in A -> same arm, alone, not counted.
+        from multi_pick.sam_multi_real import sam
+        app = self._app([{'id': 'object_3', 'assigned_arm': 'left', 'center_xyz_mm': [-60, 120, 23]}])
+        app.active_object['dual_pair'] = True
+        app._peer_in_a = lambda arm: True
+        with patch.object(sam.SAMYawApp, 'reset'):
+            self.assertTrue(app._postpone_failed_plan(1))
+        head = app.queue[0]
+        self.assertEqual((head['id'], head['assigned_arm'], head['single_only']),
+                         ('object_1', 'right', True))
+        self.assertNotIn('dual_pair', head)
+        self.assertNotIn('plan_failed_arms', head)
+        self.assertEqual(app.work.arms['right'], 'idle')
+        self.assertIsNone(app.active_object)
+        # the alone try fails too -> as before (other arm, end of the queue)
+        app.queue.pop(0)
+        app.work.request_pick('right')
+        app.active_arm, app.active_object = 'right', head
+        with patch.object(sam.SAMYawApp, 'reset'):
+            self.assertTrue(app._postpone_failed_plan(1))
+        self.assertEqual([(o['id'], o['assigned_arm']) for o in app.queue],
+                         [('object_3', 'right'), ('object_1', 'left')])
+
     def test_both_arms_failed_pauses_without_self_recovery(self):
         app = self._app([])
         app.active_object['plan_failed_arms'] = ['left']

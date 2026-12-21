@@ -2010,6 +2010,29 @@ class MultiApp(sam.SAMYawApp):
                 return line.strip()[:200]
         return ''
 
+    APPROACH_PEER_BLOCKED = 'collides with the other arm path; no Pi goal sent'
+
+    def _approach_blocked_before_motion(self):
+        """12-18 user (가): True only when the newest worker log of this object is the A
+        approach log, its last step is the first goal (EXECUTE 1/n) and the gate refused it
+        with APPROACH_PEER_BLOCKED (no Pi goal sent)."""
+        try:
+            folder = self.preview_file.parent
+            logs = sorted(folder.glob('moveit_*.log'), key=lambda path: path.stat().st_mtime)
+            if not logs or logs[-1].name != 'moveit_approach.log':
+                return False
+            lines = logs[-1].read_text(errors='replace').splitlines()
+        except (OSError, AttributeError):
+            return False
+        steps = [line.split()[1] for line in lines
+                 if line.startswith('EXECUTE ') and len(line.split()) > 1 and '/' in line.split()[1]]
+        return (bool(steps) and steps[-1].startswith('1/') and
+                any(self.APPROACH_PEER_BLOCKED in line for line in lines))
+
+    def _peer_in_a(self, arm):
+        """One A at a time here; sam_multi_dual_a overrides (other arm owns a pick slot)."""
+        return False
+
     def _postpone_failed_plan(self, code):
         """11-27 user decision: a plan-only failure (nothing moved) does not stop the other arm.
 
@@ -2040,6 +2063,22 @@ class MultiApp(sam.SAMYawApp):
             super().reset()
             return True
         other = 'right' if arm == 'left' else 'left'
+        # 12-19 user: the other arm is in A -> the failure may be its doing. Not counted as this
+        # arm's failure; the same arm picks it alone (single_only) once the other arm's A is
+        # over (pick slot free). Once only: a single_only failure goes on as below.
+        if self._peer_in_a(arm) and not failed.get('single_only'):
+            if self.work.pick_owner == arm:
+                self.work.pick_owner = None
+            self.work.arms[arm] = 'idle'
+            failed['single_only'] = True
+            failed.pop('dual_pair', None)
+            self.queue.insert(0, failed)
+            print(f'STATE: {arm} plan failed (exit={code}) for {failed["id"]} while {other} is in '
+                  f'A; {arm} picks it alone after {other}\'s A (single only).', flush=True)
+            self.active_object = None
+            self.active_arm = None
+            super().reset()
+            return True
         tried = set(failed.get('plan_failed_arms', ())) | {arm}
         failed['plan_failed_arms'] = sorted(tried)
         if other in tried:
@@ -2379,6 +2418,14 @@ class MultiApp(sam.SAMYawApp):
             return
         if code != 0 and stage == 'PLAN' and self.active_arm and self._postpone_failed_plan(code):
             return
+        # 12-18 user (가): the gate refused the first A approach goal because the other arm's
+        # path blocks it (no Pi goal sent, nothing moved) -> handled like a plan failure.
+        if (code != 0 and stage == 'EXECUTE' and self.active_arm and
+                self.active_object is not None and self._approach_blocked_before_motion()):
+            print(f'STATE: {self.active_arm} A approach refused by the gate before any motion '
+                  '(other arm path blocks it); handled like a plan failure.', flush=True)
+            if self._postpone_failed_plan(code):
+                return
         if code != 0 and stage == 'PLAN' and self.active_arm and (self.held_jobs or self.place_child):
             # 11-27: a plan failure moved nothing; do not cancel the other arm's placement.
             # Pause once it has finished (same as a fine stop, see poll_motion).
@@ -2611,7 +2658,8 @@ class MultiApp(sam.SAMYawApp):
                    if child is not None and child.poll() is None and run_stage != 'PLAN']
         latched_now = bool(running) or any(
             word in worker_error for word in ('latched', 'physical stop',
-                                       'Gripper close failed'))  # 12-01: SDK gripper failure latches the gate
+                                       'Gripper close failed',   # 12-01: SDK gripper failure latches the gate
+                                       'gripper open failed'))   # 12-21: same for a failed open (grip_check release)
         if latched_now:
             self.fleet_gate_latched = True   # fleet shows it until fault_resolved
         first_pause = not self.operator_paused

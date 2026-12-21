@@ -89,6 +89,25 @@ class NextPickTests(unittest.TestCase):
         self.assertEqual(app.started, [])
         self.assertEqual(app.checks, [('a', 'r1')])
 
+    def test_single_only_waits_while_other_arm_in_a(self):
+        # 12-19 user: an item failed while the other arm was in A is picked alone.
+        for mine, theirs in ((True, False), (False, True)):
+            a, r1 = obj('a', 'left', 'L'), obj('r1', 'right', 'R')
+            a['single_only'], r1['single_only'] = mine, theirs
+            app = make([a])
+            app._lanes['right'] = {'active_object': r1}
+            app.work.request_pick('right')
+            with unittest.mock.patch.object(_App, '_lane_busy', lambda self, arm: arm == 'right'):
+                app._next_pick_on_return('left')
+            self.assertEqual(app.started, [])
+            self.assertEqual(app.checks, [])
+        a = obj('a', 'left', 'L')
+        a['single_only'] = True
+        app = make([a])
+        with unittest.mock.patch.object(_App, '_lane_busy', lambda self, arm: False):
+            app._next_pick_on_return('left')
+        self.assertEqual(app.started, [('left', 'a', 'left', False)])
+
     def test_not_while_busy_paused_pair_or_returning(self):
         for setup in (lambda a: setattr(a, 'dual', {}), lambda a: setattr(a, 'operator_paused', True),
                       lambda a: a.work.arms.__setitem__('left', 'placing'),

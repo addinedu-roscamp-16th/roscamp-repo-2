@@ -18,6 +18,7 @@ from trajectory_msgs.msg import JointTrajectoryPoint
 from std_msgs.msg import Int32
 from std_srvs.srv import SetBool, Trigger
 from example_interfaces.srv import AddTwoInts
+from pymycobot.common import ProtocolCode
 
 from hardware_bridge import HardwareBridge
 from trajectory_guard import ARM, LIMITS_DEG, sdk_goal_target
@@ -563,6 +564,17 @@ class SDKGoalBridge(HardwareBridge):
             self.busy = True
         return GoalResponse.ACCEPT
 
+    # 12-19 user: pymycobot 4.0.7 waits for a reply to SET_GRIPPER_VALUE; the firmware sends
+    # none, so each command held the serial lock 0.5 s x 3 tries (sent 3 times) and get_angles
+    # waited 1.1-1.4 s (publish gap 1.6-1.9 s, PC "No fresh measured joints"). Same bytes,
+    # write only (as send_angles _async). The read loop below still confirms the target.
+    def _gripper_set(self, value, speed):
+        self.mc._mesg(ProtocolCode.SET_GRIPPER_VALUE, value, speed, _async=True)
+
+    def _gripper_stop(self):
+        # = MyCobot280.gripper_stop(): set_gripper_value(0, 0, gripper_type=1, is_torque=1)
+        self.mc._mesg(ProtocolCode.SET_GRIPPER_VALUE, 0, 0, 1, 1, _async=True)
+
     @staticmethod
     def normalize_gripper_value(raw):
         if isinstance(raw, (int, float)) and not isinstance(raw, bool):
@@ -595,15 +607,18 @@ class SDKGoalBridge(HardwareBridge):
             sent = True
             # Match the user's known-working JetCobot example exactly:
             # set_gripper_value(value, speed), leaving type selection to firmware.
-            self.mc.set_gripper_value(sdk_value, 50)
-            deadline = time.monotonic() + 12.0
+            self._gripper_set(sdk_value, 50)
+            sent_at = time.monotonic()
+            deadline = sent_at + 12.0
             stable_since = None
             last_value = None
             stopped_samples = 0
+            start_value = None    # 12-21: first reading, for the one open resend below
+            resent = False
             while rclpy.ok():
                 if handle.is_cancel_requested:
                     try:
-                        self.mc.gripper_stop()
+                        self._gripper_stop()
                     except Exception as exc:
                         self.get_logger().error(f'Gripper stop failed: {exc}')
                     handle.canceled()
@@ -619,6 +634,23 @@ class SDKGoalBridge(HardwareBridge):
                     self.gripper_sample = None
                     self.gripper.publish(Int32(data=-1))
                 moving = self.mc.is_gripper_moving()
+                if start_value is None and measured is not None:
+                    start_value = measured
+                # 12-21 user (O-TEST-0001 09:33): after an empty close to 0 the open got
+                # moving=1 for 12 s but stayed at 0; the same open sent again later opened in
+                # 1.8 s. 09:51: a close stayed at 100 with moving=0 for 12 s (never ran).
+                # Before 12-19 pymycobot sent each command 3 times (no reply). Now: a gripper
+                # command (open or close) that has not moved toward its target 2 s after the
+                # send is sent once more.
+                if (not resent and time.monotonic() - sent_at >= 2.0 and
+                        measured is not None and start_value is not None and
+                        abs(measured - sdk_value) >= abs(start_value - sdk_value) - 2):
+                    resent = True
+                    self.get_logger().warning(
+                        f'GRIPPER RESEND: no movement toward {sdk_value}/100 in 2 s '
+                        f'(reading {measured:.0f}, start {start_value:.0f}, moving={moving!r}); '
+                        'sending the same command once more.')
+                    self._gripper_set(sdk_value, 50)
                 # A grasp can stop before the empty-gripper endpoint (0/100).
                 # Accept a close command only after a valid, sufficiently closed
                 # reading stays stable; firmware may keep reporting moving=1 at contact.
@@ -633,7 +665,7 @@ class SDKGoalBridge(HardwareBridge):
                     open_confirmed = open_reached and time.monotonic() - stable_since >= 0.5 and stopped_samples >= 2   # S9: was 0.75
                     if close_confirmed or open_confirmed:
                         if close_confirmed and moving != 0:
-                            self.mc.gripper_stop()
+                            self._gripper_stop()
                         result.error_code = FollowJointTrajectory.Result.SUCCESSFUL
                         result.error_string = (f'Gripper stable at SDK value {measured:.0f}/100 '
                                                f'(target {sdk_value}/100; moving={moving!r})')
@@ -652,7 +684,7 @@ class SDKGoalBridge(HardwareBridge):
         except Exception as exc:
             if sent:
                 try:
-                    self.mc.gripper_stop()
+                    self._gripper_stop()
                 except Exception as stop_exc:
                     self.get_logger().error(f'Gripper stop failed: {stop_exc}')
             result.error_code = FollowJointTrajectory.Result.GOAL_TOLERANCE_VIOLATED

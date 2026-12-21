@@ -1741,6 +1741,14 @@ class SAMYawApp(AutoFineMixin):
                 (self.auto_grasp_ready_at is not None and
                  time.monotonic() < self.auto_grasp_ready_at)):
             return
+        # 12-18 user: a stale measured-joint sample (Pi state gap) waits up to 6 s
+        # after fine OK instead of failing the G preview at once.
+        self.live_poses.poll()
+        sample = self.live_poses.samples.get(self.args.arm)
+        if ((sample is None or time.monotonic() - sample[0] > 1.5) and
+                self.auto_grasp_ready_at is not None and
+                time.monotonic() < self.auto_grasp_ready_at + 6.0):
+            return
         self.auto_grasp_attempted = True
         self.start_grasp(automatic=True)  # Check measured pose and calibrated Z.
         if self.grasp_preview_file != self.preview_file:

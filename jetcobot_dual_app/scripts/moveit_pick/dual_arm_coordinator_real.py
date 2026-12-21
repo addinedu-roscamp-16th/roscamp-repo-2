@@ -170,6 +170,33 @@ class DualArmCoordinator:
         req=GetStateValidity.Request();req.robot_state=self.robot_state(values)
         return self.wait(self.validity.call_async(req),timeout=5).valid
 
+    def peer_margin_contact(self, side, goal, margin_deg=2.):
+        """12-21 (1안): the mover's goal with every +-margin_deg combination of its 6 joints
+        (64 states). Return the first contact between the two arms, else None.
+        12-21 09:57 the real left arm stood 1-2 deg off on 4 joints at once and touched the
+        right gripper in the model although the goal itself was free."""
+        import itertools
+        from moveit_msgs.srv import GetStateValidity
+        peer = 'right' if side == 'left' else 'left'
+        states = []
+        for signs in itertools.product((1, -1), repeat=6):
+            values = dict(goal)
+            for index, sign in enumerate(signs, 1):
+                values[f'{side}_{index}_Joint'] += sign * math.radians(margin_deg)
+            states.append(values)
+        for begin in range(0, len(states), 8):  # batches of 8, like valid_many
+            futures = []
+            for values in states[begin:begin + 8]:
+                req = GetStateValidity.Request(); req.robot_state = self.robot_state(values)
+                futures.append(self.validity.call_async(req))
+            for future in futures:
+                for c in self.wait(future, timeout=8).contacts:
+                    bodies = (c.contact_body_1, c.contact_body_2)
+                    if (any(b.startswith(peer + '_') for b in bodies) and
+                            any(b.startswith(side + '_') for b in bodies)):
+                        return bodies
+        return None
+
     def tcp_distances(self, current, position):
         from moveit_msgs.msg import MoveItErrorCodes
         from moveit_msgs.srv import GetPositionFK
@@ -435,6 +462,16 @@ class DualArmCoordinator:
                 except RuntimeError as exc:
                     print(f'REJECT {chosen["selected_arm"]} {strategy}: {exc}',flush=True)
                     continue
+                if joint_goal:
+                    # 12-21 (1안): drop a goal that touches the other arm within +-2 deg.
+                    last = chosen['phases'][-1]
+                    traj = last['result'].trajectory.joint_trajectory
+                    goal = dict(last['start']); goal.update(zip(traj.joint_names, traj.points[-1].positions))
+                    contact = self.peer_margin_contact(chosen['selected_arm'], goal)
+                    if contact is not None:
+                        print(f'REJECT {chosen["selected_arm"]} {strategy}: goal within 2 deg of the '
+                              f'other arm {contact}', flush=True)
+                        continue
                 print(f'ARM CHOICE: {chosen["selected_arm"]} (distance {chosen["distance_m"]*1000:.0f} mm, '
                       f'cost {chosen["cost_deg"]:.1f} deg; J6 travel {chosen["j6_travel_deg"]:.1f} deg)', flush=True)
                 return chosen
