@@ -26,7 +26,7 @@ if [ "${2:-}" = stop ]; then
   echo "PC: fleet, avoid, person, dock, rviz"
   pkill -INT -f "iponic_bringup pc.launch.py|avoid_pc.launch.py|person_pc.sh $ns|dock_pc.sh $ns" 2>/dev/null
   sleep 3
-  pkill -f "pode_vision camera_rx|person_detector --ros-args -r __ns:=/$ns|dock_server --ros-args -r __ns:=/$ns|dock_relay.py $ns|drive_source_marker.py $ns|rviz2 -d /tmp" 2>/dev/null
+  pkill -f "pode_vision camera_rx|person_detector --ros-args -r __ns:=/$ns|dock_server --ros-args -r __ns:=/$ns|dock_relay.py $ns|drive_source_marker.py $ns|odom_vs_amcl.py $ns|rviz2 -d /tmp" 2>/dev/null
   echo "done (discovery server left running)"
   exit 0
 fi

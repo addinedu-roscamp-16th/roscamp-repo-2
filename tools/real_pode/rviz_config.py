@@ -11,10 +11,16 @@ COLORS = ("255; 60; 60", "60; 200; 60", "60; 120; 255", "255; 200; 0")
 
 def per_robot(ns):
     cfg = yaml.safe_load(NAV_RVIZ.read_text(encoding="utf-8").replace("<robot_namespace>", "/" + ns))
-    # 12-21: 로봇 위 바퀴 소스 글자(drive_source_marker.py). pode_nav.rviz(공용)는 그대로 둔다
+    # 12-21: 바퀴 소스 상태 패널(drive_source_marker.py가 글씨를 그림으로 그림). 지도 위에 겹치지 않는
+    # 따로 패널이다. pode_nav.rviz(공용)는 그대로 둔다
     cfg["Visualization Manager"]["Displays"].append(
-        {"Class": "rviz_default_plugins/Marker", "Name": "drive source", "Enabled": True,
-         "Namespaces": {}, "Topic": {"Value": f"/{ns}/drive_source_marker",
+        {"Class": "rviz_default_plugins/Image", "Name": "drive source", "Enabled": True,
+         "Normalize Range": False, "Max Value": 1, "Min Value": 0, "Median window": 5,
+         "Topic": {"Value": f"/{ns}/drive_source_panel", **_qos("Volatile", "Reliable")}})
+    # 12-21: 회피 중 odom만(빨강) · AMCL(초록) 길(odom_vs_amcl.py)
+    cfg["Visualization Manager"]["Displays"].append(
+        {"Class": "rviz_default_plugins/MarkerArray", "Name": "odom vs amcl", "Enabled": True,
+         "Namespaces": {}, "Topic": {"Value": f"/{ns}/odom_vs_amcl",
                                      **_qos("Volatile", "Reliable")}})
     return yaml.safe_dump(cfg, sort_keys=False, allow_unicode=True)
 

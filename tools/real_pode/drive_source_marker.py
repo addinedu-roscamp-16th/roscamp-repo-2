@@ -1,66 +1,89 @@
 #!/usr/bin/env python3
-"""RViz 표시 (12-21): 로봇 위에 지금 바퀴를 쥔 소스를 글자로 띄운다.
+"""RViz 상태 패널 (12-21): 지금 바퀴를 쥔 소스를 RViz 창 한쪽 패널에 큰 글씨로 띄운다.
 
     python3 tools/real_pode/drive_source_marker.py pode1     # rviz_pc.sh가 띄운다
 
 - 받는 것: /<ns>/drive_source_state (선택기 drive_selector, contract LATCHED, std_msgs/String)
   값: STOP · NAV · AVOID · DOCK · PERSON_STOP
-- 내는 것: /<ns>/drive_source_marker (visualization_msgs/Marker). 틀은 base_footprint라
-  RViz가 로봇을 따라 그린다(로봇별 창은 /tf를 /<ns>/tf로 바꿔 띄운다).
-- 3 s 넘게 소식이 없으면 회색 "NO STATE"로 바꾼다(선택기가 죽었거나 옛 코드).
+- 내는 것: /<ns>/drive_source_panel (sensor_msgs/Image, rgb8). 글씨를 PIL로 그린 그림이라
+  RViz 기본 Image 표시로 보인다(추가 설치 없음). 지도 · 로봇 화면 위에는 겹치지 않는다.
+  배경색: NAV 초록 · AVOID 주황 · DOCK 파랑 · PERSON STOP 빨강 · STOP 회색.
+  AVOID · DOCK · PERSON STOP은 둘째 줄에 그 상태로 지낸 시간.
+- 3 s 넘게 소식이 없으면 어두운 회색 "NO STATE"(선택기가 죽었거나 옛 코드).
+- 바뀔 때와 1 s마다 보낸다(PC 안에서만 오간다).
 """
 import sys
 import time
 
 import rclpy
+from rclpy.executors import ExternalShutdownException
+from PIL import Image as Pil, ImageDraw, ImageFont
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+from sensor_msgs.msg import Image
 from std_msgs.msg import String
-from visualization_msgs.msg import Marker
 
-# 값 → (글자, RGB)
+FONT = "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc"
+FONT_KR = 1                      # ttc 안 순서: JP, KR, SC, TC, ...
+W, H = 620, 150
+# 값 → (첫 줄, 배경 RGB, 시간 줄을 띄울지)
 LOOK = {
-    "NAV": ("NAV", (0.2, 0.9, 0.2)),
-    "AVOID": ("AVOID", (1.0, 0.55, 0.0)),
-    "DOCK": ("DOCK", (0.25, 0.55, 1.0)),
-    "PERSON_STOP": ("PERSON STOP", (1.0, 0.15, 0.15)),
-    "STOP": ("STOP", (0.85, 0.85, 0.85)),
+    "NAV": ("NAV · 주행", (34, 150, 70), False),
+    "AVOID": ("AVOID · 장애물 회피", (230, 120, 0), True),
+    "DOCK": ("DOCK · 정밀 도킹", (40, 100, 220), True),
+    "PERSON_STOP": ("PERSON STOP · 사람 정지", (210, 30, 40), True),
+    "STOP": ("STOP · 정지", (110, 110, 110), False),
 }
 STALE_S = 3.0
 
 
-class DriveSourceMarker(Node):
+def font(size):
+    for index in (FONT_KR, 0):
+        try:
+            return ImageFont.truetype(FONT, size, index=index)
+        except OSError:
+            continue
+    return ImageFont.load_default()
+
+
+class DriveSourcePanel(Node):
     def __init__(self, ns):
         super().__init__("drive_source_marker", namespace=ns)
         latched = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
                              durability=DurabilityPolicy.TRANSIENT_LOCAL)
-        self.value, self.at = None, None
+        self.value, self.at, self.since = None, None, None
+        self.big, self.small = font(44), font(32)
         self.create_subscription(String, f"/{ns}/drive_source_state", self._on_state, latched)
-        self.pub = self.create_publisher(Marker, f"/{ns}/drive_source_marker", 10)
-        self.create_timer(0.2, self._draw)
-        self.get_logger().info(f"drive_source_marker: /{ns}/drive_source_state -> /{ns}/drive_source_marker")
+        self.pub = self.create_publisher(Image, f"/{ns}/drive_source_panel", 10)
+        self.create_timer(1.0, self._draw)
+        self.get_logger().info(f"drive_source_marker: /{ns}/drive_source_state -> /{ns}/drive_source_panel")
 
     def _on_state(self, msg):
-        self.value, self.at = msg.data, time.monotonic()
-        self._draw()
+        now = time.monotonic()
+        if msg.data != self.value:
+            self.value, self.since = msg.data, now
+            self.at = now
+            self._draw()
+        self.at = now
 
     def _draw(self):
-        if self.at is None or time.monotonic() - self.at > STALE_S:
-            text, rgb = "NO STATE", (0.5, 0.5, 0.5)
+        now = time.monotonic()
+        if self.at is None or now - self.at > STALE_S:
+            title, rgb, timed = "NO STATE", (60, 60, 60), False
         else:
-            text, rgb = LOOK.get(self.value, (self.value, (1.0, 1.0, 1.0)))
-        m = Marker()
-        m.header.frame_id = "base_footprint"     # stamp 0 = 가장 최근 TF
-        m.ns, m.id = "drive_source", 0
-        m.type, m.action = Marker.TEXT_VIEW_FACING, Marker.ADD
-        m.frame_locked = True
-        m.pose.position.z = 0.30
-        m.pose.orientation.w = 1.0
-        m.scale.z = 0.12                          # 글자 높이(m). 시험장은 약 2.3 m × 1.3 m
-        m.color.r, m.color.g, m.color.b = rgb
-        m.color.a = 1.0
-        m.text = text
-        self.pub.publish(m)
+            title, rgb, timed = LOOK.get(self.value, (str(self.value), (80, 80, 80), False))
+        img = Pil.new("RGB", (W, H), rgb)
+        d = ImageDraw.Draw(img)
+        y = 22 if timed else 46
+        d.text((28, y), title, font=self.big, fill=(255, 255, 255))
+        if timed and self.since is not None:
+            d.text((30, y + 64), f"{now - self.since:.0f} s", font=self.small, fill=(255, 255, 255))
+        msg = Image()
+        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.header.frame_id = "drive_source_panel"
+        msg.height, msg.width, msg.encoding, msg.step = H, W, "rgb8", W * 3
+        msg.data = img.tobytes()
+        self.pub.publish(msg)
 
 
 def main():
@@ -68,10 +91,10 @@ def main():
         print("usage: drive_source_marker.py pode1")
         sys.exit(2)
     rclpy.init()
-    node = DriveSourceMarker(sys.argv[1])
+    node = DriveSourcePanel(sys.argv[1])
     try:
         rclpy.spin(node)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
         node.destroy_node()

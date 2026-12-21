@@ -21,6 +21,8 @@ if [ "$MODE" != robots ]; then
 fi
 for ns in "$@"; do   # 12-21: 로봇 위 바퀴 소스 글자(NAV · AVOID · DOCK · PERSON STOP)
   python3 "$HERE/drive_source_marker.py" "$ns" &
+  # 12-21: 회피 중 odom과 AMCL 비교(RViz 선 + logs/odom_vs_amcl_<ns>_*.log)
+  python3 "$HERE/odom_vs_amcl.py" "$ns" --ros-args -r "/tf:=/$ns/tf" -r "/tf_static:=/$ns/tf_static" &
 done
 if [ "$MODE" != overview ]; then
   for ns in "$@"; do
