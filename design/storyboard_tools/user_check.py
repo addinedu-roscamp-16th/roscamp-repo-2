@@ -10,7 +10,7 @@ from sb_core import S_SCREEN  # noqa: E402
 from user_screen import STATUS  # noqa: E402
 
 TAB_NAMES = ['0. 화면 구성', '1. 평상시 주문', '2. 재고 초과 거절', '3. 주문 취소', '4. 결품', '5. 마감 뒤 거절', '6. 점검 중']
-VERSION = 'v1.2 · 2026-12-08'
+VERSION = 'v1.3 · 2026-12-21'
 COVER = ['SCR-01', 'SCR-02', 'SCR-03', 'SCR-04', 'SCR-05', 'SCR-09', 'OMS-03', 'OMS-10', 'OMS-13', 'CEN-13',
          'OMS-19', 'OMS-20', 'COM-06']
 # '시험'(시험 모드)도 내부 말: 고객에게는 "점검"으로만 보인다 (설계 8절)

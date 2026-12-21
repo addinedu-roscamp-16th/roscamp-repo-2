@@ -169,6 +169,9 @@ def build_tab(spec, ver, screen_fn):
             if 'exitY=1' in ports and 'entryY=0' in ports and sx != dx:
                 gy = dy - GAP_Y / 2
                 pts = ((sx + CARD_W / 2, gy), (dx + CARD_W / 2, gy))
+            elif 'exitY=0' in ports and 'entryY=0' in ports and sx != dx:   # 위로 돌아감: 사이 장면을 가로지르지 않음 (v1.6)
+                gy = min(sy, dy) - GAP_Y / 2
+                pts = ((sx + CARD_W / 2, gy), (dx + CARD_W / 2, gy))
             t.e(pos[sc['n']][0], pos[dst][0], label, ports, pts)
     nx, ny, rowh = 40, y, 0
     for title, lines, pending, w in spec.get('notes', []):

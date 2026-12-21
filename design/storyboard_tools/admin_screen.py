@@ -15,9 +15,10 @@ def opline(t, x, y, w, op, mark=None):
     """위쪽 고정 줄 바로 아래 운영 모드 줄 (v1.4).
     op: 'dev' (정상 운영 · 개발자: [시험 모드로]) | 'entering' (시험 모드 진입 중 · [열기]) | 'test' (주황 띠 "시험 모드")."""
     yy = y + BAR_H
-    if op == 'test':
+    if op in ('test', 'test_switching'):  # test_switching: 시험 → 정상 전환 중 (전환 버튼 · 메뉴 "시험" 숨음, v1.6)
         t.v('시험 모드 · 운영 모드: 시험 (시험 DB)', S_BAND, x, yy, w, OP_H)
-        _buttons(t, x, yy + 2, [('① ' if mark == 'op' else '') + '정상 운영으로'], x + w - 4)
+        if op == 'test':
+            _buttons(t, x, yy + 2, [('① ' if mark == 'op' else '') + '정상 운영으로'], x + w - 4)
     elif op == 'entering':
         t.v('시험 모드 진입 중 · 남은 운반 건 2건', S_ENTERING, x, yy, w, OP_H)
         _buttons(t, x, yy + 2, [('① ' if mark == 'op' else '') + '열기'], x + w - 4)
@@ -60,6 +61,7 @@ def overlay(t, x, y, body):
 
 
 def topbar(t, x, y, w, mode, menu='현황', mark=None, estop_view=False, mode_off=False, badge=0, closing=False, dev=False):
+    # mode: '실행 중' · '서비스 정지' 말고도 배지 조각을 이은 글('서비스 정지 · 비상정지' 등, v1.6)을 받는다
     """위쪽 고정 줄. mode: '실행 중' | '서비스 정지'. mark: 'mode' | 'estop' | 'menu' (① 표시).
     mode_off: 작업 모드 버튼을 꺼진 모양으로. badge: 현황 메뉴 옆 알림 수. dev: 시험 모드의 개발자 (메뉴 "시험")."""
     t.v('', S_BAR, x, y, w, BAR_H)
@@ -74,19 +76,41 @@ def topbar(t, x, y, w, mode, menu='현황', mark=None, estop_view=False, mode_of
         t.v(menu_txt, S_TXT, x + 28, y + 2, 186, BAR_H - 4)
     run = mode == '실행 중'
     pw = 62 if run and not closing else 86
+    if mode not in ('실행 중', '서비스 정지'):
+        pw = max(86, 12 + 7 * len(mode))
     if estop_view:
         t.v('비상정지 중', S_ALERT_R.replace('align=left;', 'align=center;'), x + w - 218 - 70, y + 9, 70, 16)
     else:
         t.v(mode + (' · 마감' if closing else ''), S_PAUSE if closing or not run else S_RUN, x + w - 218 - pw, y + 9, pw, 16)
         on = mark == 'mode'
         txt = ('① ' if on else '') + ('⏸ 서비스 정지' if run else '▶ 작업 시작')
-        style = S_BTN_OFF if mode_off else (S_BTN_ON if on else S_BTN)
+        style = S_BTN_OFF if mode_off or (closing and not run) else (S_BTN_ON if on else S_BTN)  # 마감 중 [작업 시작] 꺼짐
         t.v(txt, style, x + w - 212, y + 9, 94, 16)
         if mode_off:
             t.v('장애 처리 완료 뒤 켜짐', S_TXT.replace('fontColor=#333333', 'fontColor=#888888'), x + w - 212, y + 24, 100, 10)
     on = mark == 'estop'
     style = S_BTN_OFF if estop_view else (S_ESTOP_ON if on else S_ESTOP)
     t.v(('① ' if on else '') + '비상정지', style, x + w - 106, y + 2, 102, 30)
+
+
+def switch_box(t, x, y, w, title, rows, btns):
+    """운영 모드 전환 칸 (v1.6, 7회차 구현): 현황 안의 칸. rows: ('row', 글, hi, 버튼들?) · ('text', 글). 높이 반환."""
+    h = 22 + sum(20 if it[0] == 'row' else 17 for it in rows) + (20 if btns else 0) + 4
+    t.v('', S_PANEL.replace('shadow=1;', ''), x, y, w, h)
+    t.v('<b>' + title + '</b>', S_PANEL_HEAD, x + 3, y + 3, w - 6, 16)
+    cy = y + 22
+    for it in rows:
+        if it[0] == 'row':
+            t.v(it[1], S_ROW_HI if it[2] else S_ROW, x + 4, cy, w - 8, 18)
+            if len(it) > 3 and it[3]:
+                _buttons(t, x, cy + 1, it[3], x + w - 6)
+            cy += 20
+        else:
+            t.v(it[1], S_TXT, x + 4, cy, w - 8, 15)
+            cy += 17
+    if btns:
+        _buttons(t, x, cy, btns, x + w - 6)
+    return h
 
 
 
@@ -100,8 +124,9 @@ def draw(t, x, y, kind, mode='실행 중', body=(), menu=None, mark=None, mode_o
         return
     menu = menu or {'dashboard': '현황', 'orders': '주문 관리', 'robots': '로봇', 'stock': '재고', 'history': '이력',
                     'alerts': '이력', 'test': '시험'}.get(kind, '현황')
-    topbar(t, x, y, W, mode, menu, mark, estop_view=(kind == 'estop'), mode_off=mode_off, badge=badge, closing=closing,
-           dev=(op == 'test'))
+    inline = kind == 'estop' and any(it[0] == 'inline' for it in body)  # 7회차: 현황 안의 비상조치 판 (화면 고정 아님)
+    topbar(t, x, y, W, mode, menu, mark, estop_view=(kind == 'estop' and not inline), mode_off=mode_off, badge=badge,
+           closing=closing, dev=(op == 'test'))
     top = y + BAR_H + 6
     if op:
         opline(t, x, y, W, op, mark)
@@ -113,12 +138,17 @@ def draw(t, x, y, kind, mode='실행 중', body=(), menu=None, mark=None, mode_o
         lw = 300
         has_map = not any(it[0] == 'nomap' for it in body)
         cy = top
-        if has_map:
+        for it in body:
+            if it[0] == 'switch':
+                cy += switch_box(t, x + 6, cy, lw, *it[1:]) + 6
+        if has_map and cy == top:
             t.v('지도 · Pode 위치<br>(일정에 따라, SCR-06)', S_MAP, x + 6, cy, lw, 60)
             cy += 66
         for it in body:
             if it[0] in ('robots', 'progress'):
                 h = 64 if it[0] == 'robots' else 56
+                if cy + h > y + H - 2:  # 전환 칸 등으로 자리가 모자라면 그리지 않음
+                    continue
                 t.v(('<b>로봇 상태</b><br>' if it[0] == 'robots' else '<b>주문 진행</b><br>') + it[1], S_BOX,
                     x + 6, cy, lw, h)
                 cy += h + 6
@@ -155,7 +185,7 @@ def draw(t, x, y, kind, mode='실행 중', body=(), menu=None, mark=None, mode_o
                     sh = 22 + (18 if btns else 0)
                     st = {'done': S_STEP_DONE, 'now': S_ROW_HI.replace('fontSize=9;', 'verticalAlign=top;fontSize=9;'),
                           'wait': S_STEP_WAIT}[mark]
-                    sym = {'done': '✓ ', 'now': '▶ ', 'wait': '○ '}[mark]
+                    sym = '' if text.startswith('· ') else {'done': '✓ ', 'now': '▶ ', 'wait': '○ '}[mark]  # '· ' 줄은 기호 없는 덧붙임
                     t.v(sym + text, st, px + 4, sy, pw - 8, sh)
                     if btns:
                         _buttons(t, px, sy + sh - 19, btns, px + pw - 7)
@@ -190,6 +220,12 @@ def draw(t, x, y, kind, mode='실행 중', body=(), menu=None, mark=None, mode_o
             elif it[0] == 'text':
                 t.v(it[1], S_TXT, x + 6, cy, W - 12, 18)
                 cy += 20
+            elif it[0] == 'trip':  # 판의 보류 건 카드 (7회차): 글 + 정리 버튼 (두 줄 높이)
+                _, text, buttons, hi = (list(it) + [[], False])[:4]
+                t.v(text, (S_ROW_HI if hi else S_ROW) + 'verticalAlign=top;spacingTop=-1;', x + 6, cy, W - 12, 32)
+                if buttons:
+                    _buttons(t, x, cy + 14, buttons, x + W - 9)
+                cy += 35
         return
     # orders / stock / history / alerts: 위쪽 필터 + 줄 목록
     cy = top

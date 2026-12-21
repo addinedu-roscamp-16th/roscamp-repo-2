@@ -1,611 +1,630 @@
 <mxfile host="app.diagrams.net" pages="4">
   <diagram id="estop0" name="0. 구성">
-    <mxGraphModel dx="1626" dy="946" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1600" pageHeight="760" math="0" shadow="0">
+    <mxGraphModel grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1700" pageHeight="820" math="0" shadow="0">
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
-        <mxCell id="estop0-t" parent="1" style="text;html=1;fontSize=18;fontStyle=1;align=left;verticalAlign=middle;" value="0. 비상정지 구성 (제안)" vertex="1">
-          <mxGeometry height="36" width="1400" x="40" y="20" as="geometry" />
+        <mxCell id="version-label" value="v1.6 · 2026-12-21" style="text;html=1;fontSize=12;fontColor=#666666;align=left;verticalAlign=middle;" vertex="1" parent="1">
+          <mxGeometry x="40" y="-16" width="200" height="24" as="geometry" />
         </mxCell>
-        <mxCell id="estop0-s" parent="1" style="text;html=1;fontSize=12;align=left;verticalAlign=top;whiteSpace=wrap;fontColor=#555555;" value="제안서: 비상정지_시나리오_제안서.md (2026-11-17, 제안 · 팀 검토 전). D-09 표기: 장치 칸에는 장치 상태만, 시스템 칸에는 주문 상태만 괄호에 씁니다. P-xx는 제안서 7-2의 추가 제안 번호입니다." vertex="1">
-          <mxGeometry height="44" width="1600" x="40" y="58" as="geometry" />
+        <mxCell id="estop0-t" value="0. 비상정지 구성 (7회차 구현)" style="text;html=1;fontSize=18;fontStyle=1;align=left;verticalAlign=middle;" vertex="1" parent="1">
+          <mxGeometry x="40" y="20" width="1400" height="36" as="geometry" />
         </mxCell>
-        <mxCell id="estop0-adm" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=13;" value="&lt;b&gt;관리자 페이지&lt;/b&gt;&lt;br&gt;상단 고정 비상정지 버튼&lt;br&gt;비상조치 화면" vertex="1">
-          <mxGeometry height="90" width="230" x="60" y="200" as="geometry" />
+        <mxCell id="estop0-s" value="기준: 비상정지 설계 v0.3 (B안, 7회차 구현) · contract 1.10 · 명세 v0.26 4.7. 같은 흐름의 시퀀스는 IFP_다이어그램 &#x27;6-11&#x27;. D-09 표기: 장치 칸에는 장치 상태만, 시스템 칸에는 주문 상태만 괄호에 씁니다. P-xx는 제안서 7-2의 추가 제안 번호이며, 7회차에 없는 것은 메모에 따로 적습니다." style="text;html=1;fontSize=12;align=left;verticalAlign=top;whiteSpace=wrap;fontColor=#555555;" vertex="1" parent="1">
+          <mxGeometry x="40" y="58" width="1600" height="44" as="geometry" />
         </mxCell>
-        <mxCell id="estop0-tab" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=13;" value="&lt;b&gt;태블릿&lt;/b&gt;&lt;br&gt;비상정지 화면&lt;br&gt;(물리 버튼 모사, 정지만 가능)" vertex="1">
-          <mxGeometry height="90" width="230" x="60" y="360" as="geometry" />
+        <mxCell id="estop0-adm" value="관리자 화면 (웹)&lt;br&gt;위쪽 고정 [비상정지] · [비상정지 해제]&lt;br&gt;비상조치 판 (접히지 않음)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="60" y="160" width="260" height="90" as="geometry" />
         </mxCell>
-        <mxCell id="estop0-est" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=13;fontStyle=1;" value="&lt;b&gt;estop 노드&lt;/b&gt;&lt;br&gt;central · fleet과 별도 프로세스 (P-01)&lt;br&gt;상태를 파일에 저장 (P-03)" vertex="1">
-          <mxGeometry height="110" width="280" x="470" y="260" as="geometry" />
+        <mxCell id="estop0-tab" value="태블릿 (물리 버튼 모사)&lt;br&gt;&lt;i&gt;7회차에 없음&lt;/i&gt; — estop 노드는&lt;br&gt;source TABLET을 받을 수 있음" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="60" y="610" width="260" height="80" as="geometry" />
         </mxCell>
-        <mxCell id="estop0-pod" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=13;" value="&lt;b&gt;Pode ×3&lt;/b&gt;&lt;br&gt;(pinky_driving)" vertex="1">
-          <mxGeometry height="64" width="220" x="960" y="140" as="geometry" />
+        <mxCell id="estop0-web" value="서비스 브리지 · 주문 관리&lt;br&gt;(웹 · DB, 같은 프로세스)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="60" y="470" width="260" height="70" as="geometry" />
         </mxCell>
-        <mxCell id="estop0-phd" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=13;" value="&lt;b&gt;Phody 팔 ×2&lt;/b&gt;&lt;br&gt;(arm_planner_chief, JetCobot)" vertex="1">
-          <mxGeometry height="64" width="220" x="960" y="240" as="geometry" />
+        <mxCell id="estop0-est" value="estop 노드&lt;br&gt;central · fleet · 브리지와 별도 프로세스 (P-01)&lt;br&gt;HTTP :8100 POST /estop + ROS&lt;br&gt;상태를 파일에 저장 (P-03)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=13;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="520" y="250" width="320" height="110" as="geometry" />
         </mxCell>
-        <mxCell id="estop0-phn" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=13;" value="&lt;b&gt;Phony 팔 ×1&lt;/b&gt;&lt;br&gt;(arm_ship, JetCobot)" vertex="1">
-          <mxGeometry height="64" width="220" x="960" y="340" as="geometry" />
+        <mxCell id="estop0-pod" value="Pode ×3&lt;br&gt;(pinky_driving)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="1040" y="140" width="220" height="64" as="geometry" />
         </mxCell>
-        <mxCell id="estop0-sys" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=13;" value="&lt;b&gt;central · fleet&lt;/b&gt;&lt;br&gt;&lt;b&gt;주문 관리(웹 · DB)&lt;/b&gt;" vertex="1">
-          <mxGeometry height="70" width="220" x="960" y="450" as="geometry" />
+        <mxCell id="estop0-phd" value="Phody 팔 ×2&lt;br&gt;(arm_planner_chief, JetCobot)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="1040" y="240" width="220" height="64" as="geometry" />
         </mxCell>
-        <mxCell id="estop0-e9" edge="1" parent="1" source="estop0-adm" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" target="estop0-est" value="비상정지">
+        <mxCell id="estop0-phn" value="Phony 팔 ×1&lt;br&gt;(arm_ship, JetCobot)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="1040" y="340" width="220" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="estop0-sys" value="central · fleet&lt;br&gt;(주문 코어 포함)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="1040" y="450" width="220" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="estop0-e1" value="[비상정지] (확인 창 없음)&lt;br&gt;POST /estop {source: ADMIN} — 정지만" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=0;entryY=0.25;" edge="1" parent="1" source="estop0-adm" target="estop0-est">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop0-e10" edge="1" parent="1" source="estop0-tab" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" target="estop0-est" value="비상정지">
+        <mxCell id="estop0-e2" value="POST /estop&lt;br&gt;{source: TABLET} — 정지만" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;dashed=1;strokeColor=#666666;exitX=1;exitY=0.5;entryX=0;entryY=0.8;" edge="1" parent="1" source="estop0-tab" target="estop0-est">
+          <mxGeometry relative="1" as="geometry" x="-0.75">
+            <Array as="points">
+              <mxPoint x="440" y="650" />
+              <mxPoint x="440" y="338" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="estop0-e3" value="[비상정지 해제] (확인 창)&lt;br&gt;POST …/commands/&lt;br&gt;estop_release" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=0.3;exitY=1;entryX=0.3;entryY=0;" edge="1" parent="1" source="estop0-adm" target="estop0-web">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop0-e11" edge="1" parent="1" source="estop0-est" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" target="estop0-pod" value="">
+        <mxCell id="estop0-e4" value="/safety/release&lt;br&gt;(EStopRelease, 정지 stamp)" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=0.5;entryY=1;" edge="1" parent="1" source="estop0-web" target="estop0-est">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop0-e12" edge="1" parent="1" source="estop0-est" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" target="estop0-phd" value="/safety/estop · /{robot}/set_lock (estop 노드가 직접)">
+        <mxCell id="estop0-e5" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="1" source="estop0-est" target="estop0-pod">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop0-e13" edge="1" parent="1" source="estop0-est" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" target="estop0-phn" value="">
+        <mxCell id="estop0-e6" value="/safety/estop (EStop)" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="1" source="estop0-est" target="estop0-phd">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop0-e14" edge="1" parent="1" source="estop0-est" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;entryX=0;entryY=0.5;" target="estop0-sys" value="/safety/estop">
+        <mxCell id="estop0-e7" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="1" source="estop0-est" target="estop0-phn">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop0-c15" parent="1" style="shape=note;size=14;whiteSpace=wrap;html=1;dashed=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=11;align=left;spacingLeft=6;verticalAlign=top;" value="&lt;b&gt;신호 /safety/estop (P-02)&lt;/b&gt;&lt;br&gt;reliable · transient_local · depth 1&lt;br&gt;내용: 비상정지 여부, 누른 곳, 시각&lt;br&gt;&lt;br&gt;&lt;b&gt;값을 모를 때는 정지 (P-03)&lt;/b&gt;&lt;br&gt;로봇은 '해제' 값을 받기 전에는 움직이지 않음" vertex="1">
-          <mxGeometry height="150" width="300" x="470" y="560" as="geometry" />
+        <mxCell id="estop0-e8" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="1" source="estop0-est" target="estop0-sys">
+          <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop0-c16" parent="1" style="shape=note;size=14;whiteSpace=wrap;html=1;dashed=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=11;align=left;spacingLeft=6;verticalAlign=top;" value="&lt;b&gt;PC · Wi-Fi가 죽은 경우&lt;/b&gt;&lt;br&gt;기존 /fleet/heartbeat 1.5초 끊김 → Pode 스스로 정지&lt;br&gt;팔 적용 여부는 팔 팀이 결정 (P-07)" vertex="1">
-          <mxGeometry height="100" width="300" x="1240" y="200" as="geometry" />
+        <mxCell id="estop0-e9" value="/safety/estop&lt;br&gt;(구독)" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;dashed=1;strokeColor=#666666;exitX=0.25;exitY=1;entryX=1;entryY=0.25;" edge="1" parent="1" source="estop0-est" target="estop0-web">
+          <mxGeometry relative="1" as="geometry" x="-0.6">
+            <Array as="points">
+              <mxPoint x="600" y="488" />
+            </Array>
+          </mxGeometry>
         </mxCell>
-        <mxCell id="estop0-c17" parent="1" style="shape=note;size=14;whiteSpace=wrap;html=1;dashed=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=11;align=left;spacingLeft=6;verticalAlign=top;" value="&lt;b&gt;방식 (가) 별도 비상정지 노드&lt;/b&gt;&lt;br&gt;SR-36 '관리 프로그램과 별개로'를 지키기 위해 central · fleet을 거치지 않음" vertex="1">
-          <mxGeometry height="90" width="300" x="1240" y="330" as="geometry" />
+        <mxCell id="estop0-c1" value="&lt;b&gt;신호 /safety/estop (P-02)&lt;/b&gt;&lt;br&gt;reliable · transient_local · depth 1 (LATCHED)&lt;br&gt;내용: active, source (ADMIN · TABLET · BOOT), stamp (늘기만 함)&lt;br&gt;&lt;br&gt;값을 모를 때(아직 못 받음 · 끊김)는 정지로 다룸 (P-03)&lt;br&gt;로봇은 해제 값을 받기 전에는 움직이지 않음" style="shape=note;size=14;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=11;align=left;spacingLeft=6;verticalAlign=top;" vertex="1" parent="1">
+          <mxGeometry x="520" y="600" width="380" height="105" as="geometry" />
         </mxCell>
-        <mxCell id="estop0-c18" parent="1" style="shape=note;size=14;whiteSpace=wrap;html=1;dashed=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=11;align=left;spacingLeft=6;verticalAlign=top;" value="&lt;b&gt;해제 (P-05)&lt;/b&gt;&lt;br&gt;태블릿은 정지만 가능. 해제는 로그인한 관리자가 관리자 페이지에서만 하며, 주문 관리(웹)에서 권한을 확인한 뒤 estop 노드에 전달" vertex="1">
-          <mxGeometry height="100" width="300" x="1240" y="450" as="geometry" />
+        <mxCell id="estop0-c2" value="&lt;b&gt;방식 (가) 별도 비상정지 노드&lt;/b&gt;&lt;br&gt;SR-36 &quot;관리 프로그램과 별개로&quot;를 지키려고 정지는 central · fleet · 브리지를 거치지 않음. 브리지가 꺼져도 화면에서 estop 노드로 바로 보냄 (주소는 스냅샷 estop_url)." style="shape=note;size=14;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=11;align=left;spacingLeft=6;verticalAlign=top;" vertex="1" parent="1">
+          <mxGeometry x="1320" y="140" width="330" height="85" as="geometry" />
         </mxCell>
-      <mxCell id="version-label" value="v1.5 · 2026-12-08" style="text;html=1;fontSize=12;fontColor=#666666;align=left;verticalAlign=middle;" vertex="1" parent="1"><mxGeometry x="40.0" y="-16.0" width="200" height="24" as="geometry" /></mxCell></root>
+        <mxCell id="estop0-c3" value="&lt;b&gt;켤 때 (BOOT)&lt;/b&gt;&lt;br&gt;상태 파일이 있으면 같은 값 · stamp로 다시 발행, 없거나 못 읽으면 BOOT 정지로 시작. 저장이 실패해도 정지는 막지 않음 (다음 켬은 BOOT 정지)." style="shape=note;size=14;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=11;align=left;spacingLeft=6;verticalAlign=top;" vertex="1" parent="1">
+          <mxGeometry x="1320" y="245" width="330" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="estop0-c4" value="&lt;b&gt;해제 (P-05)&lt;/b&gt;&lt;br&gt;로그인한 관리자가 관리자 화면에서만 합니다. 브리지가 run_state를 PAUSE로 기록한 뒤 /safety/release를 부르고, estop 노드는 지금 정지의 stamp와 같을 때만 풉니다. 답이 곧 최종 결과입니다." style="shape=note;size=14;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=11;align=left;spacingLeft=6;verticalAlign=top;" vertex="1" parent="1">
+          <mxGeometry x="1320" y="345" width="330" height="85" as="geometry" />
+        </mxCell>
+        <mxCell id="estop0-c5" value="&lt;b&gt;7회차에 없는 것&lt;/b&gt;&lt;br&gt;태블릿 화면 · 정지 뒤 1초 보고 확인과 경고 (P-04 · P-14) · 해제 체크리스트 (P-09) · 비상정지 중 락 길 (/safety/set_lock 서버) · 위치 자동 재설정 (P-10) · 해제 때 운반 건 자동 정리 (P-12)" style="shape=note;size=14;whiteSpace=wrap;html=1;dashed=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=11;align=left;spacingLeft=6;verticalAlign=top;" vertex="1" parent="1">
+          <mxGeometry x="1320" y="450" width="330" height="85" as="geometry" />
+        </mxCell>
+      </root>
     </mxGraphModel>
   </diagram>
   <diagram id="estop1" name="1. 비상정지 발생">
-    <mxGraphModel grid="1" page="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" pageScale="1" pageWidth="2200" pageHeight="1500" math="0" shadow="0">
+    <mxGraphModel grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="2600" pageHeight="1350" math="0" shadow="0">
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
-        <mxCell id="estop1-t" parent="1" style="text;html=1;fontSize=18;fontStyle=1;align=left;verticalAlign=middle;" value="1. 비상정지 발생 (제안)" vertex="1">
-          <mxGeometry height="36" width="1400" x="40" y="20" as="geometry" />
+        <mxCell id="version-label" value="v1.6 · 2026-12-21" style="text;html=1;fontSize=12;fontColor=#666666;align=left;verticalAlign=middle;" vertex="1" parent="1">
+          <mxGeometry x="40" y="-16" width="200" height="24" as="geometry" />
         </mxCell>
-        <mxCell id="estop1-s" parent="1" style="text;html=1;fontSize=12;align=left;verticalAlign=top;whiteSpace=wrap;fontColor=#555555;" value="제안서: 비상정지_시나리오_제안서.md (2026-11-17, 제안 · 팀 검토 전). D-09 표기: 장치 칸에는 장치 상태만, 시스템 칸에는 주문 상태만 괄호에 씁니다. P-xx는 제안서 7-2의 추가 제안 번호입니다." vertex="1">
-          <mxGeometry height="44" width="1600" x="40" y="58" as="geometry" />
+        <mxCell id="estop1-t" value="1. 비상정지 발생 (7회차 구현)" style="text;html=1;fontSize=18;fontStyle=1;align=left;verticalAlign=middle;" vertex="1" parent="1">
+          <mxGeometry x="40" y="20" width="1400" height="36" as="geometry" />
         </mxCell>
-        <mxCell id="estop1-lane-a" parent="1" style="swimlane;startSize=44;html=1;whiteSpace=wrap;fillColor=#eeeeee;swimlaneFillColor=#fcfcfc;fontStyle=1;fontSize=13;" value="관리자 · 작업자" vertex="1">
-          <mxGeometry height="1194" width="240" x="40" y="110" as="geometry" />
+        <mxCell id="estop1-s" value="기준: 비상정지 설계 v0.3 (B안, 7회차 구현) · contract 1.10 · 명세 v0.26 4.7. 같은 흐름의 시퀀스는 IFP_다이어그램 &#x27;6-11&#x27;. D-09 표기: 장치 칸에는 장치 상태만, 시스템 칸에는 주문 상태만 괄호에 씁니다. P-xx는 제안서 7-2의 추가 제안 번호이며, 7회차에 없는 것은 메모에 따로 적습니다." style="text;html=1;fontSize=12;align=left;verticalAlign=top;whiteSpace=wrap;fontColor=#555555;" vertex="1" parent="1">
+          <mxGeometry x="40" y="58" width="2000" height="44" as="geometry" />
         </mxCell>
-        <mxCell id="estop1-lane-s" parent="1" style="swimlane;startSize=44;html=1;whiteSpace=wrap;fillColor=#eeeeee;swimlaneFillColor=#fcfcfc;fontStyle=1;fontSize=13;" value="관리자 페이지 · 태블릿" vertex="1">
-          <mxGeometry height="1194" width="240" x="280" y="110" as="geometry" />
+        <mxCell id="estop1-lane-a" value="관리자" style="swimlane;startSize=44;html=1;whiteSpace=wrap;fillColor=#eeeeee;swimlaneFillColor=#fcfcfc;fontStyle=1;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="40" y="110" width="230" height="1270" as="geometry" />
         </mxCell>
-        <mxCell id="estop1-e42" edge="1" parent="estop1-lane-s" source="estop1-S4" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=0;exitY=0.5;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" target="estop1-S5" value="아니오">
-          <mxGeometry relative="1" x="0.339" as="geometry">
-            <mxPoint as="offset" />
-            <Array as="points">
-              <mxPoint x="30" y="952" />
-              <mxPoint x="30" y="1040" />
-              <mxPoint x="120" y="1040" />
-            </Array>
-          </mxGeometry>
+        <mxCell id="estop1-lane-s" value="관리자 화면" style="swimlane;startSize=44;html=1;whiteSpace=wrap;fillColor=#eeeeee;swimlaneFillColor=#fcfcfc;fontStyle=1;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="270" y="110" width="230" height="1270" as="geometry" />
         </mxCell>
-        <mxCell id="estop1-S4" parent="estop1-lane-s" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;" value="1초 안에 모든 로봇&lt;br&gt;정지 보고? (P-04)" vertex="1">
-          <mxGeometry height="96" width="160" x="40" y="904" as="geometry" />
+        <mxCell id="estop1-lane-e" value="estop 노드" style="swimlane;startSize=44;html=1;whiteSpace=wrap;fillColor=#eeeeee;swimlaneFillColor=#fcfcfc;fontStyle=1;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="500" y="110" width="230" height="1270" as="geometry" />
         </mxCell>
-        <mxCell id="estop1-S5" parent="estop1-lane-s" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=12;" value="응답 없는 로봇 경고 (P-14)" vertex="1">
-          <mxGeometry height="64" width="185" x="27.5" y="1088" as="geometry" />
+        <mxCell id="estop1-lane-b" value="서비스 브리지 · 주문 관리" style="swimlane;startSize=44;html=1;whiteSpace=wrap;fillColor=#eeeeee;swimlaneFillColor=#fcfcfc;fontStyle=1;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="730" y="110" width="230" height="1270" as="geometry" />
         </mxCell>
-        <mxCell id="estop1-S3" parent="estop1-lane-s" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" value="비상조치 화면으로 고정" vertex="1">
-          <mxGeometry height="64" width="185" x="27.5" y="752" as="geometry" />
+        <mxCell id="estop1-lane-y" value="central · fleet" style="swimlane;startSize=44;html=1;whiteSpace=wrap;fillColor=#eeeeee;swimlaneFillColor=#fcfcfc;fontStyle=1;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="960" y="110" width="230" height="1270" as="geometry" />
         </mxCell>
-        <mxCell id="estop1-e37" edge="1" parent="estop1-lane-s" source="estop1-S3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" target="estop1-S4" value="">
+        <mxCell id="estop1-lane-p" value="Pode" style="swimlane;startSize=44;html=1;whiteSpace=wrap;fillColor=#eeeeee;swimlaneFillColor=#fcfcfc;fontStyle=1;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="1190" y="110" width="230" height="1270" as="geometry" />
+        </mxCell>
+        <mxCell id="estop1-lane-h" value="Phody (작업 팔)" style="swimlane;startSize=44;html=1;whiteSpace=wrap;fillColor=#eeeeee;swimlaneFillColor=#fcfcfc;fontStyle=1;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="1420" y="110" width="230" height="1270" as="geometry" />
+        </mxCell>
+        <mxCell id="estop1-lane-n" value="Phony (출고 팔)" style="swimlane;startSize=44;html=1;whiteSpace=wrap;fillColor=#eeeeee;swimlaneFillColor=#fcfcfc;fontStyle=1;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="1650" y="110" width="230" height="1270" as="geometry" />
+        </mxCell>
+        <mxCell id="estop1-A1" value="위험 발견" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="75.0" y="184.0" width="160" height="56" as="geometry" />
+        </mxCell>
+        <mxCell id="estop1-A2" value="위쪽 [비상정지] 누름&lt;br&gt;(확인 창 없음)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="60.0" y="280.0" width="190" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="estop1-S1" value="POST /estop {source: ADMIN}&lt;br&gt;(HTTP 직접, 브리지 안 거침)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="285.0" y="380.0" width="200" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="estop1-D1" value="이미 정지 중?" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;" vertex="1" parent="1">
+          <mxGeometry x="520.0" y="467.0" width="190" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="estop1-E9" value="200 (already_active)&lt;br&gt;값 그대로, 발행 없음" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="290.0" y="580.0" width="190" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="estop1-F9" value="" style="ellipse;html=1;shape=endState;fillColor=#000000;strokeColor=#000000;" vertex="1" parent="1">
+          <mxGeometry x="372.0" y="690.0" width="26" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="estop1-E1" value="상태 파일 먼저 저장&lt;br&gt;(실패해도 정지는 계속)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="520.0" y="680.0" width="190" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="estop1-E2" value="/safety/estop 발행&lt;br&gt;active=true · source · stamp&lt;br&gt;→ 200" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="515.0" y="777.0" width="200" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="estop1-B1" value="run_state PAUSE&lt;br&gt;admin_action ESTOP ·&lt;br&gt;SERVICE_PAUSE (via=estop)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="745.0" y="877.0" width="200" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="estop1-Y1" value="fleet 막음 GATE_ESTOP&lt;br&gt;새 goal 막음 · Pode goal 거둠" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="975.0" y="877.0" width="200" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="estop1-P1" value="스스로 멈춤 · 유지&lt;br&gt;(ESTOP)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="1210.0" y="880.0" width="190" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="estop1-H1" value="동작 멈춤 · 그 자세 유지&lt;br&gt;하던 담기 결과 사유 ESTOP&lt;br&gt;(ESTOP)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="1435.0" y="877.0" width="200" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="estop1-N1" value="동작 멈춤 · 그 자세 유지&lt;br&gt;하던 교환 결과 사유 ESTOP&lt;br&gt;(ESTOP)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="1665.0" y="877.0" width="200" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="estop1-B2" value="central SetRunMode(PAUSE)&lt;br&gt;→ 주문판 PAUSE" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="745.0" y="980.0" width="200" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="estop1-Y2" value="팔 답을 기다린 뒤 진행 중이던 건&lt;br&gt;→ 로봇에서 떨어진 보류&lt;br&gt;(주문: HELD · ESTOP)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="970.0" y="1075.0" width="210" height="74" as="geometry" />
+        </mxCell>
+        <mxCell id="estop1-B3" value="ReportTrip 기록 · 보류 알림&lt;br&gt;WS work_state.estop · trip_changed" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="740.0" y="1215.0" width="210" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="estop1-S2" value="비상조치 판 (접히지 않음)&lt;br&gt;로봇 줄 (상태 · 락)&lt;br&gt;HELD(ESTOP) 카드" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="285.0" y="1210.0" width="200" height="74" as="geometry" />
+        </mxCell>
+        <mxCell id="estop1-S3" value="→ 2. 보류 정리" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="300.0" y="1319.0" width="170" height="56" as="geometry" />
+        </mxCell>
+        <mxCell id="estop1-FK" value="" style="html=1;fillColor=#000000;strokeColor=none;" vertex="1" parent="1">
+          <mxGeometry x="760" y="866" width="1090" height="6" as="geometry" />
+        </mxCell>
+        <mxCell id="estop1-JN" value="" style="html=1;fillColor=#000000;strokeColor=none;" vertex="1" parent="1">
+          <mxGeometry x="760" y="1168" width="630" height="6" as="geometry" />
+        </mxCell>
+        <mxCell id="estop1-e1" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="estop1-A1" target="estop1-A2">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop1-lane-e" parent="1" style="swimlane;startSize=44;html=1;whiteSpace=wrap;fillColor=#eeeeee;swimlaneFillColor=#fcfcfc;fontStyle=1;fontSize=13;" value="estop 노드" vertex="1">
-          <mxGeometry height="1194" width="240" x="520" y="110" as="geometry" />
-        </mxCell>
-        <mxCell id="estop1-lane-y" parent="1" style="swimlane;startSize=44;html=1;whiteSpace=wrap;fillColor=#eeeeee;swimlaneFillColor=#fcfcfc;fontStyle=1;fontSize=13;" value="시스템 (central · fleet)" vertex="1">
-          <mxGeometry height="1194" width="240" x="760" y="110" as="geometry" />
-        </mxCell>
-        <mxCell id="estop1-lane-p" parent="1" style="swimlane;startSize=44;html=1;whiteSpace=wrap;fillColor=#eeeeee;swimlaneFillColor=#fcfcfc;fontStyle=1;fontSize=13;" value="Pode" vertex="1">
-          <mxGeometry height="1194" width="240" x="1000" y="110" as="geometry" />
-        </mxCell>
-        <mxCell id="estop1-lane-h" parent="1" style="swimlane;startSize=44;html=1;whiteSpace=wrap;fillColor=#eeeeee;swimlaneFillColor=#fcfcfc;fontStyle=1;fontSize=13;" value="Phody (작업 팔)" vertex="1">
-          <mxGeometry height="1194" width="240" x="1240" y="110" as="geometry" />
-        </mxCell>
-        <mxCell id="estop1-lane-n" parent="1" style="swimlane;startSize=44;html=1;whiteSpace=wrap;fillColor=#eeeeee;swimlaneFillColor=#fcfcfc;fontStyle=1;fontSize=13;" value="Phony (출고 팔)" vertex="1">
-          <mxGeometry height="1194" width="240" x="1480" y="110" as="geometry" />
-        </mxCell>
-        <mxCell id="estop1-A1" parent="1" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" value="위험 발견" vertex="1">
-          <mxGeometry height="56" width="170" x="75" y="194" as="geometry" />
-        </mxCell>
-        <mxCell id="estop1-A2" parent="1" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;" value="어디서 누르나?" vertex="1">
-          <mxGeometry height="96" width="200" x="60" y="286" as="geometry" />
-        </mxCell>
-        <mxCell id="estop1-S1" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" value="관리자 페이지&lt;br&gt;상단 비상정지 버튼" vertex="1">
-          <mxGeometry height="64" width="200" x="300" y="414" as="geometry" />
-        </mxCell>
-        <mxCell id="estop1-S2" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" value="태블릿&lt;br&gt;비상정지 버튼" vertex="1">
-          <mxGeometry height="64" width="200" x="300" y="526" as="geometry" />
-        </mxCell>
-        <mxCell id="estop1-E1" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" value="비상정지 상태&lt;br&gt;파일에 저장 (P-03)" vertex="1">
-          <mxGeometry height="64" width="200" x="540" y="638" as="geometry" />
-        </mxCell>
-        <mxCell id="estop1-E2" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" value="/safety/estop 발행:&lt;br&gt;비상정지" vertex="1">
-          <mxGeometry height="64" width="200" x="540" y="750" as="geometry" />
-        </mxCell>
-        <mxCell id="estop1-Y1" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" value="새 배정 · 이동 지시 중지" vertex="1">
-          <mxGeometry height="64" width="200" x="780" y="862" as="geometry" />
-        </mxCell>
-        <mxCell id="estop1-P1" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" value="주행 목표 취소 · 정지&lt;br&gt;바퀴 모터 락 유지&lt;br&gt;(ESTOP)" vertex="1">
-          <mxGeometry height="64" width="200" x="1020" y="862" as="geometry" />
-        </mxCell>
-        <mxCell id="estop1-H1" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" value="동작 정지&lt;br&gt;서보 락 유지&lt;br&gt;(ESTOP)" vertex="1">
-          <mxGeometry height="64" width="200" x="1260" y="862" as="geometry" />
-        </mxCell>
-        <mxCell id="estop1-N1" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" value="동작 정지&lt;br&gt;서보 락 유지&lt;br&gt;(ESTOP)" vertex="1">
-          <mxGeometry height="64" width="200" x="1500" y="862" as="geometry" />
-        </mxCell>
-        <mxCell id="estop1-Y2" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" value="주문 상태 그대로 둠 · 사건 기록&lt;br&gt;(주문: 비상정지 순간 상태)" vertex="1">
-          <mxGeometry height="64" width="200" x="780" y="959" as="geometry" />
-        </mxCell>
-        <mxCell id="estop1-A3" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=12;" value="해당 로봇 전원을 끔" vertex="1">
-          <mxGeometry height="64" width="200" x="60" y="1198" as="geometry" />
-        </mxCell>
-        <mxCell id="estop1-S6" parent="1" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" value="→ 2. 현장 정리" vertex="1">
-          <mxGeometry height="56" width="170" x="322.5" y="1314" as="geometry" />
-        </mxCell>
-        <mxCell id="estop1-e25" edge="1" parent="1" source="estop1-A1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" target="estop1-A2" value="">
+        <mxCell id="estop1-e2" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;entryX=0;entryY=0.5;" edge="1" parent="1" source="estop1-A2" target="estop1-S1">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop1-e26" edge="1" parent="1" source="estop1-A2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" target="estop1-S1" value="관리자 페이지">
+        <mxCell id="estop1-e3" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=0.5;entryY=0;" edge="1" parent="1" source="estop1-S1" target="estop1-D1">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop1-e27" edge="1" parent="1" source="estop1-A2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;exitDx=0;exitDy=0;" target="estop1-S2" value="태블릿">
-          <mxGeometry relative="1" as="geometry">
-            <Array as="points">
-              <mxPoint x="160" y="500" />
-              <mxPoint x="400" y="500" />
-            </Array>
-          </mxGeometry>
-        </mxCell>
-        <mxCell id="estop1-e28" edge="1" parent="1" source="estop1-S1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" target="estop1-E1" value="">
+        <mxCell id="estop1-e4" value="예" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=0;exitY=0.5;entryX=0.5;entryY=0;" edge="1" parent="1" source="estop1-D1" target="estop1-E9">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop1-e29" edge="1" parent="1" source="estop1-S2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" target="estop1-E1" value="">
+        <mxCell id="estop1-e5" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="estop1-E9" target="estop1-F9">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop1-e30" edge="1" parent="1" source="estop1-E1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" target="estop1-E2" value="">
+        <mxCell id="estop1-e6" value="아니오" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="estop1-D1" target="estop1-E1">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop1-e31" edge="1" parent="1" source="estop1-E2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" target="estop1-S3" value="">
+        <mxCell id="estop1-e7" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="estop1-E1" target="estop1-E2">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop1-e32" edge="1" parent="1" source="estop1-E2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" target="estop1-Y1" value="">
+        <mxCell id="estop1-e8" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;entryX=0.02;entryY=0;" edge="1" parent="1" source="estop1-E2" target="estop1-FK">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop1-e33" edge="1" parent="1" source="estop1-E2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" target="estop1-P1" value="">
+        <mxCell id="estop1-e9" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitY=1;entryX=0.5;entryY=0;exitX=0.078;" edge="1" parent="1" source="estop1-FK" target="estop1-B1">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop1-e34" edge="1" parent="1" source="estop1-E2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" target="estop1-H1" value="">
+        <mxCell id="estop1-e10" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitY=1;entryX=0.5;entryY=0;exitX=0.289;" edge="1" parent="1" source="estop1-FK" target="estop1-Y1">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop1-e35" edge="1" parent="1" source="estop1-E2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" target="estop1-N1" value="">
+        <mxCell id="estop1-e11" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitY=1;entryX=0.5;entryY=0;exitX=0.5;" edge="1" parent="1" source="estop1-FK" target="estop1-P1">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop1-e36" edge="1" parent="1" source="estop1-Y1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" target="estop1-Y2" value="">
+        <mxCell id="estop1-e12" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitY=1;entryX=0.5;entryY=0;exitX=0.711;" edge="1" parent="1" source="estop1-FK" target="estop1-H1">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop1-e39" edge="1" parent="1" source="estop1-H1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;dashed=1;strokeColor=#666666;exitX=0.5;exitY=1;entryX=1;entryY=0.5;entryDx=0;entryDy=0;" target="estop1-S4" value="">
-          <mxGeometry relative="1" x="-0.1039" as="geometry" />
-        </mxCell>
-        <mxCell id="estop1-e40" edge="1" parent="1" source="estop1-N1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;dashed=1;strokeColor=#666666;exitX=0.5;exitY=1;entryX=1;entryY=0.5;entryDx=0;entryDy=0;" target="estop1-S4" value="">
-          <mxGeometry relative="1" x="-0.087" as="geometry" />
-        </mxCell>
-        <mxCell id="estop1-e41" edge="1" parent="1" source="estop1-S4" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;entryX=1;entryY=0.5;exitDx=0;exitDy=0;" target="estop1-S6" value="예">
-          <mxGeometry relative="1" x="0.0015" as="geometry">
-            <Array as="points">
-              <mxPoint x="400" y="1130" />
-              <mxPoint x="502.5" y="1130" />
-              <mxPoint x="502.5" y="1342" />
-            </Array>
-          </mxGeometry>
-        </mxCell>
-        <mxCell id="estop1-e43" edge="1" parent="1" source="estop1-S5" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" target="estop1-A3" value="">
+        <mxCell id="estop1-e13" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitY=1;entryX=0.5;entryY=0;exitX=0.922;" edge="1" parent="1" source="estop1-FK" target="estop1-N1">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop1-e44" edge="1" parent="1" source="estop1-A3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;entryX=0;entryY=0.5;" target="estop1-S6" value="">
+        <mxCell id="estop1-e14" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="estop1-B1" target="estop1-B2">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop1-c45" parent="1" style="shape=note;size=14;whiteSpace=wrap;html=1;dashed=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=11;align=left;spacingLeft=6;verticalAlign=top;" value="&lt;b&gt;정지 유지 (P-06)&lt;/b&gt;&lt;br&gt;해제 신호 전까지 central의 RUN, fleet의 이동 지시, 노드 재시작이 있어도 움직이지 않음. 기존 PAUSE와 구분하려고 ESTOP 상태를 추가" vertex="1">
-          <mxGeometry height="110" width="380" x="1750" y="110" as="geometry" />
+        <mxCell id="estop1-e15" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;entryX=0.135;entryY=0;" edge="1" parent="1" source="estop1-B2" target="estop1-JN">
+          <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop1-e38" edge="1" parent="1" source="estop1-P1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;dashed=1;strokeColor=#666666;exitX=0.5;exitY=1;entryX=1;entryY=0.5;entryDx=0;entryDy=0;" target="estop1-S4" value="정지 보고">
-          <mxGeometry relative="1" x="-0.129" as="geometry" />
+        <mxCell id="estop1-e16" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;entryX=0.865;entryY=0;" edge="1" parent="1" source="estop1-P1" target="estop1-JN">
+          <mxGeometry relative="1" as="geometry" />
         </mxCell>
-      <mxCell id="version-label" value="v1.5 · 2026-12-08" style="text;html=1;fontSize=12;fontColor=#666666;align=left;verticalAlign=middle;" vertex="1" parent="1"><mxGeometry x="40.0" y="-16.0" width="200" height="24" as="geometry" /></mxCell></root>
+        <mxCell id="estop1-e17" value="결과 ESTOP&lt;br&gt;(실패 · 격리로 세지 않음)" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;dashed=1;strokeColor=#666666;exitX=0.5;exitY=1;entryX=1;entryY=0.5;" edge="1" parent="1" source="estop1-H1" target="estop1-Y2">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="estop1-e18" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;dashed=1;strokeColor=#666666;exitX=0.5;exitY=1;entryX=1;entryY=0.75;" edge="1" parent="1" source="estop1-N1" target="estop1-Y2">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="estop1-e19" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="estop1-Y1" target="estop1-Y2">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="estop1-e20" value="ReportTrip (HELD, ESTOP)" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="estop1-Y2" target="estop1-JN">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="estop1-e21" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=0.135;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="estop1-JN" target="estop1-B3">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="estop1-e22" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="estop1-B3" target="estop1-S2">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="estop1-e23" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="estop1-S2" target="estop1-S3">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="estop1-c1" value="&lt;b&gt;정지 유지 (P-06)&lt;/b&gt;&lt;br&gt;로봇은 해제 값을 받기 전까지 스스로 멈춘 채 있습니다. 값을 모르면(아직 못 받음 · 끊김) 정지로 다룹니다.&lt;br&gt;정지는 서비스 정지(PAUSE)와 다릅니다: 작업 모드 PAUSE는 브리지가 함께 기록하는 결과이고, 로봇을 멈추는 것은 /safety/estop입니다." style="shape=note;size=14;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=11;align=left;spacingLeft=6;verticalAlign=top;" vertex="1" parent="1">
+          <mxGeometry x="1920" y="110" width="420" height="100" as="geometry" />
+        </mxCell>
+        <mxCell id="estop1-c2" value="&lt;b&gt;진행 중이던 건 (비상정지 설계 5-1)&lt;/b&gt;&lt;br&gt;로봇에 묶인 건 (배정됨 · 담는 중 · 로봇 있는 담기 일시 중지 · 운반 중 · ARM_FAULT 보류)은 담은 수와 상관없이 HELD(ESTOP)입니다. 격리된 Pode · 수동 출고 대기 Pode의 건, 접수됨 · 재배정 대기 · 이미 떨어진 보류는 그대로입니다.&lt;br&gt;정리는 해제와 상관없이 보류 버튼으로 합니다 (2번 탭)." style="shape=note;size=14;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=11;align=left;spacingLeft=6;verticalAlign=top;" vertex="1" parent="1">
+          <mxGeometry x="1920" y="230" width="420" height="105" as="geometry" />
+        </mxCell>
+        <mxCell id="estop1-c3" value="&lt;b&gt;작업 모드&lt;/b&gt;&lt;br&gt;정지 중 [작업 시작]은 409 ESTOP으로 거절합니다. 마감 중 정지면 마감이 끝날 때 PAUSE를 유지하고, 운영 모드 전환 중 정지면 완료 판정에서만 GATE_ESTOP을 뺍니다." style="shape=note;size=14;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=11;align=left;spacingLeft=6;verticalAlign=top;" vertex="1" parent="1">
+          <mxGeometry x="1920" y="350" width="420" height="75" as="geometry" />
+        </mxCell>
+        <mxCell id="estop1-c5" value="&lt;b&gt;기호&lt;/b&gt;&lt;br&gt;굵은 검은 막대: 갈라짐 (함께 일어남) · 합침 (모두 끝난 뒤) · ◉: 흐름 끝" style="shape=note;size=14;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=11;align=left;spacingLeft=6;verticalAlign=top;" vertex="1" parent="1">
+          <mxGeometry x="1920" y="525" width="420" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="estop1-c4" value="&lt;b&gt;7회차에 없는 것&lt;/b&gt;&lt;br&gt;태블릿 화면 (source TABLET은 estop 노드가 받음)&lt;br&gt;1초 안 정지 보고 확인 · 응답 없는 로봇 경고 (P-04 · P-14), 그 뒤 전원을 끄는 안내" style="shape=note;size=14;whiteSpace=wrap;html=1;dashed=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=11;align=left;spacingLeft=6;verticalAlign=top;" vertex="1" parent="1">
+          <mxGeometry x="1920" y="435" width="420" height="65" as="geometry" />
+        </mxCell>
+      </root>
     </mxGraphModel>
   </diagram>
-  <diagram id="estop2" name="2. 현장 정리">
-    <mxGraphModel grid="1" page="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" pageScale="1" pageWidth="2200" pageHeight="2150" math="0" shadow="0">
+  <diagram id="estop2" name="2. 보류 정리">
+    <mxGraphModel grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="2100" pageHeight="1350" math="0" shadow="0">
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
-        <mxCell id="estop2-t" parent="1" style="text;html=1;fontSize=18;fontStyle=1;align=left;verticalAlign=middle;" value="2. 현장 정리 (제안)" vertex="1">
-          <mxGeometry height="36" width="1400" x="40" y="20" as="geometry" />
+        <mxCell id="version-label" value="v1.6 · 2026-12-21" style="text;html=1;fontSize=12;fontColor=#666666;align=left;verticalAlign=middle;" vertex="1" parent="1">
+          <mxGeometry x="40" y="-16" width="200" height="24" as="geometry" />
         </mxCell>
-        <mxCell id="estop2-s" parent="1" style="text;html=1;fontSize=12;align=left;verticalAlign=top;whiteSpace=wrap;fontColor=#555555;" value="제안서: 비상정지_시나리오_제안서.md (2026-11-17, 제안 · 팀 검토 전). D-09 표기: 장치 칸에는 장치 상태만, 시스템 칸에는 주문 상태만 괄호에 씁니다. P-xx는 제안서 7-2의 추가 제안 번호입니다." vertex="1">
-          <mxGeometry height="44" width="1600" x="40" y="58" as="geometry" />
+        <mxCell id="estop2-t" value="2. 보류 정리 — 정지 중에도 가능 (7회차 구현)" style="text;html=1;fontSize=18;fontStyle=1;align=left;verticalAlign=middle;" vertex="1" parent="1">
+          <mxGeometry x="40" y="20" width="1400" height="36" as="geometry" />
         </mxCell>
-        <mxCell id="estop2-lane-a" parent="1" style="swimlane;startSize=44;html=1;whiteSpace=wrap;fillColor=#eeeeee;swimlaneFillColor=#fcfcfc;fontStyle=1;fontSize=13;" value="관리자" vertex="1">
-          <mxGeometry height="1978" width="240" x="40" y="110" as="geometry" />
+        <mxCell id="estop2-s" value="기준: 비상정지 설계 v0.3 (B안, 7회차 구현) · contract 1.10 · 명세 v0.26 4.7. 같은 흐름의 시퀀스는 IFP_다이어그램 &#x27;6-11&#x27;. D-09 표기: 장치 칸에는 장치 상태만, 시스템 칸에는 주문 상태만 괄호에 씁니다. P-xx는 제안서 7-2의 추가 제안 번호이며, 7회차에 없는 것은 메모에 따로 적습니다." style="text;html=1;fontSize=12;align=left;verticalAlign=top;whiteSpace=wrap;fontColor=#555555;" vertex="1" parent="1">
+          <mxGeometry x="40" y="58" width="1900" height="44" as="geometry" />
         </mxCell>
-        <mxCell id="estop2-lane-s" parent="1" style="swimlane;startSize=44;html=1;whiteSpace=wrap;fillColor=#eeeeee;swimlaneFillColor=#fcfcfc;fontStyle=1;fontSize=13;" value="관리자 페이지 (비상조치 화면)" vertex="1">
-          <mxGeometry height="1978" width="240" x="280" y="110" as="geometry" />
+        <mxCell id="estop2-lane-a" value="관리자" style="swimlane;startSize=44;html=1;whiteSpace=wrap;fillColor=#eeeeee;swimlaneFillColor=#fcfcfc;fontStyle=1;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="40" y="110" width="260" height="1180" as="geometry" />
         </mxCell>
-        <mxCell id="estop2-S1" parent="estop2-lane-s" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" value="로봇별 락 해제 누름&lt;br&gt;※ 팔은 손으로 받친 뒤 (P-08)" vertex="1">
-          <mxGeometry height="64" width="170" x="36" y="190" as="geometry" />
+        <mxCell id="estop2-lane-s" value="관리자 화면 (비상조치 판)" style="swimlane;startSize=44;html=1;whiteSpace=wrap;fillColor=#eeeeee;swimlaneFillColor=#fcfcfc;fontStyle=1;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="300" y="110" width="260" height="1180" as="geometry" />
         </mxCell>
-        <mxCell id="estop2-lane-e" parent="1" style="swimlane;startSize=44;html=1;whiteSpace=wrap;fillColor=#eeeeee;swimlaneFillColor=#fcfcfc;fontStyle=1;fontSize=13;" value="estop 노드" vertex="1">
-          <mxGeometry height="1978" width="240" x="520" y="110" as="geometry" />
+        <mxCell id="estop2-lane-b" value="서비스 브리지 · 주문 관리" style="swimlane;startSize=44;html=1;whiteSpace=wrap;fillColor=#eeeeee;swimlaneFillColor=#fcfcfc;fontStyle=1;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="560" y="110" width="260" height="1180" as="geometry" />
         </mxCell>
-        <mxCell id="estop2-lane-y" parent="1" style="swimlane;startSize=44;html=1;whiteSpace=wrap;fillColor=#eeeeee;swimlaneFillColor=#fcfcfc;fontStyle=1;fontSize=13;" value="시스템 (central · fleet)" vertex="1">
-          <mxGeometry height="1978" width="240" x="760" y="110" as="geometry" />
+        <mxCell id="estop2-lane-y" value="fleet (주문 코어)" style="swimlane;startSize=44;html=1;whiteSpace=wrap;fillColor=#eeeeee;swimlaneFillColor=#fcfcfc;fontStyle=1;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="820" y="110" width="260" height="1180" as="geometry" />
         </mxCell>
-        <mxCell id="estop2-lane-p" parent="1" style="swimlane;startSize=44;html=1;whiteSpace=wrap;fillColor=#eeeeee;swimlaneFillColor=#fcfcfc;fontStyle=1;fontSize=13;" value="Pode" vertex="1">
-          <mxGeometry height="1978" width="240" x="1000" y="110" as="geometry" />
+        <mxCell id="estop2-lane-r" value="Pode · Phody · Phony" style="swimlane;startSize=44;html=1;whiteSpace=wrap;fillColor=#eeeeee;swimlaneFillColor=#fcfcfc;fontStyle=1;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="1080" y="110" width="260" height="1180" as="geometry" />
         </mxCell>
-        <mxCell id="estop2-lane-h" parent="1" style="swimlane;startSize=44;html=1;whiteSpace=wrap;fillColor=#eeeeee;swimlaneFillColor=#fcfcfc;fontStyle=1;fontSize=13;" value="Phody (작업 팔)" vertex="1">
-          <mxGeometry height="1978" width="240" x="1240" y="110" as="geometry" />
+        <mxCell id="estop2-A1" value="HELD(ESTOP) 카드 확인" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="80.0" y="184.0" width="180" height="56" as="geometry" />
         </mxCell>
-        <mxCell id="estop2-lane-n" parent="1" style="swimlane;startSize=44;html=1;whiteSpace=wrap;fillColor=#eeeeee;swimlaneFillColor=#fcfcfc;fontStyle=1;fontSize=13;" value="Phony (출고 팔)" vertex="1">
-          <mxGeometry height="1978" width="240" x="1480" y="110" as="geometry" />
+        <mxCell id="estop2-A2" value="현장에서 바구니 확인 ·&lt;br&gt;손으로 정리 (실물 처리는 사람)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="65.0" y="280.0" width="210" height="64" as="geometry" />
         </mxCell>
-        <mxCell id="estop2-A1" parent="1" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" value="정리 시작" vertex="1">
-          <mxGeometry height="56" width="170" x="75" y="194" as="geometry" />
+        <mxCell id="estop2-D1" value="운반 건 단계 ·&lt;br&gt;확정 담은 수?" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;" vertex="1" parent="1">
+          <mxGeometry x="75.0" y="367.0" width="190" height="90" as="geometry" />
         </mxCell>
-        <mxCell id="estop2-E1" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" value="/{robot}/set_lock 전달:&lt;br&gt;해제" vertex="1">
-          <mxGeometry height="64" width="200" x="540" y="414" as="geometry" />
+        <mxCell id="estop2-S1" value="[운반 중이던 건 · 담은 것 ≥ 1]&lt;br&gt;[강제 출고 처리]" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="320.0" y="480.0" width="220" height="64" as="geometry" />
         </mxCell>
-        <mxCell id="estop2-P1" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" value="바퀴 모터 락 풀림&lt;br&gt;(ESTOP, 락 풀림)" vertex="1">
-          <mxGeometry height="64" width="200" x="1020" y="526" as="geometry" />
+        <mxCell id="estop2-S2" value="[그 밖 (배정됨 · 담는 중 · 일시 중지)&lt;br&gt;· 담은 것 ≥ 1] [강제 출고 처리] ·&lt;br&gt;[일부 출고 강제 처리]" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="310.0" y="575.0" width="240" height="74" as="geometry" />
         </mxCell>
-        <mxCell id="estop2-H1" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" value="서보 락 풀림&lt;br&gt;(ESTOP, 락 풀림)" vertex="1">
-          <mxGeometry height="64" width="200" x="1260" y="526" as="geometry" />
+        <mxCell id="estop2-S3" value="[담은 것 0]&lt;br&gt;[접수됨으로 되돌림]" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="325.0" y="680.0" width="210" height="64" as="geometry" />
         </mxCell>
-        <mxCell id="estop2-N1" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" value="서보 락 풀림&lt;br&gt;(ESTOP, 락 풀림)" vertex="1">
-          <mxGeometry height="64" width="200" x="1500" y="526" as="geometry" />
+        <mxCell id="estop2-B1" value="POST /api/admin/commands/&lt;br&gt;{force_ship · force_partial · requeue_trip}&lt;br&gt;→ TripCommand" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="570.0" y="775.0" width="240" height="74" as="geometry" />
         </mxCell>
-        <mxCell id="estop2-A2" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" value="Pode를 밀어서&lt;br&gt;자기 대기 장소로 옮김 (P-10)" vertex="1">
-          <mxGeometry height="64" width="170" x="90" y="638" as="geometry" />
+        <mxCell id="estop2-Y1" value="보고만 (로봇 안 움직임)&lt;br&gt;ReportTrip SHIPPED · PARTIAL · RECEIVED&lt;br&gt;확정 placed만 셈 (쥔 상품 제외)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="830.0" y="875.0" width="240" height="74" as="geometry" />
         </mxCell>
-        <mxCell id="estop2-A3" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" value="Phody 팔을 안전 자세로&lt;br&gt;바구니 상품은 선반에 반납 (P-13)" vertex="1">
-          <mxGeometry height="64" width="170" x="90" y="750" as="geometry" />
+        <mxCell id="estop2-R1" value="정지 유지 (ESTOP)&lt;br&gt;움직이지 않음" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="1115.0" y="880.0" width="190" height="64" as="geometry" />
         </mxCell>
-        <mxCell id="estop2-A4" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" value="Phony 쪽 바구니를&lt;br&gt;손으로 정리" vertex="1">
-          <mxGeometry height="64" width="170" x="90" y="862" as="geometry" />
+        <mxCell id="estop2-B2" value="DB 기록 · 보류 풂&lt;br&gt;WS trip_changed · command_result" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="575.0" y="980.0" width="230" height="64" as="geometry" />
         </mxCell>
-        <mxCell id="estop2-A5" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" value="출고 대기 주문을&lt;br&gt;손으로 출고" vertex="1">
-          <mxGeometry height="64" width="170" x="90" y="974" as="geometry" />
+        <mxCell id="estop2-D2" value="남은 HELD(ESTOP)?" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;" vertex="1" parent="1">
+          <mxGeometry x="75.0" y="1067.0" width="190" height="90" as="geometry" />
         </mxCell>
-        <mxCell id="estop2-S2" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" value="주문별&lt;br&gt;'수동 출고 완료' 입력" vertex="1">
-          <mxGeometry height="64" width="170" x="316" y="1086" as="geometry" />
+        <mxCell id="estop2-S9" value="→ 3. 해제 · 재개" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="335.0" y="1184.0" width="190" height="56" as="geometry" />
         </mxCell>
-        <mxCell id="estop2-Y1" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" value="출고 반영 · 재고 차감&lt;br&gt;(주문: 출고됨 SHIPPED,&lt;br&gt;못 담은 상품 있으면 일부 출고됨 PARTIAL)" vertex="1">
-          <mxGeometry height="80" width="200" x="780" y="1190" as="geometry" />
-        </mxCell>
-        <mxCell id="estop2-S3" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" value="로봇별 락 잠금 누름" vertex="1">
-          <mxGeometry height="64" width="170" x="316" y="1295" as="geometry" />
-        </mxCell>
-        <mxCell id="estop2-E2" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" value="/{robot}/set_lock 전달:&lt;br&gt;잠금" vertex="1">
-          <mxGeometry height="64" width="200" x="540" y="1401" as="geometry" />
-        </mxCell>
-        <mxCell id="estop2-P2" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" value="바퀴 모터 락 잠김&lt;br&gt;(ESTOP, 락 잠김)" vertex="1">
-          <mxGeometry height="64" width="200" x="1020" y="1488" as="geometry" />
-        </mxCell>
-        <mxCell id="estop2-H2" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" value="서보 락 잠김&lt;br&gt;(ESTOP, 락 잠김)" vertex="1">
-          <mxGeometry height="64" width="200" x="1260" y="1488" as="geometry" />
-        </mxCell>
-        <mxCell id="estop2-N2" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" value="서보 락 잠김&lt;br&gt;(ESTOP, 락 잠김)" vertex="1">
-          <mxGeometry height="64" width="200" x="1500" y="1488" as="geometry" />
-        </mxCell>
-        <mxCell id="estop2-S4" parent="1" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;" value="체크리스트 완료 +&lt;br&gt;모든 로봇 락 잠김? (P-09)" vertex="1">
-          <mxGeometry height="96" width="200" x="301" y="1630" as="geometry" />
-        </mxCell>
-        <mxCell id="estop2-S5" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=12;" value="해제 버튼 꺼짐&lt;br&gt;(남은 항목 표시)" vertex="1">
-          <mxGeometry height="64" width="140" x="90" y="1646" as="geometry" />
-        </mxCell>
-        <mxCell id="estop2-S6" parent="1" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;" value="경고 확인: Pode가&lt;br&gt;대기 장소에 없으면&lt;br&gt;오동작이 발생합니다" vertex="1">
-          <mxGeometry height="96" width="200" x="301" y="1747" as="geometry" />
-        </mxCell>
-        <mxCell id="estop2-S7" parent="1" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" value="→ 3. 해제 · 재개" vertex="1">
-          <mxGeometry height="56" width="170" x="316" y="1882" as="geometry" />
-        </mxCell>
-        <mxCell id="estop2-e30" edge="1" parent="1" source="estop2-A1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;exitDx=0;exitDy=0;" target="estop2-S1" value="">
+        <mxCell id="estop2-e1" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="estop2-A1" target="estop2-A2">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop2-e31" edge="1" parent="1" source="estop2-S1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" target="estop2-E1" value="">
+        <mxCell id="estop2-e2" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="estop2-A2" target="estop2-D1">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop2-e32" edge="1" parent="1" source="estop2-E1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" target="estop2-P1" value="">
+        <mxCell id="estop2-e3" value="운반 중이던 건 ≥ 1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=0.5;entryY=0;" edge="1" parent="1" source="estop2-D1" target="estop2-S1">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop2-e33" edge="1" parent="1" source="estop2-E1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" target="estop2-H1" value="">
+        <mxCell id="estop2-e4" value="그 밖 ≥ 1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=0.75;exitY=0.75;entryX=0;entryY=0.5;" edge="1" parent="1" source="estop2-D1" target="estop2-S2">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop2-e34" edge="1" parent="1" source="estop2-E1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" target="estop2-N1" value="">
+        <mxCell id="estop2-e5" value="0" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;entryX=0;entryY=0.5;" edge="1" parent="1" source="estop2-D1" target="estop2-S3">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop2-e35" edge="1" parent="1" source="estop2-P1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;dashed=1;strokeColor=#666666;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="estop2-A2" value="락 풀림 보고">
+        <mxCell id="estop2-e6" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=0.5;entryY=0;" edge="1" parent="1" source="estop2-S1" target="estop2-B1">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop2-e36" edge="1" parent="1" source="estop2-H1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;dashed=1;strokeColor=#666666;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="estop2-A2" value="">
+        <mxCell id="estop2-e7" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=0.5;entryY=0;" edge="1" parent="1" source="estop2-S2" target="estop2-B1">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop2-e37" edge="1" parent="1" source="estop2-N1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;dashed=1;strokeColor=#666666;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="estop2-A2" value="">
+        <mxCell id="estop2-e8" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=0.5;entryY=0;" edge="1" parent="1" source="estop2-S3" target="estop2-B1">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop2-e38" edge="1" parent="1" source="estop2-A2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" target="estop2-A3" value="">
+        <mxCell id="estop2-e9" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=0.5;entryY=0;" edge="1" parent="1" source="estop2-B1" target="estop2-Y1">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop2-e39" edge="1" parent="1" source="estop2-A3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" target="estop2-A4" value="">
+        <mxCell id="estop2-e10" value="로봇 명령 없음" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;dashed=1;strokeColor=#666666;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="1" source="estop2-Y1" target="estop2-R1">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop2-e40" edge="1" parent="1" source="estop2-A4" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" target="estop2-A5" value="">
+        <mxCell id="estop2-e11" value="ReportTrip" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;entryX=1;entryY=0.5;" edge="1" parent="1" source="estop2-Y1" target="estop2-B2">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop2-e41" edge="1" parent="1" source="estop2-A5" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" target="estop2-S2" value="">
+        <mxCell id="estop2-e12" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;entryX=1;entryY=0.5;" edge="1" parent="1" source="estop2-B2" target="estop2-D2">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop2-e42" edge="1" parent="1" source="estop2-S2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" target="estop2-Y1" value="">
-          <mxGeometry relative="1" as="geometry" />
-        </mxCell>
-        <mxCell id="estop2-e43" edge="1" parent="1" source="estop2-Y1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;dashed=1;strokeColor=#666666;" target="estop2-S3" value="">
-          <mxGeometry relative="1" as="geometry" />
-        </mxCell>
-        <mxCell id="estop2-e44" edge="1" parent="1" source="estop2-S3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" target="estop2-E2" value="">
-          <mxGeometry relative="1" as="geometry" />
-        </mxCell>
-        <mxCell id="estop2-e45" edge="1" parent="1" source="estop2-E2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" target="estop2-P2" value="">
-          <mxGeometry relative="1" as="geometry" />
-        </mxCell>
-        <mxCell id="estop2-e46" edge="1" parent="1" source="estop2-E2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" target="estop2-H2" value="">
-          <mxGeometry relative="1" as="geometry" />
-        </mxCell>
-        <mxCell id="estop2-e47" edge="1" parent="1" source="estop2-E2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" target="estop2-N2" value="">
-          <mxGeometry relative="1" as="geometry" />
-        </mxCell>
-        <mxCell id="estop2-e49" edge="1" parent="1" source="estop2-H2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;dashed=1;strokeColor=#666666;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="estop2-S4" value="">
-          <mxGeometry relative="1" as="geometry" />
-        </mxCell>
-        <mxCell id="estop2-e50" edge="1" parent="1" source="estop2-N2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;dashed=1;strokeColor=#666666;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="estop2-S4" value="">
-          <mxGeometry relative="1" as="geometry" />
-        </mxCell>
-        <mxCell id="estop2-e51" edge="1" parent="1" source="estop2-S4" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" target="estop2-S5" value="아니오">
-          <mxGeometry relative="1" as="geometry" />
-        </mxCell>
-        <mxCell id="estop2-e52" edge="1" parent="1" source="estop2-S5" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=0;exitY=0.5;entryX=0;entryY=0.5;" target="estop2-A1" value="정리 계속">
-          <mxGeometry relative="1" x="-0.9494" as="geometry">
-            <mxPoint as="offset" />
+        <mxCell id="estop2-e13" value="예" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=0;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="1" source="estop2-D2" target="estop2-A1">
+          <mxGeometry relative="1" as="geometry">
             <Array as="points">
-              <mxPoint x="60" y="1678" />
-              <mxPoint x="60" y="222" />
+              <mxPoint x="60" y="1103" />
+              <mxPoint x="60" y="208" />
             </Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="estop2-e53" edge="1" parent="1" source="estop2-S4" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" target="estop2-S6" value="예">
+        <mxCell id="estop2-e14" value="아니오" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;entryX=0;entryY=0.5;" edge="1" parent="1" source="estop2-D2" target="estop2-S9">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop2-e54" edge="1" parent="1" source="estop2-S6" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" target="estop2-S7" value="확인">
-          <mxGeometry relative="1" as="geometry" />
+        <mxCell id="estop2-c1" value="&lt;b&gt;정지 중 거절 (비상정지 설계 5-3)&lt;/b&gt;&lt;br&gt;[작업 시작]: 409 ESTOP&lt;br&gt;[복구] · [장애 처리 완료]: 화면에서 끔, 팔도 ESTOP으로 거절&lt;br&gt;[수동 출고 완료] · [중단] (abort_trip): HELD(ESTOP)을 받지 않음&lt;br&gt;[다시 투입]: HELD(ESTOP)이 남은 Pode는 거절 (보류를 먼저 끝냄)" style="shape=note;size=14;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=11;align=left;spacingLeft=6;verticalAlign=top;" vertex="1" parent="1">
+          <mxGeometry x="1380" y="110" width="420" height="95" as="geometry" />
         </mxCell>
-        <mxCell id="estop2-e55" edge="1" parent="1" source="estop2-S6" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=0;exitY=0.5;entryX=0;entryY=0.5;entryDx=0;entryDy=0;exitDx=0;exitDy=0;" target="estop2-A1" value="다시 확인">
-          <mxGeometry relative="1" x="-0.7367" as="geometry">
-            <mxPoint as="offset" />
-            <Array as="points">
-              <mxPoint x="60" y="1795" />
-              <mxPoint x="60" y="222" />
-            </Array>
-          </mxGeometry>
+        <mxCell id="estop2-c2" value="&lt;b&gt;보류 버튼은 기록만&lt;/b&gt;&lt;br&gt;로봇에서 떨어진 보류라 버튼은 주문 기록만 바꾸고 로봇을 움직이지 않습니다. 바구니 · 상품은 사람이 옮깁니다. 정지 순간 쥐고 있던 상품은 담은 수에 넣지 않습니다." style="shape=note;size=14;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=11;align=left;spacingLeft=6;verticalAlign=top;" vertex="1" parent="1">
+          <mxGeometry x="1380" y="225" width="420" height="75" as="geometry" />
         </mxCell>
-        <mxCell id="estop2-c56" parent="1" style="shape=note;size=14;whiteSpace=wrap;html=1;dashed=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=11;align=left;spacingLeft=6;verticalAlign=top;" value="&lt;b&gt;체크리스트 (P-09)&lt;/b&gt;&lt;br&gt;□ 모든 로봇의 락을 다시 잠갔음&lt;br&gt;□ 모든 Pode가 자기 대기 장소에 있음&lt;br&gt;□ 모든 팔이 안전 자세에 있음&lt;br&gt;□ 처리 중이던 바구니를 비웠고 상품을 선반에 돌려놓음&lt;br&gt;□ Phony 쪽 바구니를 정리함&lt;br&gt;□ 출고 대기 주문을 손으로 출고함" vertex="1">
-          <mxGeometry height="170" width="380" x="1750" y="110" as="geometry" />
+        <mxCell id="estop2-c4" value="&lt;b&gt;정리와 해제의 순서&lt;/b&gt;&lt;br&gt;보류 정리와 해제는 서로 기다리지 않습니다. 보류가 남아도 해제할 수 있지만, 그 Pode의 [다시 투입]은 보류를 끝낸 뒤에 받습니다 (3번 탭)." style="shape=note;size=14;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=11;align=left;spacingLeft=6;verticalAlign=top;" vertex="1" parent="1">
+          <mxGeometry x="1380" y="320" width="420" height="75" as="geometry" />
         </mxCell>
-        <mxCell id="estop2-c57" parent="1" style="shape=note;size=14;whiteSpace=wrap;html=1;dashed=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=11;align=left;spacingLeft=6;verticalAlign=top;" value="&lt;b&gt;경고 이유&lt;/b&gt;&lt;br&gt;밀어서 옮긴 Pode는 자기 위치를 믿을 수 없음. 재개 때 시스템은 각 Pode가 자기 대기 장소에 있다고 가정하고 위치를 다시 설정함" vertex="1">
-          <mxGeometry height="110" width="380" x="1750" y="300" as="geometry" />
+        <mxCell id="estop2-c3" value="&lt;b&gt;7회차에 없는 것&lt;/b&gt;&lt;br&gt;비상정지 중 로봇 락 해제 · 잠금 (estop 노드 /safety/set_lock 서버, 관리자 화면의 락 버튼). 락은 명령줄 /fleet/set_lock만 있습니다.&lt;br&gt;해제 체크리스트 (P-09)" style="shape=note;size=14;whiteSpace=wrap;html=1;dashed=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=11;align=left;spacingLeft=6;verticalAlign=top;" vertex="1" parent="1">
+          <mxGeometry x="1380" y="435" width="420" height="80" as="geometry" />
         </mxCell>
-        <mxCell id="estop2-e48" edge="1" parent="1" source="estop2-P2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;dashed=1;strokeColor=#666666;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="estop2-S4" value="락 잠김 보고">
-          <mxGeometry relative="1" as="geometry" />
-        </mxCell>
-        <mxCell id="estop2-c58" parent="1" style="shape=note;size=14;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=11;align=left;spacingLeft=6;verticalAlign=top;" value="&lt;b&gt;Phody 락 해제 (SetLock, 뜻은 contract 1.0 주석)&lt;/b&gt;&lt;br&gt;평소(비상정지가 아닐 때) 락을 풀면 see_center로 이동 → 쥐고 있으면 그리퍼 열기 → 모터 힘 유지, 팔은 PAUSED로 [복구]를 기다림. 비상정지 중 락 해제 뒤 팔 상태는 미정(3번 탭 오른쪽 메모)" vertex="1"><mxGeometry x="1750" y="430" width="380" height="110" as="geometry" /></mxCell>
-      <mxCell id="version-label" value="v1.5 · 2026-12-08" style="text;html=1;fontSize=12;fontColor=#666666;align=left;verticalAlign=middle;" vertex="1" parent="1"><mxGeometry x="40.0" y="-16.0" width="200" height="24" as="geometry" /></mxCell></root>
+      </root>
     </mxGraphModel>
   </diagram>
   <diagram id="estop3" name="3. 해제 · 재개">
-    <mxGraphModel grid="1" page="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" pageScale="1" pageWidth="3150" pageHeight="1700" math="0" shadow="0">
+    <mxGraphModel grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="2500" pageHeight="1770" math="0" shadow="0">
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
-        <mxCell id="estop3-t" parent="1" style="text;html=1;fontSize=18;fontStyle=1;align=left;verticalAlign=middle;" value="3. 해제 · 재개 (제안)" vertex="1">
-          <mxGeometry height="36" width="1400" x="40" y="20" as="geometry" />
+        <mxCell id="version-label" value="v1.6 · 2026-12-21" style="text;html=1;fontSize=12;fontColor=#666666;align=left;verticalAlign=middle;" vertex="1" parent="1">
+          <mxGeometry x="40" y="-16" width="200" height="24" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-s" parent="1" style="text;html=1;fontSize=12;align=left;verticalAlign=top;whiteSpace=wrap;fontColor=#555555;" value="제안서: 비상정지_시나리오_제안서.md (2026-11-17, 제안 · 팀 검토 전). D-09 표기: 장치 칸에는 장치 상태만, 시스템 칸에는 주문 상태만 괄호에 씁니다. P-xx는 제안서 7-2의 추가 제안 번호입니다." vertex="1">
-          <mxGeometry height="44" width="1600" x="40" y="58" as="geometry" />
+        <mxCell id="estop3-t" value="3. 해제 · 재개 (7회차 구현)" style="text;html=1;fontSize=18;fontStyle=1;align=left;verticalAlign=middle;" vertex="1" parent="1">
+          <mxGeometry x="40" y="20" width="1400" height="36" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-lane-a" parent="1" style="swimlane;startSize=44;html=1;whiteSpace=wrap;fillColor=#eeeeee;swimlaneFillColor=#fcfcfc;fontStyle=1;fontSize=13;" value="관리자" vertex="1">
-          <mxGeometry height="1530" width="240" x="40" y="110" as="geometry" />
+        <mxCell id="estop3-s" value="기준: 비상정지 설계 v0.3 (B안, 7회차 구현) · contract 1.10 · 명세 v0.26 4.7. 같은 흐름의 시퀀스는 IFP_다이어그램 &#x27;6-11&#x27;. D-09 표기: 장치 칸에는 장치 상태만, 시스템 칸에는 주문 상태만 괄호에 씁니다. P-xx는 제안서 7-2의 추가 제안 번호이며, 7회차에 없는 것은 메모에 따로 적습니다." style="text;html=1;fontSize=12;align=left;verticalAlign=top;whiteSpace=wrap;fontColor=#555555;" vertex="1" parent="1">
+          <mxGeometry x="40" y="58" width="2100" height="44" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-lane-s" parent="1" style="swimlane;startSize=44;html=1;whiteSpace=wrap;fillColor=#eeeeee;swimlaneFillColor=#fcfcfc;fontStyle=1;fontSize=13;" value="관리자 페이지 (비상조치 화면)" vertex="1">
-          <mxGeometry height="1530" width="240" x="280" y="110" as="geometry" />
+        <mxCell id="estop3-lane-a" value="관리자" style="swimlane;startSize=44;html=1;whiteSpace=wrap;fillColor=#eeeeee;swimlaneFillColor=#fcfcfc;fontStyle=1;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="40" y="110" width="230" height="1600" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-lane-w" parent="1" style="swimlane;startSize=44;html=1;whiteSpace=wrap;fillColor=#eeeeee;swimlaneFillColor=#fcfcfc;fontStyle=1;fontSize=13;" value="주문 관리 (웹 · DB)" vertex="1">
-          <mxGeometry height="1530" width="240" x="520" y="110" as="geometry" />
+        <mxCell id="estop3-lane-s" value="관리자 화면" style="swimlane;startSize=44;html=1;whiteSpace=wrap;fillColor=#eeeeee;swimlaneFillColor=#fcfcfc;fontStyle=1;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="270" y="110" width="230" height="1600" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-lane-e" parent="1" style="swimlane;startSize=44;html=1;whiteSpace=wrap;fillColor=#eeeeee;swimlaneFillColor=#fcfcfc;fontStyle=1;fontSize=13;" value="estop 노드" vertex="1">
-          <mxGeometry height="1530" width="240" x="760" y="110" as="geometry" />
+        <mxCell id="estop3-lane-b" value="서비스 브리지 · 주문 관리" style="swimlane;startSize=44;html=1;whiteSpace=wrap;fillColor=#eeeeee;swimlaneFillColor=#fcfcfc;fontStyle=1;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="500" y="110" width="230" height="1600" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-lane-y" parent="1" style="swimlane;startSize=44;html=1;whiteSpace=wrap;fillColor=#eeeeee;swimlaneFillColor=#fcfcfc;fontStyle=1;fontSize=13;" value="시스템 (central · fleet)" vertex="1">
-          <mxGeometry height="1530" width="880" x="1000" y="110" as="geometry" />
+        <mxCell id="estop3-lane-e" value="estop 노드" style="swimlane;startSize=44;html=1;whiteSpace=wrap;fillColor=#eeeeee;swimlaneFillColor=#fcfcfc;fontStyle=1;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="730" y="110" width="230" height="1600" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-lane-p" parent="1" style="swimlane;startSize=44;html=1;whiteSpace=wrap;fillColor=#eeeeee;swimlaneFillColor=#fcfcfc;fontStyle=1;fontSize=13;" value="Pode" vertex="1">
-          <mxGeometry height="1530" width="220" x="1880" y="110" as="geometry" />
+        <mxCell id="estop3-lane-y" value="central · fleet" style="swimlane;startSize=44;html=1;whiteSpace=wrap;fillColor=#eeeeee;swimlaneFillColor=#fcfcfc;fontStyle=1;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="960" y="110" width="230" height="1600" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-lane-h" parent="1" style="swimlane;startSize=44;html=1;whiteSpace=wrap;fillColor=#eeeeee;swimlaneFillColor=#fcfcfc;fontStyle=1;fontSize=13;" value="Phody (작업 팔)" vertex="1">
-          <mxGeometry height="1530" width="220" x="2100" y="110" as="geometry" />
+        <mxCell id="estop3-lane-p" value="Pode" style="swimlane;startSize=44;html=1;whiteSpace=wrap;fillColor=#eeeeee;swimlaneFillColor=#fcfcfc;fontStyle=1;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="1190" y="110" width="230" height="1600" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-lane-n" parent="1" style="swimlane;startSize=44;html=1;whiteSpace=wrap;fillColor=#eeeeee;swimlaneFillColor=#fcfcfc;fontStyle=1;fontSize=13;" value="Phony (출고 팔)" vertex="1">
-          <mxGeometry height="1530" width="220" x="2320" y="110" as="geometry" />
+        <mxCell id="estop3-lane-h" value="Phody · Phony" style="swimlane;startSize=44;html=1;whiteSpace=wrap;fillColor=#eeeeee;swimlaneFillColor=#fcfcfc;fontStyle=1;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="1420" y="110" width="230" height="1600" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-A1" parent="1" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" value="해제 누름" vertex="1">
-          <mxGeometry height="56" width="170" x="75" y="194" as="geometry" />
+        <mxCell id="estop3-A1" value="현장 안전 확인" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="75.0" y="184.0" width="160" height="56" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-S1" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" value="해제 요청" vertex="1">
-          <mxGeometry height="64" width="140" x="324" y="302" as="geometry" />
+        <mxCell id="estop3-A2" value="[비상정지 해제] 누름" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="60.0" y="280.0" width="190" height="64" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-W1" parent="1" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;" value="관리자 로그인 ·&lt;br&gt;권한 확인? (P-05)" vertex="1">
-          <mxGeometry height="96" width="200" x="540" y="398" as="geometry" />
+        <mxCell id="estop3-S1" value="확인 창 → POST /api/admin/&lt;br&gt;commands/estop_release&lt;br&gt;(본문 account_id만)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="285.0" y="375.0" width="200" height="74" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-S2" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=12;" value="거절" vertex="1">
-          <mxGeometry height="64" width="140" x="324" y="414" as="geometry" />
+        <mxCell id="estop3-D0" value="정지 값?" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;" vertex="1" parent="1">
+          <mxGeometry x="520.0" y="467.0" width="190" height="90" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-E1" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" value="해제 상태&lt;br&gt;파일에 저장" vertex="1">
-          <mxGeometry height="64" width="200" x="780" y="526" as="geometry" />
+        <mxCell id="estop3-E8" value="409 ESTOP (값 모름) ·&lt;br&gt;409 NOT_ESTOP (정지 아님)&lt;br&gt;→ 화면이 지금 값을 말함" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="285.0" y="575.0" width="200" height="74" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-E2" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" value="/safety/estop 발행:&lt;br&gt;해제" vertex="1">
-          <mxGeometry height="64" width="200" x="780" y="638" as="geometry" />
+        <mxCell id="estop3-F8" value="" style="ellipse;html=1;shape=endState;fillColor=#000000;strokeColor=#000000;" vertex="1" parent="1">
+          <mxGeometry x="302.0" y="690.0" width="26" height="26" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-P1" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" value="정지 유지 해제&lt;br&gt;(IDLE)" vertex="1">
-          <mxGeometry height="64" width="200" x="1890" y="750" as="geometry" />
+        <mxCell id="estop3-B1" value="run_state 잠금 아래 PAUSE ·&lt;br&gt;admin_action ESTOP_RELEASE&lt;br&gt;(payload.stamp) 커밋" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="510.0" y="575.0" width="210" height="74" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-H1" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" value="정지 유지 해제&lt;br&gt;(IDLE)" vertex="1">
-          <mxGeometry height="64" width="200" x="2110" y="750" as="geometry" />
+        <mxCell id="estop3-B2" value="/safety/release 부름&lt;br&gt;(EStopRelease, stamp)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="520.0" y="680.0" width="190" height="64" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-N1" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" value="정지 유지 해제&lt;br&gt;(IDLE)" vertex="1">
-          <mxGeometry height="64" width="200" x="2330" y="750" as="geometry" />
+        <mxCell id="estop3-U1" value="답 없음 → UNCONFIRMED&lt;br&gt;(경고 알림, 화면의&lt;br&gt;정지 값으로 확인)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="285.0" y="795.0" width="200" height="74" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-Y1" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" value="작업 모드는 서비스 정지(PAUSE) 유지 (P-11)&lt;br&gt;Pode 위치를 대기 장소로 다시 설정 · 구역 점유 비움 (P-10)" vertex="1">
-          <mxGeometry height="72" width="400" x="1130" y="858" as="geometry" />
+        <mxCell id="estop3-FU" value="" style="ellipse;html=1;shape=endState;fillColor=#000000;strokeColor=#000000;" vertex="1" parent="1">
+          <mxGeometry x="372.0" y="900.0" width="26" height="26" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-Y2" parent="1" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;" value="비상정지 순간&lt;br&gt;주문 상태? (DB 기준, P-12)" vertex="1">
-          <mxGeometry height="96" width="200" x="1230" y="958" as="geometry" />
+        <mxCell id="estop3-D1" value="지금 정지의&lt;br&gt;stamp와 같음?" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;" vertex="1" parent="1">
+          <mxGeometry x="750.0" y="767.0" width="190" height="90" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-Y3" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" value="그대로 둠&lt;br&gt;(주문: 접수됨 RECEIVED)" vertex="1">
-          <mxGeometry height="64" width="200" x="1010" y="1086" as="geometry" />
+        <mxCell id="estop3-E9" value="INVALID_REQUEST → REJECTED&lt;br&gt;WS command_result&lt;br&gt;(이미 풀림 · 그 뒤 새 정지)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="510.0" y="875.0" width="210" height="74" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-Y4" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" value="되돌려 다시 배정&lt;br&gt;(주문: 접수됨 RECEIVED)" vertex="1">
-          <mxGeometry height="64" width="200" x="1230" y="1086" as="geometry" />
+        <mxCell id="estop3-F9" value="" style="ellipse;html=1;shape=endState;fillColor=#000000;strokeColor=#000000;" vertex="1" parent="1">
+          <mxGeometry x="602.0" y="990.0" width="26" height="26" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-Y5" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" value="처음부터 다시 담기&lt;br&gt;(주문: 접수됨 RECEIVED)" vertex="1">
-          <mxGeometry height="64" width="200" x="1450" y="1086" as="geometry" />
+        <mxCell id="estop3-E1" value="파일에 해제 저장&lt;br&gt;/safety/estop 발행&lt;br&gt;active=false" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="745.0" y="975.0" width="200" height="74" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-Y6" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" value="수동 출고 반영됨&lt;br&gt;(주문: 출고됨 SHIPPED ·&lt;br&gt;일부 출고됨 PARTIAL)" vertex="1">
-          <mxGeometry height="64" width="200" x="1670" y="1086" as="geometry" />
+        <mxCell id="estop3-FK" value="" style="html=1;fillColor=#000000;strokeColor=none;" vertex="1" parent="1">
+          <mxGeometry x="530" y="1064" width="1090" height="6" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-S3" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" value="재개 버튼 켜짐" vertex="1">
-          <mxGeometry height="64" width="140" x="324" y="1198" as="geometry" />
+        <mxCell id="estop3-B3" value="답이 곧 최종 결과&lt;br&gt;WS command_result" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="520.0" y="1095.0" width="190" height="64" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-A2" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" value="재개 누름" vertex="1">
-          <mxGeometry height="64" width="200" x="60" y="1310" as="geometry" />
+        <mxCell id="estop3-Y1" value="fleet 막음 GATE_ESTOP 유지&lt;br&gt;정지에 걸렸던 Pode →&lt;br&gt;바구니 확인 대기" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="970.0" y="1090.0" width="210" height="74" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-Y7" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" value="작업 모드 RUN&lt;br&gt;배정 다시 시작 (6-1 정상 흐름)" vertex="1">
-          <mxGeometry height="64" width="200" x="1230" y="1422" as="geometry" />
+        <mxCell id="estop3-P1" value="움직이지 않음&lt;br&gt;쉼 상태 (IDLE) 또는 ERROR" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="1205.0" y="1095.0" width="200" height="64" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-Y8" parent="1" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" value="종료" vertex="1">
-          <mxGeometry height="56" width="170" x="1245" y="1538" as="geometry" />
+        <mxCell id="estop3-H1" value="정리할 것 있으면 ERROR&lt;br&gt;(쥔 것 · 하던 담기 · 교환)&lt;br&gt;없으면 대기 (IDLE)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="1435.0" y="1090.0" width="200" height="74" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-e29" edge="1" parent="1" source="estop3-A1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" target="estop3-S1" value="">
+        <mxCell id="estop3-JN" value="" style="html=1;fillColor=#000000;strokeColor=none;" vertex="1" parent="1">
+          <mxGeometry x="530" y="1180" width="1090" height="6" as="geometry" />
+        </mxCell>
+        <mxCell id="estop3-S2" value="판 닫음 &quot;비상정지를 해제했습니다.&lt;br&gt;서비스는 정지 상태입니다.&quot;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="280.0" y="1200.0" width="210" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="estop3-A3" value="[작업 시작]&lt;br&gt;(IFP &#x27;6-9&#x27; 11 ~ 19)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="60.0" y="1300.0" width="190" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="estop3-Y2" value="해제 뒤 받은 주문판&lt;br&gt;PAUSE → RUN에서 막음 풂&lt;br&gt;→ 배정 다시" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="970.0" y="1295.0" width="210" height="74" as="geometry" />
+        </mxCell>
+        <mxCell id="estop3-A4" value="바구니 확인 대기 Pode&lt;br&gt;[다시 투입 · 빈 바구니] ·&lt;br&gt;[다시 투입 · 바구니 없음]" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="55.0" y="1395.0" width="200" height="74" as="geometry" />
+        </mxCell>
+        <mxCell id="estop3-A5" value="팔 ERROR: [장애 처리 완료]&lt;br&gt;출고 팔 ERROR: 락 해제 →&lt;br&gt;정리 → 잠금 (명령줄)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="55.0" y="1495.0" width="200" height="74" as="geometry" />
+        </mxCell>
+        <mxCell id="estop3-J2" value="" style="html=1;fillColor=#000000;strokeColor=none;" vertex="1" parent="1">
+          <mxGeometry x="70" y="1586" width="1090" height="6" as="geometry" />
+        </mxCell>
+        <mxCell id="estop3-A6" value="평상 운영" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="75.0" y="1609.0" width="160" height="56" as="geometry" />
+        </mxCell>
+        <mxCell id="estop3-e1" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="estop3-A1" target="estop3-A2">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-e30" edge="1" parent="1" source="estop3-S1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" target="estop3-W1" value="">
+        <mxCell id="estop3-e2" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;entryX=0;entryY=0.5;" edge="1" parent="1" source="estop3-A2" target="estop3-S1">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-e31" edge="1" parent="1" source="estop3-W1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" target="estop3-S2" value="아니오">
+        <mxCell id="estop3-e3" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=0.5;entryY=0;" edge="1" parent="1" source="estop3-S1" target="estop3-D0">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-e32" edge="1" parent="1" source="estop3-W1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" target="estop3-E1" value="예">
+        <mxCell id="estop3-e4" value="모름 · 해제됨" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=0;exitY=0.5;entryX=0.5;entryY=0;" edge="1" parent="1" source="estop3-D0" target="estop3-E8">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-e33" edge="1" parent="1" source="estop3-E1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" target="estop3-E2" value="">
+        <mxCell id="estop3-e5" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=0.15;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="estop3-E8" target="estop3-F8">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-e34" edge="1" parent="1" source="estop3-E2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" target="estop3-P1" value="">
+        <mxCell id="estop3-e6" value="정지" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="estop3-D0" target="estop3-B1">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-e35" edge="1" parent="1" source="estop3-E2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" target="estop3-H1" value="">
+        <mxCell id="estop3-e7" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="estop3-B1" target="estop3-B2">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-e36" edge="1" parent="1" source="estop3-E2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" target="estop3-N1" value="">
+        <mxCell id="estop3-e8" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=0.5;entryY=0;" edge="1" parent="1" source="estop3-B2" target="estop3-D1">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-e37" edge="1" parent="1" source="estop3-P1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;dashed=1;strokeColor=#666666;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="estop3-Y1" value="">
+        <mxCell id="estop3-e9" value="답 없음" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;dashed=1;strokeColor=#666666;exitX=0;exitY=0.5;entryX=0.5;entryY=0;" edge="1" parent="1" source="estop3-B2" target="estop3-U1">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-e38" edge="1" parent="1" source="estop3-Y1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" target="estop3-Y2" value="">
+        <mxCell id="estop3-e10" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="estop3-U1" target="estop3-FU">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-e39" edge="1" parent="1" source="estop3-Y2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" target="estop3-Y3" value="접수됨">
+        <mxCell id="estop3-e11" value="아니오" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=0;exitY=0.5;entryX=0.5;entryY=0;" edge="1" parent="1" source="estop3-D1" target="estop3-E9">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-e40" edge="1" parent="1" source="estop3-Y2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" target="estop3-Y4" value="배정됨">
+        <mxCell id="estop3-e12" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="estop3-E9" target="estop3-F9">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-e41" edge="1" parent="1" source="estop3-Y2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" target="estop3-Y5" value="담는 중">
+        <mxCell id="estop3-e13" value="예" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="estop3-D1" target="estop3-E1">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-e42" edge="1" parent="1" source="estop3-Y2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" target="estop3-Y6" value="운반 중">
+        <mxCell id="estop3-e14" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;entryX=0.289;entryY=0;" edge="1" parent="1" source="estop3-E1" target="estop3-FK">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-e43" edge="1" parent="1" source="estop3-Y3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;entryX=1;entryY=0.5;" target="estop3-S3" value="">
+        <mxCell id="estop3-e15" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=0.078;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="estop3-FK" target="estop3-B3">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-e44" edge="1" parent="1" source="estop3-Y4" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;entryX=1;entryY=0.5;" target="estop3-S3" value="">
+        <mxCell id="estop3-e16" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="estop3-FK" target="estop3-Y1">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-e45" edge="1" parent="1" source="estop3-Y5" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;entryX=1;entryY=0.5;" target="estop3-S3" value="">
+        <mxCell id="estop3-e17" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=0.711;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="estop3-FK" target="estop3-P1">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-e46" edge="1" parent="1" source="estop3-Y6" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;entryX=1;entryY=0.5;" target="estop3-S3" value="">
+        <mxCell id="estop3-e18" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=0.922;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="estop3-FK" target="estop3-H1">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-e47" edge="1" parent="1" source="estop3-S3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" target="estop3-A2" value="">
+        <mxCell id="estop3-e19" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;entryX=0.078;entryY=0;" edge="1" parent="1" source="estop3-B3" target="estop3-JN">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-e48" edge="1" parent="1" source="estop3-A2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" target="estop3-Y7" value="">
+        <mxCell id="estop3-e20" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;entryX=0.711;entryY=0;" edge="1" parent="1" source="estop3-P1" target="estop3-JN">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-e49" edge="1" parent="1" source="estop3-Y7" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" target="estop3-Y8" value="">
+        <mxCell id="estop3-e21" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;entryX=0.922;entryY=0;" edge="1" parent="1" source="estop3-H1" target="estop3-JN">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-c50" parent="1" style="shape=note;size=14;whiteSpace=wrap;html=1;dashed=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=11;align=left;spacingLeft=6;verticalAlign=top;" value="&lt;b&gt;Pode · Phody · Phony 상태가 IDLE이어도&lt;/b&gt; 작업 모드가 PAUSE라 움직이지 않음. 관리자가 재개를 눌러야 RUN" vertex="1">
-          <mxGeometry height="80" width="380" x="2570" y="110" as="geometry" />
+        <mxCell id="estop3-e22" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=0.078;exitY=1;entryX=1;entryY=0.5;" edge="1" parent="1" source="estop3-JN" target="estop3-S2">
+          <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="estop3-r0" parent="1" style="swimlane;startSize=44;html=1;whiteSpace=wrap;fillColor=#eeeeee;swimlaneFillColor=#fcfcfc;fontStyle=1;fontSize=13;" value="팔 PAUSED · [복구] (Q-05 · Q-21 결정, 비상정지와 별개)" vertex="1"><mxGeometry x="2570" y="220" width="520" height="880" as="geometry" /></mxCell>
-        <mxCell id="estop3-r1" parent="1" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" value="팔이 멈춤 조건을 만남&lt;br&gt;(거리 정지 한도 초과 · 스스로 멈춤 · 락 해제)" vertex="1"><mxGeometry x="2610" y="276" width="240" height="72" as="geometry" /></mxCell>
-        <mxCell id="estop3-r2" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" value="팔: ArmState &lt;b&gt;PAUSED&lt;/b&gt;&lt;br&gt;담기 목표 유지 · 운반 건 FILLING 그대로&lt;br&gt;&lt;font style=&quot;font-size:10px&quot;&gt;(팔이 재시작해 목표가 사라져도 [복구] 대기, 이때는 PAUSED가 아님)&lt;/font&gt;" vertex="1"><mxGeometry x="2600" y="366" width="260" height="72" as="geometry" /></mxCell>
-        <mxCell id="estop3-r3" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" value="관리자: &lt;b&gt;[복구]&lt;/b&gt;&lt;br&gt;→ /fleet/resume_arm" vertex="1"><mxGeometry x="2600" y="460" width="260" height="56" as="geometry" /></mxCell>
-        <mxCell id="estop3-r4" parent="1" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;" value="두 팔 락 잠김?" vertex="1"><mxGeometry x="2630" y="546" width="200" height="80" as="geometry" /></mxCell>
-        <mxCell id="estop3-r5" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" value="fleet: 거절 (LOCK_RELEASED)&lt;br&gt;락을 다시 잠근 뒤 [복구]" vertex="1"><mxGeometry x="2915" y="556" width="165" height="60" as="geometry" /></mxCell>
-        <mxCell id="estop3-r6" parent="1" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;" value="담기 목표가&lt;br&gt;살아 있나?" vertex="1"><mxGeometry x="2630" y="656" width="200" height="80" as="geometry" /></mxCell>
-        <mxCell id="estop3-r7" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" value="fleet: 남은 상품으로&lt;br&gt;새 FillBasket&lt;br&gt;(같은 trip_id)" vertex="1"><mxGeometry x="2915" y="666" width="165" height="60" as="geometry" /></mxCell>
-        <mxCell id="estop3-r8" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" value="fleet: 두 팔 /{arm}/set_pause&lt;br&gt;(paused=false)" vertex="1"><mxGeometry x="2600" y="766" width="260" height="56" as="geometry" /></mxCell>
-        <mxCell id="estop3-r9" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" value="팔: see_center 복귀 → 재캡처&lt;br&gt;→ 남은 상품 담기 (같은 담기 목표)" vertex="1"><mxGeometry x="2600" y="852" width="260" height="56" as="geometry" /></mxCell>
-        <mxCell id="estop3-r10" parent="1" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" value="담기 이어 감" vertex="1"><mxGeometry x="2650" y="938" width="160" height="48" as="geometry" /></mxCell>
-        <mxCell id="estop3-r11" edge="1" parent="1" source="estop3-r1" target="estop3-r2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" value=""><mxGeometry relative="1" as="geometry"></mxGeometry></mxCell>
-        <mxCell id="estop3-r12" edge="1" parent="1" source="estop3-r2" target="estop3-r3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" value=""><mxGeometry relative="1" as="geometry"></mxGeometry></mxCell>
-        <mxCell id="estop3-r13" edge="1" parent="1" source="estop3-r3" target="estop3-r4" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" value=""><mxGeometry relative="1" as="geometry"></mxGeometry></mxCell>
-        <mxCell id="estop3-r14" edge="1" parent="1" source="estop3-r4" target="estop3-r5" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" value="아니오"><mxGeometry relative="1" as="geometry"></mxGeometry></mxCell>
-        <mxCell id="estop3-r15" edge="1" parent="1" source="estop3-r5" target="estop3-r3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;;exitX=0.5;exitY=0;entryX=1;entryY=0.5;" value=""><mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="2997" y="488" /></Array></mxGeometry></mxCell>
-        <mxCell id="estop3-r16" edge="1" parent="1" source="estop3-r4" target="estop3-r6" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" value="예"><mxGeometry relative="1" as="geometry"></mxGeometry></mxCell>
-        <mxCell id="estop3-r17" edge="1" parent="1" source="estop3-r6" target="estop3-r7" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" value="아니오&lt;br&gt;(팔 재시작)"><mxGeometry relative="1" as="geometry"></mxGeometry></mxCell>
-        <mxCell id="estop3-r18" edge="1" parent="1" source="estop3-r6" target="estop3-r8" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" value="예"><mxGeometry relative="1" as="geometry"></mxGeometry></mxCell>
-        <mxCell id="estop3-r19" edge="1" parent="1" source="estop3-r8" target="estop3-r9" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" value=""><mxGeometry relative="1" as="geometry"></mxGeometry></mxCell>
-        <mxCell id="estop3-r20" edge="1" parent="1" source="estop3-r9" target="estop3-r10" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" value=""><mxGeometry relative="1" as="geometry"></mxGeometry></mxCell>
-        <mxCell id="estop3-r21" edge="1" parent="1" source="estop3-r7" target="estop3-r10" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;;exitX=0.5;exitY=1;entryX=1;entryY=0.5;" value=""><mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="2997" y="962" /></Array></mxGeometry></mxCell>
-        <mxCell id="estop3-r22" parent="1" style="shape=note;size=14;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=11;align=left;spacingLeft=6;verticalAlign=top;" value="[복구] = /fleet/resume_arm (명세 4.4). 팔도 락이 풀려 있으면 LOCK_RELEASED로 거절. 거리 정지는 팔이 궤적을 다시 계산해 재시도하고, 한도를 넘길 때만 PAUSED" vertex="1"><mxGeometry x="2590" y="1004" width="250" height="86" as="geometry" /></mxCell>
-        <mxCell id="estop3-r23" parent="1" style="shape=note;size=14;whiteSpace=wrap;html=1;dashed=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=11;align=left;spacingLeft=6;verticalAlign=top;" value="정하지 않음: 비상정지 해제 뒤 PAUSED인 팔을 [복구]로 이어 갈지, P-12 &quot;처음부터 다시 담기&quot;로 갈지" vertex="1"><mxGeometry x="2850" y="1004" width="225" height="86" as="geometry" /></mxCell>
-      <mxCell id="version-label" value="v1.5 · 2026-12-08" style="text;html=1;fontSize=12;fontColor=#666666;align=left;verticalAlign=middle;" vertex="1" parent="1"><mxGeometry x="40.0" y="-16.0" width="200" height="24" as="geometry" /></mxCell></root>
+        <mxCell id="estop3-e23" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;entryX=1;entryY=0.5;" edge="1" parent="1" source="estop3-S2" target="estop3-A3">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="estop3-e24" value="SetRunMode(RUN)" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;dashed=1;strokeColor=#666666;exitX=1;exitY=0.75;entryX=0;entryY=0.5;" edge="1" parent="1" source="estop3-A3" target="estop3-Y2">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="estop3-e25" value="주문판 PAUSE → RUN을 받을 때까지" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="estop3-Y1" target="estop3-Y2">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="estop3-e26" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="estop3-A3" target="estop3-A4">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="estop3-e27" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="estop3-A4" target="estop3-A5">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="estop3-e28" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;entryX=0.078;entryY=0;" edge="1" parent="1" source="estop3-A5" target="estop3-J2">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="estop3-e29" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;entryX=0.922;entryY=0;" edge="1" parent="1" source="estop3-Y2" target="estop3-J2">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="estop3-e30" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=0.078;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="estop3-J2" target="estop3-A6">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="estop3-c1" value="&lt;b&gt;해제 뒤 (비상정지 설계 6장)&lt;/b&gt;&lt;br&gt;로봇은 해제 값을 받아도 스스로 움직이지 않습니다. 작업 모드는 PAUSE로 남고 관리자가 [작업 시작]을 눌러야 배정이 다시 시작됩니다.&lt;br&gt;위치는 자동으로 다시 설정하지 않습니다. 손으로 옮긴 Pode는 사람이 위치를 넣고 [다시 투입]합니다." style="shape=note;size=14;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=11;align=left;spacingLeft=6;verticalAlign=top;" vertex="1" parent="1">
+          <mxGeometry x="1690" y="110" width="440" height="95" as="geometry" />
+        </mxCell>
+        <mxCell id="estop3-c2" value="&lt;b&gt;[다시 투입] 조건&lt;/b&gt;&lt;br&gt;HELD(ESTOP) · 되살린 보류가 남은 Pode, 판단 전 묶인 주문이 있는 Pode는 ORDER_STATE로 거절합니다. 보류는 2번 탭의 버튼으로 먼저 끝냅니다. 락이 풀려 있으면 LOCK_RELEASED, 움직이는 중이면 NOT_STOPPED, 그 밖에 준비가 안 됐으면 NOT_READY." style="shape=note;size=14;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=11;align=left;spacingLeft=6;verticalAlign=top;" vertex="1" parent="1">
+          <mxGeometry x="1690" y="225" width="440" height="95" as="geometry" />
+        </mxCell>
+        <mxCell id="estop3-c3" value="&lt;b&gt;stamp 묶음&lt;/b&gt;&lt;br&gt;해제는 화면이 본 그 정지에만 적용됩니다. 해제 요청 사이에 새 정지가 걸리면 stamp가 달라 풀리지 않습니다. 같은 요청을 다시 보내면 처음 답을 그대로 받습니다." style="shape=note;size=14;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=11;align=left;spacingLeft=6;verticalAlign=top;" vertex="1" parent="1">
+          <mxGeometry x="1690" y="335" width="440" height="75" as="geometry" />
+        </mxCell>
+        <mxCell id="estop3-c4" value="&lt;b&gt;7회차에 없는 것&lt;/b&gt;&lt;br&gt;해제 체크리스트 (P-09) · 위치 자동 재설정 (P-10) · 해제 때 운반 건 자동 정리 (P-12: 접수됨으로 되돌림 · 수동 출고 완료)" style="shape=note;size=14;whiteSpace=wrap;html=1;dashed=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=11;align=left;spacingLeft=6;verticalAlign=top;" vertex="1" parent="1">
+          <mxGeometry x="1690" y="430" width="440" height="65" as="geometry" />
+        </mxCell>
+        <mxCell id="estop3-c5" value="&lt;b&gt;기호&lt;/b&gt;&lt;br&gt;굵은 검은 막대: 갈라짐 · 합침 · ◉: 흐름 끝 (거절 · 답 없음)" style="shape=note;size=14;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=11;align=left;spacingLeft=6;verticalAlign=top;" vertex="1" parent="1">
+          <mxGeometry x="1690" y="515" width="440" height="50" as="geometry" />
+        </mxCell>
+      </root>
     </mxGraphModel>
   </diagram>
 </mxfile>
