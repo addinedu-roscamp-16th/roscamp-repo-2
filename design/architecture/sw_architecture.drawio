@@ -314,8 +314,36 @@
             <mxPoint x="690" y="520" as="sourcePoint" />
           </mxGeometry>
         </mxCell>
-        <mxCell id="version-label" parent="1" style="text;html=1;fontSize=12;fontColor=#666666;align=left;verticalAlign=middle;" value="v1.15 · 2026-11-17" vertex="1">
+        <mxCell id="version-label" parent="1" style="text;html=1;fontSize=12;fontColor=#666666;align=left;verticalAlign=middle;" value="v1.16 · 2026-12-21" vertex="1">
           <mxGeometry height="24" width="200" x="15" y="9" as="geometry" />
+        </mxCell>
+        <mxCell id="estop1" parent="uazhDq7piozJ6ez5ISTW-2" style="fontFamily=Noto Sans KR;rounded=1;whiteSpace=wrap;html=1;fillColor=#CFE2F3;strokeColor=#18232E;fontSize=12;verticalAlign=middle;arcSize=8;" value="&lt;b&gt;Emergency Stop Node&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size: 11px;&quot; color=&quot;#566372&quot;&gt;Keeps stop/release state (saved to file), stops FMS and all robots&lt;/font&gt;" vertex="1">
+          <mxGeometry height="90" width="190" x="1040" y="290" as="geometry" />
+        </mxCell>
+        <mxCell id="estop-e1" edge="1" parent="1" source="c6" target="estop1" style="fontFamily=Noto Sans KR;edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#18232E;fontSize=11;labelBackgroundColor=#FFFFFF;endArrow=block;endFill=1;startArrow=block;startFill=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" value="HTTP (stop)">
+          <mxGeometry relative="1" x="-0.25" as="geometry">
+            <Array as="points">
+              <mxPoint x="1150" y="160" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="estop-e2" edge="1" parent="uazhDq7piozJ6ez5ISTW-2" source="estop1" target="c16" style="fontFamily=Noto Sans KR;edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#18232E;fontSize=11;labelBackgroundColor=#FFFFFF;endArrow=block;endFill=1;exitX=0;exitY=0.3;exitDx=0;exitDy=0;entryX=0.75;entryY=1;entryDx=0;entryDy=0;" value="Stop state&lt;br&gt;ROS 2">
+          <mxGeometry relative="1" x="0.55" as="geometry">
+            <mxPoint x="-32" as="offset" />
+            <Array as="points">
+              <mxPoint x="944" y="317" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="estop-e3" edge="1" parent="uazhDq7piozJ6ez5ISTW-2" source="NL5Ee2I9K3RGJrZiAp5z-7" target="estop1" style="fontFamily=Noto Sans KR;edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#18232E;fontSize=11;labelBackgroundColor=#FFFFFF;endArrow=block;endFill=1;startArrow=block;startFill=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0;entryY=0.75;entryDx=0;entryDy=0;" value="Stop state · Release&lt;br&gt;ROS 2">
+          <mxGeometry relative="1" x="0.59" as="geometry">
+            <Array as="points">
+              <mxPoint x="636" y="357.5" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="estop-e4" edge="1" parent="1" source="estop1" target="uazhDq7piozJ6ez5ISTW-4" style="fontFamily=Noto Sans KR;edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#18232E;fontSize=11;labelBackgroundColor=#FFFFFF;endArrow=block;endFill=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.658;entryY=0;entryDx=0;entryDy=0;" value="Stop state ROS 2 (all robots)">
+          <mxGeometry relative="1" as="geometry" />
         </mxCell>
       </root>
     </mxGraphModel>

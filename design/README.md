@@ -8,7 +8,7 @@ IFP(Intelligent Flying Pod) 2팀의 아키텍처 · 다이어그램 원본을 �
 | 문서 | 파일 | 버전 | 작성일 | 이전 파일 이름 |
 |---|---|---|---|---|
 | HW 아키텍처 | [architecture/hw_architecture.drawio](architecture/hw_architecture.drawio) | v1.18 | 2026-11-17 | hw_architecture_r18.drawio |
-| SW 아키텍처 | [architecture/sw_architecture.drawio](architecture/sw_architecture.drawio) | v1.15 | 2026-11-17 | sw_architecture_r15.drawio |
+| SW 아키텍처 | [architecture/sw_architecture.drawio](architecture/sw_architecture.drawio) | v1.16 | 2026-12-21 | sw_architecture_r15.drawio |
 | 상태 · 순서도 · 시퀀스 다이어그램 | [diagrams/IFP_다이어그램.drawio](diagrams/IFP_다이어그램.drawio) | v2.10 | 2026-12-21 | IFP(Intelligent Flying Pod)_다이어그램_r7.drawio |
 | 비상정지 순서도 | [diagrams/비상정지_순서도.drawio](diagrams/비상정지_순서도.drawio) | v1.6 | 2026-12-21 | 비상정지_순서도_r1.drawio |
 | 관리자 페이지 스토리보드 | [diagrams/관리자_스토리보드.drawio](diagrams/관리자_스토리보드.drawio) | v1.6 | 2026-12-21 | - |
