@@ -5,10 +5,10 @@
 /**:
   ros__parameters:
     # ---- 도크와 마커 ----
-    # dock_id와 마커 ID의 짝. 예: ["WORK:1", "OUTBOUND:3"]
+    # dock_id와 마커 ID의 짝. 예: ["WORK:1", "OUTBOUND:1"]
     # 비어 있거나 목록에 없는 dock_id면 ID 1 · 2 · 3 중 가장 정면의 마커를 쓴다(R3).
     # 관제 지도 표(fleet_map_v7 dock_markers)와 같은 짝. 다른 칸 마커로 들어가지 않게 한다
-    dock_markers: ["WORK:1", "OUTBOUND:3", "P-1:2", "P-2:2", "P-3:2"]
+    dock_markers: ["WORK:1", "OUTBOUND:1", "P-1:2", "P-2:2", "P-3:2"]
     marker_length_m: 0.05
 
     # ---- 목표 거리와 허용 오차 ----

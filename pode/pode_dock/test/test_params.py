@@ -13,7 +13,7 @@ def _yaml_params():
 
 # 실물 판 값(팀 79f79e86d). 코드 기본값은 그대로 두고 dock.yaml로만 넘긴다
 SITE_VALUES = {
-    "dock_markers": ["WORK:1", "OUTBOUND:3", "P-1:2", "P-2:2", "P-3:2"],
+    "dock_markers": ["WORK:1", "OUTBOUND:1", "P-1:2", "P-2:2", "P-3:2"],
     "approach_forward_front_m": 0.13,
 }
 
