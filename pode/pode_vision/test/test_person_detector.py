@@ -51,3 +51,21 @@ def test_to_bgr_respects_step_padding():
     img = to_bgr(msg)
     assert img.shape == (2, 2, 3)
     assert img[1, 0].tolist() == [8, 9, 10]
+
+
+def test_merge_boxes_drops_box_inside_another():
+    # 12-22 실물: 같은 인형에 상자 2개(x 시작 같음, 화면 높이 꽉 참)
+    from pode_vision.person_detector import merge_boxes
+    items = [(382, 0, 638, 480, 0.63), (382, 0, 564, 480, 0.59)]
+    kept, dropped = merge_boxes(items)
+    assert kept == [0] and dropped[0][:2] == (1, 0) and dropped[0][2] > 0.99
+    # 덮는 쪽보다 안쪽 상자 conf가 높으면 안쪽 상자가 남는다
+    kept, _ = merge_boxes([(253, 0, 640, 480, 0.51), (253, 0, 509, 480, 0.61)])
+    assert kept == [1]
+    # 따로 떨어진 두 사람은 그대로
+    kept, dropped = merge_boxes([(0, 0, 200, 480, 0.7), (400, 0, 640, 480, 0.6)])
+    assert kept == [0, 1] and not dropped
+    # 조금만 겹치면(작은 상자의 50%) 그대로
+    kept, _ = merge_boxes([(0, 0, 200, 400, 0.7), (100, 0, 300, 400, 0.6)])
+    assert kept == [0, 1]
+    assert merge_boxes([]) == ([], [])

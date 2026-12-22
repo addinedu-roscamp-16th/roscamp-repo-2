@@ -545,6 +545,8 @@ def _association_core_v415():
     SIDE_FOV = 100.0
     MATCH_RADIUS = 0.05
     AMBIGUITY_MARGIN = 0.015
+    SEED_BOX_TOL_M = 0.15   # 12-22 사본: 처음 잡을 때 상자 라이다 거리와 덩어리 거리 차 허용
+    SEED_WIDE_DEG = 10.0    # 12-22 사본: 처음 잡을 때 상자 좌우 바깥 허용 각도(원래 YOLO_MATCH_MARGIN_DEG 3°)
 
 
     def extension_confidence(points, error, continuous, separation):
@@ -835,6 +837,33 @@ def _association_core_v415():
             foreground = math.exp(-max(0.0, depth-nearest)/.12)
             return .45*foreground + .35*support + .20*overlap
 
+        def seed_box_pool(self, scan, clusters, candidates, person):
+            """12-22 사본: 처음 잡기 후보 = 상자 각도 ±SEED_WIDE_DEG 안 · 상자 거리 ±SEED_BOX_TOL_M 안.
+            (후보, nearest) 또는 맞는 덩어리가 없으면 None."""
+            box_m = person['distance_m']
+            info = lambda c: (math.degrees(self.get_cluster_info(c)[0]), self.get_cluster_info(c)[1])
+            lo0, hi0 = person['left_angle']-YOLO_MATCH_MARGIN_DEG, person['right_angle']+YOLO_MATCH_MARGIN_DEG
+            lo, hi = person['left_angle']-SEED_WIDE_DEG, person['right_angle']+SEED_WIDE_DEG
+            fits = lambda c: abs(info(c)[1]-box_m) <= SEED_BOX_TOL_M
+            # 원래 각도(±3°) 안 덩어리는 이미 신원 검사를 거쳤다: 넓힌 부분만 새로 검사한다
+            extra = [c for c in clusters if not lo0 <= info(c)[0] <= hi0 and lo <= info(c)[0] <= hi and fits(c)]
+            pool = list(candidates) + self.identity_candidates(scan, extra, person)
+            near = [c for c in pool if fits(c)]
+            if not near:
+                self.increment('seed_wait')
+                seen = [(round(info(c)[0], 1), round(info(c)[1], 3)) for c in clusters if lo <= info(c)[0] <= hi]
+                self.get_logger().warn(
+                    f'[SEED BOX WAIT] box {box_m:.3f} m [{lo:+.1f}, {hi:+.1f}] deg: no cluster within '
+                    f'{SEED_BOX_TOL_M:.2f} m | clusters (deg, m) {seen}', throttle_duration_sec=.3)
+                return None
+            if [id(c) for c in near] != [id(c) for c in candidates]:
+                self.get_logger().info(
+                    f'[SEED BOX DIST] box {box_m:.3f} m [{lo:+.1f}, {hi:+.1f}] deg: keep '
+                    f'{[(round(info(c)[0], 1), round(info(c)[1], 3)) for c in near]} of '
+                    f'{[(round(info(c)[0], 1), round(info(c)[1], 3)) for c in pool]}', throttle_duration_sec=.3)
+            nearest = min(sorted(p['distance'] for p in c)[len(c)//2] for c in near)
+            return near, nearest
+
         def process_fusion(self, detections, scan_snapshot=None):
             now = time.monotonic()
             with self.data_lock:
@@ -891,6 +920,14 @@ def _association_core_v415():
                     self.seed = None
                     self.challenger = None
                     target = None
+                # 12-22 사본 A 보강: 처음 잡을 때는 상자 각도 ±10° 안, 상자 라이다 거리 ±0.15 m 안의 덩어리만 본다.
+                # 맞는 덩어리가 없으면 잡지 않고 기다린다(뒤쪽 물체를 사람으로 잡지 않게). V424_SEED_BOX_DIST=0이면 원본
+                if (target is None and not established and os.getenv('V424_SEED_BOX_DIST', '1') == '1'
+                        and person.get('distance_m') is not None):
+                    pool = self.seed_box_pool(scan, clusters, candidates, person)
+                    if pool is None:
+                        return
+                    candidates, nearest = pool
                 if target is not None:
                     ranked = sorted(((math.hypot(x-target.x,y-target.y), i, c) for i,c in enumerate(candidates) for x,y in [self.centroid(c)]), key=lambda v:v[0])
                     self.seed = None
@@ -1596,7 +1633,10 @@ def _perception_v415():
                     return None
                 out.append({'left_angle': float(d['left_angle']), 'right_angle': float(d['right_angle']),
                             'height_frac': float(d['height_frac']), 'clipped': bool(d.get('clipped', False)),
-                            'confidence': float(d['confidence']), 'class_name': d['class_name']})
+                            'confidence': float(d['confidence']), 'class_name': d['class_name'],
+                            # 12-22 사본: person_detector가 내는 상자 안 가장 가까운 라이다 거리(없으면 None)
+                            'distance_m': (float(d['distance_m']) if d.get('distance_m') is not None
+                                           and math.isfinite(float(d['distance_m'])) else None)})
             return stamp, out
         except (ValueError, TypeError, KeyError, OverflowError):
             return None
@@ -2596,7 +2636,7 @@ def _finish424():
     evaluate = _side_geometry_v48().evaluate
     RADIUS = _side_geometry_v48().RADIUS
 
-    ANGLE = 60.0
+    ANGLE = 45.0  # 12-22 사본: 원본 60.0. 카메라 시야(약 ±30°) 밖에서 추적을 잃기 전에 완료 문을 통과하게(사용자 결정)
     DIST = .100
     SPEED = .050
     FRONT_GAP = .150
@@ -4537,6 +4577,16 @@ def _planner_v424():
     FreshGate = _recovery_v413().FreshGate
 
     LIVE = os.getenv('AMR_ENABLE_MOTION')=='1' and 'V424_CHANNEL' in os.environ
+    # 12-22 사본: 사람이 완료 문 각도(finish.ANGLE)를 넘은 뒤 추적을 잃으면(카메라 시야 밖으로 나감) 라이다만으로
+    # 10 cm 직진한다. 각도를 넘은 지 LOST_FINISH_WINDOW_S 안이고, 직진 자리 라이다 검사(swept_body · front_gap ·
+    # footprint)를 0.3 s 동안 통과해야 한다. 직진 중 검사(final_tick)는 원본 그대로. V424_LOST_FINISH=0이면 원본 동작
+    LOST_FINISH = os.getenv('V424_LOST_FINISH', '1') == '1'
+    LOST_FINISH_WINDOW_S = 1.5
+    # 12-22 사본: 첫 움직임 허락(can_start) 범위. 원본은 사람이 0.18 ~ 0.50 m, 정면 ±31.8°(cos 0.85) 안일 때만.
+    # dyn_switch가 사람 상자 0.6 m · 옆 0.3 m 안에서 Nav를 먼저 멈추므로 그 범위에서도 출발하게 넓힌다.
+    # V424_START_MAX_M=0.50 V424_START_COS=0.85면 원본
+    START_MAX_M = float(os.getenv('V424_START_MAX_M', '0.60'))
+    START_COS = float(os.getenv('V424_START_COS', '0.50'))
     if base.DRY_RUN != (not LIVE):
         raise RuntimeError("planner mode mismatch")
     StaticPlanner = base.SensorFusion
@@ -4563,6 +4613,8 @@ def _planner_v424():
             self.finish_route = None
             self.confirm_route = None
             self.straight = self.terminal = None
+            self.angle_passed_at = None      # 12-22 완료 문 각도를 마지막으로 넘은 시각
+            self.lost_dwell = finish.Dwell()  # 12-22 추적을 잃은 뒤 라이다 확인 0.3 s
             super().__init__()
             self.channel = socket.socket(fileno=int(os.environ['V424_CHANNEL'])) if LIVE else None
             if LIVE:
@@ -4911,6 +4963,8 @@ def _planner_v424():
                 else:
                     self.crossing.reset()
                     ok, detail = finish.predict(pose, self.dynamic_path, now)
+                    if ok or detail == 'predicted_clearance':
+                        self.angle_passed_at = now   # 12-22 각도는 넘음(틈은 아직일 수 있음)
                 if ok:
                     reason, ttl, scan_ns = self.finish_sensors(now, finish.DIST)
                     if not reason and passing and intrusion(self.footprint_points(),base.ROBOT_LENGTH/2):
@@ -5055,11 +5109,48 @@ def _planner_v424():
                     pass
                 self.send_final(0.,0.,ready)
                 return
+            if LOST_FINISH and self.lost_finish_tick():
+                return
             self.checked_gate = False
             super().process_fusion(detections)
             if not self.checked_gate:
                 self.change_gate.reset()
                 self.dwell.reset()
+
+        def track_lost(self, now):
+            """12-22: qualify의 추적 확인과 같은 기준으로 지금 추적이 없는가."""
+            health = self.health_snapshot
+            data = self.dynamic_data
+            return (self.recovery_hold or not health or not health[0]['valid'] or not 0 <= now-health[1] <= .3
+                    or any(k not in data or not data[k][0].data for k in ('track','valid')))
+
+        def lost_finish_tick(self):
+            """12-22: 완료 문 각도를 넘은 뒤 추적을 잃었으면 라이다만 보고 10 cm 직진으로 넘어간다. 처리했으면 True."""
+            with self.sensor_lock:
+                now = time.monotonic()
+                passed = self.angle_passed_at
+                if (passed is None or now-passed > LOST_FINISH_WINDOW_S or not self.started
+                        or not self.side_active or self.side_aborted or self.person_stop_active
+                        or self.odom is None or not self.track_lost(now)):
+                    self.lost_dwell.reset()
+                    return False
+                reason, ttl, scan_ns = self.finish_sensors(now, finish.DIST)
+                if reason:
+                    self.lost_dwell.reset()
+                    self.get_logger().info(f'[V424 LOST FINISH WAIT] {reason} since_angle={now-passed:.2f}s',
+                                           throttle_duration_sec=.3)
+                    return False
+                self.reason = 'confirming_final_lost'
+                self.publish_cmd(0., 0.)
+                if self.lost_dwell.first is None:
+                    self.get_logger().info(f'[V424 LOST FINISH] track lost {now-passed:.2f}s after angle gate; '
+                                           f'lidar-only confirm')
+                if self.lost_dwell.update(now, scan_ns, scan_ns):
+                    self.finish_route = 'SIDE_LOST'
+                    self.straight = finish.Straight(self.odom[:3], self.odom_ns, now)
+                    self.avoid_state = 'FINAL_FORWARD'
+                    self.get_logger().info(f'[V424 FINAL_FORWARD] route=SIDE_LOST target={finish.DIST:.3f} m')
+                return True
 
         def can_start(self):
             hs=self.health_snapshot
@@ -5071,7 +5162,7 @@ def _planner_v424():
             dx,dy=p[0]-x,p[1]-y
             distance=math.hypot(dx,dy)
             self.start_distance=distance
-            return (.18<=distance<=.50 and dx*math.cos(h)+dy*math.sin(h)>.85*distance
+            return (.18<=distance<=START_MAX_M and dx*math.cos(h)+dy*math.sin(h)>START_COS*distance
                     and self.sensors_ready() and self.footprint_points() is not None)
 
         def control_obstacle(self,angle,distance):

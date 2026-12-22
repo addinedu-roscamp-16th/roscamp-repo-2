@@ -9,7 +9,8 @@ version: 2.1
 # ---- 변경 이력 (IR-02: 바꾼 구역) ----
 # 2.1 (2026-12-18): Pode 사람 정지 토픽 person_stop(PC 사람 감지 → 바퀴 선택기), 도킹 속도 토픽 cmd_vel_dock(선택기 DOCK 입력),
 #   바퀴 소스 상태 토픽 drive_source_state(선택기 → RViz 표시, 12-21),
-#   사람 상자 토픽 person_detections(PC 사람 감지 → 동적 회피 pode_dyn_avoid, 12-21) 추가.
+#   사람 상자 토픽 person_detections(PC 사람 감지 → 동적 회피 pode_dyn_avoid, 12-21),
+#   회피 종류 토픽 avoid_impl(PC 동적 회피 전환 노드 → RViz 표시 · Pode FSM(12-22 사람 회피 실패 구분), 12-21) 추가.
 # 2.0 (2026-12-15): Pode 회피 후보·상태, FSM 제어 서비스, 바퀴 선택기 입력·출력 토픽 추가.
 # 1.9 (2026-12-11): 사유 코드 표 event에 C-09a 알림 코드 7개(SWAP_FAILED · FILL_FAILED · ROBOT_ISOLATED · ARM_STATE_LOST · COMM_LOST ·
 #   ARM_ERROR · ROBOT_MODE_MISMATCH)와 RECOVERY_BLOCKED(재시작 · 모드 전환 복구가 막혀 배정이 닫힘, ERROR, C-01), 새 묶음
@@ -90,7 +91,8 @@ topics:
   - {key: cmd_vel_dock, name: "/{pode}/cmd_vel_dock", type: geometry_msgs/msg/Twist, qos: CONTROL, real_only: true}
   - {key: person_stop, name: "/{pode}/person_stop", type: std_msgs/msg/Bool, qos: CONTROL, real_only: true}
   - {key: drive_source_state, name: "/{pode}/drive_source_state", type: std_msgs/msg/String, qos: LATCHED, real_only: true}
-  - {key: person_detections, name: "/{pode}/person_detections", type: std_msgs/msg/String, qos: STATE, real_only: true}
+  - {key: person_detections, name: "/{pode}/person_detections", type: std_msgs/msg/String, qos: CONTROL, real_only: true}
+  - {key: avoid_impl, name: "/{pode}/avoid_impl", type: std_msgs/msg/String, qos: LATCHED, real_only: true}
   - {key: cmd_vel, name: "/{pode}/cmd_vel", type: geometry_msgs/msg/Twist, qos: CONTROL, real_only: true}
   - {key: robot_state, name: "/{pode}/state", type: fleet_interfaces/msg/RobotState, qos: STATE}
   - {key: move_plan, name: "/{pode}/move_plan", type: fleet_interfaces/msg/MovePlan, qos: EVENT, not_in_fake: true}

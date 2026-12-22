@@ -16,6 +16,7 @@
 #   예: REAL_UI=1 REAL_ARMS=1 ROBOT=0 tools/real_pode/run_all.sh pode1
 # 회피(12-21 사본 시험): AVOID_IMPL=dyn이면 사람 인형은 v4.24 동적 회피, 그 밖은 지금 회피(avoid · person 탭).
 #   person 탭의 사람 정지(0.23 m)는 꺼진다. 기본(static)은 지금과 같다
+# PERSON_SHOW=1이면 person 탭이 확인용 카메라 창(YOLO 상자)을 띄운다(12-22)
 set -u
 cd "$(dirname "$(readlink -f "$0")")" || exit 1
 ns=${1:-}
@@ -55,7 +56,7 @@ fi
 dir=$HOME/.cache/pode_run_all/$ns
 mkdir -p "$dir" || exit 1
 {
-  printf "repo='%s'; host='%s'; ns='%s'; ds='%s'; old_log='%s'; export AVOID_IMPL='%s'\n" "$repo" "$host" "$ns" "$ds" "$old_log" "$avoid_impl"
+  printf "repo='%s'; host='%s'; ns='%s'; ds='%s'; old_log='%s'; export AVOID_IMPL='%s' PERSON_SHOW='%s'\n" "$repo" "$host" "$ns" "$ds" "$old_log" "$avoid_impl" "${PERSON_SHOW:-0}"
   cat <<'COMMON'
 env_pc() { cd "$repo" && export DISCOVERY_SERVER=$ds NAV2FLEET_WS_SETUP="$repo/install/setup.bash"; }
 wait_ready() {

@@ -10,7 +10,11 @@ FSM에는 지금 회피와 같은 이름(`avoidance/control` · `avoidance/state
   (가) v4.24 충돌 예측(`dyn/human_tracking/collision_risk`)이 2 s 안 충돌(COLLISION)
   (나) 정적 회피가 낸 후보(경로 위 새 물체)가 사람 상자(`person_detections`)와 맞음
        (상자 좌우 ±3° 안, 라이다 거리 차 0.15 m 안, 0.5 s 안의 인식)
+  (다) 12-22 앞쪽 사람(카메라 상자만): 사람 상자의 라이다 거리 0.6 m 안, 상자 안쪽 끝의 옆 거리 0.3 m 안이
+       최근 0.5 s의 상자 3장 중 2장 이상. v4.24 추적을 기다리지 않고 후보를 내 FSM이 Nav부터 멈추게 한다
+       (사람이 보이면 먼저 정지 → v4.24가 선 채로 사람을 잡고 회피, 사용자 결정). 지나갔는지는 따로 판정하지 않는다
 그 밖에는 정적. 회피 하나(PREPARE ~ STOP) 동안은 고른 쪽을 바꾸지 않는다.
+(가) · (다)로 고른 선택이 살아 있는 동안 정적 후보는 선택을 덮어쓰지 않고 FSM에도 넘기지 않는다.
 
     ros2 run pode_dyn_avoid dyn_switch --ros-args -r __ns:=/pode1 -r /tf:=/pode1/tf -r /tf_static:=/pode1/tf_static
 """
@@ -33,7 +37,7 @@ from nav_msgs.msg import Odometry
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from rclpy.time import Time
 from std_msgs.msg import String
 from tf2_ros import Buffer, TransformException, TransformListener
@@ -51,6 +55,10 @@ FORWARD_TIMEOUT_S = 2.0      # 정적 회피 서비스 답
 RESTART_DELAY_S = 2.0
 CANDIDATE_PERIOD_S = 0.2
 STOPPED_V, STOPPED_W = 0.005, 0.02
+EARLY_DIST_M = 0.6           # 12-22 (다) 앞쪽 사람: 상자의 라이다 거리가 이 안이면(사용자 결정 0.6 m)
+EARLY_LATERAL_M = 0.3        # 상자 안쪽 끝의 진행 방향 옆 거리(사용자 결정 0.3 m)
+EARLY_WINDOW_S = 0.5         # 최근 이 시간의 상자 프레임 중
+EARLY_FRAMES, EARLY_HITS = 3, 2   # 마지막 3장 중 2장 이상 맞으면(상자 깜빡임에도 걸리게)
 ODOM_FRESH_S = 0.3
 FINAL = ('DONE', 'FAILED')
 
@@ -76,6 +84,29 @@ def person_matches(bearing_deg, distance, detections,
         if dist is None or abs(float(dist) - distance) <= dist_tol:
             return True
     return False
+
+
+def ahead_box(detections, max_dist=EARLY_DIST_M, max_lateral=EARLY_LATERAL_M):
+    """12-22 (다): 앞쪽 가까운 사람 상자 하나(가장 가까운 것). 없으면 None.
+    상자의 라이다 거리가 max_dist 안이고, 상자 안쪽 끝(정면에 가까운 쪽)의 옆 거리가 max_lateral 안.
+    돌려주는 값: (가운데 각도[도, 오른쪽 양수], 거리, 안쪽 끝 옆 거리)."""
+    best = None
+    for d in detections:
+        if str(d.get('class_name', '')).strip().lower() != 'person' or d.get('distance_m') is None:
+            continue
+        dist = float(d['distance_m'])
+        lo, hi = float(d['left_angle']), float(d['right_angle'])
+        inner = 0.0 if lo <= 0.0 <= hi else min(abs(lo), abs(hi))
+        lateral = dist * math.sin(math.radians(inner))
+        if dist <= max_dist and lateral <= max_lateral and (best is None or dist < best[1]):
+            best = ((lo + hi) / 2.0, dist, lateral)
+    return best
+
+
+def spot_at(pose, bearing_deg, dist):
+    """로봇 자세에서 각도(오른쪽 양수) · 거리에 있는 지도 위 점."""
+    yaw = pose[2] - math.radians(bearing_deg)
+    return pose[0] + dist * math.cos(yaw), pose[1] + dist * math.sin(yaw)
 
 
 def parse_risk(text):
@@ -133,6 +164,10 @@ class DynSwitch(Node):
         self.cand_pub = self.create_publisher(AvoidanceCandidate, 'avoidance/candidate', 5)
         self.state_pub = self.create_publisher(AvoidanceState, 'avoidance/state', 5)
         self.cmd_pub = self.create_publisher(Twist, 'cmd_vel_avoid', 10)
+        # 12-21 RViz 표시용: 지금 회피가 정적(STATIC)인지 동적(DYN)인지, 회피가 없으면 NONE (contract LATCHED)
+        self.impl_pub = self.create_publisher(String, 'avoid_impl', QoSProfile(
+            depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+        self.impl_sent = (None, 0.0)
         self.create_subscription(AvoidanceCandidate, 'avoid_static/candidate', self.on_static_candidate, 5)
         self.create_subscription(AvoidanceState, 'avoid_static/state', self.on_static_state, 5)
         self.create_subscription(Twist, 'avoid_static/cmd_vel_avoid', self.on_static_cmd, 10)
@@ -156,6 +191,8 @@ class DynSwitch(Node):
         self.person_odom = None       # (받은 시각, x, y)
         self.speed = None             # (|v|, |w|, 받은 시각)
         self.last_candidate_at = 0.0
+        self.early_frames = []        # 12-22 (다) 최근 상자 프레임 [(받은 시각, 앞쪽 상자 또는 None)]
+        self.basis_logged_at = 0.0
         self.prepared_at = 0.0
         self.proc = None
         self.proc_events = {}         # 사건 이름 → 마지막 시각
@@ -174,7 +211,12 @@ class DynSwitch(Node):
             data = json.loads(msg.data)
             self.detections = (time.monotonic(), list(data['detections']))
         except (ValueError, TypeError, KeyError):
-            pass
+            return
+        try:
+            hit = ahead_box(self.detections[1])
+        except (ValueError, TypeError, KeyError):
+            hit = None
+        self.early_frames = (self.early_frames + [(self.detections[0], hit)])[-EARLY_FRAMES:]
 
     def on_risk(self, msg):
         hit, ttc = parse_risk(msg.data)
@@ -239,6 +281,10 @@ class DynSwitch(Node):
             'V424_TOPICS': ' '.join(f'{k}={v}' for k, v in v424_topics(self.ns).items()),
             'V424_ROS_ARGS': f'--ros-args -r /tf:=/{self.ns}/tf -r /tf_static:=/{self.ns}/tf_static',
         })
+        # 12-21 실물: 디스커버리 서버 망에서는 super client여야 다른 노드의 구독자 · 발행자 수가 보인다
+        # (v4.24는 시작 때 바퀴 토픽 구독자가 정확히 1개인지 센다. 안 보이면 매번 시작을 거부함)
+        if env.get('ROS_DISCOVERY_SERVER'):
+            env['ROS_SUPER_CLIENT'] = 'TRUE'
         self.proc_events = {}
         self.proc = subprocess.Popen(
             [sys.executable, '-u', self.script], env=env, stdin=subprocess.PIPE,
@@ -290,14 +336,26 @@ class DynSwitch(Node):
             return []
         return d[1]
 
+    def person_choice_held(self, now):
+        """12-22: (가) · (다)로 고른 사람 선택이 살아 있는가(정적 후보가 덮어쓰지 않게)."""
+        c = self.choice
+        return c is not None and c[0] == 'dyn' and c[2] != 'PERSON' and now - c[1] <= CHOICE_KEEP_S
+
     def on_static_candidate(self, msg):
         with self.lock:
+            if self.active is None and msg.detected and self.person_choice_held(time.monotonic()):
+                self.get_logger().info(
+                    f'[AVOID MUX] static candidate held: person choice {self.choice[2]}',
+                    throttle_duration_sec=1.0)
+                return
             if self.active is None and msg.detected:
                 pose = self.pose()
                 person = False
+                boxes = self.recent_detections()
                 if pose is not None:
                     bearing, dist = bearing_to(pose, (msg.obstacle_map.x, msg.obstacle_map.y))
-                    person = person_matches(bearing, dist, self.recent_detections())
+                    person = person_matches(bearing, dist, boxes)
+                self.log_basis(msg, pose, boxes, person)
                 if person and not self.dyn_alive():
                     self.get_logger().warn('[AVOID MUX] person on the path but v4.24 is not running: static',
                                            throttle_duration_sec=2.0)
@@ -306,11 +364,57 @@ class DynSwitch(Node):
         # 회피 중에도 그대로 넘긴다(FSM이 회피 중에는 무시). 정적 회피는 STARTED면 스스로 내지 않는다
         self.cand_pub.publish(msg)
 
+    def log_basis(self, msg, pose, boxes, person):
+        """12-21: 정적 후보마다 사람으로 볼지 판단한 근거(1 s에 한 번). 왜 안 맞았는지 로그로 본다."""
+        now = time.monotonic()
+        if now - self.basis_logged_at < 1.0:
+            return
+        self.basis_logged_at = now
+        d = self.detections
+        age = f'{now - d[0]:.2f}s' if d is not None else 'none'
+        if pose is None:
+            spot = 'no map->base_footprint TF'
+        else:
+            b, r = bearing_to(pose, (msg.obstacle_map.x, msg.obstacle_map.y))
+            spot = (f'obstacle ({msg.obstacle_map.x:.2f}, {msg.obstacle_map.y:.2f}) '
+                    f'bearing {b:+.1f} deg dist {r:.2f} m gap {msg.body_gap_m:.2f} m')
+        people = [x for x in boxes if str(x.get('class_name', '')).strip().lower() == 'person']
+        shown = ', '.join(
+            f"[{float(x['left_angle']):+.1f}..{float(x['right_angle']):+.1f} deg "
+            f"dist {x['distance_m'] if x.get('distance_m') is None else round(float(x['distance_m']), 2)} "
+            f"conf {float(x.get('confidence', 0)):.2f}]" for x in people) or 'none'
+        self.get_logger().info(
+            f'[AVOID MUX BASIS] {"PERSON" if person else "OBJECT"} | {spot} | person boxes {len(people)} '
+            f'(last boxes {age} ago, fresh <= {DETECTION_FRESH_S:.1f}s): {shown} | '
+            f'match +-{MATCH_MARGIN_DEG:.0f} deg, dist +-{MATCH_DIST_M:.2f} m | v4.24 '
+            f'{"ready" if self.dyn_ready() else "alive" if self.dyn_alive() else "down"}')
+
     def set_choice(self, kind, why):
         old = self.choice
         self.choice = (kind, time.monotonic(), why)
         if old is None or old[0] != kind or old[2] != why or time.monotonic() - old[1] > CHOICE_KEEP_S:
             self.get_logger().info(f'[AVOID MUX] {why} -> {kind}')
+
+    def early_candidate(self, now):
+        """12-22 (다) 최근 상자 3장 중 2장 이상에 앞쪽 사람(0.6 m · 옆 0.3 m 안)이 있으면 후보를 낸다.
+        True면 후보를 냈거나 낼 차례를 기다리는 중((가)는 건너뜀)."""
+        frames = [f for f in self.early_frames if now - f[0] <= EARLY_WINDOW_S]
+        hits = [f[1] for f in frames if f[1] is not None]
+        if len(hits) < EARLY_HITS or not self.dyn_alive():
+            return False
+        pose = self.pose()
+        if pose is None:
+            return False
+        bearing, dist, lateral = hits[-1]
+        spot = spot_at(pose, bearing, dist)
+        if now - self.last_candidate_at >= CANDIDATE_PERIOD_S:
+            self.get_logger().info(
+                f'[AVOID MUX BASIS] EARLY | person box bearing {bearing:+.1f} deg dist {dist:.2f} m '
+                f'inner lateral {lateral:.2f} m -> ({spot[0]:.2f}, {spot[1]:.2f}) | hits {len(hits)}/{len(frames)} '
+                f'frames in {EARLY_WINDOW_S:.1f}s | limit dist {EARLY_DIST_M:.2f} m lateral {EARLY_LATERAL_M:.2f} m',
+                throttle_duration_sec=1.0)
+            self.publish_person_candidate(now, spot, pose, 'EARLY')
+        return True
 
     def dyn_candidate(self, now):
         """(가) v4.24 충돌 예측이 2 s 안 충돌이면 사람 자리를 후보로 낸다."""
@@ -322,6 +426,13 @@ class DynSwitch(Node):
         pose = self.pose()
         if spot is None or pose is None:
             return
+        self.publish_person_candidate(now, spot, pose, f'COLLISION ttc={r[2]}')
+        self.get_logger().info(
+            f'[AVOID MUX BASIS] COLLISION ttc {r[2]} | person ({spot[0]:.2f}, {spot[1]:.2f}) '
+            f'dist {math.hypot(spot[0] - pose[0], spot[1] - pose[1]):.2f} m', throttle_duration_sec=1.0)
+
+    def publish_person_candidate(self, now, spot, pose, why):
+        """사람 자리(지도)를 회피 후보로 내고 동적을 고른다((가) · (다) 공통)."""
         self.last_candidate_at = now
         msg = AvoidanceCandidate()
         msg.robot_id = self.ns
@@ -330,15 +441,23 @@ class DynSwitch(Node):
         msg.obstacle_map.x, msg.obstacle_map.y = spot
         msg.body_gap_m = max(0.0, math.hypot(spot[0] - pose[0], spot[1] - pose[1]) - ROBOT_RADIUS)
         msg.stamp = self.get_clock().now().to_msg()
-        self.set_choice('dyn', f'COLLISION ttc={r[2]}')
+        self.set_choice('dyn', why)
         self.cand_pub.publish(msg)
 
     # ---------- 주기 ----------
+    def publish_impl(self, now):
+        value = {'dyn': 'DYN', 'static': 'STATIC'}.get(self.active, 'NONE')
+        if value != self.impl_sent[0] or now - self.impl_sent[1] >= 1.0:
+            self.impl_pub.publish(String(data=value))
+            self.impl_sent = (value, now)
+
     def tick(self):
         now = time.monotonic()
+        self.publish_impl(now)
         with self.lock:
             if self.active is None:
-                self.dyn_candidate(now)
+                if not self.early_candidate(now):
+                    self.dyn_candidate(now)
                 if (self.proc is None or self.proc.poll() is not None) and now >= self.restart_at:
                     self.start_proc()
             elif self.active == 'dyn' and self.dyn_state == 'READY' and now - self.prepared_at > PREPARED_LIMIT_S:
@@ -403,6 +522,7 @@ class DynSwitch(Node):
             if self.active is not None:
                 response.reason = 'BUSY'
                 return response
+            self.early_frames = []
             c = self.choice
             kind = c[0] if c is not None and time.monotonic() - c[1] <= CHOICE_KEEP_S else 'static'
             if kind == 'dyn' and not self.dyn_alive():

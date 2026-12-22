@@ -5,9 +5,11 @@
 
 - 받는 것: /<ns>/drive_source_state (선택기 drive_selector, contract LATCHED, std_msgs/String)
   값: STOP · NAV · AVOID · DOCK · PERSON_STOP
+- 받는 것(12-21, AVOID_IMPL=dyn일 때만 있음): /<ns>/avoid_impl (dyn_switch, LATCHED) DYN · STATIC · NONE.
+  AVOID인데 DYN이면 "AVOID · 사람 회피"(보라)로 따로 보인다. 없으면 지금처럼 AVOID(주황).
 - 내는 것: /<ns>/drive_source_panel (sensor_msgs/Image, rgb8). 글씨를 PIL로 그린 그림이라
   RViz 기본 Image 표시로 보인다(추가 설치 없음). 지도 · 로봇 화면 위에는 겹치지 않는다.
-  배경색: NAV 초록 · AVOID 주황 · DOCK 파랑 · PERSON STOP 빨강 · STOP 회색.
+  배경색: NAV 초록 · AVOID 주황 · 사람 회피(동적) 보라 · DOCK 파랑 · PERSON STOP 빨강 · STOP 회색.
   AVOID · DOCK · PERSON STOP은 둘째 줄에 그 상태로 지낸 시간.
 - 3 s 넘게 소식이 없으면 어두운 회색 "NO STATE"(선택기가 죽었거나 옛 코드).
 - 바뀔 때와 1 s마다 보낸다(PC 안에서만 오간다).
@@ -30,6 +32,7 @@ W, H = 620, 150
 LOOK = {
     "NAV": ("NAV · 주행", (34, 150, 70), False),
     "AVOID": ("AVOID · 장애물 회피", (230, 120, 0), True),
+    "AVOID_DYN": ("AVOID · 사람 회피", (140, 60, 200), True),
     "DOCK": ("DOCK · 정밀 도킹", (40, 100, 220), True),
     "PERSON_STOP": ("PERSON STOP · 사람 정지", (210, 30, 40), True),
     "STOP": ("STOP · 정지", (110, 110, 110), False),
@@ -52,8 +55,10 @@ class DriveSourcePanel(Node):
         latched = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
                              durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.value, self.at, self.since = None, None, None
+        self.impl = "NONE"
         self.big, self.small = font(44), font(32)
         self.create_subscription(String, f"/{ns}/drive_source_state", self._on_state, latched)
+        self.create_subscription(String, f"/{ns}/avoid_impl", self._on_impl, latched)
         self.pub = self.create_publisher(Image, f"/{ns}/drive_source_panel", 10)
         self.create_timer(1.0, self._draw)
         self.get_logger().info(f"drive_source_marker: /{ns}/drive_source_state -> /{ns}/drive_source_panel")
@@ -66,12 +71,18 @@ class DriveSourcePanel(Node):
             self._draw()
         self.at = now
 
+    def _on_impl(self, msg):
+        if msg.data != self.impl:
+            self.impl = msg.data
+            self._draw()
+
     def _draw(self):
         now = time.monotonic()
         if self.at is None or now - self.at > STALE_S:
             title, rgb, timed = "NO STATE", (60, 60, 60), False
         else:
-            title, rgb, timed = LOOK.get(self.value, (str(self.value), (80, 80, 80), False))
+            key = "AVOID_DYN" if self.value == "AVOID" and self.impl == "DYN" else self.value
+            title, rgb, timed = LOOK.get(key, (str(self.value), (80, 80, 80), False))
         img = Pil.new("RGB", (W, H), rgb)
         d = ImageDraw.Draw(img)
         y = 22 if timed else 46

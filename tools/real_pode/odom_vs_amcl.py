@@ -11,6 +11,8 @@
 - NAV나 DOCK으로 돌아오면 한 판이 끝나고 한 줄을 남긴다(터미널 + logs/odom_vs_amcl_<ns>_*.log):
   [ODOM VS AMCL] odom 0.42 m, amcl 1.31 m, 끝점 차이 0.89 m, 방향 차이 3.1°, 가장 컸던 차이 0.95 m
 - 선은 다음 회피가 시작될 때 지우고 새로 그린다. /<ns>/odom_vs_amcl (MarkerArray, 틀 map)
+- 12-22: 사람 회피(동적, /<ns>/avoid_impl이 DYN)면 색을 바꾼다: 분홍 = odom만, 보라 = AMCL
+  (RViz 상태 패널의 "사람 회피" 보라와 같은 색). 로그 줄 앞에 [사람 회피] · [장애물 회피]를 붙인다.
 """
 import math
 import sys
@@ -31,6 +33,8 @@ from visualization_msgs.msg import Marker, MarkerArray
 LOGS = Path(__file__).resolve().parent / "logs"
 STEP_M = 0.005          # 이보다 적게 움직이면 선에 점을 더하지 않는다
 ENDS = ("NAV", "DOCK")  # 이 소스로 돌아오면 한 판 끝(중간의 STOP · PERSON_STOP은 이어 간다)
+COLORS = {False: (("odom", (1.0, 0.2, 0.2)), ("amcl", (0.2, 0.9, 0.2))),    # 장애물 회피: 빨강 · 초록
+          True: (("odom", (1.0, 0.45, 0.8)), ("amcl", (0.55, 0.24, 0.78)))}  # 12-22 사람 회피: 분홍 · 보라
 
 
 def yaw_of(q):
@@ -66,6 +70,9 @@ class OdomVsAmcl(Node):
                              durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.create_subscription(String, f"/{ns}/drive_source_state", self._on_source, latched)
         self.create_subscription(Odometry, f"/{ns}/odom", self._on_odom, qos_profile_sensor_data)
+        # 12-22 dyn_switch(AVOID_IMPL=dyn)가 낼 때만 있다. 없으면 늘 장애물 회피 색
+        self.create_subscription(String, f"/{ns}/avoid_impl", self._on_impl, latched)
+        self.impl = "NONE"
         self.pub = self.create_publisher(MarkerArray, f"/{ns}/odom_vs_amcl", 10)
         self.odom = None                     # 최근 odom 자세 (x, y, yaw)
         self.source = None
@@ -80,6 +87,11 @@ class OdomVsAmcl(Node):
     def _on_odom(self, msg):
         p, q = msg.pose.pose.position, msg.pose.pose.orientation
         self.odom = (p.x, p.y, yaw_of(q))
+
+    def _on_impl(self, msg):
+        self.impl = msg.data
+        if self.run is not None and msg.data == "DYN":
+            self.run["person"] = True        # 회피 도중 DYN으로 알려 와도 사람 회피로 본다
 
     def _map_pose(self):
         try:
@@ -105,7 +117,7 @@ class OdomVsAmcl(Node):
             self.get_logger().warn("AVOID started but map TF or odom is missing: not compared")
             return
         self.run = {"anchor_map": here, "anchor_odom": self.odom, "odom": [here], "amcl": [here],
-                    "max_gap": 0.0, "since": time.monotonic()}
+                    "max_gap": 0.0, "since": time.monotonic(), "person": self.impl == "DYN"}
         self.last = None
         self.get_logger().info(f"[ODOM VS AMCL] start at map ({here[0]:.3f}, {here[1]:.3f}, "
                                f"{math.degrees(here[2]):.1f} deg)")
@@ -114,7 +126,8 @@ class OdomVsAmcl(Node):
         r, self.run = self.run, None
         self._sample(r)
         o, a = r["odom"][-1], r["amcl"][-1]
-        line = (f"[ODOM VS AMCL] {time.strftime('%H:%M:%S')} {time.monotonic() - r['since']:.0f} s, "
+        kind = "[사람 회피]" if r.get("person") else "[장애물 회피]"
+        line = (f"[ODOM VS AMCL] {kind} {time.strftime('%H:%M:%S')} {time.monotonic() - r['since']:.0f} s, "
                 f"odom {length(r['odom']):.2f} m, amcl {length(r['amcl']):.2f} m, "
                 f"끝점 차이 {math.dist(o[:2], a[:2]):.2f} m, "
                 f"방향 차이 {math.degrees(wrap(a[2] - o[2])):.1f}°, 가장 컸던 차이 {r['max_gap']:.2f} m")
@@ -145,7 +158,7 @@ class OdomVsAmcl(Node):
             clear.action = Marker.DELETEALL
             out.markers.append(clear)
         else:
-            for i, (key, rgb) in enumerate((("odom", (1.0, 0.2, 0.2)), ("amcl", (0.2, 0.9, 0.2)))):
+            for i, (key, rgb) in enumerate(COLORS[bool(r.get("person"))]):
                 m = Marker()
                 m.header.frame_id = "map"
                 m.ns, m.id = "odom_vs_amcl", i

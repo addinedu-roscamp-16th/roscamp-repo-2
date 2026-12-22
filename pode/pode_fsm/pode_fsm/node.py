@@ -30,7 +30,7 @@ from rclpy.qos import (
 )
 from rclpy.time import Time
 from sensor_msgs.msg import BatteryState
-from std_msgs.msg import Float32, Header
+from std_msgs.msg import Float32, Header, String
 from std_srvs.srv import Trigger
 from tf2_msgs.msg import TFMessage
 from tf2_ros import Buffer, TransformException, TransformListener
@@ -142,6 +142,9 @@ class PodeFsmNode(Node):
         declare("battery_type", "BatteryState")
         declare("avoidance_switch", False)
         declare("avoidance_timeout_s", 150.0)
+        # 12-22: 사람 회피(PC v4.24, avoid_impl=DYN)가 실패해도 "실패한 자리 0.3 m 안 회피 안 받음"을 걸지 않는다.
+        # false면 원래대로 건다. 돌아가는 중에도 바꿀 수 있다(ros2 param set /pode1/pode_fsm ...)
+        declare("avoidance_person_fail_free", True)
         declare("state_rate_hz", 5.0)
         declare("control_rate_hz", 20.0)
         declare("pose_timeout_s", 1.0)
@@ -214,6 +217,7 @@ class PodeFsmNode(Node):
         # 12-16 재발동 방지: 회피가 실패한 목적지와 자리. 같은 목적지로 가는 동안 그 자리 0.3 m 안에서는
         # 회피 후보를 받지 않는다(관제 재시도는 같은 목적지의 새 goal이라 목적지로 가른다)
         self._avoid_failed = None
+        self._avoid_impl = "NONE"   # 12-22 PC 회피 전환 노드가 알리는 지금 회피 종류(DYN/STATIC/NONE)
         self._avoid_enabled = bool(get("avoidance_switch").value) and not no_motion
         self._avoid_timeout_s = float(get("avoidance_timeout_s").value)
         if self._avoid_timeout_s <= 0:
@@ -233,6 +237,13 @@ class PodeFsmNode(Node):
                 contract.name("avoidance_state", pode=self.robot_id),
                 self._on_avoid_state, to_ros_qos(contract.qos("avoidance_state")),
                 callback_group=group)
+            try:
+                self.create_subscription(String, contract.name("avoid_impl", pode=self.robot_id),
+                    self._on_avoid_impl, to_ros_qos(contract.qos("avoid_impl")),
+                    callback_group=group)
+            except KeyError:
+                # 옛 contract에는 avoid_impl이 없다: 사람 회피를 가를 수 없으니 실패 규칙은 원래대로 건다
+                self.get_logger().warn("contract has no avoid_impl: person avoidance failure is treated as before")
 
         # ---- TF, 발행자, 구독자 만들기 ----
         self._tf = Buffer()
@@ -536,6 +547,12 @@ class PodeFsmNode(Node):
                 f'avoidance candidate ignored: {reason} (state {self._fsm.state()})')
             self._avoid_ignored_at = now
 
+    def _on_avoid_impl(self, msg):
+        with self._lock:
+            self._avoid_impl = msg.data
+            if self._avoid is not None and msg.data == "DYN":
+                self._avoid["person"] = True   # 이 회피 회차는 사람 회피(v4.24)였다
+
     def _on_avoid_state(self, msg):
         with self._lock:
             episode = self._avoid
@@ -628,7 +645,10 @@ class PodeFsmNode(Node):
                 self._run(self._fsm._end_active('NAV_ABORTED', stop=True))
             if episode.get('outcome') == 'FAILED':
                 pose = self._pose()
-                if pose is not None:
+                if episode.get('person') and bool(self.get_parameter("avoidance_person_fail_free").value):
+                    self.get_logger().info(
+                        "person avoidance failed: no retry block (avoidance_person_fail_free=true)")
+                elif pose is not None:
                     self._avoid_failed = (tuple(episode['goal'].target[:2]), tuple(pose[:2]))
                     self.get_logger().info(
                         f"avoidance failed at ({pose[0]:.2f}, {pose[1]:.2f}): no retry for this "
