@@ -3,6 +3,119 @@
 2026-11-10(free-floor 시절) 실물 시험의 묶음을 지금 패키지에 맞춰 옮긴 것이다. ROS 패키지가 아니라
 그냥 폴더다. 로봇에서는 `~/nav2fleet_real/`에 두고, 패키지는 `~/nav2fleet_ws`에서 빌드한다.
 
+## 협동 시험: 진짜 관제 + Pode 한 대 (정적 회피 + 사람 정지, 2026-12-22)
+
+브랜치 `feat/pode-avoidance-gazebo-integration-1215`. 로봇 3대 중 **pode1 한 대**만 쓴다.
+가짜 관제(시나리오 주문 · 브리지 대역 · 가짜 팔)는 쓰지 않고, 주문 · 운영은 다른 PC의 진짜 웹 · 브리지 · central,
+팔은 진짜 Phody · Phony에서 받는다(`REAL_UI=1 REAL_ARMS=1`). 회피는 **정적 회피(`lidar_avoidance`)만**, 사람은
+**보면 멈추기만** 한다(`person_pc.sh`의 사람 정지, 라이다 0.23 m). 동적 회피(`AVOID_IMPL=dyn`)는 켜지 않는다.
+
+### 어디서 무엇이 도나
+
+| 곳 | 하는 일 |
+|---|---|
+| Pode PC(이 저장소를 받은 PC, 아래 명령을 치는 곳) | 디스커버리 서버(없으면), 관제 `pc.launch.py`(`use_fake:=false`), 정적 회피, 영상 받기 + 사람 정지, 정밀 도킹, RViz |
+| 로봇 pode1(`pinky@192.168.2.11`) | `start.sh`(bringup + Nav2 + `pode_fsm` + 바퀴 선택기), 카메라 송출 `~/cam_tx.sh` |
+| UI PC(웹 · 브리지 · central), 팔(Phody PC + Pi 2대, Phony) | 팀이 따로 띄움. **Pode PC의 디스커버리 서버에 도메인 6으로** 붙는다 |
+
+### 준비 (처음 한 번)
+
+Pode PC에서. 저장소 위치는 어디든 된다(아래는 `~/roscamp-repo-2`).
+
+```bash
+# 1) 저장소와 브랜치
+git clone https://github.com/addinedu-roscamp-16th/roscamp-repo-2.git ~/roscamp-repo-2
+cd ~/roscamp-repo-2 && git checkout feat/pode-avoidance-gazebo-integration-1215 && git pull
+
+# 2) 시스템 꾸러미: 영상 받기는 GStreamer가 든 시스템 OpenCV를 쓴다
+sudo apt install -y python3-opencv gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav gnome-terminal
+
+# 3) YOLO(사람 감지) 가상환경: person_pc.sh가 ~/venv/yolo_world의 ultralytics · torch를 읽는다(GPU면 CUDA torch)
+python3 -m venv ~/venv/yolo_world && ~/venv/yolo_world/bin/pip install ultralytics
+
+# 4) 빌드(PC 전체, 관제 PC 기준 docs/개발_규칙.md)
+cd ~/roscamp-repo-2 && source /opt/ros/jazzy/setup.bash && colcon build --symlink-install
+
+# 5) 로봇에 비밀번호 없이 ssh(run_all.sh가 로봇 READY를 ssh로 확인한다)
+ssh-copy-id pinky@192.168.2.11 && ssh -o BatchMode=yes pinky@192.168.2.11 true && echo ssh-ok
+```
+
+로봇 쪽(이미 이 브랜치 `8df9295` 이후로 배포 · 빌드돼 있으면 건너뛴다):
+
+```bash
+# Pode PC에서: 커밋된 HEAD를 로봇에 복사
+cd ~/roscamp-repo-2 && tools/real_pode/deploy.sh pinky@192.168.2.11
+# 로봇에서: 빌드
+cd ~/nav2fleet_ws && colcon build --packages-skip pode_turn_band
+```
+
+카메라 송출 주소를 **Pode PC 주소**로 바꾼다(로봇의 `~/cam_tx.sh`는 영상을 고정 주소로 UDP 4000에 보낸다):
+
+```bash
+# 로봇에서. <PODE_PC_IP>는 로봇과 같은 망의 Pode PC 주소(예: 192.168.2.20)
+sed -i 's/udpsink host=[0-9.]*/udpsink host=<PODE_PC_IP>/' ~/cam_tx.sh && grep udpsink ~/cam_tx.sh
+```
+
+### 실행
+
+아래 `<PODE_PC_IP>`는 Pode PC 주소. 디스커버리 서버는 Pode PC에서 돈다(`run_all.sh`의 ds 탭이 없으면 띄움).
+
+1. **로봇을 출발 자리 P-1**(0.12, 0.103, 북쪽)에 놓는다.
+2. **Pode PC: 전부 띄우기** (gnome-terminal 탭 7개: ds · robot · fleet · avoid · person · dock · rviz)
+   ```bash
+   cd ~/roscamp-repo-2 && DS=<PODE_PC_IP>:11811 REAL_UI=1 REAL_ARMS=1 tools/real_pode/run_all.sh pode1
+   ```
+   - robot 탭이 ssh로 로봇 `start.sh`를 띄운다. 나머지 탭은 로봇 READY(`Nav2 is active` + `start pose trusted`)까지 기다린다.
+   - 회피 기본값이 정적(`AVOID_IMPL=static`)이라 따로 줄 것이 없다. 사람 정지 거리를 바꾸려면 `PERSON_STOP_M=0.23`.
+   - 로봇이 이미 떠 있으면 앞에 `ROBOT=0`. 로봇 주소가 다르면 `ROBOT_HOST=pinky@<주소>`.
+3. **로봇: 카메라 송출 켜기** (READY 뒤, 로봇 터미널에서. 끌 때 Ctrl+C)
+   ```bash
+   ~/cam_tx.sh
+   ```
+4. **UI PC · 팔: Pode PC 서버에 붙기** (각 장치에서 노드를 띄울 때, 도메인 6 그대로)
+   ```bash
+   FLEET_DS=<PODE_PC_IP>:11811 source "$IPONIC_REPO/tools/net/net_ds.sh"
+   ```
+5. **fleet 탭에서 Enter** → 관제가 뜬다. 이제 주문은 진짜 웹에서 넣는다.
+
+### 띄운 뒤 확인
+
+| 탭 | 보일 것 |
+|---|---|
+| fleet | `fleet: UI=real arms=real -> pc.launch.py use_fake:=false robots:=pode1 map_file:=v7` |
+| avoid | `avoid_pc: pode1 drive, discovery <PODE_PC_IP>:11811` (`AVOID_IMPL=dyn` 줄이 **없어야** 함) |
+| person | `person_pc: pode1 udp 4000, model …/best.pt, stop 0.23 m`. 사람 앞에서 `person_stop` |
+| dock | `dock_pc: pode1, params …` |
+| rviz | 로봇 창. `drive source` 패널: NAV 초록 · AVOID 주황 · DOCK 파랑 · PERSON STOP 빨강 |
+
+ros2 명령으로 볼 때(새 터미널):
+
+```bash
+cd ~/roscamp-repo-2 && NAV2FLEET_WS_SETUP=$PWD/install/setup.bash DISCOVERY_SERVER=<PODE_PC_IP>:11811 SUPER=1 source tools/real_pode/pc_env.sh
+ros2 topic echo /pode1/drive_source_state --once     # 지금 바퀴 소스
+ros2 topic echo /pode1/person_stop --once            # 사람 정지 여부
+```
+
+### 끄기
+
+```bash
+cd ~/roscamp-repo-2 && tools/real_pode/run_all.sh pode1 stop    # 로봇 start.sh + PC 탭들(디스커버리 서버는 남김)
+```
+
+그다음 run_all 창을 닫고, 로봇의 `~/cam_tx.sh`는 Ctrl+C. 디스커버리 서버는 ds 탭에서 Ctrl+C.
+
+### 기록 (문제가 나면 이것을 보낸다)
+
+- Pode PC: `tools/real_pode/logs/`의 `avoid_pc_pode1_*.log`, `person_pc_pode1_*.log`, `dock_pc_pode1_*.log`, `odom_vs_amcl_pode1_*.log`, 관제 `~/fleet_real_*.log`
+- 로봇: `~/nav2fleet_real/logs/launch_*.log`
+
+### 알아 둘 것
+
+- 영상은 UDP로만 받는다(ROS 이미지를 Wi-Fi로 보내지 않는다). 사람 정지와 도킹이 같은 영상을 쓰므로 카메라가 꺼지면 둘 다 안 된다.
+- 레인 주행(`follow_path`) 중에는 회피 후보를 받지 않는다(FSM 설계). 회피는 Nav2 목표 구간에서만 들어간다.
+- 정적 회피는 장애물 옆 틈이 0.20 m보다 넓으면 스스로 피하지 않고 Nav2에 맡긴다(`WIDTH GATE`).
+- 관제가 로봇보다 먼저 뜨면 로봇 위치를 못 받아 "바구니 확인 대기"에 걸린다. 그래서 fleet 탭은 READY 뒤 Enter로 띄운다.
+
 ## 파일
 
 | 파일 | 하는 일 |

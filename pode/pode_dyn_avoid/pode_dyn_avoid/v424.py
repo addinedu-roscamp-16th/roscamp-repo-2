@@ -922,6 +922,16 @@ def _association_core_v415():
                     target = None
                 # 12-22 사본 A 보강: 처음 잡을 때는 상자 각도 ±10° 안, 상자 라이다 거리 ±0.15 m 안의 덩어리만 본다.
                 # 맞는 덩어리가 없으면 잡지 않고 기다린다(뒤쪽 물체를 사람으로 잡지 않게). V424_SEED_BOX_DIST=0이면 원본
+                # 12-22 사본: 처음 잡기 전에 오래된 신원 기억(사람 위치)을 버린다. 대기 중 추적한 옛 위치(실물 170 s 전)와
+                # 0.4 m 넘게 떨어졌다고 인형을 탈락시켰다. V424_ID_STALE_S=0이면 원본
+                stale_s = float(os.getenv('V424_ID_STALE_S', '2.0'))
+                anchor = getattr(getattr(self, 'identity', None), 'anchor', None)
+                if target is None and not established and stale_s > 0 and anchor is not None:
+                    age = (stamp.sec*10**9 + stamp.nanosec - anchor.ns)*1e-9
+                    if age > stale_s:
+                        self.identity = type(self.identity)()
+                        self.seed = None
+                        self.get_logger().warn(f'[V424 ID STALE RESET] identity anchor {age:.1f}s old > {stale_s:.1f}s: forget')
                 if (target is None and not established and os.getenv('V424_SEED_BOX_DIST', '1') == '1'
                         and person.get('distance_m') is not None):
                     pool = self.seed_box_pool(scan, clusters, candidates, person)
@@ -4330,18 +4340,41 @@ def _planner_v43():
         executor.add_node(node)
         thread = threading.Thread(target=executor.spin, daemon=True)
         thread.start()
+        # 12-22 사본: 계획기 주기 측정(동작은 안 바꿈). 2 s마다 요약, 0.15 s 넘는 주기는 바로 남긴다. V424_LOOP_LOG=0이면 끔
+        loop_log = os.getenv('V424_LOOP_LOG', '1') == '1'
+        loop_stat = {'t0': time.monotonic(), 'n': 0, 'work': 0., 'work_max': 0., 'gap_max': 0., 'slow': 0}
+        last_start = None
         try:
             while rclpy.ok():
+                start = time.monotonic()
+                gap = 0. if last_start is None else start-last_start
+                last_start = start
                 if getattr(node, 'straight', None) is not None:
                     node.final_tick()
-                    time.sleep(.02)
-                    continue
-                ds = node.refresh_vision()
-                if ds is None:
-                    node.hold_dynamic('Vision input stale')
+                    kind = 'final'
                 else:
-                    node.process_fusion(ds)
-                time.sleep(.05)
+                    ds = node.refresh_vision()
+                    if ds is None:
+                        node.hold_dynamic('Vision input stale')
+                        kind = 'stale'
+                    else:
+                        node.process_fusion(ds)
+                        kind = 'fusion'
+                work = time.monotonic()-start
+                if loop_log:
+                    st = loop_stat
+                    st['n'] += 1; st['work'] += work
+                    st['work_max'] = max(st['work_max'], work); st['gap_max'] = max(st['gap_max'], gap)
+                    if gap > .15:
+                        st['slow'] += 1
+                        node.get_logger().warn(f'[V424 LOOP SLOW] gap={gap*1000:.0f}ms work={work*1000:.0f}ms '
+                                               f'kind={kind} state={getattr(node, "avoid_state", "?")}')
+                    if start-st['t0'] >= 2.0:
+                        node.get_logger().info(
+                            f'[V424 LOOP] {st["n"]} cycles/{start-st["t0"]:.1f}s work_mean={st["work"]/st["n"]*1000:.0f}ms '
+                            f'work_max={st["work_max"]*1000:.0f}ms gap_max={st["gap_max"]*1000:.0f}ms slow={st["slow"]}')
+                        loop_stat.update(t0=start, n=0, work=0., work_max=0., gap_max=0., slow=0)
+                time.sleep(.02 if kind == 'final' else .05)
         except KeyboardInterrupt:
             pass
         finally:
