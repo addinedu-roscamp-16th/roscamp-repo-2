@@ -125,6 +125,7 @@ def log_of(caplog):
         log.addHandler(caplog.handler)
         log.propagate = False
         log.setLevel(level)
+        caplog.clear()  # 잡기 전에 쌓인 기록(앞선 요청 줄 등)은 빼고 잡는 동안의 것만 본다
         try:
             yield caplog
         finally:

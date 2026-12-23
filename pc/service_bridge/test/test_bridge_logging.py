@@ -121,3 +121,12 @@ def test_log_file_is_a_directory_warns_once(tmp_path, capsys):
     assert len([ln for ln in err.splitlines() if "로그 파일" in ln]) == 1
     assert _marked("service_bridge", "_bridge_file_handler") == []
     assert _marked("uvicorn.error", "_bridge_file_handler") == []
+
+
+def test_log_of_sees_only_records_made_while_capturing(caplog, log_of):
+    """잡기 전에 caplog에 쌓인 기록은 빼고 본다. ROS CI에서 앞선 요청 줄이 같이 잡혀 두 줄이 되던 일(PR #109)."""
+    logging.getLogger().warning("before")  # 환경과 상관없이 caplog에 먼저 쌓이는 기록
+    assert [r.getMessage() for r in caplog.records] == ["before"]
+    with log_of("service_bridge.http", logging.INFO) as cap:
+        logging.getLogger("service_bridge.http").info("during")
+    assert [r.getMessage() for r in cap.records] == ["during"]
