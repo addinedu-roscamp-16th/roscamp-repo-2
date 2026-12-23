@@ -2,6 +2,10 @@
 
 새 항목은 위에 추가합니다. 형식: `## 날짜` 아래에 `- 문서 버전: 바뀐 내용`.
 
+## 2026-12-23
+
+- 인터페이스 명세 v0.28 본문 정정(판 · contract 그대로): 5-4 `stand_state`의 온도 검사 문구를 "팔을 움직이기 전 `NOT_READY`, 움직인 뒤 `ARM_FAULT`"로. 세우기 노드가 시작 자세로 옮긴 뒤의 온도 정지도 `NOT_READY`로 내던 것을 `StandBox.action`의 `NOT_READY`(팔은 움직이지 않음)에 맞춤(PR #106 검토)
+
 ## 2026-12-22
 
 - 인터페이스 명세 v0.28 · contract 1.11: RL 상품(`box_blue`) StandBox 적재(설계 6판, PR #96). `StandBox.action` 다시 씀(goal `kind`, 사유 상수 10개, result `box_at` · `home_pending`, 단계 6개), 새 토픽 `/arm_ship/stand_state`(`ArmState` 재사용), 새 관리 명령 `/fleet/rl_basket_ready`(`RobotCommand`), `stand_box`를 가짜 시스템에도 엶(가짜 출고 팔 `stand_box_enabled`). 명세 3.1에 PR #97이 요청한 고객 상태 말 "RL 상품 준비 중" · `rl_pickup` · 재고 줄 `handling`(병합 때 적용). 그림(인터페이스 명세 그림 · IFP 다이어그램)은 아직 고치지 않음

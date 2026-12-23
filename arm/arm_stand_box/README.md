@@ -168,7 +168,7 @@ ros2 action send_goal -f /arm_ship/stand_box fleet_interfaces/action/StandBox "{
 |---|---|---|
 | (빈 값) | 섰음 | 마지막 자세 그대로 |
 | `STOPPED` | 중단 요청을 받음. 노드가 이유에 따라 `CANCELED` · `LOCK_RELEASED`로 알림 | 그 자리에 멈춤 |
-| `NOT_READY` | 시작할 수 없음(설정, 팔이 홈이 아님, 온도) | 움직이지 않음. 온도만 시작 자세에서 걸릴 수 있음 |
+| `NOT_READY` | 시작할 수 없음(설정, 팔이 홈이 아님, 온도) | 움직이지 않음. 팔을 움직인 뒤(시작 자세 포함)의 온도 정지는 `ARM_FAULT` |
 | `RECOGNITION_ERROR` | 상자를 못 찾음, 시작 자리가 아님, 도중에 놓침 | 움직이기 전이거나 멈춤 |
 | `STAND_FAILED` | 끝까지 했지만 서지 않음, 또는 다음 걸음이 안전 검사에 걸림 | 마지막 자세 그대로 |
 | `ARM_FAULT` | 통신 · 추종 · 온도 등 사람이 봐야 하는 정지 | `stop_confirmed`가 `false`면 **멈췄는지 확인되지 않음** |

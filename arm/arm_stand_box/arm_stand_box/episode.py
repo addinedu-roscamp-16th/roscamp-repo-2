@@ -153,8 +153,9 @@ class Episode:
                 self._wait(0.3)
                 reads.append(self._call("get_servo_temps")["temps"])
             if sum(map(hot, reads)) >= 2:
-                raise End(NOT_READY if self.steps_done == 0 else ARM_FAULT, "servo_hot",
-                          temps=reads)
+                # NOT_READY는 "팔은 움직이지 않음"(StandBox.action)이라 이동 명령을 보내기 전에만 낸다.
+                # 시작 자세로 옮긴 뒤(정책 걸음 전 포함)는 ARM_FAULT다. 멈춤 동작은 둘 다 같다
+                raise End(ARM_FAULT if self.moved else NOT_READY, "servo_hot", temps=reads)
         return reads[-1]
 
     # ---------------------------------------------------------------- 시작 자세
