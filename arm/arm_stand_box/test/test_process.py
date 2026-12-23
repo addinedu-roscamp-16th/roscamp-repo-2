@@ -263,6 +263,47 @@ def test_a_real_robot_is_refused_before_any_command(setup):
     assert real.commands == ["ping"]
 
 
+def test_pick_load_without_its_settings_moves_nothing(setup):
+    """--pick-load인데 설정 [pick]의 영점 · 녹화 자세가 없으면 중계에 붙기 전에 끝낸다."""
+    relay, command = setup()
+    result, _ = go([*command, "--pick-load"])
+    assert result["reason"] == "NOT_READY" and result["code"].startswith("pick_load_not_ready")
+    assert not result["moved"] and relay.state()["log"] == []
+
+
+def test_a_stood_box_goes_on_to_the_pick_through_the_real_relay_code(setup, tmp_path):
+    """세운 뒤 HOME 없이 집기로 넘어가 상자 위까지 가고 그리퍼를 닫는다(가짜 로봇 중계 = 실물 중계 코드).
+
+    가짜 로봇의 그리퍼는 명령값(닫기 20)을 그대로 돌려주므로 상자를 쥔 값이 나오지 않는다 → 빈손으로 보고 멈춘다.
+    """
+    import numpy as np
+    from arm_stand_box.motion import pick_geom as pg
+    from arm_stand_box.settings import PickParams
+    ends = [None, None, *(s["q"] for s in SUCCESS)]          # 세우기는 실물 성공 회차대로, 그 뒤는 명령대로
+    (tmp_path / "ends.json").write_text(json.dumps(ends))
+    relay, command = setup("--dry-run-deg-per-s", "400", "--dry-run-ends", str(tmp_path / "ends.json"))
+    zero = [-0.46, -4.86, 1.68, -0.06, 0.0, 0.0]
+    last = SUCCESS[-1]["box_mm"]
+    plan = pg.plan_grasp(pg.Frame(zero), last[0], last[1], 0.9, PickParams())
+    up = plan["lift"] + [0, 25, 0, -20, 0, 0]
+    place = np.array([95, *up[1:]]) + [0, -5, 0, 0, 0, 0]
+    poses = {"carry": [up.tolist(), [95, *up[1:]]], "place": place.tolist(),
+             "exit": [(place + [0, 10, 0, 0, 0, 0]).tolist()], "home_path": []}
+    (tmp_path / "poses.json").write_text(json.dumps(poses))
+    with open(tmp_path / "config.toml", "a", encoding="utf-8") as f:
+        f.write(f'[pick]\nzero_offset_deg = {zero}\nposes_file = "{tmp_path}/poses.json"\n'
+                "measure_s = 0.2\nmeasure_min_frames = 2\n")
+    result, events = go([*command, "--pick-load"], timeout_s=120)
+    phases = [e["phase"] for e in events if e["event"] == "phase"]
+    assert phases[:4] == ["DETECTING", "STANDING", "VERIFYING", "PICKING"] and "LOADING" not in phases
+    assert result["picked"] and (result["reason"], result["code"], result["box_at"]) == \
+        ("PICK_FAILED", "grip_failed", "PLATE"), result
+    log = relay.state()["log"]
+    grips = [v for kind, v in log if kind == "gripper"]
+    assert grips[-2:] == [100, 20]                       # 상자 위로 가기 전에 열고, 내려가서 닫음
+    assert result["stop_sent"] and result["stop_confirmed"]
+
+
 def test_no_host_means_no_connection(setup):
     _, command = setup(host="")
     result, _ = go(command)

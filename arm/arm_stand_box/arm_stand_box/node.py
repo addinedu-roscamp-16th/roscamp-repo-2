@@ -16,8 +16,9 @@
 #     return_home이면 상자가 선 뒤 HOME에 돌아와 확인했을 때 지운다. 아니면 사람이 팔을 홈으로 옮기고 푼다.
 # 비상정지(/safety/estop)는 받지 않는다(2026-12-16 정함). 멈추려면 관제가 액션을 취소한다.
 #
-# 집기 · 적재(설계 N-3 ~ N-5)는 아직 없다. 그동안 목표는 팔을 움직이지 않고 NOT_READY로 끝내고, stand_state는 IDLE이 되지
-# 않는다(detail PICK_LOAD_NOT_IMPLEMENTED). stand_only:=true는 세우기만 하는 시험용이다(관제와 함께 쓰지 않음).
+# 기본(stand_only:=false)은 세우기 → (HOME 없이) 집기 → Pode 바구니에 싣기 → HOME(설계 N-3 ~ N-5, pick_load.py).
+# 설정 [pick]의 영점 오프셋 · 녹화 자세 파일이 없으면 목표는 팔을 움직이지 않고 NOT_READY로 끝내고, stand_state는 IDLE이
+# 되지 않는다(detail PICK_LOAD_NOT_READY). stand_only:=true는 세우기만 하는 시험용이다(관제와 함께 쓰지 않음).
 import threading
 import time
 import uuid
@@ -40,7 +41,13 @@ from arm_stand_box import client
 from arm_stand_box import relay as relay_codes
 from arm_stand_box.relay import READY, REFUSED, STOPPED, Relay
 from arm_stand_box.robot import Robot, RobotError
-from arm_stand_box.settings import DEFAULT_CONFIG, PACKAGE, load_config, load_profile
+from arm_stand_box.settings import (
+    DEFAULT_CONFIG,
+    PACKAGE,
+    load_config,
+    load_profile,
+    pick_not_ready,
+)
 
 ARM = "arm_ship"
 MODES = ("NORMAL", "TEST")
@@ -53,7 +60,8 @@ R = StandBox.Result
 CANCELED, NOT_READY, UNKNOWN_TARGET = R.REASON_CANCELED, R.REASON_NOT_READY, R.REASON_UNKNOWN_TARGET
 MODE_MISMATCH, LOCK_RELEASED, ARM_FAULT = R.REASON_MODE_MISMATCH, R.REASON_LOCK_RELEASED, R.REASON_ARM_FAULT
 STAND_FAILED, RECOGNITION_ERROR = R.REASON_STAND_FAILED, R.REASON_RECOGNITION_ERROR
-PLATE, UNKNOWN = R.BOX_PLATE, R.BOX_UNKNOWN
+PLATE, UNKNOWN, GRIPPER, BASKET = R.BOX_PLATE, R.BOX_UNKNOWN, R.BOX_GRIPPER, R.BOX_BASKET
+BOX_PLACES = (PLATE, UNKNOWN, GRIPPER, BASKET)
 STOPPED_BY_REQUEST = "STOPPED"    # 세우기 프로세스의 중단 끝(episode.STOPPED). 왜 멈췄는지는 이 노드가 안다
 
 # ---- stand_state detail (사유 코드 표 밖의 자유 글, 설계 5-4) ----
@@ -64,7 +72,7 @@ CAMERA_DOWN = "CAMERA_DOWN"                 # 카메라 장치(또는 시험용 
 HOME_PENDING = "HOME_PENDING"               # 팔이 HOME 밖
 MODE_UNKNOWN = "MODE_UNKNOWN"               # /system/mode를 아직 받지 못함
 LOCK_OPEN = "LOCK_RELEASED"                 # 락이 풀려 있음(사람이 팔을 만지는 중)
-PICK_LOAD_NOT_IMPLEMENTED = "PICK_LOAD_NOT_IMPLEMENTED"
+PICK_LOAD_NOT_READY = "PICK_LOAD_NOT_READY"   # 집기 설정(영점 오프셋 · 녹화 자세)이 없음
 # relay_codes.ARM_BUSY("ARM_IN_USE") · HOLD_FILE · ARM_MOVING · RELAY_DOWN도 detail로 쓴다
 
 
@@ -148,6 +156,7 @@ class StandBoxNode(Node):
         self.robot["max_step_deg"] = profile.step["max_step_deg"]
         self.home_tol_deg = profile.run.home_tol_deg
         self.relay_source = relay_source()
+        self.pick = config.pick
 
         self.lock = threading.Condition()
         self.busy = False                                  # 세우기 회차가 도는 중
@@ -188,7 +197,9 @@ class StandBoxNode(Node):
             self.prober.start()
         robot = ("가짜 로봇" if self.robot["dry_run"] else
                  "실물" if self.allow_real else "실물 금지: 모두 NOT_READY")
-        work = "세우기만(시험용)" if self.stand_only else "세우기 · 집기 · 적재(집기 · 적재 미구현: 모두 NOT_READY)"
+        problem = "" if self.stand_only else pick_not_ready(self.pick)
+        work = ("세우기만(시험용)" if self.stand_only else
+                f"세우기 · 집기 · 적재(집기 준비 안 됨: 모두 NOT_READY, {problem})" if problem else "세우기 · 집기 · 적재")
         self.get_logger().info(f"상자 세우기를 받습니다 ({robot}, {work}, 설정 {self.config_file})")
 
     # ---------------------------------------------------------------- 모드 · 락
@@ -233,8 +244,8 @@ class StandBoxNode(Node):
             detail = MODE_UNKNOWN
         if detail == "" and not self.locked:
             detail = LOCK_OPEN
-        if detail == "" and not self.stand_only:
-            detail = PICK_LOAD_NOT_IMPLEMENTED
+        if detail == "" and not self.stand_only and pick_not_ready(self.pick):
+            detail = PICK_LOAD_NOT_READY
         return (ArmState.STATE_IDLE, "") if detail == "" else (ArmState.STATE_ERROR, detail)
 
     def publish_state(self):
@@ -317,8 +328,8 @@ class StandBoxNode(Node):
             return LOCK_RELEASED
         if self.busy or self.probing:
             return NOT_READY
-        if not self.stand_only:
-            return NOT_READY                               # 집기 · 적재 미구현(설계 N-3 ~ N-5)
+        if not self.stand_only and pick_not_ready(self.pick):
+            return NOT_READY                               # 집기 설정(영점 오프셋 · 녹화 자세)이 없음
         return None
 
     def stop_reason(self, handle):
@@ -364,7 +375,7 @@ class StandBoxNode(Node):
         return self.finish(handle, *answer)
 
     def stand(self, handle) -> tuple:
-        """세우기만 한다(stand_only). → (success, reason, box_at, home_pending)"""
+        """세우기(stand_only) 또는 세우기 → 집기 · 적재 · HOME. → (success, reason, box_at, home_pending)"""
         log = self.get_logger()
         if not (self.robot["dry_run"] or self.allow_real):
             log.error("설정의 robot.allow_real이 false라 실물 중계를 켜지 않습니다")
@@ -379,7 +390,8 @@ class StandBoxNode(Node):
                 return False, NOT_READY, PLATE, False
             result = client.run(
                 client.worker_command(self.worker_python, self.config_file, relay=relay.address,
-                                      return_home=self.robot["return_home"]),
+                                      return_home=self.robot["return_home"],
+                                      pick_load=not self.stand_only),
                 lambda event: self.feedback(handle, event),
                 lambda: self.stop_reason(handle) is not None, self.timeout_s, on_log=log.warning)
             log.info(f"stand_box 결과: {result}")
@@ -392,8 +404,11 @@ class StandBoxNode(Node):
                 reason = self.stop_reason(handle) or CANCELED
             else:
                 reason = result["reason"] if not result["success"] else ""
-            # 세우기만 하므로 상자는 작업판 위에 있다. 움직인 뒤 다른 까닭으로 끝나면 어디 있는지 모른다
-            box_at = PLATE if (not moved or reason in ("", STAND_FAILED, RECOGNITION_ERROR)) else UNKNOWN
+            if result.get("picked"):                        # 집기 단계까지 갔다: 단계가 판단한 자리(pick_load.py)
+                box_at = result.get("box_at") if result.get("box_at") in BOX_PLACES else UNKNOWN
+            else:
+                # 세우기 단계에서 끝남: 상자는 작업판 위에 있다. 움직인 뒤 다른 까닭으로 끝나면 어디 있는지 모른다
+                box_at = PLATE if (not moved or reason in ("", STAND_FAILED, RECOGNITION_ERROR)) else UNKNOWN
             return not reason, reason, box_at, home_pending
         finally:
             # 어떻게 끝났든 중계가 "팔이 섰다"고 답하고 끝나야 안전한 끝이다.

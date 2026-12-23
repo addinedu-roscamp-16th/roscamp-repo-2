@@ -7,7 +7,7 @@ stand_box:
     arm_lock_file: /tmp/jetcobot_serial.lock  # Pi의 잠금 파일. Phony(config/phony.yaml)와 같아야 교환과 겹치지 않는다
     serve_set_lock: true                      # /arm_ship/set_lock을 이 노드가 받음(RL 운영). 실물 Phony 노드와 함께 켜는 시험에서만 false
     stand_kinds: [box_blue]                   # 받는 goal kind(RL 상품 코드). 빈 값 · 다른 값은 UNKNOWN_TARGET
-    stand_only: false                         # true면 세우기만 하는 시험용(관제와 함께 쓰지 않음). false면 집기 · 적재 미구현이라 모두 NOT_READY
+    stand_only: false                         # true면 세우기만 하는 시험용(관제와 함께 쓰지 않음). false면 세우기 → 집기 → 적재 → HOME(설정 [pick]이 없으면 모두 NOT_READY)
     probe_period_s: 5.0                       # 이만큼마다 Pi 중계를 잠깐 켜서 실제 팔(잠금 · .hold · HOME)을 본다. 0이면 보지 않음(stand_state가 IDLE이 되지 않음)
     probe_valid_s: 30.0                       # 마지막 점검이 이보다 오래되면 stand_state를 ERROR(CHECK_STALE)로
     worker_python: ~/venv/stand_box/bin/python

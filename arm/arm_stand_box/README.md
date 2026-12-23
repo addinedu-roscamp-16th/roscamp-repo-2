@@ -59,7 +59,7 @@ ros2 launch arm_stand_box stand_box.launch.py dry_run:=true stand_only:=true   #
 `phony` 패키지 없이 빌드하고 켤 수 있습니다. **실물 Phony 노드와 함께 켜지 않습니다**(설계 6판 4-3, RL 운영에서만 켬).
 
 - **액션(contract 1.11):** `/arm_ship/stand_box`(`StandBox`). goal `kind`는 `stand_kinds`(기본 `box_blue`)에 있어야 하고, 아니면 `UNKNOWN_TARGET`입니다. 결과에 `box_at` · `home_pending`이 있습니다.
-- **집기 · 적재는 아직 없습니다.** 기본(`stand_only:=false`)에서는 모든 목표를 팔을 움직이지 않고 `NOT_READY`로 끝냅니다. `stand_only:=true`는 세우기만 하는 시험용이고 관제와 함께 쓰지 않습니다(성공 = 섰음, `box_at = PLATE`).
+- **기본(`stand_only:=false`)은 세우기 → 집기 → Pode 바구니에 싣기 → HOME**입니다(아래 "집기 · 적재 · HOME 복귀"). 설정 `[pick]`의 영점 오프셋 · 녹화 자세 파일이 없으면 모든 목표를 팔을 움직이지 않고 `NOT_READY`로 끝냅니다(지금 패키지 기본 설정이 그렇습니다). `stand_only:=true`는 세우기만 하는 시험용이고 관제와 함께 쓰지 않습니다(성공 = 섰음, `box_at = PLATE`).
 - **Phony 상태(`/arm_ship/state`)는 보지 않습니다.** 대신 아래를 직접 봅니다.
 
 | 보는 것 | 방법 |
@@ -70,10 +70,43 @@ ros2 launch arm_stand_box stand_box.launch.py dry_run:=true stand_only:=true   #
 | 팔이 HOME 밖에 남음 | Pi에 `<잠금 파일>.hold`가 남으면 교환도 세우기도 `NOT_READY`. 팔을 HOME으로 옮긴 뒤 `ros2 run phony arm_home`으로 확인하면 풀림(`phony`가 없으면 `ssh <Pi> rm /tmp/jetcobot_serial.lock.hold`) |
 | 실제 팔이 준비됐는지 | `probe_period_s`(기본 5 s)마다 Pi 중계를 잠깐 켜서 잠금 · `.hold` · HOME · 멈춤을 보고(팔은 움직이지 않음), 카메라 장치가 있는지 봄. 결과를 `/arm_ship/stand_state`(`ArmState`)로 0.2 s마다 냄 |
 
-- **`/arm_ship/stand_state`:** `IDLE` = 시작할 수 있음, `PICKING` = 도는 중, `ERROR` = 준비 안 됨(`detail`에 까닭: `NOT_CHECKED` · `CHECK_STALE` · `REAL_NOT_ALLOWED` · `CAMERA_DOWN` · `RELAY_DOWN` · `ARM_IN_USE` · `HOLD_FILE` · `ARM_MOVING` · `HOME_PENDING` · `MODE_UNKNOWN` · `LOCK_RELEASED` · `PICK_LOAD_NOT_IMPLEMENTED`). 온도는 준비 판정에 넣지 않고, 회차 안의 온도 검사(시작 때 `NOT_READY`, 도중 `ARM_FAULT`)는 그대로입니다.
+- **`/arm_ship/stand_state`:** `IDLE` = 시작할 수 있음, `PICKING` = 도는 중, `ERROR` = 준비 안 됨(`detail`에 까닭: `NOT_CHECKED` · `CHECK_STALE` · `REAL_NOT_ALLOWED` · `CAMERA_DOWN` · `RELAY_DOWN` · `ARM_IN_USE` · `HOLD_FILE` · `ARM_MOVING` · `HOME_PENDING` · `MODE_UNKNOWN` · `LOCK_RELEASED` · `PICK_LOAD_NOT_READY`). 온도는 준비 판정에 넣지 않고, 회차 안의 온도 검사(시작 때 `NOT_READY`, 도중 `ARM_FAULT`)는 그대로입니다.
 - **비상정지(`/safety/estop`)는 받지 않습니다.** 세우는 중에 멈추려면 관제가 액션을 취소하거나 락을 풉니다.
 - `dry_run`도 아니고 설정의 `allow_real`도 `false`이면 중계를 켜지 않고 `NOT_READY`로 끝납니다(`stand_state`는 `REAL_NOT_ALLOWED`).
 - 실물 Phony 노드와 함께 켜는 시험에서는 `serve_set_lock:=false`로 켭니다(`set_lock`은 Phony가 받음).
+
+### 집기 · 적재 · HOME 복귀 (설계 N-3 ~ N-5, `pick_load.py`)
+
+**실물에서 검증하기 전입니다.** 가짜 팔 시험(`test/test_pick_load.py`)과 원본 실행 기록 대조(`test/test_pick_geom.py`)까지만 했습니다.
+
+- 세우기가 성공했을 때만 이어서 합니다. 세운 끝 자세에서 **HOME을 거치지 않고** 뒤로 빼기 → 세운 팔 → J2 든 자세 → 상자 위로 갑니다.
+- 집기 계산은 2026-12-20 새 팔에서 집어 든 실험 코드(`~/jetcobot_rl_real/box_lay5.py`)를 그대로 옮긴 것입니다(`motion/pick_geom.py`): 카메라로 잰 상자 위치 · 회전 → IK → 6걸음 내려가기 → 잡기 → 8 mm 들기, 손가락 · 몸체와 상자 · 작업판 간격 검사.
+- 운반 · 놓기 · 수직 이탈 · HOME 길은 **새 팔에서 녹화한 서보 각**(`[pick] poses_file`)을 따릅니다. 옛 팔 녹화(12-16 · 12-17)는 쓰지 않습니다.
+- **모든 구간을 움직이기 전에 검사**합니다. 하나라도 바닥 · 관절 한계 · 상자 간격에 걸리면 팔을 움직이지 않고 `PICK_FAILED`(`path_not_clear`)입니다.
+- 멈출 때 그리퍼는 열지 않습니다. 상자를 든 구간은 저속(`carry_speed`)입니다. 놓은 뒤 열림 값을 확인하고(안 열리면 다시 보냄), HOME 복귀가 실패해도 적재 성공은 그대로이고 `home_pending`만 남습니다.
+- 적재 판정: 열림 + 팔이 빠진 뒤 작업판 위 상자가 사라짐. 카메라 오류 · 장면 부족(가림)이면 사라짐으로 보지 않고 `UNKNOWN`입니다.
+- **각도 틀:** 세우기는 옛 팔 틀 그대로이고, 집기만 새 팔 K2F 틀(모델 각 = 서보 각 + `zero_offset_deg`)로 계산합니다. 변환은 `pick_geom.Frame` 한 곳뿐입니다.
+
+| 끝 | `success` | `reason` | `box_at` |
+|---|---|---|---|
+| 실었음 | true | | `BASKET` |
+| 집기 전 검사(자리 · 계획 · 경로) · 빈손 · 내려가며 상자를 건드림 | false | `PICK_FAILED` | `PLATE` |
+| 잡은 채 안 들림 · 놓는 자리에서 안 열림 | false | `PICK_FAILED` | `GRIPPER` |
+| 들다 · 옮기다 놓침, 놓았는데 판정 못 함 | false | `PICK_FAILED` | `UNKNOWN` |
+| 놓았는데 작업판에 보임 | false | `PICK_FAILED` | `PLATE` |
+| 취소 · 락 해제 · 고장 · 온도 | false | `CANCELED` · `LOCK_RELEASED` · `ARM_FAULT` | 그때 자리(쥐었으면 `GRIPPER`) |
+
+`[pick] poses_file`(서보 각 JSON, 새 팔에서 녹화)의 칸:
+- `carry`: 들기 뒤 → Pode 위까지 자세 목록. **첫 자세가 상자를 들어 올립니다**(손 기울임을 둔 채로는 25 mm쯤 넘게 수직으로 들 수 없음)
+- `place`: 바구니 위 놓는 자세 하나
+- `exit`: 놓은 뒤 위로 빼는 자세 목록(하나 이상)
+- `home_path`: 이탈 끝에서 HOME(서보 0) 전까지 거칠 자세(비어도 됨)
+
+현장 시험 · 녹화 도구(실물 지시 뒤에만):
+- 녹화: `ros2 run arm_stand_box record_pick_poses capture --host <중계> --port <포트> --out pick_poses.json`. **읽기만**(`ping` · `get_angles` · `get_gripper`) 하고 팔을 움직이지 않습니다. 서보 각을 그대로 적습니다(노트북 `relay_client`를 거친 J6 − 39.19 값을 넣지 않음).
+- 녹화 검사: `record_pick_poses check pick_poses.json --config <설정> --box 314,-44,0`. 집기 실행과 같은 구간 검사이고, 걸리면 종료 코드 1입니다.
+- 세우기 없이 집기만: `python -m arm_stand_box.worker --config <설정> --relay … --pick-only [--from-current]`. 이미 선 상자를 HOME(또는 지금 자세)에서 집습니다. 노드 · 관제는 이 길을 쓰지 않습니다.
+- 순서 · 기준: 저장소 밖 문서 `실물시험준비_집기적재_2026-12-24.md`.
 
 ### HOME 복귀 (`return_home`, 기본 꺼짐)
 

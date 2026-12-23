@@ -52,7 +52,7 @@ def test_without_a_check_it_is_not_ready(make):
 
 def test_pick_and_load_missing_keeps_it_from_idle(make):
     bench = make(stand_only=False, **PROBE)
-    bench.state_becomes("ERROR", "PICK_LOAD_NOT_IMPLEMENTED")
+    bench.state_becomes("ERROR", "PICK_LOAD_NOT_READY")
 
 
 def test_mode_and_lock_are_part_of_ready(make):
