@@ -117,6 +117,11 @@ def log_of(caplog):
     ROS를 불러온 환경에서는 service_bridge 로거의 propagate가 꺼져 caplog가 기록을 못 받고,
     아닌 환경에서 핸들러를 로거에 직접 달면 위로도 전해져 같은 기록이 두 번 잡힌다.
     그래서 잡는 동안만 핸들러를 직접 달고 propagate를 끈다.
+
+    잡기 시작할 때 caplog를 비운다. caplog는 시험 하나가 도는 동안의 기록을 모두 모으므로,
+    비우지 않으면 `with log_of(...)` 앞에서 낸 기록도 결과에 섞인다. 예: test_web의 request_line
+    시험은 잡기 전에 `_held()`로 `POST /api/orders`를 보내는데, ROS CI(ros 작업)에서는 그 요청 줄이
+    caplog에 먼저 쌓여 `line, = _http_lines(cap)`가 두 줄을 받고 실패했다(PR #109 · #111).
     """
     @contextlib.contextmanager
     def capture(name: str, level: int):
@@ -125,7 +130,9 @@ def log_of(caplog):
         log.addHandler(caplog.handler)
         log.propagate = False
         log.setLevel(level)
-        caplog.clear()  # 잡기 전에 쌓인 기록(앞선 요청 줄 등)은 빼고 잡는 동안의 것만 본다
+        # 이 시험에서 앞서 쌓인 기록을 지운다. 이 뒤로 caplog.records에는 잡는 동안의 기록만 남는다.
+        # 실패 보고의 "Captured log call"은 pytest가 따로 모으므로 지운 기록도 그대로 나온다
+        caplog.clear()
         try:
             yield caplog
         finally:
