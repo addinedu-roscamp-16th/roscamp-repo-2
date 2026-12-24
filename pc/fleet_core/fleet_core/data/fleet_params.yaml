@@ -186,3 +186,5 @@ clean_avoid_sweep: false       # true면 비키기 다리의 앞 막힘 검사�
 clean_private_leave: false     # true면 공유 구역이 아닌 지점(W · O 등)에서 멀어지는 청소 다리는 그 지점을 쥘 목록에서 뺀다
 clean_private_goal_m: 0        # 청소 로봇이 설 자리(줄 시작 · 끝, 비켜 설 자리)를 그런 지점에서 이 거리(m)보다 멀리 둔다. 0이면 끔, 아니면 clean_reach_m 이상
 stand_kinds: [box_blue]  # RL 상품: Pode에 배차하지 않음(K-2)
+stand_enabled: false  # RL 운영(설계 4-1). 켜는 동안 바꾸지 않음
+stand_timeout_s: 360.0  # StandBox 결과 한도(RL-F7)

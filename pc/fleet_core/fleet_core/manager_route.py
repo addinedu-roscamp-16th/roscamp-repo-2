@@ -5,6 +5,7 @@ from fleet_core.common.commands import (
     ARM_COMMANDS,
     ARM_REPORTS,
     MANUAL_SHIP_DONE,
+    STAND_COMMANDS,
     ArmResetCmd,
     CancelDispatchCmd,
     DispatchCmd,
@@ -81,6 +82,9 @@ class ManagerRoute:
             self._note("inside", item)
             self.orchestrator.on_dispatch_result(item.goal_id, item.success, item.robot_id,
                                                  item.reason)
+        elif isinstance(item, STAND_COMMANDS):
+            # RL 세우기 명령은 노드가 출고 팔 StandBox로 보낸다(바깥 출력, RL 계획 2)
+            self._out.append(item)
         else:
             self._out.append(item)
 

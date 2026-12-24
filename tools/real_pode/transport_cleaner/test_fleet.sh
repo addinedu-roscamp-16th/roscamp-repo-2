@@ -525,10 +525,11 @@ if PYTHONPATH="$repo0/pc/fleet_core" python3 -c 'from fleet_core.common.params i
   done
   # real_1217.conf: 시연 프로필에 청소 쪽 새 동작만 더한다(아래 줄이 전부)
   PYP="$repo0/pc/fleet_core" go real PROFILE="$P0"; cp "$P" "$root/demo.yaml" 2> /dev/null
-  PYP="$repo0/pc/fleet_core" go real PROFILE="$here/real_1217.conf" VISION_PYTHON="$root/bin/vpy"
+  rm -f "$V"; PYP="$repo0/pc/fleet_core" go real PROFILE="$here/real_1217.conf" VISION_PYTHON="$root/bin/vpy" FAKE_FLEET_S=1
   d=$(diff "$root/demo.yaml" "$P" | sed -nE 's/^> ([a-z_]+: *[a-z0-9.]+).*/\1/p' | sort | tr '\n' ',')
   check "진짜 load_params: real_1217.conf를 받고 시연과 다른 줄은 정한 것뿐(rc $rc, $d)" \
     "$(started && [ "$d" = "clean_avoid_edge: true,clean_avoid_hold: true,clean_avoid_near_shelf: true,clean_avoid_sweep: true,clean_close_margin_m: 0.03,clean_close_on_pose: true,clean_close_skip_dock: true,clean_conflict_skip_start: true,clean_hold_eta: true,clean_home_meet: true,clean_no_prewait: true,clean_private_leave: true,clean_rejoin_check: true,clean_share: true,clean_yield_fast: true,start_settle_s: 5," ] && echo 0 || echo 1)"
+  check "real_1217.conf: 검출은 세 대, 사람 속도 계산은 끔" "$([ "$(nv 'detector:=true')" = 3 ] && [ "$(nv 'tracks:=true')" = 0 ] && ended 3 && echo 0 || echo 1)"
 else
   echo "건너뜀: 진짜 load_params(fleet_core를 import하지 못함)"
 fi

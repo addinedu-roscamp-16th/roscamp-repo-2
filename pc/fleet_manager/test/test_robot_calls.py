@@ -110,6 +110,18 @@ def test_an_observation_confirms_an_unconfirmed_call():
     assert [r[3] for r in box.reports] == ["UNCONFIRMED", "ACCEPTED"]
 
 
+def test_an_observation_can_be_limited_to_some_commands():
+    """RL 운영의 arm_ship: set_lock은 stand_state로만, 가짜 팔 상태로는 확정하지 않는다(A-12)."""
+    calls, box = make()
+    add(calls, box, observe=lambda view: True)
+    run(calls, 14.5)
+    assert calls.observe("pode1", "x", skip={"set_lock"}) == []
+    assert calls.observe("pode1", "x", only={"fill"}) == []
+    assert [r[3] for r in box.reports] == ["UNCONFIRMED"]
+    assert len(calls.observe("pode1", "x", only={"set_lock"})) == 1
+    assert [r[3] for r in box.reports] == ["UNCONFIRMED", "ACCEPTED"]
+
+
 def test_an_observation_does_not_end_a_call_still_sending():
     calls, box = make()
     add(calls, box, observe=lambda view: True)

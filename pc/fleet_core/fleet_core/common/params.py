@@ -37,7 +37,7 @@ OPTIONAL = frozenset({"zone_clear_m", "clean_edge_every", "clean_max_laps",
                        "clean_edge_gap_m", "clean_edge_end_in_m",
                        "clean_route_legs", "clean_wait_near_m", "clean_skip_parked",
                        "clean_nav2_avoid", "clean_trim_parked", "clean_avoid_remember", "clean_home_dock",
-                       "eta_profile", "stand_kinds"})
+                       "eta_profile", "stand_kinds", "stand_enabled", "stand_timeout_s"})
 # 0이 '끔'인 키. 다른 시간·거리 키는 0보다 커야 한다
 ZERO_MEANS_OFF = frozenset({"zone_clear_m", "idle_watch_s", "silent_limit_s", "start_limit_s",
                             "battery_low_pct", "nav_pass_m", "nav_turn_rps",
@@ -272,6 +272,9 @@ class FleetParams:
     swap_timeout_by_arm: dict = field(default_factory=dict)
     # RL 상품(출고 팔이 세워 싣는 상품) 종류. 이 상품이 든 운반 건은 Pode에 배차하지 않는다(설계 6판 K-2). 빈 목록이면 거르지 않음
     stand_kinds: tuple = ("box_blue",)
+    # RL 운영(설계 4-1): 켜면 RL 상품이 든 운반 건을 출고 팔이 세워 싣는다. 켜는 동안 바꾸지 않음. 기본 끔
+    stand_enabled: bool = False
+    stand_timeout_s: float = 360.0  # StandBox 결과 한도(RL-F7)
     # 켜면 청소 줄 위 장애물을 청소 로봇 Nav2 전역 비용 지도의 치명 칸으로 보고 닿기 전에 멈춘 뒤,
     # 같은 줄에서 장애물 너머 첫 빈자리로 Nav2 다리를 보내 줄을 잇는다(clean_avoid.py). 기본 끔
     clean_avoid: bool = False

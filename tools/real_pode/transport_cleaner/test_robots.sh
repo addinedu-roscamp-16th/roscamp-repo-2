@@ -1004,7 +1004,10 @@ unset LIDAR_DEV
 setup; PROFILE="$here/real_1217.conf" run start t72 > "$root/out" 2>&1; rc=$?
 check "real_1217.conf: 세 대 모두 A3g와 AMCL_ALPHA=0.05, Smac 2D는 운반 로봇만(rc $rc, $(nav) $(lean loc))" \
   "$([ $rc = 0 ] && [ "$(nav)" = "a3g smac2d unset|a3g unset unset|a3g smac2d unset|" ] && [ "$(lean loc)" = "0.05 unset|0.05 unset|0.05 unset|" ] \
-     && grep -q 'EKF=0 SCAN_DESKEW=0' "$root/out" && grep -q 'IMU_REC=1(모든 로봇' "$root/out" && echo 0 || echo 1)"
+     && grep -q 'EKF=0 SCAN_DESKEW=0' "$root/out" && echo 0 || echo 1)"
+check "real_1217.conf: IMU 녹화는 끄고 bag · cpu_log는 세 대 모두 남긴다($(lean imu) $(lean bag_imu))" \
+  "$([ "$(lean imu)$(lean bag_imu)" = "unset|unset|unset|unset|unset|unset|" ] && ! grep -q 'IMU 녹화' "$root/out" \
+     && [[ "$(lean cpu.pid)" =~ ^([1-9][0-9]*\|){3}$ ]] && echo 0 || echo 1)"
 check "real_1217.conf: 비전 연결은 세 대, 금지 구역 탈출은 운반 로봇만($(lean vision) $(lean escape))" \
   "$([ "$(lean vision)" = "1|1|1|" ] && [ "$(lean escape)" = "1|unset|1|" ] && echo 0 || echo 1)"
 check "real_1217.conf: 서 있는 동안 AMCL 다시 맞추기는 청소 로봇까지 세 대($(lean amclrefresh))" \

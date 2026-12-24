@@ -315,6 +315,30 @@ class FleetManager(ManagerRoute, ManagerViews, ManagerRecord):
         self._pump()
         return answer
 
+    # ---- RL 세우기 입력 (RL 계획 2): 노드의 stand_state · StandBox feedback · 결과 · [RL 바구니 준비] ----
+    def on_stand_ready(self, ready) -> None:
+        self._input("on_stand_ready", ready)
+        self.orchestrator.on_stand_ready(bool(ready))
+        self._pump()
+
+    def on_stand_feedback(self, trip_id, attempt, phase) -> None:
+        self._input("on_stand_feedback", trip_id, attempt, phase)
+        self.orchestrator.on_stand_feedback(text(trip_id), attempt, text(phase))
+        self._pump()
+
+    def on_stand_result(self, trip_id, attempt, success, reason, box_at, home_pending) -> None:
+        self._input("on_stand_result", trip_id, attempt, success, reason, box_at, home_pending)
+        self.orchestrator.on_stand_result(text(trip_id), attempt, bool(success), text(reason),
+                                          text(box_at), bool(home_pending))
+        self._pump()
+
+    # ---- 관리자 [RL 바구니 준비]: (받음, 거절 코드, 까닭). 늘 받는다 ----
+    def on_rl_basket_ready(self) -> tuple[bool, str, str]:
+        self._input("on_rl_basket_ready")
+        answer = self.orchestrator.on_rl_basket_ready()
+        self._pump()
+        return answer
+
     # ---- 상태판 팔 줄: (진행 단계, 담는 운반 건) ----
     def arm_task(self, arm) -> tuple[str, str]:
         return self.arm.arm_task(text(arm))
@@ -518,11 +542,13 @@ class FleetManager(ManagerRoute, ManagerViews, ManagerRecord):
 
     # ---- 모드 전환 리셋을 미룰 까닭. 없으면 "" (Critical 2). 조회만 ----
     def switch_waits(self) -> str:
-        """정지 판단이 팔 답을 기다리는 Pode가 있거나, 아직 tick()이 내보내지 않은 주문 보고가 남았으면
-        그 까닭(영어 로그 글). 둘 다 없으면 빈 글."""
+        """정지 판단이 팔 답을 기다리는 Pode가 있거나, RL 세우기 작업이 결과를 기다리거나, 아직 tick()이
+        내보내지 않은 주문 보고가 남았으면 그 까닭(영어 로그 글). 모두 없으면 빈 글."""
         undecided = self.orchestrator.estop_undecided()
         if undecided:
             return f"estop hold waits for the arm answer on {', '.join(undecided)}"
+        if self.orchestrator.stand_busy():
+            return "stand box job running"
         if any(isinstance(c, (ReportOrderCmd, ReportTripCmd)) for c in self._out):
             return SWITCH_WAIT_REPORTS
         return ""
@@ -710,6 +736,9 @@ class FleetManager(ManagerRoute, ManagerViews, ManagerRecord):
         everyone_here = traffic.tick_begin(now)
         self._pump()
         self.arm.check_timeouts(now)
+        self._pump()
+        # RL 세우기는 Pode 반복 밖: Pode가 다 오기 전에도 진행한다(RL 계획 2)
+        self.orchestrator.step_stand(now)
         self._pump()
         stopped = traffic.tick_progress(now)
         self._pump()

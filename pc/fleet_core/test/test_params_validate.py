@@ -96,7 +96,9 @@ def test_the_only_intended_omission_is_zone_clear_m():
                                   # 가장자리 다리 끝점 안쪽으로(12-17): 없으면 0(끔)
                                   "clean_edge_end_in_m",
                                   # RL 상품 종류(12-22, PR #97 K-2): 없으면 box_blue
-                                  "stand_kinds"})
+                                  "stand_kinds",
+                                  # RL 운영(12-23, RL 계획 2): 없으면 끔 · 360 s
+                                  "stand_enabled", "stand_timeout_s"})
     assert set(FIELDS) - set(SHIPPED) == {"zone_clear_m", "swap_timeout_by_arm"}
 
 
@@ -591,3 +593,22 @@ def test_direct_construction_turns_stand_kinds_into_a_tuple():
     assert params.stand_kinds == ("box_blue",)
     with pytest.raises(ValueError, match="stand_kinds must be a list of product kinds"):
         dataclasses.replace(load_params(), stand_kinds="box_blue")
+
+
+# ---- RL 운영 설정(RL 계획 2): 기본 끔, StandBox 결과 한도 360 s ----
+def test_the_shipped_file_and_an_old_file_keep_rl_off(tmp_path):
+    assert SHIPPED["stand_enabled"] is False and SHIPPED["stand_timeout_s"] == 360.0
+    old = {k: v for k, v in SHIPPED.items() if k not in ("stand_enabled", "stand_timeout_s")}
+    for params in (load_params(), load_params(write(tmp_path, old))):
+        assert params.stand_enabled is False
+        assert params.stand_timeout_s == 360.0
+
+
+def test_stand_enabled_must_be_a_boolean(tmp_path):
+    with pytest.raises(ValueError, match="stand_enabled must be a finite bool"):
+        load_params(write(tmp_path, {**SHIPPED, "stand_enabled": "yes"}))
+
+
+def test_stand_timeout_zero_is_an_error(tmp_path):
+    with pytest.raises(ValueError, match="stand_timeout_s must be > 0"):
+        load_params(write(tmp_path, {**SHIPPED, "stand_timeout_s": 0}))

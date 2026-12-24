@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>운영 화면</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/ops.css">
+</head>
+<body>
+<header>
+  <h1>운영 화면</h1>
+  <span id="read-at" class="muted">상태를 읽는 중…</span>
+</header>
+
+<main>
+  <section class="cards">
+    <article class="card" id="card-db">
+      <h2>주문 DB</h2>
+      <p class="health" data-field="health">-</p>
+      <dl data-field="detail"></dl>
+      <div class="buttons">
+        <button data-action="db:start">켜기</button>
+        <button data-action="db:stop">끄기</button>
+        <button class="log" data-log="db">로그</button>
+      </div>
+    </article>
+
+    <article class="card" id="card-bridge">
+      <h2>서비스 브리지</h2>
+      <p class="health" data-field="health">-</p>
+      <dl data-field="detail"></dl>
+      <div class="buttons">
+        <label>망
+          <select id="bridge-net">
+            <option value="local">개인 망(local)</option>
+            <option value="real">실물 망(real)</option>
+          </select>
+        </label>
+        <button data-action="bridge:start">켜기</button>
+        <button data-action="bridge:stop">끄기</button>
+        <button class="log" data-log="bridge">로그</button>
+      </div>
+    </article>
+
+    <article class="card" id="card-fleet">
+      <h2>주행 관제</h2>
+      <p class="health" data-field="health">-</p>
+      <dl data-field="detail"></dl>
+      <p class="note">켜고 끄기는 관제 PC의 주행 관제 실행 창(<code>python3 tools/run/fleet_launcher.py</code>)에서 합니다.</p>
+      <p class="warn" data-field="warn" hidden>주행 관제가 꺼져 있는 동안 비상정지 장치도 꺼져, 관리자 화면에서 [작업 시작]이 막힙니다.</p>
+      <div class="buttons">
+        <button class="log" data-log="fleet">로그</button>
+      </div>
+    </article>
+
+    <article class="card" id="card-central">
+      <h2>주문 처리(central)</h2>
+      <p class="health" data-field="health">-</p>
+      <p class="note">브리지가 알려 주는 주문 처리 프로그램 상태입니다.</p>
+    </article>
+
+    <article class="card" id="card-ds">
+      <h2>디스커버리 서버</h2>
+      <p class="health" data-field="health">-</p>
+      <dl data-field="detail"></dl>
+    </article>
+  </section>
+
+  <section id="message" class="message" hidden></section>
+  <section id="busy" class="busy" hidden></section>
+
+  <section class="logs" id="logs" hidden>
+    <h2><span id="logs-title">로그</span> <button id="logs-close">닫기</button></h2>
+    <pre id="logs-text"></pre>
+  </section>
+
+  <section class="history">
+    <h2>최근 조작</h2>
+    <table>
+      <thead><tr><th>시각</th><th>계정</th><th>조작</th><th>결과</th><th>출력</th></tr></thead>
+      <tbody id="history"></tbody>
+    </table>
+  </section>
+</main>
+<script src="/static/ops.js"></script>
+</body>
+</html>

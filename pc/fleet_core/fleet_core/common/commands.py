@@ -381,6 +381,23 @@ class ArmResetCmd:
 ARM_COMMANDS = (ArmFillCmd, ArmSwapCmd, ArmStopCmd, ArmDropCmd, ArmFailedCmd, ArmResetCmd)
 
 
+# ---- RL 세우기 명령: 노드가 출고 팔의 StandBox를 보내고 취소한다(RL 계획 2, 팔 관제를 거치지 않음) ----
+@dataclass(frozen=True)
+class StandCmd:
+    trip_id: str
+    attempt: int  # 주문 코어 안에서 늘기만 하는 시도 번호. 노드가 request_id에 넣는다
+    kind: str  # 상품 종류
+
+
+@dataclass(frozen=True)
+class StandCancelCmd:
+    trip_id: str
+    attempt: int  # 취소할 goal의 시도 번호
+
+
+STAND_COMMANDS = (StandCmd, StandCancelCmd)
+
+
 # ---- 팔 보고 ----
 @dataclass(frozen=True)
 class ArmDeclined:

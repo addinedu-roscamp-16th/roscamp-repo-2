@@ -12,7 +12,7 @@ from fleet_core.common.commands import (
     OpenTripIn,
     OrderRecord,
 )
-from fleet_interfaces.action import Dock, FillBasket, MoveTo, Retreat, SwapBasket
+from fleet_interfaces.action import Dock, FillBasket, MoveTo, Retreat, StandBox, SwapBasket
 from fleet_interfaces.msg import (
     ArmState,
     Assignment,
@@ -243,6 +243,11 @@ def swap_result(result) -> tuple[bool, bool, bool, str]:
     return result.success, result.took_full, result.put_empty_done, result.reason
 
 
+def stand_result(result) -> tuple[bool, str, str, bool]:
+    # StandBox 결과 → FleetManager.on_stand_result의 (success, reason, box_at, home_pending)
+    return bool(result.success), result.reason, result.box_at, bool(result.home_pending)
+
+
 # ---- 서비스 요청과 응답 변환 ----
 def confirm_clear_args(request) -> tuple[str, list[str], str]:
     return request.robot_id, list(request.zone_ids), request.note
@@ -368,6 +373,12 @@ def fill_goal(cmd) -> FillBasket.Goal:
 def swap_goal(cmd) -> SwapBasket.Goal:
     return SwapBasket.Goal(order_id=cmd.order_id, robot_id=cmd.robot, station_id=cmd.station_id,
                            take_full=bool(cmd.take_full), put_empty=bool(cmd.put_empty))
+
+
+def stand_goal(cmd, boot_id: str) -> StandBox.Goal:
+    # request_id = trip_id#관제 boot_id.시도 번호(판단 7). 관제가 다시 켜지면 boot_id가 바뀌어 옛 번호와 겹치지 않는다
+    return StandBox.Goal(request_id=f"{cmd.trip_id}#{boot_id}.{cmd.attempt}",
+                         order_id=cmd.trip_id, kind=cmd.kind)
 
 
 # ---- 주문 보고 서비스 변환 ----

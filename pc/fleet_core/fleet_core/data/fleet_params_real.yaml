@@ -177,3 +177,5 @@ queue_spot_wait_max_s: 20.0    # 이만큼 기다려도 안 비면 지금 규칙
 # 되돌리기: 이 줄을 지우거나 {}로 바꾼다(test_params_real.py의 CHANGED도 맞춘다)
 swap_timeout_by_arm: {arm_ship: 120.0}
 stand_kinds: [box_blue]  # RL 상품: Pode에 배차하지 않음(K-2)
+stand_enabled: false  # RL 운영(설계 4-1). 켜는 동안 바꾸지 않음
+stand_timeout_s: 360.0  # StandBox 결과 한도(RL-F7)
