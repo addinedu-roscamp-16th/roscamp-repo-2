@@ -1,7 +1,7 @@
 // ---- 관리자 화면 상태 계산 (순수 함수: 받은 상태를 고치지 않음) ----
 import { adminStatusText, adminColumn, manualShipText, robotWord, productName, centralText, CENTRAL_TEXT, commandText, rejectGuideText, COMMAND_TEXT, COMMAND_LABEL, RUN_MODE_BUTTON, PAUSE_CONFIRM_TEXT, holdReasonText, alertCodeText, alertBodyText, alertTimeText, LEDGER_TYPE_TEXT, LEDGER_REASON_TEXT, LEDGER_TEXT,
   CONFIRM_TEXT, REINSTATE_HOLD_LINE, REINSTATE_HOLD_NOTE, MARK_MISSING_LABEL, RESUME_FILL_TEXT, MARK_MISSING_TEXT, PAUSE_HEAD_TEXT, ARM_UNKNOWN_TEXT, pauseReasonText,
-  OUTBOUND_REASONS, OUTBOUND_TEXT, outboundErrorText,
+  OUTBOUND_REASONS, OUTBOUND_TEXT, outboundErrorText, INBOUND_REASONS, INBOUND_TEXT, inboundErrorText,
   SWITCH_BUTTON_LABEL, SWITCH_MODE_NAME, SWITCH_CONFIRM_TEXT, TEST_BANNER_TEXT, SWITCH_MISSING_TEXT, SWITCH_PHASE_TEXT,
   SWITCH_PHASE_OTHER_TEXT, SWITCH_CANCEL_ERROR_TEXT, SWITCH_CANCEL_CONFIRM_TEXT, SWITCHING_TEXT, SWITCH_ERROR_TEXT, SWITCH_UNAVAILABLE_TEXT,
   ABORT_STATEMENT, ABORT_ERROR_TEXT, ABORT_REJECT_TEXT,
@@ -472,7 +472,19 @@ export function sendPayload(s, d, form, accountId) {
 
 // ---- 재고 반출 창 (C-03 설계 4-5 · 10장 R4, PR ②) ----
 const TERMINAL_TRIP = ["SHIPPED", "PARTIAL", "CANCELLED"];
-const REASON_VALUES = OUTBOUND_REASONS.map(r => r.value);
+// 반출 사유 목록. 운반 건 [보충 불가] 창에는 입력 오류가 없음(정정은 재고 줄에서만, TT-126)
+export function outboundReasons(tripId) {
+  return tripId ? OUTBOUND_REASONS.filter(r => r.value !== "INPUT_ERROR") : OUTBOUND_REASONS;
+}
+
+// 바로잡을 입고 기록 한 줄: "12-23 14:05 · 정기 입고 · 5개"(보는 PC의 지역 시각). 모르는 사유는 코드를 보이지 않음
+export function recordLabel(rec) {
+  const d = new Date(rec.created_at);
+  const two = (n) => String(n).padStart(2, "0");
+  const at = `${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;
+  const reason = INBOUND_REASONS.find(r => r.value === rec.reason);
+  return `${at} · ${reason ? reason.label : INBOUND_TEXT.otherRecord} · ${INBOUND_TEXT.count(rec.change_qty)}`;
+}
 
 // [보충 불가]를 보낼 때: 보낸 뒤 기대하는 qty_missing = 보낼 때의 qty_missing + 뺀 수. items = 본문 mark_missing.
 // 뺀 수는 더하는 값(markMissingForm의 범위가 남은 수)이라 앞서 뺀 수가 있으면 그만큼 높게 기다린다
@@ -516,14 +528,18 @@ function qtyOf(v) {
 // 반출 창. o = {tripId(null = 재고 줄에서 엶), sentMissing, products(줄마다 상품 id, 없으면 sentMissing의 상품 ·
 //   재고 줄이면 고르는 줄 하나), inputs([{productId(고르는 줄만), qty, reason}]), note, available({상품 id: 다시 읽은 가용}),
 //   done([줄 등록됨]), locked([같은 키로 다시 보낼 줄: 망 오류 · 503 · 5xx 뒤 잠김]), waitedMs(창을 연 뒤 지난 시간),
-//   readFailed(가용 다시 읽기 실패)}
+//   readFailed(가용 다시 읽기 실패), correctable({상품 id: 정정할 수 있는 입고 기록 목록 · null = 읽는 중}),
+//   recordsFailed(그 목록 읽기 실패)}. 입력 오류 줄은 inputs[i].correctsLedgerId로 기록을 고르고 수는 그 기록의 수
 // 돌려줌: rows, choices(고르는 줄의 상품 목록), lines(창 글), ready(R4), needRead([다시 읽을 상품 id]),
+//   needRecords([정정 목록을 읽을 상품 id]), overHeld(정정할 수가 가용보다 큼),
 //   reread([다시 읽기] 보임), status(기다림 글, 없으면 ""), noteMissing, valid([반출 등록] 켜짐: 채운 줄 1개 이상 · 채운 줄 모두 맞음), items(보낼 줄 = 채운 줄만)
 export function outboundForm(s, o = {}) {
   const tripId = o.tripId || null;
   const inputs = o.inputs || [];
   const available = o.available || {};
   const note = (o.note || "").trim();
+  const correctable = o.correctable || {};
+  const reasonValues = outboundReasons(tripId).map(r => r.value);
   const ids = o.products || (tripId ? Object.keys(o.sentMissing || {}).map(Number).sort((a, b) => a - b) : [null]);
   const rows = ids.map((id, i) => {
     const inp = inputs[i] || {};
@@ -533,16 +549,26 @@ export function outboundForm(s, o = {}) {
     const stockQty = p ? p.stock_qty : null;
     const fresh = productId !== null && Object.hasOwn(available, productId);
     const avail = fresh ? available[productId] : p ? (p.available_qty != null ? p.available_qty : p.stock_qty) : null;
-    const value = qtyOf(inp.qty);
-    const reason = inp.reason || REASON_VALUES[0];
+    const reason = inp.reason || reasonValues[0];
     // 잠긴 줄은 가용 상한을 보지 않는다: 첫 요청이 커밋됐으면 가용이 그만큼 줄어 있어도 같은 키로 처음 결과를
     // 받아야 하고, 커밋되지 않았으면 서버가 다시 판단한다(칸이 잠겨 고칠 수도 없음)
     const locked = !!(o.locked || [])[i];
+    const done = !!(o.done || [])[i];
+    // 입력 오류 줄: 수는 고른 입고 기록의 수. 잠긴 줄은 목록을 다시 보지 않고 처음 고른 번호 · 수를 그대로 씀
+    // (첫 정정이 커밋됐으면 목록에서 그 기록이 빠짐)
+    const fix = reason === "INPUT_ERROR" && reasonValues.includes(reason);
+    const records = fix && productId !== null ? correctable[productId] : undefined;
+    const picked = (records || []).find(x => x.ledger_id === Number(inp.correctsLedgerId)) || null;
+    const corrects = !fix ? null : locked || done ? Number(inp.correctsLedgerId) || null : picked ? picked.ledger_id : null;
+    const value = !fix || locked || done ? qtyOf(inp.qty) : picked ? picked.change_qty : null;
+    const recordsNote = !fix || locked || done || productId === null ? ""
+      : !records ? (o.recordsFailed ? "" : OUTBOUND_TEXT.recordsReading) : records.length ? "" : OUTBOUND_TEXT.recordsNone;
     const qtyOk = avail !== null && Number.isInteger(value) && value >= 1 && (locked || value <= avail);
-    const reasonOk = REASON_VALUES.includes(reason) && (reason !== "OTHER" || note !== "");
+    const reasonOk = reasonValues.includes(reason) && (reason !== "OTHER" || note !== "") && (!fix || corrects !== null);
     return { productId, pick, name: productId === null ? "" : productName(p || { product_id: productId }),
       stockQty, held: stockQty !== null && avail !== null ? Math.max(0, stockQty - avail) : null, available: avail,
-      value, reason, fresh, done: !!(o.done || [])[i], locked, skip: !(o.done || [])[i] && value === null,
+      value, reason, fresh, done, locked, skip: !done && !fix && value === null,
+      fix, corrects, records: records || null, recordsNote,
       ok: !!p && qtyOk && reasonOk };
   });
   const ready = outboundReady(s, tripId, o.sentMissing);
@@ -552,27 +578,32 @@ export function outboundForm(s, o = {}) {
   const needRead = ready ? pending.filter(r => r.productId !== null && !r.fresh).map(r => r.productId) : [];
   const slow = !ready && (o.waitedMs || 0) >= OUTBOUND_WAIT_MS;
   const readFailed = ready && !!o.readFailed;
+  const recordsFailed = !!o.recordsFailed && pending.some(r => r.fix && !r.locked && !r.records);
+  const needRecords = pending.filter(r => r.fix && !r.locked && r.productId !== null && correctable[r.productId] === undefined)
+    .map(r => r.productId);
   const status = !ready ? (slow ? OUTBOUND_TEXT.slow : OUTBOUND_TEXT.waiting)
-    : readFailed ? OUTBOUND_TEXT.readFail : needRead.length ? OUTBOUND_TEXT.reading : "";
+    : readFailed ? OUTBOUND_TEXT.readFail : recordsFailed ? OUTBOUND_TEXT.recordsFail : needRead.length ? OUTBOUND_TEXT.reading : "";
   return {
     rows, lines: tripId ? [OUTBOUND_TEXT.missing, OUTBOUND_TEXT.skip, OUTBOUND_TEXT.held] : [OUTBOUND_TEXT.missing, OUTBOUND_TEXT.held],
     choices: s.products.map(p => ({ productId: p.product_id, name: productName(p) })),
-    ready, needRead, reread: slow || readFailed, status,
+    ready, needRead, needRecords, reread: slow || readFailed || recordsFailed, status,
+    overHeld: pending.some(r => r.fix && !r.locked && r.value !== null && r.available !== null && r.value > r.available),
     noteMissing: pending.some(r => r.reason === "OTHER") && note === "",
     valid: ready && pending.length > 0 && pending.every(r => r.ok) && needRead.length === 0,
-    items: pending.filter(r => r.ok).map(r => ({ index: rows.indexOf(r), product_id: r.productId, qty: r.value, reason: r.reason })),
+    items: pending.filter(r => r.ok).map(r => ({ index: rows.indexOf(r), product_id: r.productId, qty: r.value, reason: r.reason,
+      ...(r.fix ? { corrects_ledger_id: r.corrects } : {}) })),
   };
 }
 
 // 반출 한 줄 답 → {done, retry, text, availableQty}. 200 = 등록됨(새 재고 · 가용). 망 오류 · 503 · 5xx는 써졌는지
 // 모르므로 retry(같은 본문 · 같은 키로 다시). availableQty = 답에 실린 지금 가용(OVER_AVAILABLE의 detail 포함), 없으면 null
-export function outboundResult(status, body) {
+export function outboundResult(status, body, reason = null) {
   if (status === 200 && body) {
     return { done: true, retry: false, text: OUTBOUND_TEXT.done(body.stock_qty, body.available_qty), availableQty: body.available_qty };
   }
   const retry = status === 0 || status >= 500;
   const d = body && body.detail;
-  return { done: false, retry, text: outboundErrorText(status, body, retry),
+  return { done: false, retry, text: outboundErrorText(status, body, retry, reason),
     availableQty: d && d.available_qty != null ? d.available_qty : null };
 }
 
@@ -582,6 +613,25 @@ export function outboundKey(prev, body, newKey) {
   const sig = JSON.stringify(body);
   if (prev && !prev.done && prev.sig === sig) return { key: prev.key, sig, done: false };
   return { key: newKey(), sig, done: false };
+}
+
+// ---- 재고 입고 창 (TT-126). 키는 반출 창과 같은 outboundKey ----
+const INBOUND_REASON_VALUES = INBOUND_REASONS.map(r => r.value);
+
+export function inboundForm({ productId, qty, reason, note, sending } = {}) {
+  const value = qtyOf(qty);
+  const memo = (note || "").trim();
+  const error = !(Number.isInteger(value) && value >= 1) ? INBOUND_TEXT.qtyNeeded
+    : !INBOUND_REASON_VALUES.includes(reason) ? INBOUND_TEXT.reasonNeeded
+    : reason === "OTHER" && memo === "" ? INBOUND_TEXT.noteNeeded : "";
+  const ok = !error && !sending;
+  return { ok, error, body: ok ? { product_id: productId, qty: value, reason, note: memo } : null };
+}
+
+// 입고 답 → {done, retry, text}. 망 오류 · 5xx는 써졌는지 모르므로 retry(같은 본문 · 같은 키로 다시)
+export function inboundResult(status, body) {
+  if (status === 200 && body) return { done: true, retry: false, text: INBOUND_TEXT.done(body.stock_qty) };
+  return { done: false, retry: status === 0 || status >= 500, text: inboundErrorText(status, body) };
 }
 
 // 마감 요청 키. 시작 요청의 sig는 마지막으로 본 마감 번호를 담아, 그 마감이 취소 · 확정되는 등 바뀐 뒤에는
@@ -1173,19 +1223,15 @@ export function estopPressText(url, status) {
   return { text: ESTOP_TEXT.pressFailed, tone: "bad" };
 }
 
-// ---- 재고 한 줄: DB 재고, 가용이 다르면 "(가용 n)"을 덧붙임 ----
-export function stockLine(s) {
-  return s.products.map(p => {
-    const avail = p.available_qty != null && p.available_qty !== p.stock_qty ? ` (가용 ${p.available_qty})` : "";
-    return `${productName(p)} ${p.stock_qty}${avail}`;
-  }).join(" · ");
-}
-
-// 재고 줄 글(화면용). 실사 중에는 수를 숨김(C-8): 센 사람이 장부 수에 끌리지 않게
+// ---- 재고 표 (TT-126): 상품마다 한 줄. 실사 중에는 수를 숨김(C-8): 센 사람이 장부 수에 끌리지 않게 ----
 export const STOCK_HIDDEN_TEXT = "실사 중에는 재고 수를 숨깁니다";
-export function stockText(s) {
-  if (!s.products.length) return "";
-  return `재고: ${s.close && s.close.phase === "COUNTING" ? STOCK_HIDDEN_TEXT : stockLine(s)}`;
+export function stockRows(s) {
+  const counting = !!s.close && s.close.phase === "COUNTING";
+  const open = outboundAllowed(s);   // 마감 중에는 [입고] · [반출]을 숨김
+  return s.products.map(p => ({ key: String(p.product_id), productId: p.product_id, name: productName(p),
+    stockText: counting ? "—" : String(p.stock_qty),
+    availText: counting ? "—" : String(p.available_qty != null ? p.available_qty : p.stock_qty),
+    hiddenNote: counting ? STOCK_HIDDEN_TEXT : "", canInbound: open, canOutbound: open }));
 }
 
 // ---- 재고 마감 (7회차 C-13) ----

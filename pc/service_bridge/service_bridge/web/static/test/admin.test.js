@@ -1,10 +1,10 @@
 // ---- admin/state.js 시험 ----
 import { test, eq, ok } from "./harness.js";
-import { resolveAdminPage, adminAlertBadge, resetLedgerRead, initialState, applyMessage, columns, robotCards, stockLine, centralBadge,
+import { resolveAdminPage, adminAlertBadge, resetLedgerRead, initialState, applyMessage, columns, robotCards, centralBadge,
   startCommand, applyCommandReply, applyCommandCheck, commandView, commandRetry, commandsToCheck,
   runModeButton, runModeBadge, runModeRequest, applyRunModeReply, alertItems,
   tripButtons, holdButtons, reinstateBlockedByHold, remainingOf, markMissingForm, manualShipForm, canSend, confirmOf,
-  closeView, closeStartSig, closeRequestKey, countPayload, keepDrafts, savedCountsFor, needsRefill, refillDraft, sentFields, settleSaved, unsavedRows, leaveWarning, stockText, recountWarning, closeAlertRowView, confirmAlertRows, RECOUNT_WARN_PRODUCTS, closeErrorText, countRowState, RECOUNT_WARN_TEXT, COUNT_GUIDE_TEXT, closeConfirmText, ledgerHidden, ledgerNote, ledgerCells, ledgerReply, ledgerVisible, confirmCountsOf, outboundAllowed,
+  closeView, closeStartSig, closeRequestKey, countPayload, keepDrafts, savedCountsFor, needsRefill, refillDraft, sentFields, settleSaved, unsavedRows, leaveWarning, recountWarning, closeAlertRowView, confirmAlertRows, RECOUNT_WARN_PRODUCTS, closeErrorText, countRowState, RECOUNT_WARN_TEXT, COUNT_GUIDE_TEXT, closeConfirmText, ledgerHidden, ledgerNote, ledgerCells, ledgerReply, ledgerVisible, confirmCountsOf, outboundAllowed,
   missingTarget, sendPayload, outboundToOpen, outboundReady, outboundForm, outboundResult, outboundKey, OUTBOUND_WAIT_MS,
   applyRole, modeButtons, systemModeRequest, applySystemModeReply, switchView, testBanner, cancelRequest, applyCancelReply,
   abortRowsVisible, abortPayload, abortResultText, abortKey, abortPlaced,
@@ -12,10 +12,12 @@ import { resolveAdminPage, adminAlertBadge, resetLedgerRead, initialState, apply
   estopValueChanged, startEstopPress, finishEstopPress, estopPressView, estopKind, estopNoticeText,
   isolationZones, testMenuVisible, testRows, forceConfirm, forcePayload, chargeEndPayload, chargeEndConfirm, testResultText, testKey, testBusy, reinstateSendBlocked,
   COMMAND_WAIT_MS, COMMAND_SLOW_MS, markCommandSlow, dialogSlowText, sendWithSlowMark,
-  focusTarget, findFocus, FOCUS_PAGE, clearZones } from "../admin/state.js";
+  focusTarget, findFocus, FOCUS_PAGE, clearZones,
+  stockRows, inboundForm, inboundResult, outboundReasons, recordLabel, STOCK_HIDDEN_TEXT } from "../admin/state.js";
 import { alertTimeText, LEDGER_TYPE_TEXT, LEDGER_REASON_TEXT, LEDGER_TEXT, pauseReasonText, adminStatusText, CONFIRM_TEXT, OUTBOUND_REASONS, OUTBOUND_TEXT,
   SWITCH_CONFIRM_TEXT, SWITCH_CANCEL_CONFIRM_TEXT, SWITCH_CANCEL_ERROR_TEXT, SWITCH_MISSING_TEXT, SWITCH_PHASE_TEXT, SWITCHING_TEXT, SWITCH_ERROR_TEXT, TEST_BANNER_TEXT,
-  CONFIRM_CLEAR_UNKNOWN, CONFIRM_CLEAR_COMM_LOST, parseKeeps, FOCUS_TEXT, ABORT_STATEMENT, ABORT_STAGES, ABORT_REJECT_TEXT, ABORT_ERROR_TEXT, FORCE_KEYS, TEST_ERROR_TEXT, REINSTATE_HOLD_NOTE, ESTOP_TEXT, COMMAND_TEXT } from "../common/words.js";
+  CONFIRM_CLEAR_UNKNOWN, CONFIRM_CLEAR_COMM_LOST, parseKeeps, FOCUS_TEXT, ABORT_STATEMENT, ABORT_STAGES, ABORT_REJECT_TEXT, ABORT_ERROR_TEXT, FORCE_KEYS, TEST_ERROR_TEXT, REINSTATE_HOLD_NOTE, ESTOP_TEXT, COMMAND_TEXT,
+  INBOUND_REASONS, INBOUND_TEXT } from "../common/words.js";
 import { SCENES } from "../common/demo_scenes.js";
 
 const P = [
@@ -92,9 +94,9 @@ test("admin: 오류 로봇 카드", () => {
 
 test("admin: 재고 한 줄", () => {
   let s = applyMessage(initialState(), snap({}));
-  eq(stockLine(s), "미니멘토스 12 · 과즙팡 5");
+  eq(stockRows(s).map(r => [r.name, r.stockText]), [["미니멘토스", "12"], ["과즙팡", "5"]]);
   s = applyMessage(s, { type: "stock", data: { items: [{ product_id: 7, stock_qty: 1 }] } });
-  eq(stockLine(s), "상품 7 1");
+  eq(stockRows(s).map(r => [r.name, r.stockText]), [["상품 7", "1"]]);
 });
 
 test("admin: 배터리는 반올림, 숫자가 아니면 —", () => {
@@ -676,10 +678,11 @@ test("admin: 반출 줄 검사", () => {
   // GET으로 다시 읽은 가용이 있으면 그것이 상한
   eq(outboundForm(s, { tripId: null, products: [1], inputs: [{ qty: "3" }], available: { 1: 2 } }).valid, false);
   // 사유 넷
-  eq(OUTBOUND_REASONS.map(r => r.value), ["LOST", "DAMAGED", "EXPIRED", "OTHER"]);
-  eq(OUTBOUND_REASONS.map(r => r.label), ["분실", "파손", "유통기한", "기타"]);
+  eq(OUTBOUND_REASONS.map(r => r.value), ["LOST", "DAMAGED", "EXPIRED", "INPUT_ERROR", "OTHER"]);
+  eq(OUTBOUND_REASONS.map(r => r.label), ["분실", "파손", "유통기한", "입력 오류", "기타"]);
   for (const r of ["DAMAGED", "EXPIRED"]) eq(form("1", { reason: r }).valid, true, r);
-  eq(form("1", { reason: "INPUT_ERROR" }).valid, false);          // 목록 밖
+  eq(form("1", { reason: "INPUT_ERROR" }).valid, false);          // 바로잡을 기록을 고르지 않음
+  eq(form("1", { reason: "NOPE" }).valid, false);                 // 목록 밖
   // 기타는 메모가 있어야 함
   eq(outboundForm(s, { tripId: null, products: [1], inputs: [{ qty: "1", reason: "OTHER" }], note: " ", available: AV }).valid, false);
   eq(outboundForm(s, { tripId: null, products: [1], inputs: [{ qty: "1", reason: "OTHER" }], note: "바닥에 없음", available: AV }).valid, true);
@@ -772,8 +775,8 @@ test("admin: 재고 줄 가용", () => {
     { product_id: 1, name: "미니멘토스", stock_qty: 12, available_qty: 2 },
     { product_id: 2, name: "과즙팡", stock_qty: 5, available_qty: 5 },
   ] } }));
-  eq(stockLine(s), "미니멘토스 12 (가용 2) · 과즙팡 5");
-  eq(stockLine(applyMessage(s, { type: "stock", data: { items: [{ product_id: 1, name: "미니멘토스", stock_qty: 12, available_qty: 12 }] } })), "미니멘토스 12");
+  eq(stockRows(s).map(r => [r.stockText, r.availText]), [["12", "2"], ["5", "5"]]);
+  eq(stockRows(applyMessage(s, { type: "stock", data: { items: [{ product_id: 1, name: "미니멘토스", stock_qty: 12, available_qty: 12 }] } })).map(r => r.availText), ["12"]);
 });
 
 // ---- [수동 출고 완료] (C-05 설계 6장) ----
@@ -1133,13 +1136,13 @@ test("close: 새 마감이면 앞 마감 입력을 버림 (keepDrafts)", () => {
   eq(keepDrafts(d, null, 8), {});
 });
 
-test("close: 실사 중에는 재고 수를 숨김 (stockText)", () => {
+test("close: 실사 중에는 재고 수를 숨김 (stockRows)", () => {
   const stock = { type: "stock", data: { items: [{ product_id: 1, name: "미니멘토스", stock_qty: 12, available_qty: 12 }] } };
   let s = applyMessage(withClose(closeOf("COUNTING")), stock);
-  eq(stockText(s), "재고: 실사 중에는 재고 수를 숨깁니다");
-  for (const ph of ["WAIT_HOLD", "WAITING", "CONFIRMED", "CANCELLED"]) eq(stockText(applyMessage(withClose(closeOf(ph)), stock)), "재고: 미니멘토스 12");
-  eq(stockText(applyMessage(withClose(null), stock)), "재고: 미니멘토스 12");
-  eq(stockText(initialState()), "");   // 상품 없음
+  eq(stockRows(s).map(r => [r.stockText, r.availText, r.hiddenNote]), [["—", "—", STOCK_HIDDEN_TEXT]]);
+  for (const ph of ["WAIT_HOLD", "WAITING", "CONFIRMED", "CANCELLED"]) eq(stockRows(applyMessage(withClose(closeOf(ph)), stock)).map(r => [r.stockText, r.hiddenNote]), [["12", ""]], ph);
+  eq(stockRows(applyMessage(withClose(null), stock)).map(r => r.stockText), ["12"]);
+  eq(stockRows(initialState()), []);   // 상품 없음
 });
 
 test("close: 마감이 끝나면 작업 모드 낡은 오류를 비움", () => {
@@ -2629,4 +2632,126 @@ test("현황 알림을 키로 그리면 갱신 뒤에도 같은 버튼 요소", 
   draw([item(3)]);
   eq(parent.childElementCount, 1);
   ok(parent.firstElementChild.querySelector("button"));
+});
+
+// ---- TT-126 재고 표 · 입고 창 · 반출 입력 오류 ----
+test("stockRows: 평시 수와 버튼, 마감 중에는 버튼 끔, 키는 문자열", () => {
+  const s = ost(ptrip(null));
+  eq(stockRows(s)[0], { key: "1", productId: 1, name: "멘토스", stockText: "5", availText: "3", hiddenNote: "", canInbound: true, canOutbound: true });
+  for (const ph of ["WAIT_HOLD", "WAITING", "COUNTING"]) {
+    const r = stockRows(applyMessage(withClose(closeOf(ph)), { type: "stock", data: { items: PO } }))[0];
+    eq([r.canInbound, r.canOutbound], [false, false], ph);
+  }
+});
+
+test("inboundForm: 수량 · 사유 · 메모 · 보내는 중", () => {
+  const base = { productId: 1, qty: "5", reason: "REGULAR", note: "" };
+  const form = (patch) => inboundForm({ ...base, ...patch });
+  eq(form({}), { ok: true, error: "", body: { product_id: 1, qty: 5, reason: "REGULAR", note: "" } });
+  for (const qty of ["", "0", "-1", "1.5", "abc", undefined]) {
+    eq([form({ qty }).ok, form({ qty }).body], [false, null], String(qty));
+    eq(form({ qty }).error, INBOUND_TEXT.qtyNeeded, String(qty));
+  }
+  eq(form({ reason: "OTHER", note: "  " }), { ok: false, error: INBOUND_TEXT.noteNeeded, body: null });
+  eq(form({ reason: "OTHER", note: " 반품 " }).body, { product_id: 1, qty: 5, reason: "OTHER", note: "반품" });
+  eq(form({ reason: "INPUT_ERROR" }).ok, false);
+  eq([form({ sending: true }).ok, form({ sending: true }).body], [false, null]);
+  eq(INBOUND_REASONS, [{ value: "REGULAR", label: "정기 입고" }, { value: "ADDITIONAL", label: "추가 입고" }, { value: "OTHER", label: "기타" }]);
+});
+
+test("입고 키: 같은 본문은 같은 키, 수량을 바꾸면 새 키", () => {
+  const body = (qty) => ({ account_id: 1, ...inboundForm({ productId: 1, qty, reason: "REGULAR" }).body });
+  const a = outboundKey(null, body("5"), () => "K-1");
+  eq(outboundKey(a, body("5"), () => "K-2").key, "K-1");
+  eq(outboundKey(a, body("6"), () => "K-2").key, "K-2");
+});
+
+test("inboundResult: 성공 · 다시 보냄 · 거절 글에 내부 코드 없음", () => {
+  eq(inboundResult(200, { ledger_id: 3, stock_qty: 25, available_qty: 20 }), { done: true, retry: false, text: "입고했습니다. 재고 25개" });
+  for (const st of [0, 500, 503]) {
+    const r = inboundResult(st, st === 503 ? { code: "BUSY" } : null);
+    eq([r.done, r.retry], [false, true], String(st));
+  }
+  for (const [st, code] of [[409, "CLOSING"], [409, "IDEMPOTENCY_CONFLICT"], [403, "NOT_ADMIN"], [503, "BUSY"], [404, "UNKNOWN_ACCOUNT"],
+    [422, "UNKNOWN_PRODUCT"], [400, "BAD_REQUEST"], [418, "SOMETHING_NEW"]]) {
+    const r = inboundResult(st, { code });
+    ok(r.text.length > 0 && !/[A-Z]{2,}/.test(r.text), code + ": " + r.text);
+  }
+  ok(inboundResult(409, { code: "CLOSING" }).text.includes("마감"));
+  ok(inboundResult(403, { code: "NOT_ADMIN" }).text.includes("관리자"));
+});
+
+test("outboundReasons: 운반 건 창에는 입력 오류 없음", () => {
+  ok(!outboundReasons("T-1-1").some(r => r.value === "INPUT_ERROR"));
+  ok(outboundReasons(null).some(r => r.value === "INPUT_ERROR"));
+});
+
+const REC = { ledger_id: 41, created_at: new Date(2026, 11, 23, 14, 5).toISOString(), change_qty: 2, reason: "REGULAR", note: null };
+const fixForm = (correctable, inp = {}, extra = {}) => outboundForm(ost(ptrip(null)), {
+  tripId: null, products: [1], inputs: [{ reason: "INPUT_ERROR", qty: "", ...inp }], available: { 1: 3 }, correctable, ...extra });
+
+test("outboundForm 입력 오류: 목록을 읽기 전 · 빈 목록이면 보낼 수 없음", () => {
+  let f = fixForm({});
+  eq([f.needRecords, f.valid, f.rows[0].fix, f.rows[0].ok], [[1], false, true, false]);
+  eq([f.rows[0].skip, f.rows[0].recordsNote], [false, OUTBOUND_TEXT.recordsReading]);
+  f = fixForm({ 1: null });
+  eq([f.needRecords, f.valid, f.rows[0].recordsNote], [[], false, OUTBOUND_TEXT.recordsReading]);
+  f = fixForm({ 1: null }, {}, { recordsFailed: true });
+  eq([f.valid, f.reread, f.status], [false, true, OUTBOUND_TEXT.recordsFail]);
+  f = fixForm({ 1: [] });
+  eq([f.valid, f.rows[0].recordsNote, f.rows[0].value], [false, "바로잡을 입고 기록이 없습니다", null]);
+});
+
+test("outboundForm 입력 오류: 기록을 고르면 수량이 고정되고 본문에 번호가 들어감", () => {
+  let f = fixForm({ 1: [REC] }, { qty: "9" });   // 고르기 전에는 적힌 수를 쓰지 않음
+  eq([f.valid, f.rows[0].value], [false, null]);
+  f = fixForm({ 1: [REC] }, { correctsLedgerId: 41, qty: "9" });
+  eq([f.rows[0].value, f.rows[0].ok, f.valid], [2, true, true]);
+  eq(f.items, [{ index: 0, product_id: 1, qty: 2, reason: "INPUT_ERROR", corrects_ledger_id: 41 }]);
+  // 일반 사유 줄의 items는 지금 모양 그대로
+  const plain = outboundForm(ost(ptrip(null)), { tripId: null, products: [1], inputs: [{ qty: "1" }], available: { 1: 3 } });
+  eq(plain.items, [{ index: 0, product_id: 1, qty: 1, reason: "LOST" }]);
+  ok(!("corrects_ledger_id" in plain.items[0]));
+});
+
+test("outboundForm 입력 오류: 가용이 모자라면 막고 안내, 잠긴 줄은 처음 값 그대로", () => {
+  const big = { ...REC, change_qty: 4 };
+  let f = fixForm({ 1: [big] }, { correctsLedgerId: 41 });
+  eq([f.valid, f.overHeld], [false, true]);
+  // 첫 정정이 커밋돼 목록에서 빠지고 가용이 줄어도, 잠긴 줄은 처음 본문으로 다시 보냄
+  f = fixForm({ 1: [] }, { correctsLedgerId: 41, qty: "4" }, { locked: [true], available: { 1: 0 } });
+  eq([f.valid, f.needRecords, f.overHeld], [true, [], false]);
+  eq(f.items, [{ index: 0, product_id: 1, qty: 4, reason: "INPUT_ERROR", corrects_ledger_id: 41 }]);
+});
+
+test("outboundForm 입력 오류: 운반 건 창에서는 무효", () => {
+  const f = outboundForm(ost({ ...ptrip(null), status: "CANCELLED" }), { tripId: "T-9", sentMissing: { 1: 1 },
+    inputs: [{ reason: "INPUT_ERROR", qty: "2", correctsLedgerId: 41 }], available: { 1: 3 }, correctable: { 1: [REC] } });
+  eq([f.rows[0].fix, f.rows[0].ok, f.valid, f.needRecords], [false, false, false, []]);
+});
+
+test("recordLabel: 때 · 사유 · 수, 모르는 사유는 코드를 보이지 않음", () => {
+  eq(recordLabel(REC), "12-23 14:05 · 정기 입고 · 2개");
+  const t = recordLabel({ ...REC, reason: "INPUT_ERROR" });
+  eq(t, `12-23 14:05 · ${INBOUND_TEXT.otherRecord} · 2개`);
+});
+
+test("반출 거절 글: 바로잡을 수 없음 · 입력 오류의 가용 부족", () => {
+  for (const why of ["MISSING", "NOT_INBOUND", "OTHER_PRODUCT", "QTY_MISMATCH", "BEFORE_CLOSE", "ALREADY_CORRECTED"]) {
+    const r = outboundResult(409, { code: "NOT_CORRECTABLE", detail: { why } }, "INPUT_ERROR");
+    eq([r.done, r.retry], [false, false], why);
+    ok(r.text.includes("바로잡") && !/[A-Z]{2,}/.test(r.text), why + ": " + r.text);
+  }
+  const over = { code: "OVER_AVAILABLE", detail: { available_qty: 1 } };
+  eq(outboundResult(422, over, "INPUT_ERROR").text,
+    "주문에 잡힌 수량이 있어 지금은 되돌릴 수 없습니다. 주문이 끝난 뒤 다시 하거나 마감 실사로 맞춰 주세요");
+  eq(outboundResult(422, over, "INPUT_ERROR").availableQty, 1);
+  ok(outboundResult(422, over, "LOST").text.includes("가용 1"));
+});
+
+test("알림 [재고로]의 키가 재고 표 줄 키와 같은 문자열", () => {
+  const s = { ...ost(ptrip(null)), alerts: [{ ...fa, product_id: 2 }] };
+  const t = alertItems(s, undefined, undefined, { withProduct: true })[0].targets.find(x => x.kind === "product");
+  const found = findFocus(s, focusTarget(t.kind, t.id));
+  eq(found, { found: true, key: stockRows(s)[1].key });
 });

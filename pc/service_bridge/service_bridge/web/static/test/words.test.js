@@ -381,3 +381,11 @@ test("words: 재고 이력 글에 DB · central 없음", () => {
 test("words: 지도 글", () => {
   eq(MAP_TEXT.missing(["pode1", "pode3"]), "지도에 없는 Pode: pode1, pode3 (위치 모름)");
 });
+
+test("words: 재고 표 · 입고 · 반출 글에 내부 이름이 없음", () => {
+  const all = strings([words.STOCK_TABLE_TEXT, words.INBOUND_TEXT, words.INBOUND_REASONS.map(r => r.label),
+    words.OUTBOUND_TEXT, words.OUTBOUND_REASONS.map(r => r.label), words.INBOUND_ERROR_TEXT, words.NOT_CORRECTABLE_TEXT]);
+  all.push(words.INBOUND_TEXT.done(3), words.inboundErrorText(0, null), words.inboundErrorText(503, { code: "BUSY" }), words.inboundErrorText(500, null));
+  ok(all.length > 30);
+  for (const t of all) ok(!/fleet|central|bridge|DB|UUID|API|브리지|[A-Z]{2,}_|INBOUND|CLOSING/.test(t), t);
+});
