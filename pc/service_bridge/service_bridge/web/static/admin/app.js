@@ -2,9 +2,10 @@
 import { readParams, openSource, makeUuid } from "../common/source.js";
 import { modeText, OUTBOUND_TEXT, OUTBOUND_REASONS, productName, SWITCH_PANEL_TEXT, SWITCH_CANCEL_BUTTON_LABEL,
   ABORT_BUTTON_LABEL, ABORT_STAGES, ABORT_CHECK_TEXT, ABORT_INTRO_TEXT, ABORT_DIALOG_TEXT, ABORT_ERROR_TEXT,
-  TEST_SCREEN_TEXT, TEST_ERROR_TEXT, LEDGER_TEXT, forceValueText, forceKeyText, ESTOP_TEXT, REINSTATE_HOLD_NOTE } from "../common/words.js";
+  TEST_SCREEN_TEXT, TEST_ERROR_TEXT, LEDGER_TEXT, forceValueText, forceKeyText, ESTOP_TEXT, REINSTATE_HOLD_NOTE, FOCUS_TEXT } from "../common/words.js";
 import { drawMap, mapView } from "./map.js";
-import { syncKeyedChildren, syncActionButtons } from "./render_list.js";
+import { syncKeyedChildren, syncActionButtons, syncAlerts } from "./render_list.js";
+import { flashFocus, keepFlash, showMiss } from "./focus.js";
 import { currentCardAction, resolveAdminPage, adminAlertBadge, resetLedgerRead } from "./state.js";
 import { initialState, applyMessage, columns, robotCards, centralBadge,
   startCommand, applyCommandReply, applyCommandCheck, commandView, commandRetry, commandsToCheck, COMMAND_WAIT_MS, sendWithSlowMark, dialogSlowText,
@@ -15,7 +16,8 @@ import { initialState, applyMessage, columns, robotCards, centralBadge,
   applyRole, modeButtons, systemModeRequest, applySystemModeReply, cancelRequest, applyCancelReply, switchView, testBanner,
   abortRowsVisible, abortPayload, abortResultText, abortKey, abortPlaced,
   testMenuVisible, testRows, forceConfirm, forcePayload, chargeEndPayload, chargeEndConfirm, testResultText, testKey, testBusy,
-  estopPanel, estopNoticeText, startRelease, estopReleaseRequest, releaseResultText, startEstopPress, finishEstopPress, estopPressView, runModeNote, ESTOP_KEY } from "./state.js";
+  estopPanel, estopNoticeText, startRelease, estopReleaseRequest, releaseResultText, startEstopPress, finishEstopPress, estopPressView, runModeNote, ESTOP_KEY,
+  focusTarget, findFocus } from "./state.js";
 
 const $ = (id) => document.getElementById(id);
 function h(tag, cls, text) {
@@ -686,6 +688,25 @@ function renderNavigation() {
 }
 window.addEventListener("hashchange", () => render());
 
+// ---- 옮겨 가기 (TT-124): 메뉴를 옮긴 뒤 대상 카드를 강조. 못 찾으면 그 메뉴에 안내 ----
+let pendingFocus = null;
+function goFocus(kind, id) {
+  pendingFocus = focusTarget(kind, id);
+  if (!pendingFocus) return;
+  if (pendingFocus.page === page) applyFocus();
+  else location.hash = "#" + pendingFocus.page;
+}
+function applyFocus() {
+  const target = pendingFocus;
+  pendingFocus = null;
+  const found = findFocus(s, target);
+  if (found.found && flashFocus($(target.page + "-view"), found.key, { now: Date.now() })) {
+    setTimeout(() => keepFlash(Date.now()), 3010);   // 갱신이 없어도 강조를 뗌
+    return;
+  }
+  showMiss($(target.page + "-miss"), FOCUS_TEXT.notFound);
+}
+
 function canTest(robotId, kind) {
   return hasAccess() && testMenuVisible(s) && !testBusy(s, robotId) && rowOf(robotId)?.buttons.some(b => b.kind === kind);
 }
@@ -1150,6 +1171,7 @@ function syncTrips(parent, trips) {
 
 function updateTrip(card, c) {
   const [title, number, detail] = card.children;
+  card.dataset.focusKey = c.tripId || c.orderId;
   card.dataset.status = c.statusText;
   title.textContent = c.headText;
   // 상태 글이 이미 "보류"이므로 사유만 덧붙임 (holdText "보류 · 팔 장애" → "팔 장애")
@@ -1265,16 +1287,24 @@ function render() {
   refreshTest();
   refreshDialog();
   refreshOutbound();
+  if (pendingFocus?.page === page) applyFocus();
+  keepFlash(Date.now());
 }
 
 function renderRobots() {
   syncKeyedChildren($("robots"), robotCards(s), r => r.robotId, r => {
     const card = h("div");
-    card.append(h("div", "r-bar"), h("div", "r-name", r.robotId), h("div", "r-state"), h("div", "r-sub"), h("div", "r-sub"));
+    card.append(h("div", "r-bar"), h("div", "r-name", r.robotId), h("div", "r-state"), h("div", "r-sub"), h("div", "r-sub"), h("div", "a-btns"));
+    card.dataset.focusKey = r.robotId;
     return card;
   }, (card, r) => {
     card.className = "robot " + r.tone;
-    const [, , state, sub, note] = card.children;
+    const [, , state, sub, note, go] = card.children;
+    syncKeyedChildren(go, r.openTripId ? [r.openTripId] : [], id => id, () => {
+      const button = h("button", "go-btn", FOCUS_TEXT.toOrder);
+      button.type = "button";
+      return button;
+    }, (button, id) => { button.onclick = () => goFocus("trip", id); });
     state.textContent = r.text;
     sub.textContent = r.sub;
     note.hidden = !r.note;
@@ -1301,13 +1331,26 @@ function renderOrders() {
 
 function renderStatus() {
   renderEstop();
-  $("robot-summary").replaceChildren(...robotCards(s).map(r => {
-    const card = h("div", "robot " + r.tone);
-    card.append(h("div", "r-bar"), h("div", "r-name", r.robotId), h("div", "r-state", r.text),
-      h("div", "r-sub", r.sub));
-    if (r.note) card.append(h("div", "r-sub", r.note));
+  syncKeyedChildren($("robot-summary"), robotCards(s), r => r.robotId, r => {
+    const card = h("div");
+    card.append(h("div", "r-bar"), h("div", "r-name", r.robotId), h("div", "r-state"), h("div", "r-sub"), h("div", "r-sub"));
+    card.tabIndex = 0;
+    card.setAttribute("role", "button");
+    card.onclick = () => goFocus("robot", r.robotId);
+    card.onkeydown = (e) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      e.preventDefault();
+      goFocus("robot", r.robotId);
+    };
     return card;
-  }));
+  }, (card, r) => {
+    card.className = "robot " + r.tone;
+    const [, , state, sub, note] = card.children;
+    state.textContent = r.text;
+    sub.textContent = r.sub;
+    note.hidden = !r.note;
+    note.textContent = r.note || "";
+  });
   if (gotState) drawMap($("map-box"), mapView(s.robots), { conn: connTone === "ok", fresh });
   const groups = columns(s);
   $("order-summary").replaceChildren(...COLS.map(([key, title, cls]) => {
@@ -1318,16 +1361,7 @@ function renderStatus() {
     }
     return col;
   }));
-  const rawLine = (raw) => { const d = h("div", "a-raw", raw); d.title = raw; return d; };
-  const al = $("alerts");
-  al.replaceChildren();
-  const items = alertItems(s);
-  if (!items.length) al.append(h("p", "none", "열린 알림 없음"));
-  for (const a of items) {
-    const e = h("div", "alert " + a.tone);
-    e.append(h("div", "a-title", a.title), h("div", "a-text", a.text), rawLine(a.raw), h("div", "a-at", a.at));
-    al.append(e);
-  }
+  syncAlerts($("alerts"), alertItems(s), "열린 알림 없음", goFocus);
 }
 
 function renderStock() {

@@ -2514,3 +2514,80 @@ test("robotCards: 열린 운반 건만 이어 붙임, 여럿이면 최근, 보�
   eq([reportedOnly.openTripId, reportedOnly.sub], [null, "T-9-1"]);
   eq(robotCards({ ...initialState(), robots: [robot], trips: { "T-1-1": trip("T-1-1", "PARTIAL") } })[0].openTripId, null);
 });
+
+// ---- 옮겨 가기 · 강조 (TT-124) ----
+import { flashFocus, keepFlash, showMiss } from "../admin/focus.js";
+import { syncAlerts } from "../admin/render_list.js";
+
+const focusRoot = (...keys) => {
+  const root = document.createElement("div");
+  for (const key of keys) {
+    const card = document.createElement("div");
+    card.dataset.focusKey = key;
+    root.append(card);
+  }
+  document.body.append(root);
+  return root;
+};
+
+test("flashFocus: 찾으면 강조 · 포커스, 못 찾으면 false", () => {
+  const root = focusRoot("pode1");
+  const card = root.firstChild;
+  eq(flashFocus(root, "pode1", { now: 0 }), true);
+  ok(card.classList.contains("focus-flash"));
+  ok(document.activeElement === card);
+  eq(card.tabIndex, -1);
+  eq(flashFocus(root, "x", { now: 0 }), false);
+  root.remove();
+});
+test("keepFlash: className을 통째로 다시 써도 끝 시각까지 다시 붙음", () => {
+  const root = focusRoot("pode1");
+  const card = root.firstChild;
+  flashFocus(root, "pode1", { now: 0 });
+  card.className = "robot ok";
+  keepFlash(1000);
+  ok(card.classList.contains("focus-flash"));
+  keepFlash(3001);
+  ok(!card.classList.contains("focus-flash"));
+  root.remove();
+});
+test("keepFlash: 같은 키의 새 요소로 옮겨 붙음", () => {
+  const root = focusRoot("T-1-1");
+  flashFocus(root, "T-1-1", { now: 0 });
+  const old = root.firstChild;
+  old.remove();
+  const col = document.createElement("div"), card = document.createElement("div");
+  card.dataset.focusKey = "T-1-1";
+  col.append(card);
+  root.append(col);
+  keepFlash(1000);
+  ok(card.classList.contains("focus-flash"));
+  keepFlash(3000);
+  ok(!card.classList.contains("focus-flash"));
+  root.remove();
+});
+test("showMiss: 글을 띄우고 5초 뒤 비움", () => {
+  const el = document.createElement("p");
+  let later = null, delay = null;
+  showMiss(el, FOCUS_TEXT.notFound, { setTimer: (fn, ms) => { later = fn; delay = ms; } });
+  eq([el.textContent, delay], [FOCUS_TEXT.notFound, 5000]);
+  later();
+  eq(el.textContent, "");
+});
+test("현황 알림을 키로 그리면 갱신 뒤에도 같은 버튼 요소", () => {
+  const parent = document.createElement("div"), went = [];
+  const item = (alertId) => ({ alertId, title: "제목", text: "글", raw: "원문", at: "09:00", tone: "warn",
+    targets: [{ kind: "robot", id: "pode1", label: FOCUS_TEXT.toRobot }] });
+  const draw = items => syncAlerts(parent, items, "열린 알림 없음", (kind, id) => went.push([kind, id]));
+  draw([item(1), item(2)]);
+  const button = parent.firstElementChild.querySelector("button");
+  draw([item(1), item(2)]);
+  ok(parent.firstElementChild.querySelector("button") === button);
+  button.click();
+  eq(went, [["robot", "pode1"]]);
+  draw([]);
+  eq([parent.childElementCount, parent.textContent], [1, "열린 알림 없음"]);
+  draw([item(3)]);
+  eq(parent.childElementCount, 1);
+  ok(parent.firstElementChild.querySelector("button"));
+});
