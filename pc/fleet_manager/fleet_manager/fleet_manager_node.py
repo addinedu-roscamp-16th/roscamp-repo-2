@@ -599,16 +599,17 @@ class FleetManagerNode(Node):
         self.get_logger().info(f"{arm} lock from stand_state: {'on' if msg.lock else 'off'}")
 
     def _fresh_lock_state(self, robot):
-        """락 판단에 쓸 팔 상태. RL 운영의 출고 팔은 stand_state(1.5 s), 다른 팔은 arm_state."""
-        if robot in self._stand_arms:
-            msg, at = self._stand_state or (None, None)
-            limit = STAND_STALE_S
-        else:
-            msg, at = self._arm_states.get(robot, (None, None))
-            limit = self.core.params.comm_timeout_s
+        """락 판단에 쓸 팔 상태. 원천은 _arm_source."""
+        msg, at, limit = self._arm_source(robot)
         if msg is None or time.monotonic() - at > limit:
             return None
         return msg
+
+    def _arm_source(self, arm) -> tuple:
+        """(상태, 도착 시각, 시간 한도). RL 운영의 출고 팔은 stand_state(1.5 s), 다른 팔은 arm_state."""
+        if arm in self._stand_arms:
+            return (*(self._stand_state or (None, None)), STAND_STALE_S)
+        return (*self._arm_states.get(arm, (None, None)), self.core.params.comm_timeout_s)
 
     def _arm_heard_at(self, arm) -> float | None:
         # 작업대 팔은 한 번도 보내지 않았어도 시작 시각부터 센다
@@ -869,12 +870,7 @@ class FleetManagerNode(Node):
         rows = []
         for arm in self.contract.placeholders.get("arm", []):
             # 판단(_fresh_lock_state)과 표시를 같은 원천으로(G-6, 12-24)
-            if arm in self._stand_arms:
-                msg, at = self._stand_state or (None, None)
-                limit = STAND_STALE_S
-            else:
-                msg, at = self._arm_states.get(arm, (None, None))
-                limit = self.core.params.comm_timeout_s
+            msg, at, limit = self._arm_source(arm)
             fresh = at is not None and time.monotonic() - at <= limit
             rows.append((arm, msg, fresh, *self.core.arm_task(arm)))
         return rows
