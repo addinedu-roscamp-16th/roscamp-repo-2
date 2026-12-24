@@ -62,6 +62,8 @@ main { padding: 22px 24px; }
 .go-btn { padding: 3px 8px; border-radius: 6px; border: 1px solid var(--line); background: transparent; color: var(--text); font-size: 12px; cursor: pointer; }
 .go-btn:hover { border-color: var(--blue); }
 .focus-flash { outline: 3px solid var(--yellow); outline-offset: 2px; }
+/* 재고 표 줄: border-collapse 표의 tr에는 outline이 안 그려질 수 있어 칸 바탕도 칠함 */
+.stock-table tr.focus-flash td { background: color-mix(in srgb, var(--yellow) 22%, transparent); }
 .focus-miss { margin: 0 0 12px; font-size: 13px; color: var(--yellow); }
 .focus-miss:empty { display: none; }
 

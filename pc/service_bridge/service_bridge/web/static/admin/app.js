@@ -17,7 +17,7 @@ import { initialState, applyMessage, columns, robotCards, centralBadge,
   abortRowsVisible, abortPayload, abortResultText, abortKey, abortPlaced,
   testMenuVisible, testRows, forceConfirm, forcePayload, chargeEndPayload, chargeEndConfirm, testResultText, testKey, testBusy,
   estopPanel, estopNoticeText, startRelease, estopReleaseRequest, releaseResultText, startEstopPress, finishEstopPress, estopPressView, runModeNote, ESTOP_KEY,
-  focusTarget, findFocus, inboundForm, inboundResult, outboundReasons, recordLabel } from "./state.js";
+  focusTarget, findFocus, inboundForm, inboundResult, inboundDisabled, outboundReasons, recordLabel } from "./state.js";
 
 const $ = (id) => document.getElementById(id);
 function h(tag, cls, text) {
@@ -506,11 +506,11 @@ function onStockOutClick(productId) {
 }
 
 // ---- 재고 입고 창 (TT-126 설계 6-3). 판단은 state.js(inboundForm · inboundResult · outboundKey) ----
-let ib = null;   // {productId, key(지난 {key, sig, done}), sending, text(실패 글)}
+let ib = null;   // {productId, key(지난 {key, sig, done}), sending, locked(결과를 몰라 칸 고정), text(실패 글)}
 
 function openInbound(productId) {
   if (accountId === null || !gotState || !outboundAllowed(s)) return;
-  ib = { productId, key: null, sending: false, text: "" };
+  ib = { productId, key: null, sending: false, locked: false, text: "" };
   $("ib-head").textContent = productName(s.products.find(p => p.product_id === productId) || { product_id: productId });
   $("ib-qty").value = "";
   $("ib-reason").value = INBOUND_REASONS[0].value;
@@ -528,7 +528,9 @@ function inboundFields() {
 function refreshInbound() {
   if (!ib) return;
   const form = inboundForm(inboundFields());
-  for (const id of ["ib-qty", "ib-reason", "ib-note", "ib-close"]) $(id).disabled = ib.sending;
+  const off = inboundDisabled(ib);
+  for (const id of ["ib-qty", "ib-reason", "ib-note"]) $(id).disabled = off.fields;
+  $("ib-close").disabled = off.close;
   $("ib-send").disabled = !form.ok;
   // 빈 수량 칸에는 처음부터 빨간 글을 띄우지 않음
   const error = ib.text || ($("ib-qty").value === "" ? "" : form.error);
@@ -557,6 +559,7 @@ async function sendInbound() {
   if (epoch !== modeEpoch || ib !== o) return;
   o.sending = false;
   const r = inboundResult(res.status, res.body);
+  o.locked = r.retry;
   if (!r.done) { o.text = r.text; refreshInbound(); return; }
   closeInbound();
   showMiss($("stock-done"), r.text);

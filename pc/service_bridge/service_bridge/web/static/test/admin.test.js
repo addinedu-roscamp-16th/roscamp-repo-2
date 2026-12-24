@@ -13,7 +13,7 @@ import { resolveAdminPage, adminAlertBadge, resetLedgerRead, initialState, apply
   isolationZones, testMenuVisible, testRows, forceConfirm, forcePayload, chargeEndPayload, chargeEndConfirm, testResultText, testKey, testBusy, reinstateSendBlocked,
   COMMAND_WAIT_MS, COMMAND_SLOW_MS, markCommandSlow, dialogSlowText, sendWithSlowMark,
   focusTarget, findFocus, FOCUS_PAGE, clearZones,
-  stockRows, inboundForm, inboundResult, outboundReasons, recordLabel, STOCK_HIDDEN_TEXT } from "../admin/state.js";
+  stockRows, inboundForm, inboundResult, inboundDisabled, outboundReasons, recordLabel, STOCK_HIDDEN_TEXT } from "../admin/state.js";
 import { alertTimeText, LEDGER_TYPE_TEXT, LEDGER_REASON_TEXT, LEDGER_TEXT, pauseReasonText, adminStatusText, CONFIRM_TEXT, OUTBOUND_REASONS, OUTBOUND_TEXT,
   SWITCH_CONFIRM_TEXT, SWITCH_CANCEL_CONFIRM_TEXT, SWITCH_CANCEL_ERROR_TEXT, SWITCH_MISSING_TEXT, SWITCH_PHASE_TEXT, SWITCHING_TEXT, SWITCH_ERROR_TEXT, TEST_BANNER_TEXT,
   CONFIRM_CLEAR_UNKNOWN, CONFIRM_CLEAR_COMM_LOST, parseKeeps, FOCUS_TEXT, ABORT_STATEMENT, ABORT_STAGES, ABORT_REJECT_TEXT, ABORT_ERROR_TEXT, FORCE_KEYS, TEST_ERROR_TEXT, REINSTATE_HOLD_NOTE, ESTOP_TEXT, COMMAND_TEXT,
@@ -2679,6 +2679,17 @@ test("inboundResult: 성공 · 다시 보냄 · 거절 글에 내부 코드 없�
   }
   ok(inboundResult(409, { code: "CLOSING" }).text.includes("마감"));
   ok(inboundResult(403, { code: "NOT_ADMIN" }).text.includes("관리자"));
+});
+
+test("입고 창 잠금: 결과를 모르면 칸 고정, 성공 · 거절이면 풀림", () => {
+  const after = (st, body) => inboundDisabled({ sending: false, locked: inboundResult(st, body).retry });
+  for (const st of [0, 500, 503]) eq(after(st, null), { fields: true, close: false }, String(st));
+  eq(after(200, { stock_qty: 25 }), { fields: false, close: false });
+  for (const [st, code] of [[409, "CLOSING"], [422, "UNKNOWN_PRODUCT"], [400, "BAD_REQUEST"]]) {
+    eq(after(st, { code }), { fields: false, close: false }, code);
+  }
+  eq(inboundDisabled({ sending: true, locked: false }), { fields: true, close: true });
+  eq(inboundDisabled({ sending: true, locked: true }), { fields: true, close: true });
 });
 
 test("outboundReasons: 운반 건 창에는 입력 오류 없음", () => {
