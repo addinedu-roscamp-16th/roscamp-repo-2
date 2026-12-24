@@ -614,3 +614,19 @@ def test_main_binds_loopback_50001(monkeypatch):
     monkeypatch.setattr(ops_web.uvicorn, "run", lambda app, **k: seen.update(k))
     ops_web.main()
     assert seen["host"] == "127.0.0.1" and seen["port"] == 50001
+
+
+def test_imports_without_pythonpath():
+    """`python tools/ops/ops_web.py`처럼 PYTHONPATH 없이도 모듈을 다 찾는다(12-24 실행 실패 재발 막기)."""
+    import os
+    import subprocess
+    import sys as _sys
+    from pathlib import Path as _Path
+
+    web = _Path(__file__).resolve().parents[1] / "ops_web.py"
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    code = ("import runpy, sys; sys.argv=['ops_web.py']; "
+            f"runpy.run_path({str(web)!r}, run_name='not_main')")
+    r = subprocess.run([_sys.executable, "-c", code], env=env, cwd="/",
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr

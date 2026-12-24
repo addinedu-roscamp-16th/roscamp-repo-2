@@ -23,8 +23,9 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # 스크립트로 띄워도 ops_* 를 찾게
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "run"))   # fleet_launcher_core
 
-from fleet_launcher_core import PODES  # noqa: E402  (ops_core가 tools/run을 경로에 넣은 뒤)
+from fleet_launcher_core import PODES  # noqa: E402
 from ops_core import (  # noqa: E402
     OPS_HOST,
     OPS_PORT,
