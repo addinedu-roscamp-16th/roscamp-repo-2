@@ -41,7 +41,7 @@ class StandOutcome:
     kind: str  # NOT_STARTED · SHIPPED · PAUSE · HOLD · ABORTED
     reason: str = ""  # 운반 건 사유 또는 빈 값
     detail: str = ""
-    arm_error: bool = False  # 실었지만 HOME 확인 없이 끝남
+    arm_error: bool = False  # HOME 확인 없이 끝나 막혔는데 그 결과가 FILL_FAILED를 내지 않음
 
 
 @dataclass
@@ -57,6 +57,7 @@ class _Job:
 
 
 # ---- 결과 대응표: 위에서 먼저 맞는 줄. (kind, reason, detail) ----
+# 판정 순서: 비상정지 > 강제 종료(결과 모름 제외) > 시간 한도 · 결과 모름 > 나머지
 def judge_stand(success: bool, reason: str, box_at: str, cancel_why: str, timed_out: bool,
                 phase: str, home_pending: bool = False) -> tuple[str, str, str]:
     if success:
@@ -162,7 +163,7 @@ class StandFlow:
             self.retry_trip = trip_id
             self._retry_pending = True
         return StandOutcome(trip_id, kind, trip_reason, detail,
-                            arm_error=kind == SHIPPED and home_pending)
+                            arm_error=home_pending and not (kind == HOLD and trip_reason == HOLD_ARM_FAULT))
 
     # ---- 취소 · 시간 한도 ----
     def cancel(self, why: str) -> StandCancelCmd | None:
