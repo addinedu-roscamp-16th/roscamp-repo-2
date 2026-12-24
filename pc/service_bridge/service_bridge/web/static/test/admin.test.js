@@ -2683,13 +2683,13 @@ test("inboundResult: 성공 · 다시 보냄 · 거절 글에 내부 코드 없�
 
 test("입고 창 잠금: 결과를 모르면 칸 고정, 성공 · 거절이면 풀림", () => {
   const after = (st, body) => inboundDisabled({ sending: false, locked: inboundResult(st, body).retry });
-  for (const st of [0, 500, 503]) eq(after(st, null), { fields: true, close: false }, String(st));
-  eq(after(200, { stock_qty: 25 }), { fields: false, close: false });
+  for (const st of [0, 500, 503]) eq(after(st, null), { fields: true, close: false, confirmClose: true }, String(st));
+  eq(after(200, { stock_qty: 25 }), { fields: false, close: false, confirmClose: false });
   for (const [st, code] of [[409, "CLOSING"], [422, "UNKNOWN_PRODUCT"], [400, "BAD_REQUEST"]]) {
-    eq(after(st, { code }), { fields: false, close: false }, code);
+    eq(after(st, { code }), { fields: false, close: false, confirmClose: false }, code);
   }
-  eq(inboundDisabled({ sending: true, locked: false }), { fields: true, close: true });
-  eq(inboundDisabled({ sending: true, locked: true }), { fields: true, close: true });
+  eq(inboundDisabled({ sending: true, locked: false }), { fields: true, close: true, confirmClose: false });
+  eq(inboundDisabled({ sending: true, locked: true }), { fields: true, close: true, confirmClose: false });
 });
 
 test("outboundReasons: 운반 건 창에는 입력 오류 없음", () => {

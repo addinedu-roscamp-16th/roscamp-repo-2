@@ -636,8 +636,9 @@ export function inboundResult(status, body) {
 
 // 입고 창 칸 잠금. locked = 결과를 모름(inboundResult의 retry): 수량 · 사유 · 메모를 고정해 같은 본문 · 같은 키로만
 // 다시 보낸다(고쳐서 새 키로 보내면 처음 것이 써진 경우 두 번 들어감). 닫기는 보내는 중에만 막음
+// confirmClose: 결과를 모르는 동안(locked) 사람이 창을 닫으면 먼저 확인을 받음. 모드 전환 · 마감 시작으로 닫힐 때는 묻지 않음
 export function inboundDisabled({ sending, locked } = {}) {
-  return { fields: !!(sending || locked), close: !!sending };
+  return { fields: !!(sending || locked), close: !!sending, confirmClose: !sending && !!locked };
 }
 
 // 마감 요청 키. 시작 요청의 sig는 마지막으로 본 마감 번호를 담아, 그 마감이 취소 · 확정되는 등 바뀐 뒤에는

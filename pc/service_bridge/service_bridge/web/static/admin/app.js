@@ -518,6 +518,12 @@ function openInbound(productId) {
   refreshInbound();
   $("ib").showModal();
 }
+// 사람이 누른 [닫기] · Esc. 결과를 모르면 확인을 받은 뒤에만 닫음 (설계 6-3)
+function requestCloseInbound() {
+  if (!ib || inboundDisabled(ib).close) return;
+  if (inboundDisabled(ib).confirmClose && !window.confirm(INBOUND_TEXT.closeUnknown)) return;
+  closeInbound();
+}
 function closeInbound() {
   ib = null;
   if ($("ib").open) $("ib").close();
@@ -1614,8 +1620,8 @@ $("ib-close").textContent = INBOUND_TEXT.close;
 $("ib-reason").append(...INBOUND_REASONS.map(x => new Option(x.label, x.value)));
 $("ib-qty").oninput = $("ib-note").oninput = $("ib-reason").onchange = onInboundInput;
 $("ib-send").onclick = sendInbound;
-$("ib-close").onclick = closeInbound;
-$("ib").addEventListener("cancel", (e) => { e.preventDefault(); if (!ib?.sending) closeInbound(); });   // Esc
+$("ib-close").onclick = requestCloseInbound;
+$("ib").addEventListener("cancel", (e) => { e.preventDefault(); requestCloseInbound(); });   // Esc
 $("ob-note-label").textContent = OUTBOUND_TEXT.note;
 $("ob-note").oninput = () => { if (ob) { ob.note = $("ob-note").value; refreshOutbound(); } };
 $("ob-send").onclick = sendOutbound;

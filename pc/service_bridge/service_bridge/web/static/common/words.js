@@ -433,6 +433,8 @@ export const INBOUND_TEXT = {
   otherRecord: "그 밖의 입고",                             // 입고 사유 셋이 아닌 옛 기록
   count: (n) => `${n}개`,
   done: (stock) => `입고했습니다. 재고 ${stock}개`,
+  // 결과를 모르는 채 [닫기] · Esc를 누를 때 묻는 글(닫고 다시 넣으면 새 요청이라 두 번 들어갈 수 있음)
+  closeUnknown: "등록됐는지 알 수 없습니다. 창을 닫으면 같은 요청을 다시 보낼 수 없습니다. 다시 입고하기 전에 재고 이력을 확인하세요. 닫을까요?",
 };
 export const INBOUND_ERROR_TEXT = {
   CLOSING: "마감 중에는 입고할 수 없습니다.",
