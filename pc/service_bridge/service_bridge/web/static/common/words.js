@@ -234,6 +234,8 @@ export const REJECT_GUIDE = [
     text: "로봇이 격리되어 팔 결과를 기다리는 중입니다. " + WAIT_AGAIN + " 결과가 오지 않으면 그 Pode의 [운행 복귀 확인]을 먼저 하세요." },
   { commands: ["force_partial", "abort_trip"], reason: "ORDER_STATE", match: "emergency stop, waiting for the arm answer",
     text: "비상정지 뒤 팔 답을 기다리는 중입니다. " + WAIT_AGAIN },
+  { commands: ["abort_trip"], reason: "ORDER_STATE", match: "timed out, waiting for the arm answer",
+    text: "팔 답을 기다리는 중입니다. 잠시 뒤 보류로 바뀌면 [접수됨으로 되돌림]으로 처리하세요." },
 ];
 // 표에 맞는 안내 글. 없으면 null
 export function rejectGuideText(command, reason, detail) {
@@ -485,6 +487,12 @@ const ALERT_BODY = {
   MODE_SWITCH_INCOMPLETE: (a, r) => `${r.of()}모드 전환이 끝나지 않았습니다. 로봇 상태를 확인하고 전환을 다시 시도하세요.`,
   RECOVERY_BLOCKED: () => "주행 관제가 다시 켜진 뒤 배정이 멈췄습니다. 로봇과 운반 건 상태를 확인하고 필요하면 관제를 다시 켜세요.",
 };
+// 출고 팔 + 운반 건을 함께 실은 알림은 RL 건뿐(orchestrator._stand_outcome). 일반 운영의 출고 팔 알림(arm/jobs.py)에는
+// 운반 건이 없음. "고래밥"은 stand_kinds 기본값 box_blue의 상품 이름이라 종류를 늘리면 고침
+const RL_ALERT_BODY = {
+  ARM_ERROR: "출고 팔이 HOME 밖에 멈췄을 수 있습니다. 팔과 고래밥 상자 · 바구니를 확인해 정리하고 팔을 HOME으로 옮긴 뒤 [RL 바구니 준비]를 누르세요.",
+  FILL_FAILED: "출고 팔이 고래밥을 싣지 못했습니다. 팔과 상자를 확인한 뒤 [접수됨으로 되돌림]으로 다시 받으세요.",
+};
 // 로봇 말 붙이기: sub()는 "pode1 · "/"" , of()는 "pode1의 "/"", to(x)는 "pode1" + x / ""
 function robotPhrase(id) {
   return {
@@ -512,6 +520,7 @@ export function alertBodyText(alert, products = []) {
     t += " 처리: 현장 확인 → 카드 [운행 복귀 확인] → [다시 투입]. 카드에 두 버튼이 없으면 이미 처리된 것입니다.";
     return forced ? t + " (시험 강제 입력)" : t;
   }
+  if (id === "arm_ship" && alert.trip_id && Object.hasOwn(RL_ALERT_BODY, alert.code)) return RL_ALERT_BODY[alert.code];
   if (Object.hasOwn(ALERT_BODY, alert.code)) return ALERT_BODY[alert.code](alert, robotPhrase(id), productPhrase(products));
   return id ? `${id} · ${alertCodeText(alert.code)}` : alertCodeText(alert.code);
 }

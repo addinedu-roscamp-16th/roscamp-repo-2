@@ -240,5 +240,16 @@
     "line": 995,
     "sample": "T-1: pode1 emergency stop, waiting for the arm answer",
     "expected": "거절: 비상정지 뒤 팔 답을 기다리는 중입니다. 잠시 뒤 다시 누르세요."
+  },
+  {
+    "commands": [
+      "abort_trip"
+    ],
+    "reason": "ORDER_STATE",
+    "match": "timed out, waiting for the arm answer",
+    "source": "pc/fleet_core/fleet_core/orders/orchestrator.py",
+    "line": 1603,
+    "sample": "T-5: timed out, waiting for the arm answer",
+    "expected": "거절: 팔 답을 기다리는 중입니다. 잠시 뒤 보류로 바뀌면 [접수됨으로 되돌림]으로 처리하세요."
   }
 ]
