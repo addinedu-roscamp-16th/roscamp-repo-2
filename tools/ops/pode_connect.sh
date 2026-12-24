@@ -2,9 +2,13 @@
 # 관제 PC에서 실물 Pode에 SSH로 붙어 로봇에 깔린 <HOME>/nav2fleet_real/ 스크립트를 부른다.
 #   pode_connect.sh check <세션 폴더>   띄우지 않고 확인만(SSH · 배포판 · 겹침)
 #   pode_connect.sh start <세션 폴더>   한 대씩 띄우고(1 ~ 8단계), 준비된 Pode를 지켜봄(끝나지 않음)
+#   pode_connect.sh stop <세션 폴더>    연결 스크립트를 끝내고, 1단계를 시작한 Pode를 함께 내림
+#   pode_connect.sh restart <세션 폴더> <podeN>
+#       연결 스크립트를 끝내고 이어받아, 그 Pode를 내리고 1단계부터 다시. 멈춘 순서를 이어 띄우고 지켜봄
 # 종료 0 = 모든 Pode 통과, 1 = 실패, 2 = 쓰는 법 · 입력 오류, 3 = 다른 연결 · 정지가 진행 중.
 # 시간(초): PC_READY_TIMEOUT(600) PC_POLL_S(5) PC_LOCALIZE_S(90) PC_WATCH_S(15)
-#   PC_CAMERA_WAIT_S(3) PC_SSH_TIMEOUT(60). PC_WATCH_ONCE=1이면 지켜보기를 한 번 돌고 끝(시험용).
+#   PC_CAMERA_WAIT_S(3) PC_SSH_TIMEOUT(60) PC_STOP_WAIT_S(25, stop.sh 뒤)
+#   PC_START_WAIT_S(60, 원격 start.sh가 끝나기를). PC_WATCH_ONCE=1이면 지켜보기를 한 번 돌고 끝(시험용).
 # 입력은 <세션 폴더>/session.env, 진행은 session.state · <podeN>.state에 쓴다.
 # 설계: docs/superpowers/specs/2026-12-24-pode-connect-design.md 4장
 # 시험: bash tools/ops/test/test_pode_connect.sh
@@ -24,9 +28,13 @@ UNKNOWN_LIMIT=3
 WATCH_AT=0
 # 원격 명령이 답 없이 끊겼을 때의 설명
 UNKNOWN_MSG='결과 확인 못함'
+# 다시 시작 중인 Pode(이 세션의 bag · 송출이 살아 있으면 4 · 8단계를 건너뜀)
+KEEP_POD=
+# camera_owner가 채운다
+CAM_PID=
 
 usage() {
-  echo "usage: pode_connect.sh check|start <세션 폴더>" >&2
+  echo "usage: pode_connect.sh check|start|stop <세션 폴더> | restart <세션 폴더> <podeN>" >&2
   return 2
 }
 
@@ -172,19 +180,19 @@ check_deploy() {
 }
 
 # find_running PODE 패턴: 맞는 프로세스의 첫 줄을 찍음(없으면 빈 출력), 확인 못 하면 그 종료 코드.
-# 패턴의 [x]는 pgrep이 이 명령 자신을 찾지 않게 한다
+# 패턴의 [x]는 pgrep이 이 명령 자신을 찾지 않게 한다. 셋째 인자는 빼고 볼 PID
 find_running() {
   local out
   local rc
   out=$(exec 9>&-; rssh "$1" "pgrep -af '$2'; [ \$? -le 1 ]" 2>&1)
   rc=$?
   [ "$rc" -eq 0 ] || { last_line "$out"; return "$rc"; }
-  printf '%s\n' "$out" | grep -E '^[0-9]+ ' | head -n 1
+  printf '%s\n' "$out" | grep -E '^[0-9]+ ' | grep -v "^${3:--} " | head -n 1
 }
 
 # 3단계: 이미 도는 것이 없는지(끄지 않고 멈춤)
 check_overlap() {
-  local pode=$1 line rc
+  local pode=$1 line rc keep= OUT RC
   pode_state "$pode" overlap run
   line=$(exec 9>&-; find_running "$pode" '[p]ode_fsm|[c]ontroller_server')
   rc=$?
@@ -201,7 +209,9 @@ check_overlap() {
     return 1
   fi
   if [ "$(pode_val "$pode" CAMERA)" = 1 ]; then
-    line=$(exec 9>&-; find_running "$pode" '[c]amera_tx|[c]am_tx|[g]st-launch')
+    # 다시 시작: 이 세션이 띄운 송출은 그대로 두므로 겹침이 아니다
+    if [ "$pode" = "$KEEP_POD" ] && camera_owner "$pode"; then keep=$CAM_PID; fi
+    line=$(exec 9>&-; find_running "$pode" '[c]amera_tx|[c]am_tx|[g]st-launch' "$keep")
     rc=$?
     if [ "$rc" -eq 124 ]; then
       pode_state "$pode" overlap unknown "$UNKNOWN_MSG"
@@ -288,6 +298,17 @@ start_bag() {
   fi
   POD_INFO[$pode.BAG_PATH]="${POD_INFO[$pode.HOME]:-}/nav2fleet_real/bags/${SESS[SESSION]}"
   pode_state "$pode" bag run
+  if [ "$pode" = "$KEEP_POD" ]; then
+    step_ssh "$pode" bag "$(bag_probe)" || return 1
+    if [ "$(printf '%s\n' "$OUT" | sed -n 's/^BAG=//p')" = "${SESS[SESSION]}" ]; then
+      if printf '%s\n' "$OUT" | grep -qx ALIVE; then
+        pode_state "$pode" bag skip "이 세션의 녹화가 돌고 있어 그대로 둠"
+      else
+        pode_state "$pode" bag skip "이 세션의 녹화가 멈춰 있음(같은 이름으로는 다시 켤 수 없음)"
+      fi
+      return 0
+    fi
+  fi
   step_ssh "$pode" bag \
     "DISCOVERY_SERVER=$(q "${SESS[SERVER]}") SUPER=1 ./bag_record.sh start $pode $(q "${SESS[SESSION]}")" || return 1
   if [ "$RC" -ne 0 ]; then
@@ -406,6 +427,20 @@ start_camera() {
     return 0
   fi
   pode_state "$pode" camera run
+  if [ "$pode" = "$KEEP_POD" ]; then
+    camera_owner "$pode"
+    case $? in
+      0)
+        POD_INFO[$pode.CAMERA_ON]=1
+        pode_state "$pode" camera skip "이 세션의 송출이 돌고 있어 그대로 둠"
+        return 0
+        ;;
+      2)
+        pode_state "$pode" camera unknown "$UNKNOWN_MSG"
+        return 0
+        ;;
+    esac
+  fi
   step_ssh "$pode" camera "$(camera_start_cmd "${SESS[PC_IP]}" "$(pode_val "$pode" PORT)")" || return 0
   if [ "$RC" -ne 0 ]; then
     pode_state "$pode" camera fail "카메라 송출을 시작하지 못했습니다: $(last_line "$OUT")"
@@ -477,9 +512,16 @@ watch_due() {
   watch_round
 }
 
-cmd_start() {
-  local pode p key OUT RC PREV_LOG=
+state_val() { sed -n "s/^$2=//p" "$SESSION_DIR/$1.state" 2> /dev/null | head -n 1; }
+
+# start · restart · stop에 필요한 값
+need_session_name() {
   [[ ${SESS[SESSION]:-} =~ ^[A-Za-z0-9_.-]+$ ]] || { echo "session.env: SESSION은 영문 · 숫자 · _.-" >&2; return 2; }
+}
+
+need_start_values() {
+  local pode p key
+  need_session_name || return 2
   [ -n "${SESS[SERVER]:-}" ] || { echo "session.env: SERVER가 비었음" >&2; return 2; }
   for pode in "${PODE_LIST[@]}"; do
     for key in X Y YAW; do
@@ -491,10 +533,18 @@ cmd_start() {
         { echo "session.env: 카메라를 켜면 PC_IP와 ${pode^^}_PORT가 있어야 함" >&2; return 2; }
     fi
   done
-  exec 9> "$SESSION_DIR/lock" || return 1
-  flock -n 9 || { echo "다른 연결 · 정지가 진행 중" >&2; return 3; }
-  printf '%s\n' "$$" > "$SESSION_DIR/runner.pid"
-  for pode in "${PODE_LIST[@]}"; do
+}
+
+# 준비된 Pode를 지켜보는 목록에 더함
+add_ready() {
+  [ "${#READY_LIST[@]}" -gt 0 ] || WATCH_AT=$SECONDS
+  READY_LIST+=("$1")
+}
+
+# connect_pods PODE…: 한 대씩 1 ~ 8단계. 멈추면 PHASE=failed로 남기고 1
+connect_pods() {
+  local pode
+  for pode in "$@"; do
     session_state connecting "$pode"
     # 로봇이 주행 관제보다 늦게 뜨지 않게, 다음 Pode를 시작하기 전에 본다
     if [ "${#READY_LIST[@]}" -gt 0 ] && fleet_on; then
@@ -506,10 +556,12 @@ cmd_start() {
       session_state failed "$pode"
       return 1
     fi
-    [ "${#READY_LIST[@]}" -gt 0 ] || WATCH_AT=$SECONDS
-    READY_LIST+=("$pode")
+    add_ready "$pode"
   done
-  session_state ready ''
+}
+
+# 준비된 Pode를 지켜봄(끝나지 않음)
+watch_forever() {
   if [ "${PC_WATCH_ONCE:-}" = 1 ]; then
     watch_round
     return 0
@@ -520,11 +572,288 @@ cmd_start() {
   done
 }
 
+cmd_start() {
+  local OUT RC PREV_LOG=
+  need_start_values || return 2
+  exec 9> "$SESSION_DIR/lock" || return 1
+  flock -n 9 || { echo "다른 연결 · 정지가 진행 중" >&2; return 3; }
+  printf '%s\n' "$$" > "$SESSION_DIR/runner.pid"
+  connect_pods "${PODE_LIST[@]}" || return 1
+  session_state ready ''
+  watch_forever
+}
+
+# ---- stop · restart (설계 4-5, 4-6) ----
+
+# 좀비가 아닌 살아 있는 프로세스
+alive() { [[ $(ps -o stat= -p "$1" 2> /dev/null) == [^Z]* ]]; }
+
+# 뒤에서 도는 연결 스크립트를 끝냄(TERM, 10초 뒤 KILL). 0 · 1은 프로세스 그룹 · init이라 받지 않는다
+end_runner() {
+  local pid i
+  pid=$(cat "$SESSION_DIR/runner.pid" 2> /dev/null)
+  if [[ $pid =~ ^[1-9][0-9]*$ ]] && [ "$pid" != 1 ] && [ "$pid" != "$$" ] && alive "$pid"; then
+    kill -TERM "$pid" 2> /dev/null
+    for ((i = 0; i < 100; i++)); do
+      alive "$pid" || break
+      sleep 0.1
+    done
+    ! alive "$pid" || kill -KILL "$pid" 2> /dev/null
+  fi
+  rm -f -- "$SESSION_DIR/runner.pid"
+}
+
+# 연결 스크립트를 끝내고 잠금을 잡음. 그래도 잠겨 있으면 3
+take_over() {
+  end_runner
+  exec 9> "$SESSION_DIR/lock" || return 1
+  flock -w 15 9 || { echo "다른 연결 · 정지가 진행 중" >&2; return 3; }
+}
+
+# 앞서 쓴 상태 값을 이어 씀
+load_info() {
+  local key
+  for key in HOME BAG_PATH; do POD_INFO[$1.$key]=$(state_val "$1" "$key"); done
+}
+
+# 원격 본문: 카메라 PID와 그 명령줄
+camera_probe() {
+  printf '%s\n' 'p=$(cat logs/camera_tx.pid 2>/dev/null); echo "PID=$p"' \
+    "[ -z \"\$p\" ] || tr '\\0' ' ' < \"/proc/\$p/cmdline\" 2>/dev/null; echo"
+}
+
+camera_kill_cmd() {
+  printf 'kill %s 2>/dev/null; for i in 1 2 3 4 5 6 7 8 9 10; do kill -0 %s 2>/dev/null || exit 0; sleep 0.5; done; exit 1' "$1" "$1"
+}
+
+# 원격 본문: 녹화 중인 판 이름과 녹화기가 살아 있는지
+bag_probe() {
+  printf '%s\n' 'p=; n=; [ ! -f logs/bag.pid ] || read -r p n < logs/bag.pid; echo "BAG=$n"' \
+    '[ -z "$p" ] || ! kill -0 "$p" 2>/dev/null || echo ALIVE'
+}
+
+# camera_owner PODE: 0 = 이 세션의 송출(CAM_PID), 1 = 아님 · 없음, 2 = 확인 못함. OUT · RC를 바꾼다
+camera_owner() {
+  local pid line
+  CAM_PID=
+  run_ssh "$1" "$(camera_probe)" || return 2
+  pid=$(printf '%s\n' "$OUT" | sed -n 's/^PID=//p' | tail -n 1)
+  [[ $pid =~ ^[1-9][0-9]*$ ]] || return 1
+  line=" $(printf '%s\n' "$OUT" | grep -v '^PID=' | paste -sd ' ' -) "
+  [[ $line == *gst-launch-1.0* && $line == *" host=${SESS[PC_IP]:-} "* && $line == *" port=$(pode_val "$1" PORT) "* ]] || return 1
+  CAM_PID=$pid
+}
+
+# 원격 start.sh가 끝나기를 기다림(쉬는 중에 stop.sh를 부르면 그 뒤에 로봇이 뜬다). 안 끝나면 끝냄.
+# 확인 못 하면 1
+wait_start_gone() {
+  local pode=$1 limit=${PC_START_WAIT_S:-60} began=$SECONDS
+  while :; do
+    poll_ssh "$pode" stop "pgrep -f '[s]tart.sh' > /dev/null" || return 1
+    case $RC in
+      0) ;;
+      1) return 0 ;;
+      *) return 1 ;;
+    esac
+    [ $((SECONDS - began)) -lt "$limit" ] || break
+    sleep "${PC_POLL_S:-5}" 9>&-
+  done
+  run_ssh "$pode" "pkill -f '[s]tart.sh'; [ \$? -le 1 ]" && [ "$RC" -eq 0 ]
+}
+
+# stop.sh 뒤의 남은 것 정리(제조사 launch가 남기는 것)
+CLEANUP_CMD="pkill -f '[j]oint_state_publisher|[p]lan_keep'; [ \$? -le 1 ] && sleep 2"
+
+# stop_ssh PODE 이름 INNER: 답이 없으면 unknowns에 더하고 1 (bad · unknowns · OUT · RC는 stop_pode의 것)
+stop_ssh() {
+  run_ssh "$1" "$3" || { unknowns+=("$2 $UNKNOWN_MSG"); return 1; }
+}
+
+# stop_pode PODE: 4-5의 순서. 하나가 안 돼도 끝까지 하고, 남은 것 · 확인 못 한 것이 있으면 1
+stop_pode() {
+  local pode=$1 OUT RC line rc msg result=ok
+  local -a bad=() unknowns=() notes=()
+  load_info "$pode"
+  pode_state "$pode" stop run
+
+  wait_start_gone "$pode" || unknowns+=("start.sh $UNKNOWN_MSG")
+
+  if [ "$(pode_val "$pode" CAMERA)" = 1 ]; then
+    camera_owner "$pode"
+    case $? in
+      0)
+        if stop_ssh "$pode" "카메라 끄기" "$(camera_kill_cmd "$CAM_PID")" && [ "$RC" -ne 0 ]; then
+          bad+=("카메라 송출(PID $CAM_PID)이 꺼지지 않음")
+        fi
+        ;;
+      1) notes+=("카메라 송출은 이 세션이 띄운 것이 아니라 끄지 않았습니다") ;;
+      *) unknowns+=("카메라 $UNKNOWN_MSG") ;;
+    esac
+  fi
+
+  if [ "$(pode_val "$pode" BAG)" = 1 ] && stop_ssh "$pode" "bag 확인" "$(bag_probe)"; then
+    if [ "$(printf '%s\n' "$OUT" | sed -n 's/^BAG=//p')" != "${SESS[SESSION]}" ]; then
+      notes+=("이 세션의 녹화가 아니라 끄지 않았습니다")
+    elif stop_ssh "$pode" "bag 정지" './bag_record.sh stop'; then
+      printf '%s\n' "$OUT"
+      [ "$RC" -eq 0 ] || bad+=("bag 정지 실패: $(last_line "$OUT")")
+    fi
+  fi
+
+  if stop_ssh "$pode" stop.sh './stop.sh'; then
+    printf '%s\n' "$OUT"
+    [ "$RC" -eq 0 ] || bad+=("stop.sh 실패: $(last_line "$OUT")")
+  fi
+  sleep "${PC_STOP_WAIT_S:-25}" 9>&-
+  if stop_ssh "$pode" "남은 것 정리" "$CLEANUP_CMD" && [ "$RC" -ne 0 ]; then
+    bad+=("남은 것 정리 실패: $(last_line "$OUT")")
+  fi
+
+  line=$(exec 9>&-; find_running "$pode" '[p]ode_fsm|[c]ontroller_server|[j]oint_state_publisher|[p]lan_keep')
+  rc=$?
+  if [ "$rc" -eq 124 ] || [ "$rc" -eq 255 ]; then
+    unknowns+=("남은 것 $UNKNOWN_MSG")
+  elif [ "$rc" -ne 0 ]; then
+    bad+=("남은 것을 확인 못함: $line")
+  elif [ -n "$line" ]; then
+    bad+=("남은 프로세스 ${line:0:80}")
+  fi
+
+  if [ "$(pode_val "$pode" BAG)" = 1 ] &&
+    stop_ssh "$pode" "bag 크기" "du -sh bags/$(q "${SESS[SESSION]}") 2>/dev/null | cut -f1"; then
+    POD_INFO[$pode.BAG_SIZE]=$(last_line "$OUT")
+  fi
+
+  [ "${#unknowns[@]}" -eq 0 ] || result=unknown
+  [ "${#bad[@]}" -eq 0 ] || result=fail
+  msg=$(printf '%s; ' "${bad[@]}" "${unknowns[@]}" "${notes[@]}")
+  msg=${msg%; }
+  pode_state "$pode" stop "$result" "$msg"
+  [ "$result" = ok ]
+}
+
+cmd_stop() {
+  local pode pid failed=
+  local -a pids=()
+  need_session_name || return 2
+  take_over || return $?
+  session_state stopping ''
+  for pode in "${PODE_LIST[@]}"; do
+    # 1단계를 시작한 Pode만
+    [ -n "$(state_val "$pode" STEP)" ] || continue
+    stop_pode "$pode" &
+    pids+=($!)
+  done
+  for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+  if [ -n "$failed" ]; then
+    # WAITING을 비워 두어, 정지 뒤의 다시 시작이 다른 Pode를 이어 띄우지 않게
+    session_state failed ''
+    return 1
+  fi
+  session_state stopped ''
+}
+
+# 다시 시작의 앞부분: stop.sh → 대기 → 정리. bag · 카메라는 건드리지 않는다.
+# 접속이 안 되면(255) 1단계가 까닭을 알리도록 넘어간다
+restart_down() {
+  local pode=$1
+  load_info "$pode"
+  pode_state "$pode" stop run
+  if ! wait_start_gone "$pode"; then
+    [ "$RC" -eq 255 ] && return 0
+    pode_state "$pode" stop unknown "start.sh $UNKNOWN_MSG"
+    return 1
+  fi
+  run_ssh "$pode" './stop.sh'
+  printf '%s\n' "$OUT"
+  case $RC in
+    0 | 127) ;; # 127: 배포판이 없어 띄운 것도 없다(2단계가 알림)
+    255) return 0 ;;
+    124)
+      pode_state "$pode" stop unknown "stop.sh $UNKNOWN_MSG"
+      return 1
+      ;;
+    *)
+      if [[ $OUT != *cd:*nav2fleet_real* ]]; then
+        pode_state "$pode" stop fail "stop.sh 실패: $(last_line "$OUT")"
+        return 1
+      fi
+      return 0
+      ;;
+  esac
+  sleep "${PC_STOP_WAIT_S:-25}" 9>&-
+  step_ssh "$pode" stop "$CLEANUP_CMD"
+}
+
+cmd_restart() {
+  local pode=$1 p step phase waiting ok i OUT RC PREV_LOG=
+  local -a rest=() todo=()
+  [[ " ${PODE_LIST[*]} " == *" $pode "* ]] || { echo "세션에 없는 Pode: $pode" >&2; return 2; }
+  need_start_values || return 2
+  take_over || return $?
+  printf '%s\n' "$$" > "$SESSION_DIR/runner.pid"
+  phase=$(state_val session PHASE)
+  waiting=$(state_val session WAITING)
+
+  # 준비되어 있던 다른 Pode는 이어서 지켜본다
+  for ((i = 0; i < ${#PODE_LIST[@]}; i++)); do
+    p=${PODE_LIST[i]}
+    [ "$p" != "$pode" ] || { rest=("${PODE_LIST[@]:i+1}"); continue; }
+    step=$(state_val "$p" STEP)
+    [ "$step" = camera ] || [ "$step" = watch ] || continue
+    load_info "$p"
+    POD_INFO[$p.ROBOT_STATE]=$(state_val "$p" ROBOT_STATE)
+    if [ "$(pode_val "$p" CAMERA)" = 1 ] && [ "$step $(state_val "$p" RESULT)" != "camera fail" ]; then
+      POD_INFO[$p.CAMERA_ON]=1
+    fi
+    add_ready "$p"
+  done
+
+  # 다른 Pode를 띄우던 중에 끊었으면 그 Pode에 [다시 시작]을 누를 수 있게 남긴다
+  if [ "$phase" = connecting ] && [ -n "$waiting" ] && [ "$waiting" != "$pode" ]; then
+    load_info "$waiting"
+    step=$(state_val "$waiting" STEP)
+    pode_state "$waiting" "${step:-ssh}" fail "다른 Pode를 다시 시작하느라 연결을 멈췄습니다. 다시 시작하세요"
+    phase=failed
+  fi
+
+  session_state connecting "$pode"
+  ok=
+  KEEP_POD=$pode
+  restart_down "$pode" && start_one "$pode" && ok=1
+  KEEP_POD=
+  if [ -z "$ok" ]; then
+    # 멈춰 있던 다른 Pode가 있으면 그 자리를 남긴다
+    [ "$phase" = failed ] && [ -n "$waiting" ] || waiting=$pode
+    session_state failed "$waiting"
+    return 1
+  fi
+  add_ready "$pode"
+
+  if { [ "$phase" = failed ] || [ "$phase" = connecting ]; } && [ "$waiting" = "$pode" ]; then
+    # 멈춰 있던 자리의 다음 Pode부터. 이미 준비되어 지켜보는 Pode는 다시 띄우지 않는다
+    todo=()
+    for p in "${rest[@]}"; do [[ " ${READY_LIST[*]} " == *" $p "* ]] || todo+=("$p"); done
+    connect_pods "${todo[@]}" || return 1
+    session_state ready ''
+  elif [ "${#READY_LIST[@]}" -eq "${#PODE_LIST[@]}" ]; then
+    session_state ready ''
+  elif [ "$phase" = failed ]; then
+    session_state failed "$waiting"
+  else
+    session_state failed ''
+  fi
+  watch_forever
+}
+
 main() {
   set -u
-  [ $# -eq 2 ] && [[ $1 =~ ^(check|start)$ ]] || { usage; return 2; }
+  case "${1:-} $#" in
+    'check 2' | 'start 2' | 'stop 2' | 'restart 3') ;;
+    *) usage; return 2 ;;
+  esac
   load_session "$2" || return 2
-  "cmd_$1"
+  "cmd_$1" "${@:3}"
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
