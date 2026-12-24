@@ -8,7 +8,7 @@
 
 **Tech Stack:** bash, OpenSSH(BatchMode), Python 3.12, FastAPI(새 의존 없음), pytest.
 
-**Spec:** `docs/superpowers/specs/2026-12-24-pode-connect-design.md` v0.5
+**Spec:** `docs/superpowers/specs/2026-12-24-pode-connect-design.md` v0.5 (구현 뒤 v0.6으로 맞춤. 이 계획과 어긋나면 설계 v0.6이 우선)
 
 ## Global Constraints
 
@@ -234,7 +234,7 @@
   - `camera_ports() -> dict[str, int]`(`config/robots.yaml`에서 `^(pode[123]):.*udp_port:\s*(\d+)` 정규식, 새 의존 없음).
   - `default_pc_ip(robot_ip: str) -> str | None`(`ip route get <ip>`의 `src`).
   - `pode_saved() -> dict`(마지막 값, 없으면 `DEFAULT_SPOTS`와 빈 칸).
-  - `run_action`의 `pode` 갈래: `start` · `restart`는 `setsid -f bash tools/ops/pode_connect.sh <verb> <폴더> [pode]`를 `run.log`에 덧붙이도록 띄우고 바로 `(True, "시작함")`, `check`는 기다림(60초), `stop`은 기다림(240초) 뒤 `current` 링크를 지움.
+  - `run_action`의 `pode` 갈래: `start` · `restart`는 `setsid -f bash tools/ops/pode_connect.sh <verb> <폴더> [pode]`를 `run.log`에 덧붙이도록 띄우고 바로 `(True, "시작함")`, `check`는 기다림(240초, 시간 초과 때 그때까지의 출력을 남김), `stop`은 기다림(240초) 뒤 `current` 링크를 지움.
   - `logs("pode")`: `run.log` 끝 200줄.
   - `video_seen(robots: list[str]) -> dict[str, bool | None]`: 주행 관제 컨테이너가 켜져 있을 때만, 컨테이너 안에서 `timeout 5 ros2 topic echo --once --no-arr /<pode>/camera/image_raw`(토픽 이름은 `camera_rx` 이름공간 확인 뒤 확정, 설계 12장). 꺼져 있으면 모두 `None`. 5초마다 돌리지 않고 화면 버튼으로만.
 
@@ -287,4 +287,4 @@
 - [ ] **Step 2: README · 컨테이너 설계 v0.6**(8장 순서, 6-4에 주행 관제 켜기의 새 막음 · 알림).
 - [ ] **Step 3: 협의 초안** — 보내는 시점은 사용자.
 - [ ] **Step 4: 커밋** — `docs: Pode 연결 준비 — 사용 안내 · README · 컨테이너 설계 v0.6`
-- [ ] **Step 5: 손 확인(사용자 · 박정욱 님, 학원 망)** — 설계 9장 순서: Pode 한 대 정규판 → 연결 → 준비됨(`ESTOP`) → 주행 관제 켬 → 비상정지 해제 → `IDLE` · 영상 받음 → 정지 → 이력의 bag 경로 · 크기. 같은 로봇 시험판 HOME으로 한 번 더. 그다음 세 대. 7단계 명령 출력 모양 · 영상 토픽 이름이 다르면 그때 고침.
+- [ ] **Step 5: 손 확인(사용자 · 박정욱 님, 학원 망)** — 설계 9장 순서: Pode 한 대 정규판 → 연결 → 준비됨(`ESTOP`) → 주행 관제 켬 → 관리자 화면 [비상정지] → 정지 확인 → 비상정지 해제 → `IDLE`(관리자 화면 `대기`) · 영상 받음 → 정지 → 이력의 bag 경로 · 크기. 같은 로봇 시험판 HOME으로 한 번 더. 그다음 세 대. 7단계 명령 출력 모양 · 영상 토픽 이름이 다르면 그때 고침.
