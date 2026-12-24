@@ -193,8 +193,8 @@ test("map: 동작 중에는 경광등 점멸, 장애는 빨간등 천천히 점�
   drawMap(b, active, { ...LIVE, estopActive: true });
   eq([phody.dataset.status, phony.dataset.status], ["stopped", "stopped"]);
   const paused = mapView([arm("arm_left", "PAUSED"), arm("arm_right", "PICKING"), arm("arm_ship")]);
-  drawMap(b, paused, LIVE);                                             // 복구 필요: 주황 고정등, 동작 중보다 먼저
-  eq(phody.getAttribute("aria-label"), "Phody · 복구 필요");
+  drawMap(b, paused, LIVE);                                             // 팔 확인 필요: 주황 고정등, 동작 중보다 먼저
+  eq(phody.getAttribute("aria-label"), "Phody · 팔 확인 필요");
   eq(getComputedStyle(lamp).fill, "rgb(247, 103, 7)");
   eq(getComputedStyle(beacon).animationName, "none");
   drawMap(b, failed, { ...LIVE, estopActive: true });                  // 비상정지 중 장애는 가리지 않음

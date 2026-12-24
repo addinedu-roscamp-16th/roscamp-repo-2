@@ -50,7 +50,7 @@ main { padding: 22px 24px; }
 .r-bar { height: 5px; border-radius: 3px; margin: 12px 0 14px; background: var(--blue); }
 .robot.ok .r-bar { background: var(--green); }
 .robot.bad .r-bar { background: var(--red); }
-.robot.warn .r-bar { background: #f76707; }   /* 팔 복구 필요(PAUSED). 지도 상태등과 같은 주황 */
+.robot.warn .r-bar { background: #f76707; }   /* 팔 확인 필요(PAUSED). 지도 상태등과 같은 주황 */
 .r-name { font-weight: 700; font-size: 14px; }
 .r-state { font-weight: 700; font-size: 14px; margin: 6px 0 8px; color: #a5b4fc; }
 .robot.ok .r-state { color: var(--green); }
@@ -241,7 +241,7 @@ main { padding: 22px 24px; }
 .map-station[data-status="active"] .map-plaque-front { fill: #fff8da; stroke: #d89b36; filter: drop-shadow(0 0 2px #fcd981b0); }
 .map-station[data-status="active"] .map-beacon-core { fill: #ffcf60; stroke: #925509; }
 .map-station[data-status="active"] .map-beacon-halo { display: inline; }
-/* 복구 필요(PAUSED): 주황 고정등 · 판 테두리. 노란 깜빡임(동작 중)과 빨강(오류 · 멈춤) 사이, 사람 조치가 필요함 */
+/* 팔 확인 필요(PAUSED): 주황 고정등 · 판 테두리. 노란 깜빡임(동작 중)과 빨강(오류 · 멈춤) 사이, 사람 조치가 필요함 */
 .map-station[data-status="paused"] .map-beacon-core { fill: #f76707; stroke: #a63f00; }
 .map-station[data-status="paused"] .map-plaque-front { stroke: #f76707; stroke-width: .8px; }
 .map-station[data-status="paused"] .map-station-state { fill: #a63f00; }

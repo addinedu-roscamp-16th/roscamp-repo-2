@@ -382,9 +382,9 @@ test("words: 지도 글", () => {
   eq(MAP_TEXT.missing(["pode1", "pode3"]), "지도에 없는 Pode: pode1, pode3 (위치 모름)");
 });
 
-test("words: 팔 PAUSED는 복구 필요(주의), 지도 상태등과 같은 말", () => {
-  eq(robotWord({ fsm_state: "PAUSED", fault: "NONE" }), { text: "복구 필요", tone: "warn" });
-  eq(STATION_TEXT.paused, "복구 필요");
+test("words: 팔 PAUSED는 팔 확인 필요(주의), 지도 상태등과 같은 말", () => {
+  eq(robotWord({ fsm_state: "PAUSED", fault: "NONE" }), { text: "팔 확인 필요", tone: "warn" });
+  eq(STATION_TEXT.paused, "팔 확인 필요");
   eq(STATION_TEXT.fault, robotWord({ fsm_state: "IDLE", fault: "ERROR" }).text);
 });
 
