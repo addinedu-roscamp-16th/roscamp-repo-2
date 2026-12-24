@@ -9,6 +9,7 @@ launch = pytest.importorskip("launch")
 pytest.importorskip("launch.actions")
 
 LAUNCH = Path(__file__).resolve().parents[1] / "launch" / "pode_fsm.launch.py"
+REAL = Path(__file__).resolve().parents[3] / "tools" / "real_pode" / "real_pode.launch.py"
 
 
 def defaults() -> dict:
@@ -99,3 +100,132 @@ def test_early_yield_is_off_by_default_and_reaches_the_node():
 def test_vision_link_is_off_by_default_and_reaches_the_node():
     assert defaults()["vision_link"] == "false"
     assert '"vision_link": ParameterValue(' in LAUNCH.read_text(encoding="utf-8")
+
+
+# ---- 교착 감시(fsm_watch) ----
+def _load():
+    spec = importlib.util.spec_from_file_location("pode_fsm_launch", LAUNCH)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _started(watch: str):
+    """launch가 실제로 만드는 것: (실행 파일 이름들, 이벤트 처리기 수, beat 파일 자리)."""
+    module, context = _load(), launch.LaunchContext()
+    context.launch_configurations.update({**defaults(), "fsm_watch": watch})
+    out = []
+    for action in module.generate_launch_description().entities:
+        if isinstance(action, launch.actions.OpaqueFunction):
+            for made in action.execute(context) or []:
+                if isinstance(made, launch.actions.SetLaunchConfiguration):
+                    made.execute(context)
+                out.append(made)
+    nodes = [a.node_executable for a in out if hasattr(a, "node_executable")]
+    handlers = [a for a in out if isinstance(a, launch.actions.RegisterEventHandler)]
+    return nodes, len(handlers), context.launch_configurations["fsm_beat_file"]
+
+
+def test_the_hang_watch_is_off_by_default_and_adds_nothing():
+    assert defaults()["fsm_watch"] == "false"
+    assert _started("false") == (["pode_fsm_node"], 0, "")
+
+
+def test_the_hang_watch_adds_one_watcher_and_one_exit_handler():
+    nodes, handlers, beat = _started("true")
+    assert nodes == ["pode_fsm_node", "pode_fsm_watch"] and handlers == 1
+    assert beat.startswith("/dev/shm/pode_fsm_") and beat.endswith("_pode1")
+
+
+def test_only_a_ticket_for_the_dead_process_restarts_it(tmp_path):
+    """그냥 꺼진 것(오류, 사람이 끈 것)은 지금처럼 꺼진 채로 둔다."""
+    from types import SimpleNamespace
+
+    from pode_fsm.hang import write_ticket
+    beat = tmp_path / "beat"
+    again, context = _load()._again(str(beat)), launch.LaunchContext()
+    event = SimpleNamespace(pid=11, cmd=["pode_fsm_node", "--ros-args"], cwd=None, env=None,
+                            returncode=-9)
+    assert again(event, context) is None
+    write_ticket(beat, 12, 5.0, "x")
+    assert again(event, context) is None
+    write_ticket(beat, 11, 5.0, "x")
+    event.returncode = 1  # 표를 쓴 뒤 감시가 끄기 전에 스스로 꺼졌다
+    assert again(event, context) is None
+    event.returncode = -9
+    made = again(event, context)
+    assert [type(a).__name__ for a in made] == ["RegisterEventHandler", "ExecuteProcess"]
+    context._set_is_shutdown(True)
+    assert again(event, context) is None
+
+
+def test_a_ticket_left_by_an_earlier_run_is_removed_at_launch(tmp_path, monkeypatch):
+    from pode_fsm.hang import read_ticket, write_ticket
+    _, _, beat = _started("true")
+    write_ticket(beat, 11, 5.0, "x")
+    _started("true")
+    assert read_ticket(beat) is None
+
+
+def _killed_under_the_real_launch(tmp_path, ticket: bool = False, name: str = "pode_fsm_node"):
+    """실물 launch의 '하나라도 끝나면 모두 내린다' 규칙 아래에서 pode_fsm 자리의 프로세스를 끈다: (띄운 횟수, 내려갔나)."""
+    import os
+    import signal
+    import threading
+    import time
+
+    from pode_fsm.hang import beat_file_of, write_ticket
+    pytest.importorskip("yaml")
+    spec = importlib.util.spec_from_file_location("real_pode_launch", REAL)
+    real = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(real)
+    ns, pids = f"t{os.getpid()}", tmp_path / "pids"
+    beat = str(beat_file_of(ns))
+    fsm = launch.actions.ExecuteProcess(cmd=["sh", "-c", f"echo $$ >> {pids}; exec sleep 30"], name=name)
+    service = launch.LaunchService(noninteractive=True)
+    service.include_launch_description(launch.LaunchDescription([
+        launch.actions.SetLaunchConfiguration("namespace", ns),
+        launch.actions.SetLaunchConfiguration("fsm_watch", "true"),
+        *_load()._watched(fsm, beat), launch.actions.ExecuteProcess(cmd=["sleep", "30"]),
+        real.down_with_any(None)]))
+    out = []
+
+    def started() -> int:
+        return len(pids.read_text().split()) if pids.exists() else 0
+
+    def until(done) -> None:
+        end = time.monotonic() + 10.0
+        while not done() and time.monotonic() < end:
+            time.sleep(0.05)
+
+    def kill():
+        until(lambda: started() == 1)
+        pid = int(pids.read_text())
+        if ticket:
+            write_ticket(beat, pid, 5.0, "x")
+        os.kill(pid, signal.SIGKILL)
+        until(lambda: started() == 2 or service.context.is_shutdown or name == "pode_fsm_watch")
+        time.sleep(1.0)
+        out.extend([started(), service.context.is_shutdown])
+        service.shutdown()
+    thread = threading.Thread(target=kill)
+    thread.start()
+    try:
+        service.run()
+    finally:
+        thread.join()
+        Path(f"{beat}.restart").unlink(missing_ok=True)
+    return tuple(out)
+
+
+def test_the_real_launch_stays_up_when_the_watcher_restarts_the_fsm(tmp_path):
+    assert _killed_under_the_real_launch(tmp_path, ticket=True) == (2, False)
+
+
+def test_the_real_launch_still_goes_down_when_the_fsm_dies_by_itself(tmp_path):
+    assert _killed_under_the_real_launch(tmp_path, ticket=False) == (1, True)
+
+
+def test_the_real_launch_stays_up_when_the_watcher_itself_dies(tmp_path):
+    """감시는 보조 프로그램이다. 죽어도 주행 묶음은 그대로 두고, 감시는 다시 띄우지 않는다."""
+    assert _killed_under_the_real_launch(tmp_path, name="pode_fsm_watch") == (1, False)

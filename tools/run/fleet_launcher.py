@@ -23,6 +23,8 @@ REPO = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 
 from fleet_launcher_core import (  # noqa: E402
+    DEVICE_KEYS,
+    DEVICE_LABELS,
     NET_TIMEOUT_S,
     POLL_S,
     SETTINGS_REL,
@@ -50,7 +52,7 @@ COLORS = {
     Status.STOPPING: "#f2c200",
     Status.FAULT: "#d32f2f",
 }
-DEVICES = (("pode", "Pode"), ("phody", "Phody"), ("phony", "Phony"))
+DEVICES = tuple((key, DEVICE_LABELS[key]) for key in DEVICE_KEYS)
 
 
 class App:
@@ -68,8 +70,7 @@ class App:
 
         c = load_settings(self.settings_path, default_server(REPO))
         self.kind = {key: tk.StringVar(value="mock" if mock else "real")
-                     for key, mock in (("pode", c.pode_mock), ("phody", c.phody_mock),
-                                       ("phony", c.phony_mock))}
+                     for key, mock in c.mocks().items()}
         self.server = tk.StringVar(value=c.server)
         self.message = tk.StringVar()
         self.note = tk.StringVar()
@@ -94,14 +95,14 @@ class App:
                 rb = tk.Radiobutton(frame, text=text, variable=self.kind[key], value=value)
                 rb.grid(row=row, column=col, sticky="w")
                 self.inputs.append(rb)
-        tk.Label(frame, text="디스커버리 서버", anchor="w").grid(row=3, column=0, sticky="w",
-                                                           pady=(8, 0))
+        tk.Label(frame, text="디스커버리 서버", anchor="w").grid(row=len(DEVICES), column=0,
+                                                           sticky="w", pady=(8, 0))
         entry = tk.Entry(frame, textvariable=self.server, width=24)
-        entry.grid(row=3, column=1, columnspan=2, sticky="we", pady=(8, 0))
+        entry.grid(row=len(DEVICES), column=1, columnspan=2, sticky="we", pady=(8, 0))
         self.inputs.append(entry)
 
         line = tk.Frame(frame)
-        line.grid(row=4, column=0, columnspan=3, sticky="we", pady=(14, 4))
+        line.grid(row=len(DEVICES) + 1, column=0, columnspan=3, sticky="we", pady=(14, 4))
         tk.Label(line, text="상태").pack(side="left")
         self.dot = tk.Canvas(line, width=16, height=16, highlightthickness=0)
         self.dot.pack(side="left", padx=(6, 2))
@@ -112,9 +113,9 @@ class App:
         self.button.pack(side="right")
 
         tk.Label(frame, textvariable=self.message, justify="left", anchor="w",
-                 wraplength=380).grid(row=5, column=0, columnspan=3, sticky="we")
+                 wraplength=380).grid(row=len(DEVICES) + 2, column=0, columnspan=3, sticky="we")
         tk.Label(frame, textvariable=self.note, justify="left", anchor="w", fg="#555555",
-                 wraplength=380).grid(row=6, column=0, columnspan=3, sticky="we")
+                 wraplength=380).grid(row=len(DEVICES) + 3, column=0, columnspan=3, sticky="we")
 
     def _set_status(self, status: Status) -> None:
         self.status = status
@@ -130,7 +131,8 @@ class App:
         self.note.set("\n".join(choice_notes(self._choice())))
 
     def _choice(self) -> Choice:
-        return Choice(*(self.kind[k].get() == "mock" for k, _ in DEVICES), self.server.get())
+        mocks = {f"{k}_mock": self.kind[k].get() == "mock" for k in DEVICE_KEYS}
+        return Choice(**mocks, server=self.server.get())
 
     # ---- 일 ----
 

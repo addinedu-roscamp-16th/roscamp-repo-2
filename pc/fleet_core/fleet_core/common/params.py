@@ -15,7 +15,7 @@ CLEAN_CHECK_MODES = ("all", "ahead", "off")
 CLEAN_AVOID_MORE = ("clean_avoid_near_shelf", "clean_avoid_edge", "clean_avoid_hold", "clean_avoid_sweep")
 # yaml에 없어도 되는 키(zone_clear_m 0이면 footprint_radius_m + release_margin_m)
 OPTIONAL = frozenset({"zone_clear_m", "clean_edge_every", "clean_max_laps",
-                       "clean_wait_run_mode", "clean_wait_first_order",
+                       "clean_wait_run_mode", "clean_wait_first_order", "clean_order_delay_s",
                        "clean_band_from_plan", "clean_plan_max_age_s", "clean_plan_off_m",
                        "skip_cancel_before_move", "eta_from_plan",
                        "eta_expected_wait", "person_wait_s",
@@ -44,7 +44,7 @@ ZERO_MEANS_OFF = frozenset({"zone_clear_m", "idle_watch_s", "silent_limit_s", "s
                             "clean_edge_corner_radius_m", "clean_avoid_detour_half_m",
                             "clean_wait_near_m", "clean_yield_eta_s", "clean_private_goal_m",
                             "clean_edge_gap_m", "clean_edge_end_in_m", "clean_close_margin_m",
-                            "start_settle_s"})
+                            "start_settle_s", "clean_order_delay_s"})
 # ETA 프로필: Nav2 controller에 따라 달라지고 ETA에만 쓰는 값. 맨 위 키가 기본 프로필 rpp의 값이고,
 # 다른 프로필(eta_profiles)은 이 키만 덮는다. 설명과 controller가 바뀔 때 할 일은 docs/eta_profile.md
 ETA_PROFILE_KEYS = ("nav_eta_speed_ratio", "nav_turn_rps", "nav_goal_tolerance_m")
@@ -204,6 +204,9 @@ class FleetParams:
     clean_wait_run_mode: bool = False
     # 켜면 주문판에 첫 주문이 보이기 전에는 바퀴를 시작하지 않는다
     clean_wait_first_order: bool = False
+    # clean_wait_first_order가 켜져 있을 때 첫 주문을 본 뒤 이만큼(s) 더 기다렸다가 바퀴를 시작한다
+    # (운반 로봇과 함께 나오지 않게). 0이면 바로
+    clean_order_delay_s: float = 0.0
     # 켜면 넓은 곳 줄에서 청소 로봇이 앞 띠만 쥐고 운반 로봇은 그 옆으로 지나간다(clean_share). 기본 끔(키 없는 옛 파일도).
     # 넓은 곳: 줄 다리 모든 점의 빈 폭(벽 · 진열대 · keepout · 공유 아닌 구역까지) >= width.
     # 앞 띠: 줄 위 band 폭, 지금 자리부터 ahead 길이. 설계 docs/clean_share_design_2026-12-13.md
@@ -391,6 +394,10 @@ class FleetParams:
             if (isinstance(value, (int, float)) and not isinstance(value, bool)
                     and not (_finite(value) and value > 0)):
                 raise ValueError(f"{name} must be a finite number above 0, got {value!r}")
+        delay = self.clean_order_delay_s
+        if (isinstance(delay, bool) or not isinstance(delay, (int, float)) or not _finite(delay)
+                or delay < 0):
+            raise ValueError(f"clean_order_delay_s must be a finite number >= 0 (0 = at once), got {delay!r}")
         if isinstance(self.clean_max_laps, int) and self.clean_max_laps < 0:
             raise ValueError(f"clean_max_laps must be 0 (no end) or more, got {self.clean_max_laps}")
         for name in ("clean_hold_check", "clean_base_check"):

@@ -534,6 +534,9 @@ class Cleaning(CleanAvoid, CleanHold, CleanPrewait):
                 self._event("INFO", "CLEAN_WAIT_ORDER", f"waits at {job.home} for the first order",
                             m.name)
             return False
+        if (self.params.clean_wait_first_order
+                and 0.0 <= now - self._work_seen_at < self.params.clean_order_delay_s):
+            return False
         if self._clean_laps_done(job):
             if not job.laps_end_noted:
                 job.laps_end_noted = True

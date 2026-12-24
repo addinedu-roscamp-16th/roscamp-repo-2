@@ -38,6 +38,8 @@ def test_the_only_intended_omission_is_zone_clear_m():
     """zone_clear_m은 0이면 footprint_radius_m + release_margin_m로 놓는다(test_zone_release)."""
     assert OPTIONAL == frozenset({"zone_clear_m", "clean_edge_every", "clean_max_laps",
                                   "clean_wait_run_mode", "clean_wait_first_order",
+                                  # 첫 주문 뒤 청소 시작 지연(12-23): 없으면 0(바로)
+                                  "clean_order_delay_s",
                                   "clean_band_from_plan", "clean_plan_max_age_s",
                                   "clean_plan_off_m",
                                   "skip_cancel_before_move",
@@ -99,7 +101,7 @@ def test_the_only_intended_omission_is_zone_clear_m():
                                   "stand_kinds",
                                   # RL 운영(12-23, RL 계획 2): 없으면 끔 · 360 s
                                   "stand_enabled", "stand_timeout_s"})
-    assert set(FIELDS) - set(SHIPPED) == {"zone_clear_m", "swap_timeout_by_arm"}
+    assert set(FIELDS) - set(SHIPPED) == {"zone_clear_m"}
 
 
 # ---- skip_cancel_before_move: 이동 취소 빼기(명령 유실 H1 · H2)는 기본 끔 ----
@@ -299,7 +301,9 @@ def test_zero_means_off_keys_are_the_documented_ones():
                                         # 0이면 가장자리 다리 끝점 그대로(12-17)
                                         "clean_edge_end_in_m",
                                         # 0이면 다가옴 판단에 문턱 여유 없음(12-18)
-                                        "clean_close_margin_m", "start_settle_s"})
+                                        "clean_close_margin_m", "start_settle_s",
+                                        # 0이면 첫 주문을 보자마자 청소를 시작한다(12-23)
+                                        "clean_order_delay_s"})
 
 
 @pytest.mark.parametrize("key", sorted(ZERO_MEANS_OFF - OPTIONAL))
@@ -519,9 +523,22 @@ def test_an_old_file_without_clean_wait_first_order_does_not_wait(tmp_path):
     assert params.clean_wait_first_order is False
 
 
+def test_an_old_file_without_clean_order_delay_starts_at_once(tmp_path):
+    assert load_params(write(tmp_path, without("clean_order_delay_s"))).clean_order_delay_s == 0.0
+
+
+@pytest.mark.parametrize("value", [-1.0, float("inf"), float("nan"), True, "5"])
+def test_clean_order_delay_must_be_a_finite_number_at_least_zero(value):
+    from dataclasses import replace
+    with pytest.raises(ValueError, match="clean_order_delay_s"):
+        replace(load_params(), clean_order_delay_s=value)
+
+
 def test_swap_timeout_by_arm_is_optional_and_defaults_to_empty(tmp_path):
-    assert "swap_timeout_by_arm" not in SHIPPED
-    assert load_params(write(tmp_path, SHIPPED)).swap_timeout_by_arm == {}
+    # 기본 파일에는 arm_ship 120 s가 있다(12-23). 줄이 없으면 빈 값
+    assert SHIPPED["swap_timeout_by_arm"] == {"arm_ship": 120.0}
+    without = {k: v for k, v in SHIPPED.items() if k != "swap_timeout_by_arm"}
+    assert load_params(write(tmp_path, without)).swap_timeout_by_arm == {}
     given = load_params(write(tmp_path, {**SHIPPED, "swap_timeout_by_arm": {"arm_ship": 90}}))
     assert given.swap_timeout_by_arm == {"arm_ship": 90}
 

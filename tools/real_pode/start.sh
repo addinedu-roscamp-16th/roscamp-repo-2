@@ -52,6 +52,8 @@
 # 스캔 번짐 펴기는 SCAN_DESKEW=1 start.sh ...  (기본 끔. 라이다는 scan_raw로 비키고, 바퀴 TF로 편 스캔이 scan으로 나온다. 청소 로봇도 받는다)
 # 비전 연결은 VISION_LINK=1 start.sh ...  (vision_link:=true, 기본 끔. PC의 검출 노드(pode_vision detector)가 같은 이름 공간에 내는 vision/detections를 받아
 #   길 위 사람 앞에서 3 s까지 서서 기다린다. 검출 노드는 로봇에서 띄우지 않는다(키트 fleet.sh가 PC에 띄운다). 청소 로봇도 받는다. NO_MOTION=1과는 함께 받지 않는다)
+# pode_fsm 교착 감시는 FSM_WATCH=1 start.sh ...  (fsm_watch:=true, 기본 끔. 감시에는 heartbeat가 오는데 pode_fsm만 못 받으면
+#   로봇이 선 뒤 스레드 위치를 logs/fsm_hang에 남기고 pode_fsm만 다시 띄운다. 청소 로봇도 받는다. NO_MOTION=1과는 함께 받지 않는다)
 # stop.sh로 내린 지 40 s가 안 됐으면 남은 만큼 기다렸다 띄운다(내린 직후 다시 띄우면 Nav2가 안 실리는 일). START_REST_S=0이면 안 기다린다
 # 동작 없음(설계 4.5)은 NO_MOTION=1 start.sh pode2 [X Y YAW]: pode_fsm만 띄우고 주행하지 않는다.
 #   자세를 안 주면 로봇별 주차 자리(v7 P-1~P-3)를 쓴다. stop.sh로 내린다.
@@ -72,7 +74,7 @@ if [ -n "$nomo" ]; then
     { echo "NO_MOTION=1 does not take NAV_CTL/MPPI_A3/NAV_PLANNER/LOCAL_INFLATION/AMCL_ALPHA/NAV_PROGRESS_S (no Nav2, no wheels)"; exit 2; }
   for v in DOCK_STUB FIXED_LINE_CHECK PLAN_KEEP KEEP_TIMED CLEANER MPPI AISLE_FIRST RPP_CENTER NO_JSP NO_JOINT_STATES \
       POSE_RELAY FSM_LEAN WATCHDOG_CPP NAV_LEAN PLAN_FAIL_RETRY IMU_REC KEEPOUT_ESCAPE POSE_HOLD EARLY_YIELD EKF SCAN_DESKEW VISION_LINK \
-      AMCL_REFRESH MPPI_REGEN; do
+      AMCL_REFRESH MPPI_REGEN FSM_WATCH; do
     case ${!v:-} in ''|0) ;; *) echo "NO_MOTION=1 does not take $v (no Nav2, no wheels)"; exit 2 ;; esac
   done
   if [ $# -eq 1 ]; then
@@ -236,6 +238,8 @@ lean_on EARLY_YIELD "${EARLY_YIELD:-0}" early_yield:=true
 lean_on VISION_LINK "${VISION_LINK:-0}" vision_link:=true
 # 서 있는 동안 AMCL 다시 맞추기도 launch 인자 하나만 더한다(청소 로봇도 받는다)
 lean_on AMCL_REFRESH "${AMCL_REFRESH:-0}" amcl_refresh:=true
+# 교착 감시도 launch 인자만 더한다(청소 로봇도 받는다). 스레드 위치는 logs/fsm_hang에 남는다
+lean_on FSM_WATCH "${FSM_WATCH:-0}" "fsm_watch:=true fsm_hang_dir:=$PWD/logs/fsm_hang"
 # 통로 먼저는 운반 로봇만(청소 로봇은 건드리지 않는다)
 if [ -n "$aisle" ] && [ -n "$wall" ]; then
   echo "AISLE_FIRST=1 does not take CLEANER=1 (transport robots only)"; exit 2

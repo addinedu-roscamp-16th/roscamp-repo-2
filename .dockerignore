@@ -8,6 +8,17 @@
 !design/db/order_db.sql
 !design/db/order_db_extra.sql
 !docker/bridge
+!pc/fleet_manager
+!pc/estop
+!pc/central
+!sim/fake_robots
+!pode/pode_fsm
+!pode/pode_nav_config
+!bringup/iponic_bringup
+!docker/fleet
+!pode/pode_dock
+!pode/pode_vision
+!config/robots.yaml
 # 허용한 폴더 안에서도 다시 막음
 **/__pycache__
 **/.pytest_cache

@@ -17,11 +17,18 @@ const CENTRAL = {
   RUNNING: ["실행 중(RUNNING)", "on"],
   LOST: ["연결 안 됨(LOST)", "bad"],
 };
-const TARGET = { db: "주문 DB", bridge: "브리지" };
+const TARGET = { db: "주문 DB", bridge: "브리지", central: "주문 처리(central)", fleet: "주행 관제" };
+const NET_NAME = { local: "개인 망", real: "실물 망" };
+const DEVICES = [
+  ["pode1", "Pode1"], ["pode2", "Pode2"], ["pode3", "Pode3"],
+  ["phody", "작업셀 팔(Phody)"], ["phony", "출고 팔(Phony)"],
+];
+const DEVICE_NAME = Object.fromEntries(DEVICES);
 const VERB = { start: "켜기", stop: "끄기" };
 
 let busy = null;      // 서버가 알려 준 진행 중 조작
 let sending = false;  // 이 화면이 요청을 보내는 중
+const syncKeys = {};  // 칸마다 고르기 값을 마지막으로 맞춘 때의 상태. 바뀔 때만 다시 맞춤(고르던 값을 5초마다 덮지 않음)
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -77,31 +84,109 @@ function render(s) {
 
   const f = s.fleet;
   const fleet = setCard("card-fleet", f.status);
-  const c = f.last_choice;
-  const kind = (mock) => (mock ? "목업" : "실물");
   setDetail(fleet, [
     ["다른 곳에서 실행", f.external.length ? f.external.join(", ") : null],
-    ["마지막으로 고른 값", c ? "(실행 중인 값과 다를 수 있음)" : null],
-    ["Pode", c ? kind(c.pode_mock) : null],
-    ["작업셀 팔(Phody)", c ? kind(c.phody_mock) : null],
-    ["출고 팔(Phony)", c ? kind(c.phony_mock) : null],
-    ["서버", c ? c.server : null],
   ]);
   fleet.querySelector("[data-field=warn]").hidden = f.status !== "꺼짐";
 
+  const cs = s.central;
   const central = ws && CENTRAL[ws.central];
   if (central) setCard("card-central", central[0], central[1]);
   else if (ws && ws.central) setCard("card-central", ws.central, "bad");
   else setCard("card-central", "알 수 없음(브리지 응답 없음)", "off");
+  setDetail($("#card-central"), [
+    ["컨테이너", cs.health],
+    ["실행 망", cs.net ? netText(cs.net, cs.server) : null],
+    ["다른 곳에서 실행", cs.external.length ? cs.external.join(", ") : null],
+  ]);
 
-  const ds = setCard("card-ds", s.ds.ok === true ? "응답함" : s.ds.ok === false ? "응답 없음" : "주소 모름",
+  const ds = setCard("card-ds", s.ds.ok === true ? "서버 PC 응답함" : s.ds.ok === false ? "서버 PC 응답 없음" : "주소 모름",
     s.ds.ok === true ? "on" : "bad");
-  setDetail(ds, [["주소", s.ds.addr]]);
+  setDetail(ds, []);
+  syncDs(s.ds);
+  syncControls(s);
 
   busy = s.busy;
   renderBusy();
   renderHistory(s.history);
   $("#read-at").textContent = `상태 읽은 시각 ${new Date(s.read_at * 1000).toLocaleTimeString("ko-KR")}`;
+}
+
+function netText(net, server) {
+  return net === "real" && server ? `${NET_NAME.real} ${server}` : NET_NAME[net] || net;
+}
+
+// 디스커버리 주소 입력란: 잠겨 있으면 늘 켜진 값, 아니면 처음 한 번과 고치기 전까지만 서버 값
+function syncDs(ds) {
+  const input = $("#ds-addr");
+  input.readOnly = Boolean(ds.locked);
+  input.title = ds.locked ? "이미 켜진 것이 있어 바꿀 수 없습니다" : "";
+  if (ds.locked || !input.dataset.touched) input.value = ds.addr || "";
+}
+
+function realNames(running) {
+  return DEVICES.filter(([k]) => running[`${k}_mock`] === false).map(([, n]) => n);
+}
+
+// "실물 망 · Pode1 실물 · 나머지 목업" 꼴
+function runningText(f) {
+  const real = realNames(f.running);
+  let devices = "모두 목업";
+  if (real.length) {
+    devices = real.map((n) => `${n} 실물`).join(" · ");
+    if (real.length < DEVICES.length) devices += " · 나머지 목업";
+  }
+  return `실행 중: ${netText(f.net, f.server)} · ${devices}`;
+}
+
+function setSelect(id, value, locked) {
+  const sel = document.getElementById(id);
+  if (value !== undefined && value !== null) sel.value = value;
+  sel.disabled = locked;
+}
+
+function pendingNet(s) {
+  return [s.bridge.net, s.central.net, s.fleet.net].find((n) => n) || null;
+}
+
+// 고르기 칸. 켜져 있으면 도는 값으로 잠그고, 꺼져 있으면 마지막 선택(없으면 그대로 둠)을 처음 값으로
+function syncControls(s) {
+  const f = s.fleet;
+  const fleetOn = Boolean(f.running || f.net);
+  const other = pendingNet(s);
+  const sync = (name, on, key, apply) => {
+    const k = `${on}|${key}`;
+    if (syncKeys[name] !== k) {
+      syncKeys[name] = k;
+      apply();
+    }
+    return on;
+  };
+
+  const EXT = "외부 실행";
+  const bridgeOn = s.bridge.health === "켜짐";
+  const bridgeLock = bridgeOn || s.bridge.health === EXT;
+  sync("bridge", bridgeLock, `${bridgeOn}|${bridgeOn ? s.bridge.net : other}`, () =>
+    setSelect("bridge-net", bridgeOn ? s.bridge.net : other, bridgeLock));
+  const centralOn = s.central.health === "켜짐";
+  const centralLock = centralOn || s.central.health === EXT;
+  sync("central", centralLock, `${centralOn}|${centralOn ? s.central.net : other}`, () =>
+    setSelect("central-net", centralOn ? s.central.net : other, centralLock));
+  const fleetLock = fleetOn || f.status === EXT;
+  // 망은 (주행 관제 상태, 다른 컨테이너의 망), 장치 다섯은 (주행 관제 상태, 마지막 선택)만 따라감
+  sync("fleet-net", fleetLock, `${fleetOn}|${fleetOn ? f.net : other}`, () =>
+    setSelect("fleet-net", fleetOn ? f.net : other, fleetLock));
+  sync("fleet-dev", fleetLock, `${fleetOn}|${JSON.stringify(fleetOn ? f.running : f.last_choice)}`, () => {
+    const c = fleetOn ? f.running : f.last_choice;
+    for (const [k] of DEVICES) setSelect(`dev-${k}`, c ? (c[`${k}_mock`] ? "mock" : "real") : null, fleetLock);
+  });
+  const line = $("#fleet-running");
+  if (fleetOn && f.running && f.net) {
+    line.textContent = runningText(f);
+    line.hidden = false;
+  } else {
+    line.hidden = true;
+  }
 }
 
 function renderBusy() {
@@ -114,6 +199,18 @@ function renderBusy() {
     box.hidden = true;
   }
   for (const btn of document.querySelectorAll("[data-action]")) btn.disabled = Boolean(busy) || sending;
+}
+
+function deviceText(devices) {
+  const real = DEVICES.filter(([k]) => devices[k] === "real").map(([, n]) => n);
+  return real.length ? `실물: ${real.join(", ")}` : "모두 목업";
+}
+
+function historyAction(r) {
+  const td = el("td", actionLabel(r.target, r.verb, r.net));
+  if (r.server) td.append(el("div", `주소 ${r.server}`, "sub"));
+  if (r.devices) td.append(el("div", deviceText(r.devices), "sub"));
+  return td;
 }
 
 function renderHistory(rows) {
@@ -133,7 +230,7 @@ function renderHistory(rows) {
     tr.append(
       el("td", (r.at || "").replace("T", " ").slice(0, 19)),
       el("td", r.user),
-      el("td", actionLabel(r.target, r.verb, r.net)),
+      historyAction(r),
       el("td", r.ok ? "성공" : "실패", r.ok ? "ok" : "fail"),
       out,
     );
@@ -163,13 +260,15 @@ async function refresh() {
   }
 }
 
-async function act(target, verb, net, confirmed) {
+// extra: 요청에 더 싣는 칸(net · server · devices)
+async function act(target, verb, extra, confirmed) {
   sending = true;
   renderBusy();
-  const label = actionLabel(target, verb, net);
+  const label = actionLabel(target, verb, extra.net);
+  const slow = verb === "start" && (target === "fleet" || target === "central") && extra.net === "real";
+  if (slow && !confirmed) showMessage(`${label}: 시작 전에 확인하는 중입니다. 처음에는 몇 분 걸릴 수 있습니다.`);
   try {
-    const body = { target, verb };
-    if (net) body.net = net;
+    const body = { target, verb, ...extra };
     if (confirmed) body.confirmed = true;
     const r = await fetch("/api/action", {
       method: "POST",
@@ -177,14 +276,15 @@ async function act(target, verb, net, confirmed) {
       body: JSON.stringify(body),
     });
     const data = await r.json().catch(() => ({}));
+    const notes = data.notes || [];
     if (r.status === 202) {
-      showMessage(`${label}: 시작했습니다. 결과는 아래 최근 조작에 나옵니다.`);
+      showMessage(`${label}: 시작했습니다. 결과는 아래 최근 조작에 나옵니다.`, notes);
     } else if (r.status === 200 && data.blocked) {
       showMessage(`${label}: 할 수 없습니다.`, data.blocked, true);
     } else if (r.status === 200 && data.confirm) {
       sending = false;
-      if (window.confirm(data.confirm)) return act(target, verb, net, true);
-      showMessage(`${label}: 하지 않았습니다.`);
+      if (window.confirm(data.confirm)) return act(target, verb, extra, true);
+      showMessage(`${label}: 하지 않았습니다.`, notes);
     } else {
       showMessage(`${label}: ${data.error || `응답 ${r.status}`}`, null, true);
     }
@@ -196,8 +296,20 @@ async function act(target, verb, net, confirmed) {
   }
 }
 
+// 켜기 요청에 싣는 칸. 망이 real이면 주소 입력란 값(앞뒤 공백 뺌)을 server로 보냄
+function startExtra(target) {
+  if (target === "db" || (target !== "bridge" && target !== "central" && target !== "fleet")) return {};
+  const net = $(`#${target}-net`).value;
+  const extra = { net };
+  if (net === "real") extra.server = $("#ds-addr").value.trim();
+  if (target === "fleet") {
+    extra.devices = Object.fromEntries(DEVICES.map(([k]) => [k, $(`#dev-${k}`).value]));
+  }
+  return extra;
+}
+
 async function showLogs(target) {
-  $("#logs-title").textContent = `${{ db: "주문 DB", bridge: "브리지", fleet: "주행 관제" }[target]} 로그(마지막 200줄)`;
+  $("#logs-title").textContent = `${TARGET[target]} 로그(마지막 200줄)`;
   $("#logs-text").textContent = "읽는 중…";
   $("#logs").hidden = false;
   try {
@@ -215,14 +327,15 @@ document.addEventListener("click", (ev) => {
   if (!btn) return;
   if (btn.dataset.action) {
     const [target, verb] = btn.dataset.action.split(":");
-    const net = target === "bridge" && verb === "start" ? $("#bridge-net").value : undefined;
-    act(target, verb, net, false);
+    act(target, verb, verb === "start" ? startExtra(target) : {}, false);
   } else if (btn.dataset.log) {
     showLogs(btn.dataset.log);
   } else if (btn.id === "logs-close") {
     $("#logs").hidden = true;
   }
 });
+
+$("#ds-addr").addEventListener("input", (ev) => { ev.target.dataset.touched = "1"; });
 
 refresh();
 setInterval(refresh, POLL_MS);

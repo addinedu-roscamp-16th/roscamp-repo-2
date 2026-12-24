@@ -159,6 +159,7 @@ NAV_CTL=rpp PROFILE=tools/real_pode/transport_cleaner/demo_1214.conf tools/real_
 | `VISION_OFF` (로봇) | 비움 | `"pode3"`처럼 로봇 이름 | `VISION_LINK=1`이어도 적은 로봇에는 붙이지 않는다. 카메라가 사람을 `person`으로 못 알아보는 로봇을 뺄 때 쓴다(검출 노드는 그대로 떠서 기록은 남는다) |
 | `VISION_TRACKS` (PC) | 비움(켬) | `0` | `VISION_LINK=1`일 때 사람 속도 계산(`pode_vision` `track_node`, `vision/tracks`)만 끈다. 검출과 다른 launch로 떠서, 못 뜨거나 죽어도 검출과 로봇의 사람 앞 정지는 그대로다(되살리지는 않음). 관제와 로봇은 아직 이 값을 읽지 않고, 로봇마다 TF(`tf`)를 PC가 하나 더 받는다. 새로 빌드하지 않아 `track_node`가 없으면 알리고 검출만 띄운다 |
 | `VISION_PYTHON` (PC) | 비움(`~/vision_venv/bin/python3`) | 파이썬 경로 | 검출 노드를 돌릴 파이썬. `ultralytics`가 깔린 가상환경(만드는 법은 `pode/pode_vision/README.md` 1절) |
+| `FSM_WATCH` (로봇) | 비움(끔) | `1` | `pode_fsm` 교착 감시(`fsm_watch`): 감시 프로그램에는 heartbeat가 오는데 `pode_fsm`만 5 s 넘게 못 받으면, 로봇이 선 것을 확인하고 모든 스레드 위치를 로봇의 `logs/fsm_hang`에 남긴 뒤 `pode_fsm`만 다시 띄운다. 관제에는 `FSM_RESTARTED` 사건으로 알린다. 1일 때만 운반 · 청소 로봇 모두의 `start.sh` 앞에 붙인다. 로봇의 `pode_fsm` · `start.sh` · `real_pode.launch.py`가 새것이어야 한다 |
 
 - 로봇 쪽 `NAV_*` · `LOCAL_INFLATION` · `AISLE_FIRST` · `NO_JSP`는 ssh가 PC 환경 변수를 넘기지 않으므로 `robots.sh`가 로봇 `start.sh` 명령 앞에 붙인다(`LOC_TRUST`와 같은 방식). 값은 아무 로봇도 켜기 전에 PC에서 확인하고, 틀리면 2로 끝난다. 고른 값은 시작 줄에 찍힌다(`fleet.sh`도 params · 도킹 · 가짜 팔을 시작 줄에 찍는다).
 - `NAV_CTL` · `LOCAL_INFLATION`은 기본으로 운반 로봇만 받고, 청소 로봇은 `CLEANER_NAV=1`일 때만 같이 받는다(창 3의 스위치는 운반 주행용이고 청소 로봇은 줄 · 가장자리를 RPP로 따라간다). `NAV_PLANNER`는 `CLEANER_NAV=1`이어도 **운반 로봇만** 받는다.

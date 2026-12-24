@@ -143,6 +143,7 @@ clean_edge_every: 0           # 이 바퀴 수마다 줄을 다 쓴 뒤 벽을 �
 clean_max_laps: 0             # 이만큼 바퀴를 마치면 집에 서서 다음 바퀴를 시작하지 않는다(CLEAN_LAPS_END). 0이면 끝없이 돈다. 관제를 띄운 동안 세고, 다시 띄우거나 reinstate면 처음부터 센다
 clean_wait_run_mode: false     # true면 첫 운영 상태(/central/orders run_mode)를 받기 전에는 바퀴를 시작하지 않는다. false면 받기 전에도 RUN으로 본다
 clean_wait_first_order: false  # true면 주문판(/central/orders)에 첫 주문이 보이기 전에는 바퀴를 시작하지 않고 집에서 기다린다(CLEAN_WAIT_ORDER). 한 번 보면 주문판이 비어도 다시 기다리지 않는다
+clean_order_delay_s: 0.0       # clean_wait_first_order가 true일 때 첫 주문을 본 뒤 이만큼 더 기다렸다가 바퀴를 시작한다(운반 로봇과 함께 나오지 않게). 0이면 바로
 clean_share: false            # true면 넓은 곳 줄(넓은 쪽 빈 거리 + 띠 반폭 >= clean_share_width_m)에서 청소 로봇이 앞 띠만 쥐고 운반 로봇은 그 옆으로 지나간다. 좁은 곳 · 도크는 지금처럼 쥐고, 갈림길(fork) 지점은 넓은 줄에서도 보낼 때 쥔다
 clean_share_width_m: 0.45     # 넓은 곳 기준 폭: 앞 띠 0.20 + 운반 로봇 몸 외접원 지름 0.17 + 여유 0.08. 한쪽 비교(넓은 쪽 빈 거리 + 띠 반폭): v7 줄 0 · 1 · 3 · 4만 넓은 곳
 clean_share_band_m: 0.20      # 앞 띠 폭: 청소 로봇 몸 폭 0.112 + 여유. 다른 로봇 중심이 띠 중심선에서 반폭 + footprint_radius_m 안이면 띠에 든다

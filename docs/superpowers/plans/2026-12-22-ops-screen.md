@@ -363,7 +363,7 @@ def test_real_start_asks_then_runs(): bridge start real → 200 {"confirm": REAL
   4. 시험 모드 DB로 주문 한 건이 출고 완료까지(기존 `docs/시험_모드_실행_안내.md` 절차, 주행 관제는 실행 창으로 목업).
   5. 관리자 화면 [서비스 정지] 전에는 브리지 끄기가 막힘 → 정지 뒤 끔 → DB 끔. 끈 뒤에도 운영 화면 상태가 보임. `docker volume ls`에 `ifp_orderdb_data`가 남음.
   6. tmuxp 브리지(`iponic-real` 또는 `iponic-1cha-local`)를 띄운 채 운영 화면에서 브리지가 "외부 실행"으로 보이고 켜기 · 끄기가 막힘.
-- [ ] **Step 6: 커밋** — `git commit -m "feat(ops): 운영 화면 화면 · 안내 · CI 단계"`
+- [x] **Step 6: 커밋** — `git commit -m "feat(ops): 운영 화면 화면 · 안내 · CI 단계"`
 
 ---
 

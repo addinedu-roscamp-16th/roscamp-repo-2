@@ -5,6 +5,7 @@
 #   - 속도 50 → 30.
 #   - 설정 값(포트 · 속도)을 PC 노드가 PARAMS로 넣어 준다 (remote.py가 이 파일 앞에 PARAMS = {...}를 붙여 보냄).
 #   - 단계 표시 줄 [PHONY_STAGE] ...: PC 노드가 이 줄을 보고 holding · gripper · took_full을 정한다.
+#   - 그리퍼 열기 대기만 0.5초 → 1.5초 (GRIPPER_OPEN_WAIT).
 #   - 원본의 try/except/finally를 main() 안으로 옮김. 실패하면 예외로 끝나서 종료 코드가 0이 아니다.
 #
 # 이 파일은 PC에서 import하지 않는다. Pi의 python으로만 실행된다 (pymycobot 필요).
@@ -35,7 +36,8 @@ BAUD = PARAMS.get("baud", 1000000)
 
 SPEED = 30
 GRIPPER_SPEED = 80
-GRIPPER_WAIT = 0.5
+GRIPPER_WAIT = 0.5         # s, 닫기
+GRIPPER_OPEN_WAIT = 1.5    # s, 열기 (원본 0.5: 다 열리기 전에 들어 올리기가 시작될 수 있어 늘림)
 
 # 도착 판정 (원본 값)
 POSITION_TOLERANCE = 15   # mm
@@ -94,7 +96,7 @@ def move_coords(mc, name, target):
 def gripper_open(mc):
     print("\n[GRIPPER] OPEN", flush=True)
     mc.set_gripper_state(0, GRIPPER_SPEED)
-    time.sleep(GRIPPER_WAIT)
+    time.sleep(GRIPPER_OPEN_WAIT)
 
 
 def gripper_close(mc):

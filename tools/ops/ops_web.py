@@ -32,6 +32,7 @@ from ops_core import (  # noqa: E402
     history_record,
     parse_action,
     request_refusal,
+    start_notes,
     state_json,
 )
 from ops_sys import OpsProbe  # noqa: E402
@@ -39,9 +40,10 @@ from ops_sys import OpsProbe  # noqa: E402
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 HISTORY_REL = ".local/state/iponic/ops_history.jsonl"   # 홈 기준
 HISTORY_SHOWN = 20
-LOG_TARGETS = ("db", "bridge", "fleet")
+LOG_TARGETS = ("db", "bridge", "fleet", "central")
 BUSY = "처리 중입니다"
 PORT_BUSY = f"포트 {OPS_PORT}을 다른 프로그램이 쓰고 있습니다"
+SERVER_DOWN = "디스커버리 서버 PC({addr})가 응답하지 않습니다"
 SECRET_WORDS = ("DSN", "PASSWORD", "SECRET", "TOKEN")
 
 
@@ -137,20 +139,32 @@ def create_app(probe: OpsProbe, history: Path, env: Mapping[str, str],
     def decide(a: Action) -> tuple[int, dict]:
         if not lock.acquire(blocking=False):
             return 409, {"error": BUSY}
+        # 판단 중(망 검사는 이미지를 처음 지을 때 오래 걸림)에도 화면이 "처리 중"으로 보게 함
+        busy.update(target=a.target, verb=a.verb, since=clock())
         started = False
         try:
             # 화면이 본 오래된 상태가 아니라, 잠금을 잡은 뒤 새로 읽은 상태로 판단
-            reasons, question = blockers(a, probe.read_state(env), env, probe.secrets_present())
+            s = probe.read_state(env)
+            reasons, question = blockers(a, s, env, probe.secrets_present())
+            if not reasons and a.net == "real" and not probe.server_ok(a.server):
+                reasons = [SERVER_DOWN.format(addr=a.server)]
+            if not reasons and a.target in ("fleet", "central") and a.verb == "start":
+                reasons = probe.network_blockers(a, env)
+                if not reasons:
+                    # 망 검사가 오래 걸린 사이 바뀌었을 수 있어 상태를 다시 읽어 확인(설계 7장)
+                    s = probe.read_state(env)
+                    reasons, question = blockers(a, s, env, probe.secrets_present())
+            notes = start_notes(a, s)
             if reasons:
                 return 200, {"blocked": reasons}
             if question:
-                return 200, {"confirm": question}
-            busy.update(target=a.target, verb=a.verb, since=clock())
+                return 200, {"confirm": question, "notes": notes}
             threading.Thread(target=worker, args=(a,), daemon=True).start()
             started = True
-            return 202, {"accepted": True}
+            return 202, {"accepted": True, "notes": notes}
         finally:
             if not started:
+                busy.clear()
                 lock.release()
 
     @app.post("/api/action")

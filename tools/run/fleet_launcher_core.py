@@ -23,7 +23,8 @@ POLL_S = 2
 READ_FAIL_LIMIT = 3   # 상태 읽기가 이만큼 이어 실패하면 켜짐 · 켜는 중을 이상으로
 SETTINGS_REL = ".config/iponic/fleet_launcher.json"   # 홈 기준
 
-PODE_FAKES = "pode1 pode2 pode3"
+PODES = ("pode1", "pode2", "pode3")
+DEVICE_KEYS = (*PODES, "phody", "phony")
 PHODY_FAKES = "arm_left arm_right"   # 양팔은 함께(가짜 작업대 하나가 둘을 맡음)
 PHONY_FAKES = "arm_ship"
 
@@ -31,17 +32,27 @@ PHONY_FAKES = "arm_ship"
 @dataclass(frozen=True)
 class Choice:
     """고른 실행 환경. *_mock이 참이면 목업, 거짓이면 실물."""
-    pode_mock: bool = True
+    pode1_mock: bool = True
+    pode2_mock: bool = True
+    pode3_mock: bool = True
     phody_mock: bool = True
     phony_mock: bool = True
     server: str = ""
+
+    def mocks(self) -> dict[str, bool]:
+        """장치 키(DEVICE_KEYS 순서) → 목업 여부."""
+        return {key: getattr(self, f"{key}_mock") for key in DEVICE_KEYS}
+
+    def real_devices(self) -> list[str]:
+        """실물로 고른 장치 키(DEVICE_KEYS 순서)."""
+        return [key for key, mock in self.mocks().items() if not mock]
 
 
 def launch_args(c: Choice) -> dict[str, str]:
     """estop_it.launch.py에 넘기는 가짜 장치 인자."""
     arms = [name for mock, name in ((c.phody_mock, PHODY_FAKES), (c.phony_mock, PHONY_FAKES)) if mock]
     return {
-        "fake_robots": PODE_FAKES if c.pode_mock else "none",
+        "fake_robots": " ".join(p for p in PODES if c.mocks()[p]) or "none",
         "fake_arms": " ".join(arms) or "none",
     }
 
@@ -110,7 +121,11 @@ def load_settings(path: Path, default_server: str) -> Choice:
     server = data.get("server")
     if not isinstance(server, str) or check_server(server)[1]:
         server = default_server   # 모양이 틀린 저장값은 보이지 않는다
-    return Choice(mock("pode"), mock("phody"), mock("phony"), server)
+    def pode(key: str) -> bool:
+        # 옛 저장 파일의 "pode" 한 칸은 새 칸이 없을 때 세 대 모두의 값
+        return mock(key) if key in data else mock("pode")
+
+    return Choice(pode("pode1"), pode("pode2"), pode("pode3"), mock("phody"), mock("phony"), server)
 
 
 def save_settings(path: Path, c: Choice) -> None:
@@ -118,8 +133,7 @@ def save_settings(path: Path, c: Choice) -> None:
         return "mock" if mock else "real"
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    data = {"pode": kind(c.pode_mock), "phody": kind(c.phody_mock), "phony": kind(c.phony_mock),
-            "server": c.server}
+    data = {**{key: kind(mock) for key, mock in c.mocks().items()}, "server": c.server}
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
@@ -261,11 +275,12 @@ ALWAYS_NODES: dict[str, str] = {
 }
 # 목업이 내놓는 액션 이름(sim/fake_robots의 가짜 노드 · contract.yaml). 실물도 같은 이름을 쓴다.
 MOCK_ACTIONS: dict[str, tuple[str, ...]] = {
-    "pode": tuple(f"/pode{n}/{a}" for n in (1, 2, 3) for a in ("move_to", "dock", "retreat")),
+    **{p: tuple(f"/{p}/{a}" for a in ("move_to", "dock", "retreat")) for p in PODES},
     "phody": ("/workcell/fill_basket",),
     "phony": ("/arm_ship/swap_basket",),
 }
-DEVICE_LABELS = {"pode": "Pode", "phody": "Phody", "phony": "Phony"}
+DEVICE_LABELS = {"pode1": "Pode1", "pode2": "Pode2", "pode3": "Pode3", "phody": "Phody",
+                 "phony": "Phony"}
 EMPTY_NETWORK = "망에서 아무것도 보이지 않습니다. 디스커버리 서버 주소와 서버가 켜져 있는지 확인하세요"
 SEND_GOAL = "/_action/send_goal"
 
@@ -281,10 +296,6 @@ def action_names(services: set[str]) -> set[str]:
     return {s[:-len(SEND_GOAL)] for s in services if s.endswith(SEND_GOAL)}
 
 
-def _mocks(c: Choice) -> dict[str, bool]:
-    return {"pode": c.pode_mock, "phody": c.phody_mock, "phony": c.phony_mock}
-
-
 def network_verdict(nodes: set[str], services: set[str], c: Choice) -> tuple[list[str], list[str]]:
     """(막는 까닭, 알림). 막는 것은 겹침뿐이다(설계 5.3)."""
     if not nodes and not services:
@@ -292,7 +303,7 @@ def network_verdict(nodes: set[str], services: set[str], c: Choice) -> tuple[lis
     blockers = [text for name, text in ALWAYS_NODES.items() if name in nodes]
     notes = []
     actions = action_names(services)
-    for dev, mock in _mocks(c).items():
+    for dev, mock in c.mocks().items():
         label = DEVICE_LABELS[dev]
         seen = any(a in actions for a in MOCK_ACTIONS[dev])
         if mock and seen:
@@ -305,4 +316,4 @@ def network_verdict(nodes: set[str], services: set[str], c: Choice) -> tuple[lis
 
 def choice_notes(c: Choice) -> list[str]:
     """고른 값만으로 정해지는 알림(설계 5.6)."""
-    return [] if c.pode_mock else ["실물 Pode는 로봇 쪽 도킹을 씁니다"]
+    return [] if all(c.mocks()[p] for p in PODES) else ["실물 Pode는 로봇 쪽 도킹을 씁니다"]

@@ -6,8 +6,20 @@ import json
 import subprocess
 from pathlib import Path
 
-from fleet_launcher_core import Choice, default_server
-from ops_core import REAL_WARNING, Action, BridgeState, DbState, Health, blockers
+import ops_sys
+import pytest
+from fleet_launcher_core import ALWAYS_NODES, Choice, default_server
+from fleet_launcher_sys import NET_ERROR
+from ops_core import (
+    CENTRAL_CONTAINER,
+    FLEET_CONTAINER,
+    REAL_WARNING,
+    Action,
+    BridgeState,
+    DbState,
+    Health,
+    blockers,
+)
 from ops_sys import OpsProbe, is_bridge_argv
 
 REPO = Path("/r")
@@ -72,7 +84,7 @@ class Http:
         return self.answer
 
 
-class Tcp:
+class Host:
     def __init__(self, ok=True):
         self.ok, self.addrs = ok, []
 
@@ -81,7 +93,7 @@ class Tcp:
         return self.ok
 
 
-def make(tmp_path, overrides=None, tree=(), http=None, tcp=None, exec_answers=None, repo=REPO):
+def make(tmp_path, overrides=None, tree=(), http=None, host=None, exec_answers=None, repo=REPO):
     root = tmp_path / "proc"
     root.mkdir()
     for pid, ppid, argv in tree:
@@ -91,7 +103,7 @@ def make(tmp_path, overrides=None, tree=(), http=None, tcp=None, exec_answers=No
     base = {k: v for k, v in BASE.items() if not any(k[:len(o)] == o for o in overrides)}
     run = FakeRun({**base, **overrides})
     ex = FakeExec(exec_answers or {})
-    p = OpsProbe(repo, run, proc_root=root, http_get=http or Http(), tcp_ok=tcp or Tcp(),
+    p = OpsProbe(repo, run, proc_root=root, http_get=http or Http(), host_ok=host or Host(),
                  home=tmp_path / "home", exec_cmd=ex)
     p.clock = lambda: 100.0
     return p, run, ex
@@ -261,20 +273,19 @@ def test_fleet_off(tmp_path):
     assert (f.status, f.external) == ("꺼짐", ())
 
 
-def test_fleet_on(tmp_path):
+def test_fleet_host_session_is_external_not_on(tmp_path):
+    # 호스트 실행 창이 띄운 주행 관제는 컨테이너가 아니므로 "켜짐"이 아니라 외부 실행
     tree = [(200, 100, ["bash"]), (400, 200, ["/usr/bin/python3", FM]), (500, 200, ["/w/estop_node"])]
-    p, _, _ = make(tmp_path, {("tmux", "has-session"): (0, "", ""),
-                              ("tmux", "list-panes", "-a"): (0, "200 iponic-fleet\n", ""),
-                              ("tmux", "list-panes", "-s"): (0, "200\n", "")}, tree=tree)
+    p, _, _ = make(tmp_path, {("tmux", "list-panes", "-a"): (0, "200 iponic-fleet\n", "")}, tree=tree)
     f = p.read_state(ENV).fleet
-    assert (f.status, f.external) == ("켜짐", ())
+    assert (f.status, f.external) == ("외부 실행", ("iponic-fleet",))
 
 
 def test_fleet_other_session_is_external(tmp_path):
     tree = [(900, 800, ["bash"]), (910, 900, ["/usr/bin/python3", FM])]
     p, _, _ = make(tmp_path, {("tmux", "list-panes", "-a"): (0, "900 iponic-fake\n", "")}, tree=tree)
     f = p.read_state(ENV).fleet
-    assert (f.status, f.external) == ("꺼짐", ("iponic-fake",))
+    assert (f.status, f.external) == ("외부 실행", ("iponic-fake",))
 
 
 def test_fleet_check_error_is_unknown(tmp_path):
@@ -287,7 +298,7 @@ def test_fleet_last_choice(tmp_path):
     path.parent.mkdir(parents=True)
     path.write_text(json.dumps({"pode": "real", "phody": "mock", "phony": "mock", "server": "10.0.0.5:11811"}))
     f = make(tmp_path)[0].read_state(ENV).fleet
-    assert f.last_choice == Choice(False, True, True, "10.0.0.5:11811")
+    assert f.last_choice == Choice(False, False, False, True, True, "10.0.0.5:11811")
 
 
 def test_fleet_no_saved_choice(tmp_path):
@@ -300,21 +311,24 @@ def test_ds_default_from_repo(tmp_path):
     repo = tmp_path / "repo"
     (repo / "tools/net").mkdir(parents=True)
     (repo / "tools/net/net_ds.sh").write_text("DS_FLEET=192.168.0.252:11811\n")
-    tcp = Tcp(False)
-    s = make(tmp_path, tcp=tcp, repo=repo)[0].read_state(ENV)
-    assert (s.ds_addr, s.ds_ok, tcp.addrs) == ("192.168.0.252:11811", False, ["192.168.0.252:11811"])
+    host = Host(False)
+    s = make(tmp_path, host=host, repo=repo)[0].read_state(ENV)
+    assert (s.ds_addr, s.ds_ok, host.addrs) == ("192.168.0.252:11811", False, ["192.168.0.252:11811"])
 
 
-def test_ds_uses_env_override(tmp_path):
-    tcp = Tcp(True)
-    s = make(tmp_path, tcp=tcp)[0].read_state({**ENV, "FLEET_DS": "10.0.0.5:11811"})
-    assert (s.ds_addr, s.ds_ok, tcp.addrs) == ("10.0.0.5:11811", True, ["10.0.0.5:11811"])
+def test_ds_uses_saved_server_for_host_check(tmp_path):
+    path = tmp_path / "home/.config/iponic/fleet_launcher.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"server": "10.0.0.5:11811"}))
+    host = Host(True)
+    s = make(tmp_path, host=host)[0].read_state(ENV)
+    assert (s.ds_addr, s.ds_ok, host.addrs) == ("10.0.0.5:11811", True, ["10.0.0.5:11811"])
 
 
 def test_ds_unknown_address(tmp_path):
-    tcp = Tcp(True)
-    s = make(tmp_path, tcp=tcp)[0].read_state(ENV)   # /r 에는 net_ds.sh가 없음
-    assert (s.ds_addr, s.ds_ok, tcp.addrs) == ("", None, [])
+    host = Host(True)
+    s = make(tmp_path, host=host)[0].read_state(ENV)   # /r 에는 net_ds.sh가 없음
+    assert (s.ds_addr, s.ds_ok, host.addrs) == ("", None, [])
 
 
 def test_real_warning_matches_script_defaults(tmp_path):
@@ -322,13 +336,13 @@ def test_real_warning_matches_script_defaults(tmp_path):
     compose = ("docker", "compose", "-f", str(repo / "design/db/compose.yaml"))
     db_up = {compose + ("ps",): (0, PG_LINE + "\n", ""), compose + ("exec",): (0, "", "")}
     s = make(tmp_path, db_up, repo=repo)[0].read_state(ENV)
-    question = blockers(Action("bridge", "start", "real"), s, ENV, True)[1]
+    question = blockers(Action("bridge", "start", "real", server=default_server(repo)), s, ENV, True)[1]
     assert question == REAL_WARNING.format(domain="6", server=default_server(repo))
     assert "도메인 6" in question and default_server(repo) and default_server(repo) in question
     env = {**ENV, "FLEET_DS": "10.0.0.5:11811", "FLEET_DOMAIN_ID": "43"}
     (tmp_path / "b").mkdir()
     s = make(tmp_path / "b", db_up, repo=repo)[0].read_state(env)
-    assert blockers(Action("bridge", "start", "real"), s, env, True)[1] == \
+    assert blockers(Action("bridge", "start", "real", server="10.0.0.5:11811"), s, env, True)[1] == \
         REAL_WARNING.format(domain="43", server="10.0.0.5:11811")
 
 
@@ -452,13 +466,13 @@ def test_logs_bridge_merges_streams(tmp_path):
 
 
 def test_logs_fleet(tmp_path):
-    p, run, _ = make(tmp_path, {("tmux", "capture-pane"): (0, "fleet 켜짐\n", "")})
+    p, run, _ = make(tmp_path, {("bash", "-c"): (0, "fleet 켜짐\n", "")})
     assert p.logs("fleet") == "fleet 켜짐\n"
-    assert run.calls[-1][0] == ["tmux", "capture-pane", "-p", "-t", "=iponic-fleet", "-S", "-200"]
+    assert run.calls[-1][0] == ["bash", "-c", "docker logs --tail 200 iponic-fleet-fleet-1 2>&1"]
 
 
 def test_logs_failure_is_text(tmp_path):
-    p, _, _ = make(tmp_path, {("tmux", "capture-pane"): (1, "", "can't find session: =iponic-fleet")})
+    p, _, _ = make(tmp_path, {("bash", "-c"): (1, "", "Error: No such container: iponic-fleet-fleet-1")})
     assert p.logs("fleet").startswith("로그를 읽지 못했습니다(")
 
 
@@ -468,4 +482,408 @@ def test_logs_timeout_is_text(tmp_path):
 
 
 def test_logs_unknown_target_is_text(tmp_path):
-    assert make(tmp_path)[0].logs("central").startswith("로그를 읽지 못했습니다(")
+    assert make(tmp_path)[0].logs("nope").startswith("로그를 읽지 못했습니다(")
+
+
+# ---- 주행 관제 · central 컨테이너 ----
+
+FD = "/r/tools/run/fleet_docker.sh"
+INSPECT_FMT = ("{{.State.Status}}|{{.State.Pid}}|{{.State.StartedAt}}|"
+               "{{range .Config.Env}}{{println .}}{{end}}")
+ESTOP = "/w/install/estop/lib/estop/estop_node"
+CENTRAL = "/w/install/central/lib/central/central"
+SERVER = "10.0.0.5:11811"
+STARTED_90 = "1970-01-01T00:01:30.123456789Z"   # 시험 시계 100초 기준 10초 전
+DEVS = (("pode1", "real"), ("pode2", "mock"), ("pode3", "mock"), ("phody", "real"), ("phony", "mock"))
+
+
+def sub(tmp_path, name):
+    d = tmp_path / name
+    d.mkdir()
+    return d
+
+
+def box(name):
+    return ("docker", "inspect", "-f", INSPECT_FMT, name)
+
+
+def up(pid, env, status="running", started=STARTED_90):
+    return (0, f"{status}|{pid}|{started}|{env}\n\n", "")
+
+
+FLEET_ENV = (f"IPONIC_NET=real\nIPONIC_FLEET_DS={SERVER}\nIPONIC_FAKE_ROBOTS=pode2 pode3\n"
+             "IPONIC_FAKE_ARMS=arm_ship")
+FLEET_TREE = [(700, 650, ["sleep"]), (710, 700, ["/usr/bin/python3", FM]), (720, 700, [ESTOP])]
+
+
+def fleet_up(env=FLEET_ENV, started=STARTED_90):
+    return {box(FLEET_CONTAINER): up(700, env, started=started)}
+
+
+def test_fleet_container_on(tmp_path):
+    p, _, _ = make(tmp_path, fleet_up(), tree=FLEET_TREE)
+    f = p.read_state(ENV).fleet
+    assert (f.status, f.net, f.server, f.external) == ("켜짐", "real", SERVER, ())
+    assert f.running == Choice(False, True, True, False, True, SERVER)
+
+
+def test_fleet_container_starting(tmp_path):
+    p, _, _ = make(tmp_path, fleet_up(), tree=[(700, 650, ["sleep"]), (720, 700, [ESTOP])])
+    assert p.read_state(ENV).fleet.status == "켜는 중"
+
+
+def test_fleet_container_fault_when_old_and_half(tmp_path):
+    p, _, _ = make(tmp_path, fleet_up(started="1970-01-01T00:00:00Z"),
+                   tree=[(700, 650, ["sleep"]), (720, 700, [ESTOP])])
+    assert p.read_state(ENV).fleet.status == "이상"
+
+
+def test_fleet_container_local_net_has_no_server(tmp_path):
+    env = "IPONIC_NET=local\nIPONIC_FAKE_ROBOTS=none\nIPONIC_FAKE_ARMS=none"
+    p, _, _ = make(tmp_path, fleet_up(env), tree=FLEET_TREE)
+    f = p.read_state(ENV).fleet
+    assert (f.net, f.server, f.running) == ("local", None, Choice(False, False, False, False, False, ""))
+
+
+def test_fleet_container_without_net_is_unknown(tmp_path):
+    p, _, _ = make(tmp_path, fleet_up("PATH=/usr/bin"), tree=FLEET_TREE)
+    assert p.read_state(ENV).fleet.status == "확인 불가"
+
+
+def test_fleet_container_bad_server_is_none(tmp_path):
+    env = "IPONIC_NET=real\nIPONIC_FLEET_DS=not-an-address\nIPONIC_FAKE_ROBOTS=none\nIPONIC_FAKE_ARMS=none"
+    p, _, _ = make(tmp_path, fleet_up(env), tree=FLEET_TREE)
+    assert p.read_state(ENV).fleet.server is None
+
+
+def test_fleet_container_exited_is_off(tmp_path):
+    p, _, _ = make(tmp_path, {box(FLEET_CONTAINER): up(0, FLEET_ENV, status="exited")})
+    f = p.read_state(ENV).fleet
+    assert (f.status, f.external) == ("꺼짐", ())
+
+
+def test_fleet_inspect_failure_is_unknown(tmp_path):
+    p, _, _ = make(tmp_path, {box(FLEET_CONTAINER): NO_DAEMON})
+    assert p.read_state(ENV).fleet.status == "확인 불가"
+
+
+def test_host_launcher_fleet_is_external(tmp_path):
+    tree = [(200, 100, ["bash"]), (400, 200, ["/usr/bin/python3", FM])]
+    p, _, _ = make(tmp_path, {("tmux", "list-panes", "-a"): (0, "200 iponic-fleet\n", "")}, tree=tree)
+    f = p.read_state(ENV).fleet
+    assert (f.status, f.external) == ("외부 실행", ("iponic-fleet",))
+
+
+def test_host_fleet_without_tmux_is_external(tmp_path):
+    p, _, _ = make(tmp_path, tree=[(400, 1, ["/usr/bin/python3", FM])])
+    f = p.read_state(ENV).fleet
+    assert (f.status, f.external) == ("외부 실행", ("프로세스 400",))
+
+
+def test_container_fleet_not_external(tmp_path):
+    p, _, _ = make(tmp_path, {**fleet_up(), ("tmux", "list-panes", "-a"): (0, "200 iponic-fleet\n", "")},
+                   tree=[(200, 100, ["bash"]), *FLEET_TREE])
+    assert p.read_state(ENV).fleet.external == ()
+
+
+def test_host_fleet_beside_container_is_external(tmp_path):
+    tree = [(200, 100, ["bash"]), (400, 200, ["/usr/bin/python3", FM]), *FLEET_TREE]
+    p, _, _ = make(tmp_path, {**fleet_up(), ("tmux", "list-panes", "-a"): (0, "200 iponic-fleet\n", "")},
+                   tree=tree)
+    f = p.read_state(ENV).fleet
+    assert (f.status, f.external) == ("켜짐", ("iponic-fleet",))
+
+
+def test_central_container_and_external(tmp_path):
+    env = f"IPONIC_NET=real\nIPONIC_FLEET_DS={SERVER}"
+    tree = [(200, 100, ["bash"]), (300, 200, ["/usr/bin/python3", CENTRAL]),
+            (800, 750, ["sleep"]), (810, 800, ["/usr/bin/python3", CENTRAL])]
+    p, _, _ = make(tmp_path, {box(CENTRAL_CONTAINER): up(800, env),
+                              ("tmux", "list-panes", "-a"): (0, "200 iponic-local\n", "")}, tree=tree)
+    c = p.read_state(ENV).central
+    assert (c.health, c.net, c.server, c.external) == (Health.RUNNING, "real", SERVER, ("iponic-local",))
+
+
+def test_central_external_only(tmp_path):
+    p, _, _ = make(tmp_path, tree=[(300, 1, ["/usr/bin/python3", CENTRAL])])
+    c = p.read_state(ENV).central
+    assert (c.health, c.external) == (Health.EXTERNAL, ("프로세스 300",))
+
+
+def test_central_not_matching_unrelated_processes(tmp_path):
+    tree = [(300, 1, ["vim", "central"]), (310, 1, ["python3", "central.py"]),
+            (320, 1, ["grep", "central"]), (330, 1, ["ros2", "run", "central", "central"])]
+    c = make(tmp_path, tree=tree)[0].read_state(ENV).central
+    assert (c.health, c.external) == (Health.STOPPED, ())
+
+
+def test_central_off_and_unknown(tmp_path):
+    assert make(tmp_path)[0].read_state(ENV).central.health is Health.STOPPED
+    p, _, _ = make(sub(tmp_path, "u"), {box(CENTRAL_CONTAINER): NO_DAEMON})
+    assert p.read_state(ENV).central.health is Health.UNKNOWN
+
+
+def test_central_running_without_net_is_unknown(tmp_path):
+    p, _, _ = make(tmp_path, {box(CENTRAL_CONTAINER): up(800, "PATH=/x")})
+    assert p.read_state(ENV).central.health is Health.UNKNOWN
+
+
+def test_bridge_server_read(tmp_path):
+    out = f"running|IPONIC_NET=real\nIPONIC_FLEET_DS= {SERVER} \n"
+    p, _, _ = make(tmp_path, {("docker", "inspect", "-f", "{{.State.Status}}|{{range .Config.Env}}{{println .}}{{end}}"):
+                              (0, out, "")})
+    b = p.read_state(ENV).bridge
+    assert (b.net, b.server) == ("real", SERVER)
+
+
+def test_estop_port_busy(tmp_path):
+    busy = {("ss",): (0, "LISTEN 0 5 0.0.0.0:8100 0.0.0.0:*\n", "")}
+    assert make(tmp_path, busy)[0].read_state(ENV).estop_port_busy is True
+    assert make(sub(tmp_path, "b"), {("ss",): (1, "", "oops")})[0].read_state(ENV).estop_port_busy is None
+
+
+def test_estop_port_busy_by_container_is_not_blocking(tmp_path):
+    busy = {("ss",): (0, "LISTEN 0 5 0.0.0.0:8100 0.0.0.0:*\n", ""), **fleet_up()}
+    assert make(tmp_path, busy, tree=FLEET_TREE)[0].read_state(ENV).estop_port_busy is False
+
+
+def test_ds_locked_by_running_real_bridge(tmp_path):
+    out = f"running|IPONIC_NET=real\nIPONIC_FLEET_DS={SERVER}\n"
+    p, _, _ = make(tmp_path, {("docker", "inspect", "-f", "{{.State.Status}}|{{range .Config.Env}}{{println .}}{{end}}"):
+                              (0, out, "")}, host=Host(True))
+    s = p.read_state(ENV)
+    assert (s.ds_addr, s.ds_locked, s.ds_ok) == (SERVER, True, True)
+
+
+def test_ds_locked_by_real_fleet_first_of_many(tmp_path):
+    other = "10.0.0.9:11811"
+    cen = f"IPONIC_NET=real\nIPONIC_FLEET_DS={other}"
+    p, _, _ = make(tmp_path, {**fleet_up(), box(CENTRAL_CONTAINER): up(800, cen)}, tree=FLEET_TREE)
+    s = p.read_state(ENV)
+    assert (s.ds_addr, s.ds_locked) == (other, True)   # 브리지 → central → 주행 관제 순
+
+
+def test_ds_local_containers_do_not_lock(tmp_path):
+    env = "IPONIC_NET=local\nIPONIC_FAKE_ROBOTS=none\nIPONIC_FAKE_ARMS=none"
+    s = make(tmp_path, fleet_up(env), tree=FLEET_TREE)[0].read_state(ENV)
+    assert s.ds_locked is False
+
+
+def test_ds_from_saved_settings(tmp_path):
+    path = tmp_path / "home/.config/iponic/fleet_launcher.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"server": "10.0.0.7:11811"}))
+    s = make(tmp_path)[0].read_state(ENV)
+    assert (s.ds_addr, s.ds_locked) == ("10.0.0.7:11811", False)
+
+
+def test_ds_ignores_shell_fleet_ds(tmp_path):
+    s = make(tmp_path)[0].read_state({**ENV, "FLEET_DS": "10.0.0.5:11811"})
+    assert s.ds_addr == ""   # 주소는 화면 칸 · 저장값이 정함(셸 값은 명령에 덮어씀)
+
+
+def test_host_ok_pings_host_only(monkeypatch):
+    calls = []
+
+    def fake_run(cmd, **kw):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, b"", b"")
+    monkeypatch.setattr(ops_sys.subprocess, "run", fake_run)
+    assert ops_sys._host_ok("192.168.2.252:11811", 1.0) is True
+    assert calls == [["ping", "-c", "1", "-W", "1", "192.168.2.252"]]   # 포트는 쓰지 않음(서버는 UDP)
+
+
+def test_host_ok_no_answer(monkeypatch):
+    monkeypatch.setattr(ops_sys.subprocess, "run",
+                        lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, b"", b""))
+    assert ops_sys._host_ok("10.0.0.5:11811", 1.0) is False
+
+
+def test_host_ok_no_ping_program(monkeypatch):
+    def missing(cmd, **kw):
+        raise FileNotFoundError("ping")
+    monkeypatch.setattr(ops_sys.subprocess, "run", missing)
+    assert ops_sys._host_ok("10.0.0.5:11811", 1.0) is False
+
+
+def test_host_ok_outer_timeout(monkeypatch):
+    seen = {}
+
+    def fake_run(cmd, **kw):
+        seen.update(kw)
+        return subprocess.CompletedProcess(cmd, 0, b"", b"")
+    monkeypatch.setattr(ops_sys.subprocess, "run", fake_run)
+    ops_sys._host_ok("10.0.0.5:11811", 1.0)
+    assert seen["timeout"] == 3.0   # ping -W 1 위에 겹친 바깥 제한
+
+
+def test_host_ok_timeout(monkeypatch):
+    def slow(cmd, **kw):
+        raise subprocess.TimeoutExpired(cmd, kw.get("timeout"))
+    monkeypatch.setattr(ops_sys.subprocess, "run", slow)
+    assert ops_sys._host_ok("10.0.0.5:11811", 1.0) is False
+
+
+@pytest.mark.parametrize("addr", ["", "11811", ":11811", "-c:11811"])
+def test_host_ok_bad_addr_no_ping(monkeypatch, addr):
+    monkeypatch.setattr(ops_sys.subprocess, "run", lambda *a, **k: pytest.fail("ping을 부르면 안 됨"))
+    assert ops_sys._host_ok(addr, 1.0) is False
+
+
+def test_server_ok(tmp_path):
+    host = Host(True)
+    p, _, _ = make(tmp_path, host=host)
+    assert p.server_ok(SERVER) is True and host.addrs == [SERVER]
+
+
+# ---- 망 검사 ----
+
+REAL_FLEET = Action("fleet", "start", "real", True, SERVER, DEVS)
+CHECK = (FD, "real", "check")
+
+
+def test_network_blockers_fleet_seen(tmp_path):
+    out = "/fleet_manager\n---SERVICES---\n/x/_action/send_goal\n"
+    p, _, ex = make(tmp_path, exec_answers={CHECK: (0, out, "")})
+    assert ALWAYS_NODES["/fleet_manager"] in p.network_blockers(REAL_FLEET, ENV)
+    cmd, timeout, env = ex.calls[0]
+    assert (cmd, timeout, env) == ([FD, "real", "check"], 900, {**ENV, "FLEET_DS": SERVER})
+
+
+def test_network_blockers_fleet_clear(tmp_path):
+    out = "/other\n---SERVICES---\n"
+    p, _, _ = make(tmp_path, exec_answers={CHECK: (0, out, "")})
+    assert p.network_blockers(REAL_FLEET, ENV) == []
+
+
+def test_network_blockers_real_pode_dock_seen(tmp_path):
+    # DEVS: pode1 실물. 로봇이 PC 도킹 모드가 아니면 /pode1/dock이 이미 보임 → 막음
+    out = "/pode1/x\n---SERVICES---\n/pode1/dock/_action/send_goal\n/pode1/move_to/_action/send_goal\n"
+    p, _, _ = make(tmp_path, exec_answers={CHECK: (0, out, "")})
+    r = p.network_blockers(REAL_FLEET, ENV)
+    assert len(r) == 1 and "Pode1" in r[0] and "PC 도킹 모드" in r[0]
+
+
+def test_network_blockers_real_pode_dock_stub_ok(tmp_path):
+    out = "/pode1/x\n---SERVICES---\n/pode1/dock_fsm/_action/send_goal\n/pode1/move_to/_action/send_goal\n"
+    p, _, _ = make(tmp_path, exec_answers={CHECK: (0, out, "")})
+    assert p.network_blockers(REAL_FLEET, ENV) == []
+
+
+def test_network_blockers_central_seen(tmp_path):
+    out = "/central\n---SERVICES---\n"
+    p, _, _ = make(tmp_path, exec_answers={CHECK: (0, out, "")})
+    r = p.network_blockers(Action("central", "start", "real", True, SERVER), ENV)
+    assert len(r) == 1 and "central" in r[0] and "먼저 그쪽을 끄세요" in r[0]
+
+
+def test_network_blockers_local_skipped(tmp_path):
+    p, _, ex = make(tmp_path)
+    assert p.network_blockers(Action("fleet", "start", "local", True, None, DEVS), ENV) == []
+    assert p.network_blockers(Action("bridge", "start", "real", True, SERVER), ENV) == []
+    assert p.network_blockers(Action("fleet", "stop"), ENV) == []
+    assert ex.calls == []
+
+
+def test_network_blockers_check_failure(tmp_path):
+    p, _, _ = make(tmp_path, exec_answers={CHECK: (1, "", "entrypoint: 망이 없습니다\n")})
+    assert p.network_blockers(REAL_FLEET, ENV) == [NET_ERROR.format("entrypoint: 망이 없습니다")]
+
+
+def test_network_blockers_missing_split_is_failure(tmp_path):
+    p, _, _ = make(tmp_path, exec_answers={CHECK: (0, "/fleet_manager\n", "")})
+    r = p.network_blockers(REAL_FLEET, ENV)
+    assert len(r) == 1 and r[0].startswith("망의 노드 목록을 읽지 못했습니다(")
+
+
+def test_network_blockers_timeout_and_oserror_do_not_raise(tmp_path):
+    p, _, _ = make(tmp_path, exec_answers={CHECK: subprocess.TimeoutExpired("x", 900)})
+    r = p.network_blockers(REAL_FLEET, ENV)
+    assert len(r) == 1 and r[0].startswith("망의 노드 목록을 읽지 못했습니다(")
+    p, _, _ = make(sub(tmp_path, "o"), exec_answers={CHECK: OSError("no docker")})
+    assert "no docker" in p.network_blockers(REAL_FLEET, ENV)[0]
+
+
+# ---- 새 조작 실행 ----
+
+def test_run_fleet_start_command(tmp_path):
+    p, _, ex = make(tmp_path, exec_answers={(FD,): (0, "켰습니다\n", "")})
+    assert p.run_action(REAL_FLEET, {**ENV, "FLEET_DS": "9.9.9.9:1"}) == (True, "켰습니다")
+    cmd, timeout, env = ex.calls[0]
+    assert cmd == [FD, "real", "up", "fleet", "-d", "--fake-robots", "pode2 pode3",
+                   "--fake-arms", "arm_ship", "--confirmed-real-devices"]
+    assert timeout == 900 and env == {**ENV, "FLEET_DS": SERVER}
+
+
+def test_run_fleet_start_all_mock_no_flag(tmp_path):
+    p, _, ex = make(tmp_path)
+    p.run_action(Action("fleet", "start", "real", True, SERVER, tuple((k, "mock") for k, _ in DEVS)), ENV)
+    assert ex.calls[0][0] == [FD, "real", "up", "fleet", "-d", "--fake-robots", "pode1 pode2 pode3",
+                              "--fake-arms", "arm_left arm_right arm_ship"]
+
+
+def test_run_fleet_start_real_unconfirmed_refused(tmp_path):
+    p, _, ex = make(tmp_path)
+    ok, text = p.run_action(Action("fleet", "start", "real", False, SERVER, DEVS), ENV)
+    assert (ok, text) == (False, "실물 장치 확인이 없어 켜지 않습니다") and ex.calls == []
+
+
+def test_run_fleet_start_local_has_no_fleet_ds(tmp_path):
+    p, _, ex = make(tmp_path)
+    p.run_action(Action("fleet", "start", "local", False, None, tuple((k, "mock") for k, _ in DEVS)), ENV)
+    assert ex.calls[0][0][:4] == [FD, "local", "up", "fleet"] and ex.calls[0][2] == ENV
+
+
+def test_run_fleet_start_saves_settings(tmp_path):
+    p, _, _ = make(tmp_path)
+    p.run_action(REAL_FLEET, ENV)
+    saved = json.loads((tmp_path / "home/.config/iponic/fleet_launcher.json").read_text())
+    assert saved == {"pode1": "real", "pode2": "mock", "pode3": "mock", "phody": "real",
+                     "phony": "mock", "server": SERVER}
+
+
+def test_run_fleet_start_failure_does_not_save(tmp_path):
+    p, _, _ = make(tmp_path, exec_answers={(FD,): (1, "", "실패\n")})
+    assert p.run_action(REAL_FLEET, ENV)[0] is False
+    assert not (tmp_path / "home/.config/iponic/fleet_launcher.json").exists()
+
+
+def test_run_fleet_local_start_keeps_saved_server(tmp_path):
+    path = tmp_path / "home/.config/iponic/fleet_launcher.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"server": SERVER}))
+    p, _, _ = make(tmp_path)
+    p.run_action(Action("fleet", "start", "local", False, None, tuple((k, "mock") for k, _ in DEVS)), ENV)
+    assert json.loads(path.read_text())["server"] == SERVER
+
+
+def test_run_central_start_and_stop(tmp_path):
+    p, _, ex = make(tmp_path)
+    p.run_action(Action("central", "start", "local"), ENV)
+    p.run_action(Action("central", "start", "real", True, SERVER), ENV)
+    p.run_action(Action("central", "stop", None, True), ENV)
+    p.run_action(Action("fleet", "stop", None, True), ENV)
+    assert [c[0] for c in ex.calls] == [[FD, "local", "up", "central", "-d"],
+                                        [FD, "real", "up", "central", "-d"],
+                                        [FD, "down", "central"], [FD, "down", "fleet"]]
+    assert ex.calls[0][2] == ENV and ex.calls[1][2] == {**ENV, "FLEET_DS": SERVER}
+    assert ex.calls[2][2] == ENV and ex.calls[2][1] == 900
+
+
+def test_run_bridge_real_passes_server(tmp_path):
+    p, _, ex = make(tmp_path)
+    p.run_action(Action("bridge", "start", "real", True, SERVER), {**ENV, "FLEET_DS": "9.9.9.9:1"})
+    assert ex.calls[0][2] == {**ENV, "FLEET_DS": SERVER}
+
+
+def test_run_does_not_mutate_caller_env(tmp_path):
+    p, _, _ = make(tmp_path)
+    env = dict(ENV)
+    p.run_action(REAL_FLEET, env)
+    assert env == ENV
+
+
+def test_logs_central(tmp_path):
+    p, run, _ = make(tmp_path, {("bash", "-c"): (0, "central 시작\n", "")})
+    assert p.logs("central") == "central 시작\n"
+    assert run.calls[-1][0] == ["bash", "-c", "docker logs --tail 200 iponic-fleet-central-1 2>&1"]

@@ -65,6 +65,7 @@ class ZoneBase:
         self._dispatch_open = True  # 배정 열림. 닫히면 열린 호출에 아무도 응하지 않는다 (RQ-F2)
         self._estop_hold = False  # 비상정지 막음(정지 · 값 모름): 새 goal과 새 호출을 내지 않는다 (ES-09)
         self._work_seen = False  # 주문판에 일이 한 번이라도 있었나
+        self._work_seen_at = 0.0  # 첫 주문을 본 시각
         self._started = None
         self._startup_warned = False
         self._no_robot_warned = False

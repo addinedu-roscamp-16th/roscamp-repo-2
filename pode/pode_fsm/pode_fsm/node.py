@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
+import os
 import threading
 import time
 import uuid
@@ -45,6 +46,7 @@ from pode_fsm.costmap import INSCRIBED, Grid, obstacle_on, to_frame
 from pode_fsm.follow_ros import FollowPathRunner
 from pode_fsm.follow_watch import DETAIL_S, H2, FollowWatch, lost_detail, lost_log
 from pode_fsm.geometry import pose_here, quaternion_yaw
+from pode_fsm.hang import BeatFile, allow_dump, restart_note, take_ticket
 from pode_fsm.local_yield import peers_from
 from pode_fsm.loc_trust import START_RECOVERED, Log
 from pode_fsm.loc_trust_ros import StartWatch, declare_loc_trust
@@ -78,6 +80,7 @@ UNKNOWN_BATTERY = -1.0
 MARKER_PERIOD_S = 0.5
 START_CHECK_PERIOD_S = 0.5
 STALE_POSE_LOG_S = 5.0  # 낡은 자세 경고 간격
+RESTART_NOTE_SENDS = 20  # 교착으로 다시 뜬 글을, heartbeat를 받은 뒤(관제와 이어진 뒤) 싣는 횟수
 ESTOP_CANCEL_PERIOD_S = 0.2
 
 
@@ -152,6 +155,8 @@ class PodeFsmNode(Node):
         declare("amcl_refresh_still_s", refresh_defaults.still_s)
         declare("amcl_refresh_service", "request_nomotion_update")
         declare("obstacle_look_m", 0.30)
+        # 교착 감시(hang_watch)에 heartbeat 받은 때를 넘기는 로컬 파일. 비면 끔
+        declare("beat_file", "")
         declare("map_topic", "map")
         declare("keepout_mask_topic", "keepout_filter_mask")
         declare("order_markers_topic", "order_markers")
@@ -232,6 +237,18 @@ class PodeFsmNode(Node):
         self._detail = ("", -math.inf)
         self._start_note = ""  # 시작 자리 의심 중 detail에 계속 싣는 글
         self._peer_xy: list[tuple[float, float]] = []
+        # 교착 감시용 heartbeat 기록. 교착으로 다시 떴으면 detail로 관제에 알린다
+        beat_file = str(get("beat_file").value)
+        self._beat_file = BeatFile(beat_file) if beat_file else None
+        if beat_file:
+            allow_dump(os.getppid())
+        ticket = take_ticket(beat_file) if beat_file else None
+        self._restart_note = restart_note(ticket) if ticket is not None else ""
+        self._restart_sends = RESTART_NOTE_SENDS
+        if self._restart_note:
+            self.get_logger().warn(self._restart_note)
+            if start_cfg is not None:  # 길 위에서 다시 떴으니 AMCL을 주차 자리로 옮기지 않는다
+                start_cfg["recover"] = False
 
         # ---- TF, 발행자, 구독자 만들기 ----
         self._tf = Buffer()
@@ -502,7 +519,10 @@ class PodeFsmNode(Node):
     # ---- 하트비트, 상대 로봇, 속도, 코스트맵, 배터리 구독 콜백 ----
     def _on_heartbeat(self, _msg) -> None:
         with self._lock:
-            self._fsm.heartbeat(time.monotonic())
+            now = time.monotonic()
+            self._fsm.heartbeat(now)
+            if self._beat_file is not None:
+                self._beat_file.mark(now)
 
     # ---- 비상정지: tick을 기다리지 않고 그 자리에서 멈춘다 ----
     def _on_estop(self, msg: EStop) -> None:
@@ -978,11 +998,18 @@ class PodeFsmNode(Node):
                 msg.detail = text
             if self._start_note:
                 msg.detail = self._start_note
+            if self._restart_note:
+                msg.detail = self._restart_note
             if state == RobotState.STATE_ERROR:
                 msg.detail = f"FORCED {admin.error}"
             if state == RobotState.STATE_ESTOP and not self._fsm.located():
                 # 상태 칸은 ESTOP이 차지하므로 자세를 믿지 못함은 detail로 알린다
                 sent, msg.detail = None, RobotState.STATE_LOCALIZING
+            if (self._restart_note and msg.detail == self._restart_note
+                    and self._beat_file.fresh(time.monotonic())):
+                self._restart_sends -= 1
+                if self._restart_sends <= 0:
+                    self._restart_note = ""
         seen = self._obstacle_ahead(pose) if state == RobotState.STATE_BLOCKED else None
         if person is not None and state == RobotState.STATE_BLOCKED:
             seen, kind = person[:2], person[2]

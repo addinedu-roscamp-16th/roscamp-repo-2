@@ -10,6 +10,7 @@ from fleet_core.common.commands import (
     FILL,
     FORCE_NOT_IMPLEMENTED,
     FORCE_UNKNOWN_ORDER,
+    FSM_RESTARTED,
     LOCAL_YIELD_STEPS,
     OBSTACLE_KINDS,
     REJECT_LOCK_RELEASED,
@@ -207,6 +208,8 @@ class FleetManager(ManagerRoute, ManagerViews, ManagerRecord):
                                       f"{detail}; no goals until it is placed right", robot))
         elif detail.startswith(START_POSE_RECOVERED):
             self._out.append(EventOut("WARN", START_POSE_RECOVERED, detail, robot))
+        elif detail.startswith(FSM_RESTARTED):
+            self._out.append(EventOut("WARN", FSM_RESTARTED, detail, robot))
 
     def on_move_feedback(self, robot, goal_id, last_done_seq, waiting_at_base_end,
                          horizon_warning="", distance_remaining=None) -> None:

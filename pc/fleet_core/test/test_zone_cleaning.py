@@ -662,6 +662,40 @@ def test_the_first_order_does_not_start_a_lap_under_stop():
     assert len(w.events("CLEAN_LAP_START")) == 1
 
 
+def test_with_clean_order_delay_the_lap_starts_that_long_after_the_first_order():
+    """운반 로봇과 함께 나오지 않게 첫 주문을 본 뒤 clean_order_delay_s를 기다린다. 뒤 주문은 다시 세지 않는다."""
+    from dataclasses import replace
+    w = World(params=replace(load_params(), clean_wait_first_order=True, clean_order_delay_s=5.0))
+    w.step()
+    w.t.on_work_seen(True)
+    seen = w.t._clock()
+    while w.t._clock() < seen + 4.5:
+        w.step()
+        w.t.on_work_seen(True)
+        assert not w.events("CLEAN_LAP_START") and not w.moves()
+    while w.t._clock() < seen + 5.5:
+        w.step()
+    assert len(w.events("CLEAN_LAP_START")) == 1 and w.moves()
+
+
+@pytest.mark.parametrize("delay", [0.0, 5.0])
+def test_a_clock_that_jumps_back_does_not_hold_the_lap(delay):
+    from dataclasses import replace
+    w = World(params=replace(load_params(), clean_wait_first_order=True, clean_order_delay_s=delay))
+    w.now += 1000.0
+    w.t.on_work_seen(True)
+    w.now -= 900.0
+    w.step()
+    assert len(w.events("CLEAN_LAP_START")) == 1
+
+
+def test_clean_order_delay_alone_does_not_hold_the_lap():
+    from dataclasses import replace
+    w = World(params=replace(load_params(), clean_order_delay_s=5.0))
+    w.step()
+    assert len(w.events("CLEAN_LAP_START")) == 1
+
+
 def test_without_clean_wait_first_order_the_lap_starts_with_an_empty_board():
     w = World()
     assert w.params.clean_wait_first_order is False

@@ -29,6 +29,7 @@ Pode 한 대의 이동·도킹 명령을 받아 Nav2로 넘기고 상태를 보�
 | `pode_fsm/node.py` | ROS와 잇기만 한다(액션 서버, FollowPath 클라이언트, TF, 토픽) |
 | `pode_fsm/follow_watch.py` | FollowPath 명령 유실(H1 · H2) 감지. 수락 · 첫 피드백 · 결과 시각만 본다 |
 | `pode_fsm/nav_goal_ros.py` | NavigateToPose 액션 클라이언트(보내기, feedback, 취소, 잃은 결과) |
+| `pode_fsm/hang.py`, `hang_watch.py` | `pode_fsm` 교착 감시(기본 끔). 판정 · heartbeat 기록 파일 · 다시 띄우기 표, 따로 도는 감시 프로그램 `pode_fsm_watch` |
 | `pode_fsm/geometry.py` | 레인 폴리라인을 0.05 m 간격 경로로 펼치기, 위치 투영, 남은 선 |
 | `pode_fsm/costmap.py` | local costmap에서 경로 앞 물체 찾기 |
 | `pode_fsm/contract.py` | 계약 파일에서 이름과 QoS 읽기 |
@@ -93,6 +94,27 @@ move_to는 `no_motion_move_s`(2.0 s), retreat은 `no_motion_retreat_s`(2.0 s), d
 - 도킹은 거리를 보지 않고 성공한다. `dock_id`가 `no_motion_dock_ids`(기본 `WORK`, `OUTBOUND`)에 없으면 경고 로그만 남긴다.
   pode_fsm은 지도 좌표를 모른다.
 - 실물 로봇에서는 `NO_MOTION=1 ~/nav2fleet_real/start.sh pode2`로 띄운다. 로봇별 시작 자리(P-1~P-3)는 `start.sh`에만 있다.
+
+### 교착 감시와 복구(`fsm_watch`, 기본 끔)
+
+통신 라이브러리(Fast DDS [#6502](https://github.com/eProsima/Fast-DDS/issues/6502))의 교착에 걸리면 `pode_fsm`은 꺼지지 않은 채
+아무 메시지도 받지 못한다. `fsm_watch:=true`(실물은 `FSM_WATCH=1`)면 다른 프로세스 `pode_fsm_watch`가 이것을 가려 되살린다.
+
+1. `pode_fsm`은 heartbeat를 받을 때마다 받은 때를 `/dev/shm/pode_fsm_<uid>_<도메인>_<로봇>`에 적는다. DDS를 거치지 않는다.
+2. 감시에는 heartbeat가 오는데 `pode_fsm`은 `lost_s`(5 s) 넘게 못 받으면 교착이다. 감시도 못 받으면 통신 두절이므로 아무것도 하지 않는다.
+   끊겼다 다시 이어진 뒤에는 `after_gap_s`(30 s)를 기다린다. 한 번도 못 받은 `pode_fsm`은 판정하지 않는다.
+   한번 교착으로 판정하면 `pode_fsm`이 heartbeat를 받을 때까지 판정을 풀지 않고, 감시 쪽이 끊긴 동안만 쉰다(이어지면 `lost_s`를 다시 본다).
+3. Nav2에 남은 목표를 모두 취소하고(`follow_path` · `navigate_to_pose` · `backup`), 셋 모두에 남은 목표가 없고 odom으로 1 s 넘게
+   서 있는 것을 확인할 때까지 기다린다. 확인되지 않으면 되살리지 않고 10 s마다 오류를 남긴다.
+   판정한 뒤 감시의 통신이 끊겼다 이어지면 끊기기 전에 물은 취소의 답은 버리고, 다시 물어 새 답을 받은 뒤에만 다음 단계로 간다.
+4. 모든 스레드의 위치를 `fsm_hang_dir`(실물은 `logs/fsm_hang`)에 남긴다: `gdb.txt`(gdb가 있을 때), `threads.txt`, `info.json`.
+5. `pode_fsm`만 끄고(SIGKILL), launch가 같은 명령으로 다시 띄운다. 감시가 끈 것만 다시 띄우고 다른 이유로 꺼진 것은 그대로 둔다.
+   600 s 안에 3번까지만 한다. 실물 `real_pode.launch.py`는 프로세스가 하나라도 끝나면 모두 내리지만, 감시가 끈 `pode_fsm`과 감시 자신은 뺀다.
+6. 새 `pode_fsm`은 시작 자리 검사를 다시 하되 AMCL을 주차 자리로 옮기지 않는다(길 위에서 다시 떴으므로). 새 `boot_id`로 뜨고, `RobotState.detail`에 `FSM_RESTARTED ...`를 싣는다. 관제는 이것을 WARN 사건
+   `FSM_RESTARTED`로 남긴다. `contract.yaml`은 그대로다.
+
+로봇이 서는 것은 이 기능이 아니라 원래 있던 heartbeat 1.5 s 끊김 정지가 한다. 감시도 같은 라이브러리를 쓰므로 감시가 교착에 걸리면
+되살리지 못한다(잘못 끄지는 않는다). 교착 자체를 없애려면 라이브러리를 고쳐야 한다.
 
 ## 시험
 

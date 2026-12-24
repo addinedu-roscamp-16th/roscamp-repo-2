@@ -73,8 +73,9 @@ def _fsm(context):
     relay = context.launch_configurations.get("pose_relay", "false")
     given["pose_relay_topic"] = "pose_relay" if relay.strip().lower() == "true" else ""
     for name in ("lean_timers", "plan_fail_retry", "hold_last_pose", "early_yield", "vision_link",
-                 "estop_required", "amcl_refresh"):
+                 "estop_required", "amcl_refresh", "fsm_watch"):
         given[name] = context.launch_configurations.get(name, "false")
+    given["fsm_hang_dir"] = context.launch_configurations.get("fsm_hang_dir", "")
     wall = value("follow_wall").strip().lower() == "true"
     if wall:  # 청소 로봇: through를 비워 앞 경로가 모두 controller_id(FollowWall)
         given["through_controller_id"] = ""
@@ -95,6 +96,28 @@ def _fsm(context):
         scoped.append(SetParameter("controller_id", FOLLOW_WALL))
     out.append(GroupAction([*scoped, include]) if scoped else include)
     return out
+
+
+def _restarting(event, context) -> bool:
+    """교착 감시(fsm_watch)가 다시 띄우려고 끈 pode_fsm인지."""
+    if context.launch_configurations.get("fsm_watch", "false").strip().lower() != "true":
+        return False
+    from pode_fsm.hang import beat_file_of, killed_by_watch  # 켰을 때만 읽는다
+    return killed_by_watch(beat_file_of(context.launch_configurations["namespace"]),
+                           event.pid, event.returncode)
+
+
+def down_with_any(imu) -> RegisterEventHandler:
+    """imu 말고 하나라도 끝나면 모두 내린다. 감시가 다시 띄우는 pode_fsm과 감시 자신은 뺀다."""
+    def on_exit(event, context):
+        if event.process_name.startswith("pode_fsm_watch"):
+            return [LogInfo(msg="real_pode: the hang watch ended, driving goes on without it")]
+        if _restarting(event, context):
+            return [LogInfo(msg="real_pode: pode_fsm is being restarted by the hang watch")]
+        return [LogInfo(msg="real_pode: a process ended, shutting everything down"),
+                Shutdown(reason="a process of the robot launch ended")]
+    return RegisterEventHandler(OnProcessExit(target_action=lambda action: action is not imu,
+                                              on_exit=on_exit))
 
 
 def _bringup_without_jsp():
@@ -262,6 +285,11 @@ def generate_launch_description():
         DeclareLaunchArgument("amcl_refresh", default_value="false",
                               description="true면 pode_fsm이 서 있는 동안 AMCL에 움직임 없는"
                                           " 갱신을 2 s마다 부른다(선 로봇의 낡은 위치 오차를 줄인다)"),
+        DeclareLaunchArgument("fsm_watch", default_value="false",
+                              description="true면 pode_fsm 교착 감시를 같이 띄운다(멈추면 스레드 위치를"
+                                          " 남기고 pode_fsm만 다시 띄운다)"),
+        DeclareLaunchArgument("fsm_hang_dir", default_value="",
+                              description="fsm_watch일 때 스레드 위치를 남길 폴더. 비면 ~/.ros/fsm_hang"),
         DeclareLaunchArgument("watchdog_cpp", default_value="false",
                               description="true면 cmd_vel 감시를 C++ 판(pode_cmd_watchdog)으로"),
         DeclareLaunchArgument("imu_rec", default_value="false",
@@ -326,7 +354,5 @@ def generate_launch_description():
         # ---- IMU(녹화만) ----
         imu,
         # ---- 하나라도 끝나면 모두 내린다(IMU 노드만 뺀다) ----
-        RegisterEventHandler(OnProcessExit(target_action=lambda action: action is not imu, on_exit=[
-            LogInfo(msg="real_pode: a process ended, shutting everything down"),
-            Shutdown(reason="a process of the robot launch ended")])),
+        down_with_any(imu),
     ])

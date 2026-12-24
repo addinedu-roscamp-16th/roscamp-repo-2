@@ -1056,7 +1056,7 @@ $VER_L" "$(d_log)"
 # ======================================================================
 sec_image_files() {
   local D="$ROOT/docker/bridge/Dockerfile" C="$ROOT/docker/bridge/compose.yaml" dtxt
-  # .dockerignore: 설계 4.2 목록 그대로 + 이름 차단 두 줄(P-20)은 이미 목록 끝에 있음
+  # .dockerignore: 브리지 설계 4.2 목록 + 주행 관제 이미지(docker/fleet) 경로. 이름 차단 줄(P-20)은 목록 끝에 있음
   t_eq ".dockerignore 목록" "$(cat <<'EOF'
 # 저장소 뿌리를 빌드 맥락으로 쓰는 모든 이미지에 아래 `*`가 걸립니다. 다른 이미지를 더하면 필요한 경로를 다시 `!`로 넣으세요.
 *
@@ -1068,6 +1068,17 @@ sec_image_files() {
 !design/db/order_db.sql
 !design/db/order_db_extra.sql
 !docker/bridge
+!pc/fleet_manager
+!pc/estop
+!pc/central
+!sim/fake_robots
+!pode/pode_fsm
+!pode/pode_nav_config
+!bringup/iponic_bringup
+!docker/fleet
+!pode/pode_dock
+!pode/pode_vision
+!config/robots.yaml
 # 허용한 폴더 안에서도 다시 막음
 **/__pycache__
 **/.pytest_cache

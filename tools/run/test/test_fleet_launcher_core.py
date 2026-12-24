@@ -9,7 +9,10 @@ from pathlib import Path
 import pytest
 from fleet_launcher_core import (
     ALWAYS_NODES,
+    DEVICE_KEYS,
+    DEVICE_LABELS,
     MOCK_ACTIONS,
+    PODES,
     READ_FAIL_LIMIT,
     START_TIMEOUT_S,
     Choice,
@@ -38,13 +41,37 @@ from fleet_launcher_core import (
 )
 
 
-@pytest.mark.parametrize("pode,phody,phony", list(itertools.product([True, False], repeat=3)))
-def test_launch_args_eight_combos(pode, phody, phony):
-    a = launch_args(Choice(pode, phody, phony, "1.2.3.4:11811"))
-    assert a["fake_robots"] == ("pode1 pode2 pode3" if pode else "none")
+@pytest.mark.parametrize("p1,p2,p3,phody,phony", list(itertools.product([True, False], repeat=5)))
+def test_launch_args_all_combinations(p1, p2, p3, phody, phony):
+    a = launch_args(Choice(p1, p2, p3, phody, phony, "1.2.3.4:11811"))
+    names = [n for n, m in zip(PODES, (p1, p2, p3), strict=True) if m]
+    assert a["fake_robots"] == (" ".join(names) or "none")
     arms = (["arm_left", "arm_right"] if phody else []) + (["arm_ship"] if phony else [])
     assert a["fake_arms"] == (" ".join(arms) or "none")
     assert set(a) == {"fake_robots", "fake_arms"}
+
+
+def test_launch_args_mixed_podes():
+    assert launch_args(Choice(pode1_mock=False))["fake_robots"] == "pode2 pode3"
+    assert launch_args(Choice(pode2_mock=False))["fake_robots"] == "pode1 pode3"
+
+
+def test_launch_args_all_real_podes():
+    c = Choice(pode1_mock=False, pode2_mock=False, pode3_mock=False)
+    assert launch_args(c)["fake_robots"] == "none"
+
+
+def test_real_devices_order():
+    assert Choice(pode3_mock=False, phony_mock=False).real_devices() == ["pode3", "phony"]
+    assert Choice().real_devices() == []
+    assert list(Choice().mocks()) == list(DEVICE_KEYS)
+
+
+def test_device_tables_keys():
+    assert PODES == ("pode1", "pode2", "pode3")
+    assert DEVICE_KEYS == ("pode1", "pode2", "pode3", "phody", "phony")
+    assert list(MOCK_ACTIONS) == list(DEVICE_KEYS) and list(DEVICE_LABELS) == list(DEVICE_KEYS)
+    assert DEVICE_LABELS["pode2"] == "Pode2"
 
 
 def test_check_server_ok_and_trimmed():
@@ -76,7 +103,7 @@ def test_resolve_workspace(tmp_path):
 
 
 def test_shell_command():
-    cmd = shell_command(Path("/r"), Path("/w"), Choice(True, False, True, "1.2.3.4:11811"))
+    cmd = shell_command(Path("/r"), Path("/w"), Choice(True, True, True, False, True, "1.2.3.4:11811"))
     assert cmd == ("export IPONIC_REPO=/r IPONIC_WS=/w FLEET_DS=1.2.3.4:11811 FLEET_DOMAIN_ID=6 "
                    "FLEET_LOCAL=0 && source tools/run/pane_env.sh ros real && ros2 launch "
                    "iponic_bringup estop_it.launch.py 'fake_robots:=pode1 pode2 pode3' "
@@ -90,7 +117,7 @@ def test_shell_command_quotes_paths():
 
 def test_settings_round_trip(tmp_path):
     p = tmp_path / "x/fleet_launcher.json"
-    c = Choice(False, True, False, "1.2.3.4:11811")
+    c = Choice(False, True, False, False, True, "1.2.3.4:11811")
     save_settings(p, c)
     assert load_settings(p, "9.9.9.9:11811") == c
 
@@ -107,6 +134,28 @@ def test_default_server_real_file_is_valid():
     assert check_server(default_server(repo))[1] is None
 
 
+def test_load_settings_old_pode_key_applies_to_all(tmp_path):
+    p = tmp_path / "s.json"
+    p.write_text(json.dumps({"pode": "real", "server": "1.2.3.4:11811"}))
+    c = load_settings(p, "9.9.9.9:11811")
+    assert (c.pode1_mock, c.pode2_mock, c.pode3_mock) == (False, False, False)
+
+
+def test_load_settings_new_keys_win(tmp_path):
+    p = tmp_path / "s.json"
+    p.write_text(json.dumps({"pode": "real", "pode2": "mock"}))
+    c = load_settings(p, "9.9.9.9:11811")
+    assert (c.pode1_mock, c.pode2_mock, c.pode3_mock) == (False, True, False)
+
+
+def test_save_settings_writes_only_new_keys(tmp_path):
+    p = tmp_path / "s.json"
+    save_settings(p, Choice(pode2_mock=False, server="1.2.3.4:11811"))
+    data = json.loads(p.read_text())
+    assert "pode" not in data
+    assert (data["pode1"], data["pode2"], data["pode3"]) == ("mock", "real", "mock")
+
+
 @pytest.mark.parametrize("text", [None, "not json", "[]", '{"pode": "real"}',
                                   '{"pode": 3, "phody": "x", "phony": null, "server": 5}'])
 def test_load_settings_falls_back(tmp_path, text):
@@ -118,14 +167,14 @@ def test_load_settings_falls_back(tmp_path, text):
     if text in (None, "not json", "[]", '{"pode": 3, "phody": "x", "phony": null, "server": 5}'):
         assert c == Choice(server="9.9.9.9:11811")
     if text == '{"pode": "real"}':
-        assert c == Choice(pode_mock=False, server="9.9.9.9:11811")
+        assert c == Choice(False, False, False, server="9.9.9.9:11811")
 
 
 @pytest.mark.parametrize("bad", ["1.2.3.4", "１.2.3.4:11811", "a, b", ""])
 def test_load_settings_replaces_bad_server(tmp_path, bad):   # 모양이 틀린 저장값은 기본 주소로
     p = tmp_path / "s.json"
     p.write_text(json.dumps({"pode": "real", "server": bad}))
-    assert load_settings(p, "9.9.9.9:11811") == Choice(pode_mock=False, server="9.9.9.9:11811")
+    assert load_settings(p, "9.9.9.9:11811") == Choice(False, False, False, server="9.9.9.9:11811")
 
 
 FM = "/a b/ws/install/fleet_manager/lib/fleet_manager/fleet_manager_node"   # 공백 든 경로
@@ -232,8 +281,8 @@ def test_fault_text():
         assert "fleet_manager" not in t and "estop" not in t   # 세션 이름 iponic-fleet은 쳐야 하므로 둠
 
 
-ALL_MOCK = Choice(True, True, True, "1.2.3.4:11811")
-ALL_REAL = Choice(False, False, False, "1.2.3.4:11811")
+ALL_MOCK = Choice(True, True, True, True, True, "1.2.3.4:11811")
+ALL_REAL = Choice(False, False, False, False, False, "1.2.3.4:11811")
 BRIDGE = {"/service_bridge"}
 
 
@@ -247,8 +296,8 @@ def test_parse_and_actions():
 
 
 def test_mock_actions_table():
-    assert MOCK_ACTIONS["pode"] == tuple(f"/pode{n}/{a}" for n in (1, 2, 3)
-                                         for a in ("move_to", "dock", "retreat"))
+    for n in (1, 2, 3):
+        assert MOCK_ACTIONS[f"pode{n}"] == tuple(f"/pode{n}/{a}" for a in ("move_to", "dock", "retreat"))
     assert MOCK_ACTIONS["phody"] == ("/workcell/fill_basket",)
     assert MOCK_ACTIONS["phony"] == ("/arm_ship/swap_basket",)
 
@@ -274,7 +323,7 @@ def test_network_always_blocks_even_all_real(node):
     assert blockers == [ALWAYS_NODES[node]]
 
 
-@pytest.mark.parametrize("dev,action,label", [("pode", "/pode2/move_to", "Pode"),
+@pytest.mark.parametrize("dev,action,label", [("pode2", "/pode2/move_to", "Pode2"),
                                               ("phody", "/workcell/fill_basket", "Phody"),
                                               ("phony", "/arm_ship/swap_basket", "Phony")])
 def test_network_mock_name_taken(dev, action, label):
@@ -286,10 +335,25 @@ def test_network_mock_name_taken(dev, action, label):
 
 def test_network_real_notes():
     _, notes = network_verdict(BRIDGE, svc(), ALL_REAL)
-    assert any("실물 Pode가 아직 망에 보이지 않습니다" in n for n in notes)
+    assert [n for n in notes if "Pode" in n] == [
+        f"실물 Pode{k}가 아직 망에 보이지 않습니다(켜지면 붙습니다)" for k in (1, 2, 3)]
     assert not any("로봇 쪽 도킹" in n for n in notes)      # 고를 때 choice_notes로
-    _, notes = network_verdict(BRIDGE, svc(*MOCK_ACTIONS["pode"]), ALL_REAL)
-    assert not any("실물 Pode가 아직" in n for n in notes)
+    _, notes = network_verdict(BRIDGE, svc(*MOCK_ACTIONS["pode1"], *MOCK_ACTIONS["pode2"], *MOCK_ACTIONS["pode3"]),
+                              ALL_REAL)
+    assert not any("실물 Pode" in n for n in notes)
+
+
+def test_network_verdict_per_pode():
+    c = Choice(pode1_mock=False)
+    blockers, _ = network_verdict(BRIDGE, svc("/pode2/move_to"), c)
+    assert len(blockers) == 1 and blockers[0].startswith("망에 이미 Pode2가 보입니다")
+    blockers, _ = network_verdict(BRIDGE, svc("/pode1/move_to"), c)   # pode1은 실물이라 막지 않음
+    assert blockers == []
+
+
+def test_choice_notes_any_real_pode():
+    assert choice_notes(Choice(pode3_mock=False)) == ["실물 Pode는 로봇 쪽 도킹을 씁니다"]
+    assert choice_notes(Choice(phody_mock=False)) == []
 
 
 def test_choice_notes_docking():
