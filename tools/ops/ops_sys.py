@@ -8,6 +8,8 @@
 from __future__ import annotations
 
 import json
+import os
+import re
 import subprocess
 import sys
 import time
@@ -24,6 +26,7 @@ if _RUN_DIR not in sys.path:
 
 from fleet_launcher_core import (  # noqa: E402
     ESTOP_PORT,
+    PODES,
     SETTINGS_REL,
     Choice,
     Observation,
@@ -56,9 +59,13 @@ from ops_core import (  # noqa: E402
     BRIDGE_PORT,
     CENTRAL_CONTAINER,
     DB_VOLUME,
+    DEFAULT_SPOTS,
     FLEET_CONTAINER,
     LOG_TAIL,
     NETS,
+    NO_SESSION,
+    SPOT_YAW,
+    SPOTS,
     Action,
     BridgeState,
     CentralState,
@@ -66,8 +73,10 @@ from ops_core import (  # noqa: E402
     FleetState,
     Health,
     OpsState,
+    PodeState,
     choice_of,
     dock_taken,
+    session_name,
 )
 
 _CONTAINER_UP = (Status.ON.value, Status.STARTING.value, Status.STOPPING.value, Status.FAULT.value)
@@ -86,6 +95,21 @@ REAL_UNCONFIRMED = "실물 망 확인이 없어 켜지 않습니다"
 REAL_DEVICES_UNCONFIRMED = "실물 장치 확인이 없어 켜지 않습니다"
 CENTRAL_SEEN = "망에 이미 주문 처리(central)가 떠 있습니다(다른 PC일 수 있음). 먼저 그쪽을 끄세요"
 CENTRAL_EXE = "central"
+# Pode 연결(설계 2026-12-24 4-3 · 4-4). 폴더 · 마지막 값은 운영 화면을 띄운 계정의 홈 아래
+PODE_DIR_REL = Path(".local/state/iponic/pode_connect")
+PODE_SAVED_REL = Path(".local/state/iponic/pode_connect.json")
+PODE_LAUNCH_TIMEOUT_S = 10
+PODE_CHECK_TIMEOUT_S = 60
+PODE_STOP_TIMEOUT_S = 240
+STARTED = "시작함"
+VIDEO_TIMEOUT_S = 20   # 컨테이너 안 source + timeout 5
+# 컨테이너 시작 스크립트의 함수로 같은 망 설정을 만든다(EP_MODE=check: real이면 SUPER=1)
+_VIDEO_SCRIPT = ("source /opt/iponic/docker/fleet/entrypoint.sh; EP_MODE=check; ep_check_net || exit 1; "
+                 "source /opt/ros/jazzy/setup.bash && source /opt/iponic/install/setup.bash && "
+                 "ep_source_net /opt/iponic/tools/net/net_ds.sh || exit 1; "
+                 "timeout 5 ros2 topic echo --once --no-arr /{}/camera/image_raw sensor_msgs/msg/Image")
+_PORT_RE = re.compile(r"^(pode[123]):.*udp_port:\s*(\d+)", re.MULTILINE)
+_IPV4_RE = re.compile(r"[0-9]{1,3}(\.[0-9]{1,3}){3}")
 # 컨테이너 상태 · 시작 시각 · 환경(주행 관제 · central은 init PID도). 환경은 줄마다 이름=값
 INSPECT_FMT = ("{{.State.Status}}|{{.State.Pid}}|{{.State.StartedAt}}|"
                "{{range .Config.Env}}{{println .}}{{end}}")
@@ -190,6 +214,33 @@ def _tail(text: str, n: int) -> str:
     return "\n".join(text.splitlines()[-n:])
 
 
+def _kv(path: Path) -> dict[str, str]:
+    """KEY=값 파일(session.env · 상태 파일). 없거나 못 읽으면 빈 dict."""
+    try:
+        return _env_map(path.read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        return {}
+
+
+def _write_atomic(path: Path, text: str) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _session_podes(folder: Path) -> list[str]:
+    names = _kv(folder / "session.env").get("PODES", "").split(",")
+    return [n for n in names if n in PODES]
+
+
+def _append_log(folder: Path, text: str) -> None:
+    try:
+        with (folder / "run.log").open("a", encoding="utf-8") as f:
+            f.write(text)
+    except OSError:
+        pass   # 로그를 못 남겨도 조작 결과는 그대로 돌려준다
+
+
 def _reason(r: subprocess.CompletedProcess[str]) -> str:
     lines = [x for x in r.stderr.strip().splitlines() if x.strip()]
     return lines[-1][-160:] if lines else f"종료 코드 {r.returncode}"
@@ -247,7 +298,7 @@ class OpsProbe:
             ds_addr=ds_addr,
             ds_ok=self.host_ok(ds_addr, PING_TIMEOUT_S) if ds_addr else None,
             read_at=self.clock(), central=central, ds_locked=ds_locked,
-            estop_port_busy=self._estop_port_busy(fleet))
+            estop_port_busy=self._estop_port_busy(fleet), pode=self.read_pode())
 
     def _ds(self, bridge: BridgeState, central: CentralState, fleet: FleetState) -> tuple[str, bool]:
         """(주소, 잠김). 켜진 real 컨테이너의 주소가 먼저(브리지 → central → 주행 관제), 없으면 저장값 · 기본값."""
@@ -405,6 +456,8 @@ class OpsProbe:
 
     def logs(self, target: str) -> str:
         """마지막 LOG_TAIL줄. 실패하면 "로그를 읽지 못했습니다(…)" 한 줄(예외를 내지 않음)."""
+        if target == "pode":
+            return self._pode_log()
         cmds = {
             "db": [*self.compose, "logs", "--tail", str(LOG_TAIL), "pg"],
             # docker logs는 컨테이너 표준 오류를 표준 오류로 내므로 합쳐 순서를 지킨다
@@ -477,6 +530,8 @@ class OpsProbe:
 
     def run_action(self, a: Action, env: Mapping[str, str]) -> tuple[bool, str]:
         """(성공, 마지막 출력 20줄). env는 복사해 쓴다(real로 켤 때 FLEET_DS만 입력한 서버로 덮음)."""
+        if a.target == "pode":
+            return self._run_pode(a, env)
         if a.target == "bridge" and a.verb == "start" and a.net == "real" and not a.confirmed:
             return False, REAL_UNCONFIRMED
         if (a.target == "fleet" and a.verb == "start" and not a.confirmed
@@ -506,3 +561,200 @@ class OpsProbe:
             save_settings(path, choice)
         except OSError:
             pass   # 켜기는 이미 성공했다. 저장하지 못해도 다음 화면은 마지막 값을 못 보일 뿐
+
+    # ---- Pode 연결 준비(설계 2026-12-24). 상태 파일은 읽기만 하고 SSH는 pode_connect.sh만 한다 ----
+
+    def current_folder(self) -> Path | None:
+        """지금 세션 폴더. current 링크가 없거나 가리키는 폴더가 없으면 None."""
+        link = self.home / PODE_DIR_REL / "current"
+        if not link.is_symlink():
+            return None
+        folder = link.resolve()
+        return folder if folder.is_dir() else None
+
+    def read_pode(self) -> PodeState:
+        folder = self.current_folder()
+        if folder is None:
+            return PodeState(None, None, False, None, ())
+        state = _kv(folder / "session.state")
+        try:
+            pid = (folder / "runner.pid").read_text(encoding="utf-8").strip()
+        except OSError:
+            pid = ""
+        # 아직 상태 파일이 없는 Pode도 빈 dict로 넣어야 '준비 안 된 Pode'로 센다
+        robots = tuple((k, _kv(folder / f"{k}.state")) for k in _session_podes(folder))
+        return PodeState(_kv(folder / "session.env").get("SESSION") or folder.name,
+                         state.get("PHASE") or None,
+                         pid.isdigit() and (self.proc_root / pid).is_dir(),
+                         state.get("WAITING") or None, robots)
+
+    def pode_rows(self, folder: Path) -> list[dict]:
+        """세션의 Pode마다 {"pode": 이름, <podeN>.state의 키와 값}. 정지 이력에 쓴다."""
+        return [{"pode": k, **_kv(folder / f"{k}.state")} for k in _session_podes(folder)]
+
+    def camera_ports(self) -> dict[str, int]:
+        try:
+            text = (self.repo / "config/robots.yaml").read_text(encoding="utf-8")
+        except OSError:
+            return {}
+        return {name: int(port) for name, port in _PORT_RE.findall(text)}
+
+    def default_pc_ip(self, robot_ip: str) -> str | None:
+        """로봇으로 가는 경로의 내 주소(영상 받을 PC의 처음 값)."""
+        if not _IPV4_RE.fullmatch(robot_ip):
+            return None
+        r = self._read(["ip", "route", "get", robot_ip])
+        words = r.stdout.split()
+        if r.returncode != 0 or "src" not in words[:-1]:
+            return None
+        return words[words.index("src") + 1]
+
+    def pode_saved(self) -> dict:
+        """마지막으로 연결한 값. 없거나 모양이 틀린 칸은 처음 값."""
+        out = {"pc_ip": "",
+               "podes": {k: {"host": "", "home": "", "spot": DEFAULT_SPOTS[k], "bag": True,
+                             "camera": True} for k in PODES}}
+        try:
+            data = json.loads((self.home / PODE_SAVED_REL).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return out
+        if not isinstance(data, dict):
+            return out
+        if isinstance(data.get("pc_ip"), str):
+            out["pc_ip"] = data["pc_ip"]
+        podes = data.get("podes")
+        for name, slot in out["podes"].items():
+            saved = podes.get(name) if isinstance(podes, dict) else None
+            if not isinstance(saved, dict):
+                continue
+            for key, default in slot.items():
+                value = saved.get(key)
+                if type(value) is type(default) and (key != "spot" or value in SPOTS):
+                    slot[key] = value
+        return out
+
+    def write_session(self, a: Action, now: float) -> Path:
+        """세션 폴더와 session.env를 쓴다. start만 current 링크를 걸고 마지막 값을 저장한다."""
+        base = self.home / PODE_DIR_REL
+        name = session_name(now, a.memo)
+        folder = base / ("check" if a.verb == "check" else name)
+        folder.mkdir(parents=True, exist_ok=True)
+        # check 폴더는 덮어쓴다. 지난 결과가 이번 것으로 보이지 않게 지움
+        for old in (*folder.glob("*.state"), folder / "run.log", folder / "runner.pid"):
+            old.unlink(missing_ok=True)
+        ports = self.camera_ports()
+        rows = {"SESSION": name, "SERVER": a.server or "", "PC_IP": a.pc_ip or "",
+                "PODES": ",".join(k for k, _ in a.podes)}
+        for pode, v in a.podes:
+            x, y = SPOTS[v.spot]
+            values = {"HOST": v.host, "HOME": v.home, "X": f"{x:.2f}", "Y": f"{y:.2f}",
+                      "YAW": f"{SPOT_YAW:.4f}", "BAG": int(v.bag), "CAMERA": int(v.camera),
+                      "PORT": ports.get(pode, "")}
+            rows |= {f"{pode.upper()}_{k}": val for k, val in values.items()}
+        _write_atomic(folder / "session.env", "".join(f"{k}={v}\n" for k, v in rows.items()))
+        if a.verb == "start":
+            link = base / "current.tmp"
+            link.unlink(missing_ok=True)
+            link.symlink_to(folder)
+            os.replace(link, base / "current")
+            self._save_pode(a)
+        return folder
+
+    def _save_pode(self, a: Action) -> None:
+        """고르지 않은 Pode의 값은 지난 것을 지킨다."""
+        data = self.pode_saved()
+        data["pc_ip"] = a.pc_ip or data["pc_ip"]
+        for pode, v in a.podes:
+            data["podes"][pode] = {"host": v.host, "home": v.home, "spot": v.spot,
+                                   "bag": v.bag, "camera": v.camera}
+        try:
+            _write_atomic(self.home / PODE_SAVED_REL, json.dumps(data, ensure_ascii=False))
+        except OSError:
+            pass   # 저장하지 못해도 연결은 한다. 다음 화면이 마지막 값을 못 보일 뿐
+
+    def _run_pode(self, a: Action, env: Mapping[str, str]) -> tuple[bool, str]:
+        if a.verb == "start" and not a.confirmed:
+            return False, REAL_UNCONFIRMED
+        try:
+            folder = self.write_session(a, self.clock()) if a.verb in ("start", "check") \
+                else self.current_folder()
+        except OSError as e:
+            return False, f"세션 폴더를 쓰지 못했습니다({e})"
+        if folder is None:
+            return False, NO_SESSION
+        # HOME은 SSH 키를 찾는 데 필요해 그대로. 시험용 PC_* 손잡이는 넘기지 않는다
+        env = {k: v for k, v in env.items() if not k.startswith("PC_")}
+        script = str(self.repo / "tools/ops/pode_connect.sh")
+        if a.verb in ("start", "restart"):
+            # setsid -f로 띄운 스크립트가 실행기의 파이프를 물고 있지 않게 run.log로 돌린다
+            cmd = ["bash", "-c", 'log=$1; shift; exec "$@" >>"$log" 2>&1 </dev/null', "pode_connect",
+                   str(folder / "run.log"), "setsid", "-f", "bash", script, a.verb, str(folder)]
+            if a.verb == "restart":
+                cmd.append(a.robot)
+            timeout = PODE_LAUNCH_TIMEOUT_S
+        else:
+            cmd = ["bash", script, a.verb, str(folder)]
+            timeout = PODE_CHECK_TIMEOUT_S if a.verb == "check" else PODE_STOP_TIMEOUT_S
+        try:
+            r = self.exec_cmd(cmd, timeout, env)
+        except subprocess.TimeoutExpired:
+            ok, out = False, f"{timeout}초 안에 끝나지 않았습니다"
+        except OSError as e:
+            ok, out = False, f"실행하지 못했습니다({e})"
+        else:
+            ok, out = r.returncode == 0, r.stdout + r.stderr
+            if not ok and not out.strip():
+                out = _reason(r)
+        if a.verb in ("start", "restart"):
+            if ok:
+                return True, STARTED
+            if a.verb == "start":   # 띄우지 못한 세션이 다음 [연결]을 막지 않게
+                self._drop_current()
+            return False, _tail(out, DETAIL_LINES)
+        _append_log(folder, out)
+        if a.verb == "check":
+            return ok, _tail(out, DETAIL_LINES)
+        rows = [" ".join([row["pode"], *(f"{k}={row.get(k, '')}"
+                                         for k in ("STEP", "RESULT", "BAG_PATH", "BAG_SIZE"))])
+                for row in self.pode_rows(folder)]
+        if ok:
+            self._drop_current()
+        return ok, "\n".join([*_tail(out, DETAIL_LINES - len(rows)).splitlines(), *rows])
+
+    def _drop_current(self) -> None:
+        (self.home / PODE_DIR_REL / "current").unlink(missing_ok=True)
+
+    def _pode_log(self) -> str:
+        """지금 세션의 run.log 끝. 세션이 없으면(확인 · 정지 뒤) 가장 최근에 쓴 run.log."""
+        folder = self.current_folder()
+        try:
+            if folder is not None:
+                path = folder / "run.log"
+            else:
+                logs = (self.home / PODE_DIR_REL).glob("*/run.log")
+                path = max(logs, key=lambda x: x.stat().st_mtime, default=None)
+            if path is None or not path.exists():
+                return ""
+            return _tail(path.read_text(encoding="utf-8", errors="replace"), LOG_TAIL)
+        except OSError as e:
+            return f"로그를 읽지 못했습니다({e})"
+
+    def video_seen(self, robots: list[str]) -> dict[str, bool | None]:
+        """주행 관제 컨테이너 안에서 영상 토픽을 한 번 받아 본다. 꺼져 있거나 확인 못 하면 None.
+
+        Pode마다 몇 초 걸리므로 상태 읽기(5초)에 넣지 않고 화면 버튼으로만 부른다.
+        """
+        out: dict[str, bool | None] = dict.fromkeys(robots)
+        box = self._inspect(FLEET_CONTAINER)
+        if box is None or not box.running:
+            return out
+        for pode in robots:
+            if pode not in PODES:
+                continue
+            cmd = ["docker", "exec", FLEET_CONTAINER, "bash", "-c", _VIDEO_SCRIPT.format(pode)]
+            try:
+                r = self.exec_cmd(cmd, VIDEO_TIMEOUT_S, dict(os.environ))
+            except (subprocess.TimeoutExpired, OSError):
+                continue
+            out[pode] = {0: True, 124: False}.get(r.returncode)
+        return out
