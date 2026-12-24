@@ -1148,7 +1148,7 @@ def test_run_action_pode_check_waits(tmp_path):
     assert (ok, detail) == (False, "pode1 STEP=ssh RESULT=fail")
     (cmd, timeout, _), = ex.calls
     check = base_dir(p) / "check"
-    assert cmd == ["bash", script_of(p), "check", str(check)] and timeout == 60
+    assert cmd == ["bash", script_of(p), "check", str(check)] and timeout == 240
     assert "STEP=ssh" in p.logs("pode")
 
 
@@ -1219,3 +1219,32 @@ def test_video_seen_exec_error_and_unknown_name(tmp_path):
                          exec_answers={("docker", "exec"): subprocess.TimeoutExpired("docker", 20)})
     assert p.video_seen(["pode1", "x;rm"]) == {"pode1": None, "x;rm": None}
     assert len(ex.calls) == 1
+
+
+def test_pode_check_timeout_is_longer_than_scripts_ssh_limit():
+    assert ops_sys.PODE_CHECK_TIMEOUT_S == 240
+
+
+@pytest.mark.parametrize("verb", ["check", "stop"])
+@pytest.mark.parametrize("out,err", [
+    ("pode1 STEP=ssh RESULT=ok\n", "경고 줄\n"),
+    ("pode1 STEP=ssh RESULT=ok\n".encode(), "경고 줄\n".encode()),
+    ("pode1 STEP=ssh RESULT=ok\n".encode() + b"\xed\x95", None),   # 글자 중간에서 끊김
+    (None, None),
+])
+def test_pode_timeout_keeps_partial_output(tmp_path, verb, out, err):
+    timeout = subprocess.TimeoutExpired("bash", 240, output=out, stderr=err)
+    p, _, _ = make_pode(tmp_path, exec_answers={("bash",): timeout})
+    if verb == "stop":
+        folder = session(p)
+        a = Action("pode", "stop", confirmed=True)
+    else:
+        folder = base_dir(p) / "check"
+        a = pode_action("check")
+    ok, detail = p.run_action(a, {})
+    log = (folder / "run.log").read_text()
+    assert not ok
+    assert "240초 안에 끝나지 않았습니다" in detail and "240초 안에 끝나지 않았습니다" in log
+    for part, text in ((out, "pode1 STEP=ssh RESULT=ok"), (err, "경고 줄")):
+        if part is not None:
+            assert text in detail and text in log

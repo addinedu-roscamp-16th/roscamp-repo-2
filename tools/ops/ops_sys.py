@@ -99,7 +99,9 @@ CENTRAL_EXE = "central"
 PODE_DIR_REL = Path(".local/state/iponic/pode_connect")
 PODE_SAVED_REL = Path(".local/state/iponic/pode_connect.json")
 PODE_LAUNCH_TIMEOUT_S = 10
-PODE_CHECK_TIMEOUT_S = 60
+# 스크립트의 ssh 한 번 제한(PC_SSH_TIMEOUT 60초)보다 길어야 "결과 확인 못함"을 스크립트가 남긴다.
+# Pode 세 대가 한 단계씩 답이 없는 경우(3 × 60초)에 여유를 더함
+PODE_CHECK_TIMEOUT_S = 240
 PODE_STOP_TIMEOUT_S = 240
 STARTED = "시작함"
 VIDEO_TIMEOUT_S = 20   # 컨테이너 안 source + timeout 5
@@ -239,6 +241,16 @@ def _append_log(folder: Path, text: str) -> None:
             f.write(text)
     except OSError:
         pass   # 로그를 못 남겨도 조작 결과는 그대로 돌려준다
+
+
+def _partial(e: subprocess.TimeoutExpired) -> str:
+    """시간 초과 전까지 받은 출력. subprocess는 text=True여도 bytes를 줄 수 있고 없으면 None."""
+    text = ""
+    for part in (e.stdout, e.stderr):
+        if part:
+            part = part.decode("utf-8", errors="replace") if isinstance(part, bytes) else part
+            text += part if part.endswith("\n") else part + "\n"
+    return text
 
 
 def _reason(r: subprocess.CompletedProcess[str]) -> str:
@@ -697,8 +709,8 @@ class OpsProbe:
             timeout = PODE_CHECK_TIMEOUT_S if a.verb == "check" else PODE_STOP_TIMEOUT_S
         try:
             r = self.exec_cmd(cmd, timeout, env)
-        except subprocess.TimeoutExpired:
-            ok, out = False, f"{timeout}초 안에 끝나지 않았습니다"
+        except subprocess.TimeoutExpired as e:
+            ok, out = False, f"{_partial(e)}{timeout}초 안에 끝나지 않았습니다\n"
         except OSError as e:
             ok, out = False, f"실행하지 못했습니다({e})"
         else:
