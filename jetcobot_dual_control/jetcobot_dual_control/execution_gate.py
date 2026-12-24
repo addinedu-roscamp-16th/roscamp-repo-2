@@ -49,6 +49,10 @@ PICK_RETURN = 'pick_return_see_center'
 # through the section ends without stopping (only the last one is settled). No arm-to-arm
 # check, like B_STORED_PATH. The Pi goal carries PI_VIA in trajectory.header.frame_id.
 B_STORED_VIA = 'b_stored_path_via'
+# 12-24 user: the A approach of a dual pair (the app's PAIR CHECK already passed). With the
+# other arm moving, check own path x the other arm's pose now and its target only, like a B
+# stored-path section (12-16 가). Full check took ~10 s for the second arm of the pair.
+A_PAIR_APPROACH = 'a_pair_approach'
 PI_VIA = 'via'
 SETTLED_REUSE_DEG = 3.0
 
@@ -1295,7 +1299,7 @@ class ExecutionGate(Node):
             time.sleep(.05)
         raise RuntimeError(f'{side} arm did not become stationary')
 
-    def _arm_goal_path_valid(self, side, measured, own_target):
+    def _arm_goal_path_valid(self, side, measured, own_target, a_pair=False):
         """12-17 user: timing log around the check below (log only, same check)."""
         stats = self._new_valid_stats()
         peer = 'right' if side == 'left' else 'left'
@@ -1307,7 +1311,7 @@ class ExecutionGate(Node):
         self._valid_log.stats = stats
         started = time.monotonic()
         try:
-            return self._arm_goal_path_check(side, measured, own_target)
+            return self._arm_goal_path_check(side, measured, own_target, a_pair)
         finally:
             self._valid_log.stats = None
             took = time.monotonic() - started
@@ -1333,7 +1337,7 @@ class ExecutionGate(Node):
                 f'{stats["noticed"]/t*1000:.1f} ms ({stats["timed"]} batches timed); gate joint-state '
                 f'callbacks during check: {getattr(self, "_state_callbacks", 0)-stats["callbacks0"]}')
 
-    def _arm_goal_path_check(self, side, measured, own_target):
+    def _arm_goal_path_check(self, side, measured, own_target, a_pair=False):
         """Own straight joint path x the other arm's remaining path (start->target)."""
         peer = 'right' if side == 'left' else 'left'
         offset = 0 if side == 'left' else 6
@@ -1355,15 +1359,17 @@ class ExecutionGate(Node):
                 checked[key] = self._combined_valid(q)
             return checked[key]
         valid.many = lambda states: self._combined_valid_many(states, checked)
-        if peer_b:
+        if peer_b or (a_pair and peer_target is not None):
+            # 12-24 user: A pair approach (A_PAIR_APPROACH) -> the same reduced check.
             # 12-16 user (가): the other arm runs a stored B path section (planned with a wide
             # margin, the other arm at its pick poses): own path x its pose now and its section
             # end only, not its whole straight path (12:24 run: 7.5 s, both arms stood).
             own = sampled_arm_path([q + (0.0,)*6 for q in own_path], 0)
             peers = [peer_now, tuple(peer_target)]
             states = [o + p if side == 'left' else p + o for o in own for p in peers]
-            self.get_logger().info(f'{side} joint goal: {peer} on a B stored path; '
-                                   'checked against its pose now and its section end')
+            self.get_logger().info(f'{side} joint goal: ' + (
+                f'{peer} on a B stored path; checked against its pose now and its section end'
+                if peer_b else f'A pair approach; checked against {peer} pose now and its target'))
             return (valid.many(states) if states else True), True
         left, right = (own_path, peer_path) if side == 'left' else (peer_path, own_path)
         return independent_arms_valid(left, right, valid), peer_target is not None
@@ -1413,7 +1419,8 @@ class ExecutionGate(Node):
                 ok, peer_moving = True, False
             else:
                 self.get_logger().info(f'{side} joint goal: checking against the other arm path')
-                ok, peer_moving = self._arm_goal_path_valid(side, measured, own_target)
+                ok, peer_moving = self._arm_goal_path_valid(side, measured, own_target,
+                                                            frame == A_PAIR_APPROACH)
             if not ok and peer_moving:
                 # The other arm's remaining path blocks this one: wait for it to
                 # stop, then check again from the new measured state.
@@ -1425,7 +1432,8 @@ class ExecutionGate(Node):
                             raise RuntimeError('Canceled or fault while waiting; no motion sent')
                         self.cv.wait(0.1)
                 measured = self._wait_arm_stable(handle, side)
-                ok, _ = self._arm_goal_path_valid(side, measured, own_target)
+                ok, _ = self._arm_goal_path_valid(side, measured, own_target,
+                                                  frame == A_PAIR_APPROACH)
             if not ok:
                 raise ValueError(f'{side} joint goal collides with the other arm path; no Pi goal sent')
             self.get_logger().info(f'{side} joint goal checked in {time.monotonic()-started:.1f}s; sending')

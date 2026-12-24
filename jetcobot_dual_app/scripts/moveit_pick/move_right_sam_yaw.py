@@ -1195,7 +1195,11 @@ def main():
                     return grip_check.UNREACHABLE_EXIT
 
                 if args.joint_goal_pick and not grip_check.reach_grid_ok(args.arm, xy_mm):
-                    return back_unreachable(f'is outside the {args.arm} reach grid')
+                    # 12-24 user: the grid has false holes near the base (16:24 right chocobar
+                    # after fine at (-133, -14) mm skipped, no IK tried) -> the descent IK below
+                    # decides; it still goes back unreachable when it has no solution.
+                    print(f'G REACH: TCP after fine at ({xy_mm[0]:.0f}, {xy_mm[1]:.0f}) mm is outside '
+                          f'the {args.arm} reach grid -> descent IK decides', flush=True)
                 descent_plan_tolerance_mm = min(args.pos_tolerance_mm, 2.0)
                 # 12-04 user decision (가): orientation the descent was sent with (tilted when the
                 # IK chose a tilt); the endpoint check below measures against this one.

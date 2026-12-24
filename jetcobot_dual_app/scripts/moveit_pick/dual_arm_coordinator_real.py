@@ -61,6 +61,7 @@ class GoalRejectedNoMotion(RuntimeError):
 # Same value as the Pi bridge (hardware_bridge.py max_move_deg default, trajectory_guard.py):
 # the Pi rejects a goal whose point moves a joint more than this from the current pose.
 PI_MAX_MOVE_DEG = 180.0
+REPLY_WAIT_S = 1.5     # 12-23 user: a MoveIt reply missing this long is asked again
 
 
 def pi_move_limit_error(trajectory, start):
@@ -189,6 +190,21 @@ class DualArmCoordinator:
             for values in states[begin:begin + 8]:
                 req = GetStateValidity.Request(); req.robot_state = self.robot_state(values)
                 futures.append(self.validity.call_async(req))
+            # 12-23 user: MoveIt can lose a reply (11:07 run: the right arm never started).
+            # Missing after REPLY_WAIT_S -> the same question once more, then 8 s as before.
+            end = time.monotonic() + REPLY_WAIT_S
+            while not all(f.done() for f in futures) and time.monotonic() < end:
+                self.spin()
+                if self.stop: raise StopRequested()
+            missing = [i for i, f in enumerate(futures) if not f.done()]
+            if missing:
+                print(f'PEER MARGIN RETRY: {len(missing)}/{len(futures)} replies missing; '
+                      'resending', flush=True)
+            for i in missing:
+                futures[i].cancel()
+                req = GetStateValidity.Request()
+                req.robot_state = self.robot_state(states[begin + i])
+                futures[i] = self.validity.call_async(req)
             for future in futures:
                 for c in self.wait(future, timeout=8).contacts:
                     bodies = (c.contact_body_1, c.contact_body_2)
@@ -532,6 +548,10 @@ class DualArmCoordinator:
                 goal = dict(zip(trajectory.joint_names, trajectory.points[-1].positions))
                 request = endpoint_request(goal)
                 actual_route = 'direct joint goal'
+                if chosen.get('a_pair'):
+                    # 12-24 user: A pair approach -> the gate's reduced check (execution_gate.A_PAIR_APPROACH)
+                    request.trajectory.header.frame_id = 'a_pair_approach'
+                    actual_route = 'direct joint goal (A pair: reduced arm-to-arm check)'
                 client = self.clients['joint_goal']
             else:
                 request = FollowJointTrajectory.Goal(trajectory=trajectory)

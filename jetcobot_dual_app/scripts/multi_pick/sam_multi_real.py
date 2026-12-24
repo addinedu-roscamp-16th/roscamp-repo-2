@@ -774,6 +774,8 @@ class MultiApp(sam.SAMYawApp):
         multi = {'index': number, 'total': self.queue_total, 'id': obj['id'],
                  'original_capture_time_unix': self.multi_capture_time,
                  'assigned_arm': arm, 'peer_holding': False,
+                 # 12-24 user: dual pair (sam_multi_dual_a) -> reduced gate check on its A approach
+                 'dual_pair': bool(obj.get('dual_pair')),
                  # TEMP (2026-11-25, B6): right arm 15/20 mm side approach candidates when
                  # the nominal IK fails (J1 +168 deg limit at 14:27). Revisit later; see
                  # approach_goals() in moveit_pick/dual_arm_coordinator_real.py.
