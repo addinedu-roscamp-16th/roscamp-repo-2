@@ -624,11 +624,12 @@ load_info() {
   ! started_something "$1" || POD_INFO[$1.STARTED]=1
 }
 
-# 이 세션이 그 Pode에 무언가를 띄웠는가(정지가 실패해 STEP=stop으로 남은 것도)
+# 이 세션이 그 Pode에 띄우고 아직 내리지 않은 것이 있는가(정지가 실패 · 중단되어 STEP=stop으로 남은 것도)
 started_something() {
   case $(state_val "$1" STEP) in
     bag | start | ready | status | camera | watch) return 0 ;;
-    stop) [ "$(state_val "$1" RESULT)" != skip ] ;;
+    # 내렸거나 내릴 것이 없던 Pode에 다시 보내면 그 사이 남이 띄운 것을 내릴 수 있다
+    stop) [[ ! $(state_val "$1" RESULT) =~ ^(ok|skip)$ ]] ;;
     *) [ "$(state_val "$1" STARTED)" = 1 ] ;;
   esac
 }
@@ -695,6 +696,7 @@ stop_pode() {
   local -a bad=() unknowns=() notes=()
   load_info "$pode"
   if ! started_something "$pode"; then
+    POD_INFO[$pode.BAG_SIZE]=$(state_val "$pode" BAG_SIZE)
     pode_state "$pode" stop skip "내릴 것 없음"
     return 0
   fi
@@ -737,13 +739,32 @@ stop_pode() {
   [ "${#bad[@]}" -eq 0 ] || result=fail
   msg=$(printf '%s; ' "${bad[@]}" "${unknowns[@]}" "${notes[@]}")
   msg=${msg%; }
+  [ "$result" != ok ] || unset "POD_INFO[$pode.STARTED]"
   pode_state "$pode" stop "$result" "$msg"
   [ "$result" = ok ]
 }
 
+# check_left PODE: 주행 스택이 남았는지. 0 = 없음, 1 = 남음 · 확인 못함, 2 = 답 없음. 설명은 LEFT_MSG
+check_left() {
+  local line rc
+  LEFT_MSG=
+  line=$(exec 9>&-; find_running "$1" '[p]ode_fsm|[c]ontroller_server|[j]oint_state_publisher|[p]lan_keep')
+  rc=$?
+  if [ "$rc" -eq 124 ] || [ "$rc" -eq 255 ]; then
+    LEFT_MSG="남은 것 $UNKNOWN_MSG"
+    return 2
+  elif [ "$rc" -ne 0 ]; then
+    LEFT_MSG="남은 것을 확인 못함: $line"
+    return 1
+  elif [ -n "$line" ]; then
+    LEFT_MSG="남은 프로세스 ${line:0:80}"
+    return 1
+  fi
+}
+
 # stop_pode의 주행 스택 부분: stop.sh → 대기 → 정리 → 남은 것 확인
 stop_stack() {
-  local pode=$1 line rc
+  local pode=$1
   if stop_ssh "$pode" stop.sh './stop.sh'; then
     printf '%s\n' "$OUT"
     [ "$RC" -eq 0 ] || bad+=("stop.sh 실패: $(last_line "$OUT")")
@@ -753,15 +774,11 @@ stop_stack() {
     bad+=("남은 것 정리 실패: $(last_line "$OUT")")
   fi
 
-  line=$(exec 9>&-; find_running "$pode" '[p]ode_fsm|[c]ontroller_server|[j]oint_state_publisher|[p]lan_keep')
-  rc=$?
-  if [ "$rc" -eq 124 ] || [ "$rc" -eq 255 ]; then
-    unknowns+=("남은 것 $UNKNOWN_MSG")
-  elif [ "$rc" -ne 0 ]; then
-    bad+=("남은 것을 확인 못함: $line")
-  elif [ -n "$line" ]; then
-    bad+=("남은 프로세스 ${line:0:80}")
-  fi
+  check_left "$pode"
+  case $? in
+    1) bad+=("$LEFT_MSG") ;;
+    2) unknowns+=("$LEFT_MSG") ;;
+  esac
 }
 
 cmd_stop() {
@@ -785,8 +802,9 @@ cmd_stop() {
   session_state stopped ''
 }
 
-# 다시 시작의 앞부분: stop.sh → 대기 → 정리. bag · 카메라는 건드리지 않는다.
-# 이 세션이 띄운 주행 스택이 없으면 명령 없이 1단계로. 있는데 확인을 못 하면 STEP=stop으로 남긴다
+# 다시 시작의 앞부분: stop.sh → 대기 → 정리 → 남은 것 확인. bag · 카메라는 건드리지 않는다.
+# 이 세션이 띄운 주행 스택이 없으면 명령 없이 1단계로. 있는데 내린 것을 확인 못 하면 STEP=stop으로 남긴다
+# (1 ~ 3단계로 넘어가면 정지가 그 스택을 남의 것으로 보고 다시 내리지 않는다)
 restart_down() {
   local pode=$1
   load_info "$pode"
@@ -799,21 +817,29 @@ restart_down() {
   run_ssh "$pode" './stop.sh'
   printf '%s\n' "$OUT"
   case $RC in
-    0 | 127) ;; # 127: 배포판이 없어 띄운 것도 없다(2단계가 알림)
+    0 | 127) ;; # 127: stop.sh가 없음. 아래의 남은 것 확인이 판단한다
     124 | 255)
       pode_state "$pode" stop unknown "stop.sh $UNKNOWN_MSG"
       return 1
       ;;
     *)
-      if [[ $OUT != *cd:*nav2fleet_real* ]]; then
-        pode_state "$pode" stop fail "stop.sh 실패: $(last_line "$OUT")"
-        return 1
-      fi
-      return 0
+      pode_state "$pode" stop fail "stop.sh 실패: $(last_line "$OUT")"
+      return 1
       ;;
   esac
   sleep "${PC_STOP_WAIT_S:-25}" 9>&-
-  step_ssh "$pode" stop "$CLEANUP_CMD"
+  step_ssh "$pode" stop "$CLEANUP_CMD" || return 1
+  if [ "$RC" -ne 0 ]; then
+    pode_state "$pode" stop fail "남은 것 정리 실패: $(last_line "$OUT")"
+    return 1
+  fi
+  check_left "$pode"
+  case $? in
+    1) pode_state "$pode" stop fail "$LEFT_MSG" ;;
+    2) pode_state "$pode" stop unknown "$LEFT_MSG" ;;
+    *) return 0 ;;
+  esac
+  return 1
 }
 
 cmd_restart() {

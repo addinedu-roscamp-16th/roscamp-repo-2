@@ -855,10 +855,12 @@ t_stop_nothing_started_skips() {
   t_has './stop.sh' "$(sshlog)" "STEP=stop unknown은 다시 내림"
 }
 
-# 다시 시작이 1 ~ 3단계에서 멈춰도, 남겨 둔 bag · 송출은 정지가 끈다(주행 스택은 건드리지 않음)
+# 다시 시작이 1 ~ 3단계에서 멈춰도, 남겨 둔 bag · 송출은 정지가 끈다(주행 스택은 건드리지 않음).
+# 내린 뒤의 남은 것 확인은 통과하고, 그 뒤 겹침 확인에서 남의 스택이 보이는 경우
 t_stop_after_failed_restart() {
   t_case t_stop_after_failed_restart
   session 1; started pode1 watch fail; phase ready ''
+  rule "$LEFT" 0
   rule 'ode_fsm\|' 0 '4321 /opt/pode_fsm'; stoppable; happy
   run_restart pode1
   t_eq overlap "$(state pode1 STEP)" "겹침에서 멈춤"
@@ -870,6 +872,43 @@ t_stop_after_failed_restart() {
   t_has 'bag_record.sh stop' "$(sshlog)" "녹화를 끔"
   t_lacks './stop.sh' "$(sshlog)" "남의 스택은 내리지 않음"
   t_lacks 'pkill' "$(sshlog)" "pkill 없음"
+}
+
+# 우리 stop.sh 뒤에도 스택이 남으면 1단계로 가지 않고, 정지 · 다시 시작이 다시 내린다
+t_restart_leftover_stays_ours() {
+  t_case t_restart_leftover_stays_ours
+  local spec pat rc res msg
+  for spec in "$LEFT|0|fail|남은 프로세스 4321" "$LEFT|124|unknown|결과 확인 못함" "$LEFT|255|unknown|결과 확인 못함" \
+      'pkill -f .*\[j\]oint|1|fail|남은 것 정리 실패' 'pkill -f .*\[j\]oint|255|unknown|결과 확인 못함'; do
+    msg=${spec##*|}; spec=${spec%|*}; res=${spec##*|}; spec=${spec%|*}; rc=${spec##*|}; pat=${spec%|*}
+    reset; session 1; started pode1 watch fail; phase ready ''
+    rule "$pat" "$rc" '4321 /opt/pode_fsm'; stoppable; happy
+    run_restart pode1
+    t_rc 1 "$pat $rc: 종료 1"
+    t_eq "stop $res" "$(state pode1 STEP) $(state pode1 RESULT)" "$pat $rc: STEP=stop"
+    t_has "$msg" "$(state pode1 MSG)" "$pat $rc: MSG"
+    t_lacks '10.0.0.1 true' "$(sshlog)" "$pat $rc: 1단계로 가지 않음"
+    : > "$T/ssh.log"
+    run_stop
+    t_has './stop.sh' "$(sshlog)" "$pat $rc: 정지가 다시 내림"
+  done
+}
+
+# 잘 내린 Pode에는 다시 보내지 않는다(그 사이 남이 띄웠을 수 있다)
+t_stop_twice_no_second_stop() {
+  t_case t_stop_twice_no_second_stop
+  session 1; started pode1; stoppable; happy
+  run_stop
+  t_rc 0 "첫 정지"
+  : > "$T/ssh.log"
+  run_stop
+  t_rc 0 "두 번째 종료 0"
+  t_eq "" "$(sshlog)" "원격 명령 없음"
+  t_eq 12M "$(state pode1 BAG_SIZE)" "BAG_SIZE는 남음"
+  run_restart pode1
+  t_rc 0 "정지 뒤 다시 시작"
+  t_lacks './stop.sh' "$(sshlog)" "stop.sh 없이 1단계부터"
+  t_has '10.0.0.1 true' "$(sshlog)" "1단계"
 }
 
 # 띄운 것이 없는 Pode의 다시 시작은 stop.sh 없이 1단계부터
@@ -1236,6 +1275,8 @@ t_stop_takes_over_running_start
 t_stop_leaves_foreign_pid
 t_stop_nothing_started_skips
 t_stop_after_failed_restart
+t_restart_leftover_stays_ours
+t_stop_twice_no_second_stop
 t_restart_unstarted_no_stop
 t_stop_lock_busy
 t_stop_waits_remote_start
