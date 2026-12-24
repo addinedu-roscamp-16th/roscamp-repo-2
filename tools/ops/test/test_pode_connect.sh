@@ -7,6 +7,9 @@
 #   ssh   가짜. 받은 인자를 $T/ssh.log에 "ARGS: …" 한 줄로 덧붙이고(줄바꿈은 빈칸), $T/ssh.rules
 #         (줄마다 "grep -E 패턴<TAB>종료 코드<TAB>표준 출력")의 첫 맞는 줄로 답함. 없으면 0과 빈 출력.
 #         원격 문자열은 bash -n으로 문법을 보고(bash -lc 안쪽까지) 틀리면 $T/syntax.fail에 남김.
+#         종료 코드 칸이 sleep이면 답하지 않고 5초 잠(제한 시간 시험).
+#   docker · pgrep  가짜(주행 관제 켜짐 확인). $T/fleet.docker가 있으면 docker가 true,
+#         $T/fleet.pgrep이 있으면 pgrep이 찾음. 없으면 꺼짐.
 # 결과 돕기: t_eq · t_has · t_lacks · t_rc · t_case
 # shellcheck disable=SC2016
 
@@ -44,19 +47,31 @@ case $remote in
 esac
 while IFS=$'\t' read -r pat rc out; do
   if printf '%s\n' "${all//$'\n'/ }" | grep -qE -- "$pat"; then
+    [ "$rc" != sleep ] || exec sleep 5
     [ -z "$out" ] || printf '%b\n' "$out"
     exit "$rc"
   fi
 done < "$T/ssh.rules"
 exit 0
 FAKE
-  chmod +x "$T/bin/ssh"
+  cat > "$T/bin/docker" <<'FAKE'
+#!/bin/bash
+printf '%s\n' "$*" >> "$T/docker.log"
+[ -f "$T/fleet.docker" ] && echo true || echo false
+FAKE
+  cat > "$T/bin/pgrep" <<'FAKE'
+#!/bin/bash
+[ -f "$T/fleet.pgrep" ] && echo 777 && exit 0
+exit 1
+FAKE
+  chmod +x "$T/bin/ssh" "$T/bin/docker" "$T/bin/pgrep"
   : > "$T/syntax.fail"
 }
 
 reset() {
   : > "$T/ssh.log"
   : > "$T/ssh.rules"
+  rm -f "$T/fleet.docker" "$T/fleet.pgrep" "$T/docker.log"
   S="$T/s/$CASE"
   rm -rf -- "$S"
   mkdir -p "$S"
@@ -236,7 +251,7 @@ t_check_overlap_running() {
   t_eq overlap "$(state pode1 STEP)" "STEP=overlap"
   t_eq fail "$(state pode1 RESULT)" "RESULT=fail"
   t_has '이미 떠 있습니다: 4321' "$(state pode1 MSG)" "프로세스를 보임"
-  t_lacks 'start.sh pode' "$(sshlog)" "시작 명령을 보내지 않음"
+  t_lacks './start.sh pode1' "$(sshlog)" "시작 명령을 보내지 않음"
 }
 
 t_check_overlap_camera() {
@@ -281,6 +296,8 @@ t_check_all_ok() {
   done
   t_eq checking "$(state session PHASE)" "PHASE=checking"
   t_eq "WAITING=" "$(grep '^WAITING=' "$S/session.state")" "빈 WAITING"
+  t_lacks './start.sh pode' "$(sshlog)" "check는 시작 명령을 보내지 않음"
+  t_lacks './bag_record.sh start' "$(sshlog)" "check는 bag을 켜지 않음"
 }
 
 t_check_continues_after_fail() {
@@ -290,6 +307,358 @@ t_check_continues_after_fail() {
   t_rc 1 "종료 1"
   t_eq ok "$(state pode2 RESULT)" "다음 Pode도 확인함"
   t_eq pode1 "$(state session WAITING)" "WAITING은 실패한 Pode"
+}
+
+# ----------------------------------------------------------------------
+# start. 시험은 지켜보기를 한 번만 돌고(PC_WATCH_ONCE=1) 기다리는 시간을 줄인다. 바깥 timeout은 멈춤 방지
+run_start() {
+  OUT=$(env PC_POLL_S="${PC_POLL_S:-0}" PC_CAMERA_WAIT_S=0 PC_WATCH_ONCE=1 PC_WATCH_S="${PC_WATCH_S:-15}" \
+    PC_READY_TIMEOUT="${PC_READY_TIMEOUT:-5}" PC_LOCALIZE_S="${PC_LOCALIZE_S:-5}" \
+    PC_SSH_TIMEOUT="${PC_SSH_TIMEOUT:-10}" timeout 60 bash "$SCRIPT" start "$S" 2>&1); RC=$?
+}
+# 모든 단계가 잘 되는 로봇의 답. 시험마다 다른 답은 이보다 먼저 rule로 넣는다
+happy() {
+  rule 'start pose trusted' 0 'LOG=logs/launch_b.log\nNAV2\nPOSE\nTAIL=ok'
+  rule 'ls -t logs/launch_' 0 'logs/launch_a.log'
+  rule 'estop_required' 0 'STATE=ESTOP\nBoolean value is: True'
+  rule 'local_setup' 0 'HOME=/home/pinky'
+}
+# 첫 번째로 맞는 ssh.log 줄 번호
+lineno() { grep -nE -- "$1" "$T/ssh.log" | head -n 1 | cut -d: -f1; }
+
+t_start_all_ok() {
+  t_case t_start_all_ok
+  session 3; happy
+  run_start
+  t_rc 0 "종료 0"
+  t_eq ready "$(state session PHASE)" "PHASE=ready"
+  t_eq "WAITING=" "$(grep '^WAITING=' "$S/session.state")" "빈 WAITING"
+  t_eq camera "$(state pode3 STEP)" "STEP=camera"
+  t_eq ok "$(state pode3 RESULT)" "RESULT=ok"
+  t_eq ESTOP "$(state pode3 ROBOT_STATE)" "ROBOT_STATE"
+  t_eq /home/pinky/nav2fleet_real/bags/s20261224-120000_test "$(state pode1 BAG_PATH)" "BAG_PATH"
+  t_eq 1 "$(grep -cE '^[0-9]+$' "$S/runner.pid")" "runner.pid"
+}
+
+t_start_output_logged() {
+  t_case t_start_output_logged
+  session 1; rule '\./start\.sh pode' 0 'started (speed 0.12 m/s)'; happy
+  run_start
+  t_has 'started (speed 0.12 m/s)' "$OUT" "start.sh 출력이 표준 출력(run.log)에 남음"
+}
+
+t_start_env_values() {
+  t_case t_start_env_values
+  session 3; happy
+  run_start
+  t_has 'DISCOVERY_SERVER=192.168.2.252:11811 CLEANER=0 MPPI=0 DOCK_STUB=1 ESTOP_REQUIRED=1 PEER_ROBOTS=pode1,pode2,pode3 ./start.sh pode1 0.38 0.10 1.5708' "$(sshlog)" "start.sh 명령"
+}
+
+t_start_single_pode_no_peer() {
+  t_case t_start_single_pode_no_peer
+  session 1; happy
+  run_start
+  t_rc 0 "종료 0"
+  t_has 'ESTOP_REQUIRED=1 ./start.sh pode1 0.38' "$(sshlog)" "start.sh 명령"
+  t_lacks 'PEER_ROBOTS' "$(sshlog)" "PEER_ROBOTS 없음"
+}
+
+t_bag_before_start() {
+  t_case t_bag_before_start
+  session 1; happy
+  run_start
+  t_has 'DISCOVERY_SERVER=192.168.2.252:11811 SUPER=1 ./bag_record.sh start pode1 s20261224-120000_test' "$(sshlog)" "bag 명령"
+  local b s
+  b=$(lineno 'bag_record\.sh start'); s=$(lineno '\./start\.sh pode1')
+  t_eq 1 "$(( ${b:-999} < ${s:-0} ))" "bag이 start.sh보다 앞"
+  reset; session 1; happy; sed -i 's/_BAG=1/_BAG=0/' "$S/session.env"
+  run_start
+  t_rc 0 "끄면 종료 0"
+  t_lacks 'bag_record.sh start' "$(sshlog)" "끄면 bag 없음"
+  t_has 'pode1 STEP=bag RESULT=skip' "$OUT" "bag은 skip으로 남김"
+}
+
+t_bag_fail_stops() {
+  t_case t_bag_fail_stops
+  session 1; rule 'bag_record\.sh start' 1 'recorder did not start\nbags full'; happy
+  run_start
+  t_rc 1 "종료 1"
+  t_eq bag "$(state pode1 STEP)" "STEP=bag"
+  t_has 'bags full' "$(state pode1 MSG)" "출력 끝 줄"
+  t_lacks './start.sh pode1' "$(sshlog)" "start.sh를 부르지 않음"
+}
+
+t_start_sh_fail_stops() {
+  t_case t_start_sh_fail_stops
+  session 2; rule '\./start\.sh pode' 1 'already running (group 5); run stop.sh first'; happy
+  run_start
+  t_rc 1 "종료 1"
+  t_eq start "$(state pode1 STEP)" "STEP=start"
+  t_eq fail "$(state pode1 RESULT)" "RESULT=fail"
+  t_has 'already running' "$(state pode1 MSG)" "출력 끝 줄"
+  t_eq failed "$(state session PHASE)" "PHASE=failed"
+  t_lacks '10.0.0.2' "$(sshlog)" "다음 Pode로 가지 않음"
+}
+
+t_ready_waits_new_log() {
+  t_case t_ready_waits_new_log
+  session 1; happy
+  run_start
+  t_eq ready "$(state session PHASE)" "새 로그의 두 줄이면 준비됨"
+  t_has 'STEP=ready RESULT=ok' "$OUT" "STEP=ready ok"
+  reset; session 1
+  rule 'start pose trusted' 0 'LOG=logs/launch_a.log\nNAV2\nPOSE'; happy
+  PC_READY_TIMEOUT=0 run_start
+  t_eq ready "$(state pode1 STEP)" "옛 로그는 STEP=ready에 머묾"
+  t_eq fail "$(state pode1 RESULT)" "옛 로그의 두 줄은 READY가 아님"
+  reset; session 1
+  rule 'start pose trusted' 0 'LOG=logs/launch_b.log\nNAV2'; happy
+  PC_READY_TIMEOUT=0 run_start
+  t_eq fail "$(state pode1 RESULT)" "한 줄만 있으면 READY가 아님"
+}
+
+t_ready_timeout() {
+  t_case t_ready_timeout
+  session 2
+  rule 'start pose trusted' 0 'LOG=logs/launch_b.log\nTAIL=waiting for amcl'; happy
+  PC_READY_TIMEOUT=0 run_start
+  t_rc 1 "종료 1"
+  t_eq ready "$(state pode1 STEP)" "STEP=ready"
+  t_eq fail "$(state pode1 RESULT)" "RESULT=fail"
+  t_has '0초 안에 준비되지 않았습니다' "$(state pode1 MSG)" "안내"
+  t_has 'waiting for amcl' "$(state pode1 MSG)" "로그 끝 줄"
+  t_lacks '10.0.0.2' "$(sshlog)" "다음 Pode의 ssh 없음"
+  t_eq failed "$(state session PHASE)" "PHASE=failed"
+  t_eq pode1 "$(state session WAITING)" "WAITING=pode1"
+}
+
+t_status_estop_is_ready() {
+  t_case t_status_estop_is_ready
+  local st
+  for st in ESTOP IDLE; do
+    reset; session 1 0
+    rule 'estop_required' 0 "STATE=$st\\nBoolean value is: True"; happy
+    run_start
+    t_rc 0 "$st 종료 0"
+    t_has 'pode1 STEP=status RESULT=ok' "$OUT" "$st STEP=status RESULT=ok"
+    t_eq camera "$(state pode1 STEP)" "$st 끈 카메라는 skip으로 남김"
+    t_eq skip "$(state pode1 RESULT)" "$st RESULT=skip"
+    t_eq "$st" "$(state pode1 ROBOT_STATE)" "$st ROBOT_STATE"
+  done
+  t_has 'timeout 10 ros2 topic echo --once --field state /pode1/state' "$(sshlog)" "상태 명령"
+  t_has 'timeout 10 ros2 param get /pode1/pode_fsm estop_required' "$(sshlog)" "param 명령"
+}
+
+t_status_estop_required_false_fails() {
+  t_case t_status_estop_required_false_fails
+  session 2
+  rule 'estop_required' 0 'STATE=IDLE\nBoolean value is: False'; happy
+  run_start
+  t_rc 1 "종료 1"
+  t_eq status "$(state pode1 STEP)" "STEP=status"
+  t_eq fail "$(state pode1 RESULT)" "RESULT=fail"
+  t_has 'estop_required' "$(state pode1 MSG)" "까닭"
+  t_lacks '10.0.0.2' "$(sshlog)" "다음 Pode로 가지 않음"
+}
+
+t_status_unreadable_fails() {
+  t_case t_status_unreadable_fails
+  session 1 0
+  rule 'estop_required' 0 'STATE='; happy
+  run_start
+  t_eq fail "$(state pode1 RESULT)" "RESULT=fail"
+  t_has '읽지 못' "$(state pode1 MSG)" "까닭"
+}
+
+t_status_localizing_hint() {
+  t_case t_status_localizing_hint
+  session 1
+  rule 'estop_required' 0 'STATE=LOCALIZING\nBoolean value is: True'; happy
+  PC_LOCALIZE_S=0 run_start
+  t_rc 1 "종료 1"
+  t_eq status "$(state pode1 STEP)" "STEP=status"
+  t_eq fail "$(state pode1 RESULT)" "RESULT=fail"
+  t_has '이 Pode만 다시 시작' "$(state pode1 MSG)" "안내"
+}
+
+t_camera_cmd_and_pid() {
+  t_case t_camera_cmd_and_pid
+  session 1; happy
+  run_start
+  t_has 'setsid nohup ./camera_tx.sh 192.168.2.20 4000' "$(sshlog)" "송출 명령"
+  t_has 'echo $! > logs/camera_tx.pid' "$(sshlog)" "PID 저장"
+  reset; session 1 0; happy
+  run_start
+  t_lacks 'camera_tx' "$(sshlog)" "끄면 카메라 명령 없음"
+}
+
+t_camera_dead_continues() {
+  t_case t_camera_dead_continues
+  session 2
+  rule '10\.0\.0\.1 .*kill -0' 1 'camera_tx: hardware encoder v4l2h264enc not found'; happy
+  run_start
+  t_rc 0 "종료 0"
+  t_eq camera "$(state pode1 STEP)" "STEP=camera"
+  t_eq fail "$(state pode1 RESULT)" "RESULT=fail"
+  t_has 'v4l2h264enc not found' "$(state pode1 MSG)" "로그 끝 줄"
+  t_eq ok "$(state pode2 RESULT)" "다음 Pode로 넘어감"
+  t_eq ready "$(state session PHASE)" "PHASE=ready"
+}
+
+t_sequential_order() {
+  t_case t_sequential_order
+  session 2; happy
+  run_start
+  local a b
+  a=$(lineno '10\.0\.0\.1 .*kill -0'); b=$(lineno '10\.0\.0\.2 ')
+  t_eq 1 "$(( ${a:-999} < ${b:-0} ))" "pode2는 pode1 카메라 확인 뒤"
+  reset; session 2 0; happy
+  run_start
+  a=$(lineno '10\.0\.0\.1 .*estop_required'); b=$(lineno '10\.0\.0\.2 ')
+  t_eq 1 "$(( ${a:-999} < ${b:-0} ))" "카메라를 끄면 status 뒤"
+}
+
+t_stops_when_fleet_on() {
+  t_case t_stops_when_fleet_on
+  local how
+  for how in docker pgrep; do
+    reset; session 2; happy; : > "$T/fleet.$how"
+    run_start
+    t_rc 1 "$how: 종료 1"
+    t_has '10.0.0.1' "$(sshlog)" "$how: pode1은 시작"
+    t_lacks '10.0.0.2' "$(sshlog)" "$how: pode2에 SSH 없음"
+    t_eq failed "$(state session PHASE)" "$how: PHASE=failed"
+    t_eq pode2 "$(state session WAITING)" "$how: WAITING=pode2"
+    t_has '주행 관제가 켜져 있어 연결을 멈춤' "$(state pode2 MSG)" "$how: 안내"
+  done
+  reset; session 2; happy
+  run_start
+  t_has "inspect -f {{.State.Running}} iponic-fleet-fleet-1" "$(cat "$T/docker.log")" "컨테이너 확인 명령"
+}
+
+t_lock_busy() {
+  t_case t_lock_busy
+  session 1; happy
+  exec 8> "$S/lock"; flock -n 8
+  run_start
+  exec 8>&-
+  t_rc 3 "종료 3"
+  t_has '다른 연결 · 정지가 진행 중' "$OUT" "안내"
+  t_eq "" "$(sshlog)" "ssh 없음"
+  t_eq "" "$(cat "$S/runner.pid" 2>/dev/null)" "runner.pid를 건드리지 않음"
+}
+
+# 지켜보는 중에 스크립트를 죽이면(정지), 남은 자식이 잠금을 쥐고 있지 않아야 한다
+t_lock_free_after_kill() {
+  t_case t_lock_free_after_kill
+  session 1; happy
+  local pid child i
+  env PC_POLL_S=0 PC_CAMERA_WAIT_S=0 PC_WATCH_S=20 bash "$SCRIPT" start "$S" > /dev/null 2>&1 &
+  pid=$!
+  for i in $(seq 100); do grep -q '^PHASE=ready' "$S/session.state" 2>/dev/null && break; sleep 0.1; done
+  sleep 0.3
+  child=$(ps -o pid= --ppid "$pid" | tr -d ' ')
+  flock -n "$S/lock" true; RC=$?
+  t_rc 1 "지켜보는 동안 잠금을 쥠"
+  kill "$pid"; wait "$pid" 2>/dev/null
+  flock -n "$S/lock" true; RC=$?
+  t_rc 0 "스크립트를 죽이면 잠금이 풀림"
+  [ -z "$child" ] || kill $child 2>/dev/null
+}
+
+t_start_needs_values() {
+  t_case t_start_needs_values
+  local key
+  for key in SESSION SERVER PC_IP PODE1_X PODE1_Y PODE1_YAW PODE1_PORT; do
+    reset; session 1; sed -i "/^$key=/d" "$S/session.env"
+    run_start
+    t_rc 2 "$key 없으면 종료 2"
+    t_eq "" "$(sshlog)" "$key 없으면 ssh 없음"
+  done
+}
+
+t_duplicate_pode() {
+  t_case t_duplicate_pode
+  session 1; echo "PODES=pode1,pode1" >> "$S/session.env"
+  run_check
+  t_rc 2 "check 종료 2"
+  run_start
+  t_rc 2 "start 종료 2"
+  t_eq "" "$(sshlog)" "ssh 없음"
+}
+
+t_ssh_timeout_unknown() {
+  t_case t_ssh_timeout_unknown
+  local pat step
+  for pat in 'true$:ssh' 'local_setup:deploy' 'ode_fsm:overlap' 'bag_record\.sh start:bag' '\./start\.sh pode:start' \
+      'start pose trusted:ready' 'estop_required:status'; do
+    step=${pat##*:}; pat=${pat%:*}
+    reset; session 2; rule "$pat" 124; happy
+    run_start
+    t_rc 1 "$step: 종료 1"
+    t_eq "$step" "$(state pode1 STEP)" "$step: STEP"
+    t_eq unknown "$(state pode1 RESULT)" "$step: RESULT=unknown"
+    t_has '결과 확인 못함' "$(state pode1 MSG)" "$step: MSG"
+    t_lacks '10.0.0.2' "$(sshlog)" "$step: 다음 Pode로 가지 않음"
+  done
+  reset; session 1; rule '\./start\.sh pode' 255; happy
+  run_start
+  t_eq unknown "$(state pode1 RESULT)" "시작 중 연결이 끊기면(255) unknown"
+  reset; session 1; rule 'true$' 124
+  run_check
+  t_eq unknown "$(state pode1 RESULT)" "check도 unknown"
+  reset; session 1; rule 'true$' sleep
+  SECONDS=0
+  PC_SSH_TIMEOUT=1 run_start
+  t_eq unknown "$(state pode1 RESULT)" "답이 없으면 제한 시간 뒤 unknown"
+  t_eq 1 "$((SECONDS < 4))" "제한 시간에 끊음"
+}
+
+t_watch_marks_dead() {
+  t_case t_watch_marks_dead
+  session 1
+  rule 'ode_fsm.*> /dev/null' 1; happy
+  run_start
+  t_eq watch "$(state pode1 STEP)" "STEP=watch"
+  t_eq fail "$(state pode1 RESULT)" "RESULT=fail"
+  t_has '주행 스택이 내려감' "$(state pode1 MSG)" "안내"
+  t_eq /home/pinky "$(state pode1 HOME)" "HOME은 남음"
+  # 카메라가 시작 때는 살아 있고 지켜볼 때 죽음
+  reset; session 1
+  rule 'ode_fsm.*> /dev/null' 3; happy
+  run_start
+  t_eq watch "$(state pode1 STEP)" "카메라: STEP=watch"
+  t_has '카메라 송출이 내려감' "$(state pode1 MSG)" "카메라 안내"
+}
+
+t_watch_starts_per_pode() {
+  t_case t_watch_starts_per_pode
+  session 2
+  rule '10\.0\.0\.2 .*start pose trusted' 0 'LOG=logs/launch_b.log'; happy
+  PC_WATCH_S=0 PC_READY_TIMEOUT=1 PC_POLL_S=1 run_start
+  t_rc 1 "pode2는 준비 못 함"
+  local w r
+  w=$(lineno '10\.0\.0\.1 .*ode_fsm.*> /dev/null'); r=$(grep -nE '10\.0\.0\.2 .*start pose trusted' "$T/ssh.log" | tail -n 1 | cut -d: -f1)
+  t_eq 1 "$(( ${w:-999} < ${r:-0} ))" "pode2가 기다리는 중에 pode1을 지켜봄"
+}
+
+# 원격에서 도는 본문을 가짜 로봇 HOME에서 직접 돌려 본다
+t_remote_bodies_run() {
+  t_case t_remote_bodies_run
+  local r="$T/robot3/nav2fleet_real"
+  rm -rf -- "$T/robot3"; mkdir -p "$r/logs"
+  printf 'x Nav2 is active\ny start pose trusted\nlast line\n' > "$r/logs/launch_1.log"
+  OUT=$(bash -c 'source "$SCRIPT" && bash -c "$(remote_cmd "$1" "$(ready_probe)")"' _ "$T/robot3" 2>&1); RC=$?
+  t_rc 0 "READY 확인 종료 0"
+  t_eq "LOG=logs/launch_1.log"$'\n'"NAV2"$'\n'"POSE"$'\n'"TAIL=last line" "$OUT" "READY 확인 출력"
+  printf '#!/bin/bash\necho "args $*"\nexec sleep 3\n' > "$r/camera_tx.sh"; chmod +x "$r/camera_tx.sh"
+  OUT=$(bash -c 'source "$SCRIPT" && bash -c "$(remote_cmd "$1" "$(camera_start_cmd 1.2.3.4 4000)")" && bash -c "$(remote_cmd "$1" "$(camera_alive_cmd)")"' _ "$T/robot3" 2>&1); RC=$?
+  t_rc 0 "송출 시작 · 살아 있음 확인"
+  kill "$(cat "$r/logs/camera_tx.pid")" 2>/dev/null
+  sleep 0.2
+  OUT=$(bash -c 'source "$SCRIPT" && bash -c "$(remote_cmd "$1" "$(camera_alive_cmd)")"' _ "$T/robot3" 2>&1); RC=$?
+  t_rc 1 "죽으면 1"
+  t_has 'args 1.2.3.4 4000' "$OUT" "로그 끝 줄"
 }
 
 t_remote_cmd_syntax() {
@@ -315,6 +684,31 @@ t_check_overlap_unreadable
 t_check_camera_busy_only_when_camera_on
 t_check_all_ok
 t_check_continues_after_fail
+t_start_all_ok
+t_start_output_logged
+t_start_env_values
+t_start_single_pode_no_peer
+t_bag_before_start
+t_bag_fail_stops
+t_start_sh_fail_stops
+t_ready_waits_new_log
+t_ready_timeout
+t_status_estop_is_ready
+t_status_estop_required_false_fails
+t_status_unreadable_fails
+t_status_localizing_hint
+t_camera_cmd_and_pid
+t_camera_dead_continues
+t_sequential_order
+t_stops_when_fleet_on
+t_lock_busy
+t_lock_free_after_kill
+t_start_needs_values
+t_duplicate_pode
+t_ssh_timeout_unknown
+t_watch_marks_dead
+t_watch_starts_per_pode
+t_remote_bodies_run
 t_remote_cmd_syntax
 
 _pass=$(grep -c '^PASS ' "$T/results")
