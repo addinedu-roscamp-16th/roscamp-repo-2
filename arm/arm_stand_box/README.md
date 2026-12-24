@@ -193,6 +193,8 @@ ros2 action send_goal -f /arm_ship/stand_box fleet_interfaces/action/StandBox "{
 - 프로세스를 터미널에서 직접 돌릴 때 입력을 닫으면(Ctrl-D) 취소로 봅니다.
 - 상자가 누운 자세 하나만 주면 `STAND_FAILED`로 끝나는 것이 정상입니다.
 
+관제와 함께 실물 없이 돌려 보려면 `test/fleet_sim/README.md`(관제 통합 시험대: 진짜 노드 + 가짜 Pi · 팔 + 시나리오 대역)를 봅니다.
+
 ## 7. 결과 읽기
 
 마지막 줄 `result`의 `reason`은 액션 결과 사유이고, `code`는 자세한 원인입니다.
