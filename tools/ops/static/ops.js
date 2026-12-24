@@ -87,11 +87,6 @@ function hasSession(p) {
   return Boolean(p.session) && p.phase !== "stopped";
 }
 
-// 상태 파일을 쓰기 전(phase 없음)은 시작하는 중이라 낡은 것으로 보지 않는다
-function isStale(p) {
-  return hasSession(p) && !p.runner_alive && ["checking", "connecting", "ready"].includes(p.phase);
-}
-
 function podeRow(k) {
   const tr = document.querySelector(`tr[data-pode="${k}"]`);
   const q = (cls) => tr.querySelector(`.pode-${cls}`);
@@ -103,7 +98,8 @@ function syncPodeInputs(s) {
   const p = s.pode;
   const locked = hasSession(p);
   const saved = s.pode_saved;
-  const key = `${locked}|${JSON.stringify(saved)}|${Object.keys(p.robots)}`;
+  const homes = Object.values(p.robots).map((d) => d.home_input);
+  const key = `${locked}|${JSON.stringify(saved)}|${Object.keys(p.robots)}|${JSON.stringify(homes)}`;
   const changed = syncKeys.pode !== key;
   const first = syncKeys.pode === undefined;
   syncKeys.pode = key;
@@ -112,7 +108,8 @@ function syncPodeInputs(s) {
     if (changed) {
       const v = saved.podes[k];
       row.host.value = v.host;
-      row.home.value = locked && p.robots[k] && p.robots[k].HOME !== undefined ? p.robots[k].HOME : v.home;
+      // 상태 파일의 HOME은 로봇의 $HOME이라 쓰지 않는다. 세션에 넣은 값(비면 정규판)을 보임
+      row.home.value = locked && p.robots[k] ? p.robots[k].home_input ?? v.home : v.home;
       row.spot.value = v.spot;
       row.bag.checked = v.bag;
       row.camera.checked = v.camera;
@@ -158,7 +155,7 @@ function chips(d, saved, now) {
 function podeSummary(p, d) {
   if (!d.STEP) return "아직 시작하지 않음";
   if (d.STEP === "stop") return STOP_TEXT[d.RESULT] || "정지 결과 확인 못함";
-  if (d.ready) return `준비됨 (${d.HOME ? "시험판" : "정규판"})`;
+  if (d.ready) return `준비됨 (${d.home_input ? "시험판" : "정규판"})`;
   if (d.RESULT === "fail") return "멈춤";
   if (d.RESULT === "unknown") return "결과 확인 못함";
   return p.phase === "failed" ? "멈춤" : "기다리는 중";
@@ -191,12 +188,12 @@ function renderPode(s) {
   syncPodeInputs(s);
   const session = hasSession(p);
   const names = Object.keys(p.robots);
-  const stale = isStale(p);
+  const stale = Boolean(p.stale);   // 서버가 판단
   const failed = session && (p.phase === "failed" || Object.values(p.robots).some((d) => d.RESULT === "fail"));
   const ready = session && names.length && names.every((k) => p.robots[k].ready);
   $("#card-pode").className = "card wide " + (!session ? "off" : failed || stale ? "bad" : ready ? "on" : "mid");
   $("#pode-session").textContent = session
-    ? `세션 ${p.session} · ${p.phase ? PHASE[p.phase] || p.phase : "시작하는 중"}` : "세션 없음";
+    ? `세션 ${p.session} · ${p.phase ? PHASE[p.phase] || p.phase : stale ? "상태 모름" : "시작하는 중"}` : "세션 없음";
   $("#pode-stale").hidden = !stale;
   $("#consent-stale").hidden = !stale;
   $("#pode-status").replaceChildren(...(session ? names.map((k) => podeLine(s, k, p.robots[k])) : []));

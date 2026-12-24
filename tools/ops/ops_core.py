@@ -176,6 +176,7 @@ class PodeState:
     # (pode, <podeN>.state의 키와 값). 세션이 고른 Pode는 상태 파일이 아직 없어도 빈 dict로 넣어야
     # 주행 관제를 켤 때 '준비 안 된 Pode'로 센다
     robots: tuple[tuple[str, dict], ...]
+    created: float | None = None   # session.env를 쓴 시각
 
 
 _NO_PODE_STATE = PodeState(None, None, False, None, ())
@@ -724,6 +725,18 @@ def _plain(value: object) -> object:
     return value
 
 
+STARTING_LIMIT_S = 60   # 연결 스크립트가 첫 phase를 쓰기까지 기다려 주는 시간
+
+
+def _pode_stale(p: PodeState, now: float) -> bool:
+    """스크립트가 죽었는데 세션이 남아 상태가 낡았을 수 있는가(설계 5-3)."""
+    if not _has_session(p) or p.runner_alive:
+        return False
+    if p.phase is None:
+        return p.created is not None and now - p.created > STARTING_LIMIT_S
+    return p.phase in ("checking", "connecting", "ready")
+
+
 def state_json(s: OpsState) -> dict:
     """화면에 보내는 상태(JSON으로 바꿀 수 있는 값만)."""
     return {
@@ -734,7 +747,8 @@ def state_json(s: OpsState) -> dict:
         "ds": {"addr": s.ds_addr, "ok": s.ds_ok, "locked": s.ds_locked},
         "pode": {"session": s.pode.session, "phase": s.pode.phase,
                  "runner_alive": s.pode.runner_alive, "waiting": s.pode.waiting,
-                 "robots": {k: {**d, "ready": _robot_ready(s.pode, d)} for k, d in s.pode.robots}},
+                 "robots": {k: {**d, "ready": _robot_ready(s.pode, d)} for k, d in s.pode.robots},
+                 "stale": _pode_stale(s.pode, s.read_at)},
         "read_at": s.read_at,
     }
 

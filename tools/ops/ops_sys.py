@@ -594,11 +594,22 @@ class OpsProbe:
         except OSError:
             pid = ""
         # 아직 상태 파일이 없는 Pode도 빈 dict로 넣어야 '준비 안 된 Pode'로 센다
-        robots = tuple((k, _kv(folder / f"{k}.state")) for k in _session_podes(folder))
-        return PodeState(_kv(folder / "session.env").get("SESSION") or folder.name,
+        inputs = _kv(folder / "session.env")
+        robots = []
+        for k in _session_podes(folder):
+            d = _kv(folder / f"{k}.state")
+            # 상태 파일의 HOME은 로봇의 $HOME. 정규판 · 시험판은 넣은 값(비면 정규판)으로 가린다
+            if f"{k.upper()}_HOME" in inputs:
+                d["home_input"] = inputs[f"{k.upper()}_HOME"]
+            robots.append((k, d))
+        try:
+            created = (folder / "session.env").stat().st_mtime
+        except OSError:
+            created = None
+        return PodeState(inputs.get("SESSION") or folder.name,
                          state.get("PHASE") or None,
                          pid.isdigit() and (self.proc_root / pid).is_dir(),
-                         state.get("WAITING") or None, robots)
+                         state.get("WAITING") or None, tuple(robots), created)
 
     def pode_rows(self, folder: Path) -> list[dict]:
         """세션의 Pode마다 {"pode": 이름, <podeN>.state의 키와 값}. 정지 이력에 쓴다."""

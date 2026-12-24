@@ -1081,4 +1081,4 @@ def test_state_json_pode():
     rec = state_json(pst((("pode1", READY),), phase="ready"))["pode"]
     json.loads(json.dumps(rec))
     assert rec == {"session": "s20261224-153012", "phase": "ready", "runner_alive": True, "waiting": None,
-                   "robots": {"pode1": {**READY, "ready": True}}}
+                   "robots": {"pode1": {**READY, "ready": True}}, "stale": False}

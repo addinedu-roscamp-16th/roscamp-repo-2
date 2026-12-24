@@ -3,6 +3,7 @@
 계획: docs/superpowers/plans/2026-12-22-ops-screen.md Task 5
 """
 import json
+import os
 import subprocess
 import time
 from dataclasses import replace
@@ -1056,6 +1057,25 @@ def test_read_pode_ignores_partial(tmp_path):
     s = p.read_pode()
     assert s.phase == "connecting"
     assert s.robots == (("pode1", {"STEP": "ssh"}), ("pode2", {}))
+
+
+@pytest.mark.parametrize("entered", ["", "/home/pinky/ifp_it1218"])
+def test_read_pode_keeps_entered_home_apart_from_robot_home(tmp_path, entered):
+    """상태 파일의 HOME은 로봇의 $HOME이라 판(정규 · 시험)은 세션에 넣은 값으로 본다."""
+    p, _, _ = make_pode(tmp_path)
+    folder = session(p, {"pode1": "STEP=ssh\nHOME=/home/pinky\n"})
+    with open(folder / "session.env", "a", encoding="utf-8") as f:
+        f.write(f"PODE1_HOME={entered}\nPODE2_HOME={entered}\n")
+    robots = dict(p.read_pode().robots)
+    assert robots["pode1"] == {"STEP": "ssh", "HOME": "/home/pinky", "home_input": entered}
+    assert robots["pode2"] == {"home_input": entered}   # 상태 파일이 아직 없어도
+
+
+def test_read_pode_created_is_session_env_time(tmp_path):
+    p, _, _ = make_pode(tmp_path)
+    folder = session(p, phase=None)
+    os.utime(folder / "session.env", (1000.0, 1000.0))
+    assert p.read_pode().created == 1000.0
 
 
 def test_camera_ports(tmp_path):

@@ -512,7 +512,7 @@ def test_state_has_pode(hist):
     p = FakeProbe()
     body = client(p, hist).get("/api/state").json()
     assert body["pode"] == {"session": None, "phase": None, "runner_alive": False, "waiting": None,
-                            "robots": {}}
+                            "robots": {}, "stale": False}
     assert body["pode_saved"] == p.saved and body["camera_ports"] == {"pode1": 4000}
     assert body["pc_ip_default"] is None and p.ip_calls == []
 
@@ -524,6 +524,22 @@ def test_state_pc_ip_default_from_saved_or_typed_host(hist):
     p.saved["podes"]["pode2"]["host"] = "pinky@192.168.2.12"
     assert c.get("/api/state").json()["pc_ip_default"] == "192.168.2.20"
     assert p.ip_calls == ["192.168.2.13", "192.168.2.12"]
+
+
+@pytest.mark.parametrize("phase, alive, age, stale", [
+    (None, False, 61, True),     # phase를 쓰기 전에 죽은 스크립트
+    (None, False, 60, False),    # 방금 띄움: 시작하는 중
+    (None, True, 600, False),
+    ("connecting", False, 1, True),
+    ("ready", False, 1, True),
+    ("failed", False, 600, False),
+    ("connecting", True, 600, False)])
+def test_state_pode_stale(hist, phase, alive, age, stale):
+    p = FakeProbe()
+    p.s = OpsState(p.s.db, p.s.bridge, p.s.fleet, DS, True, 1000.0, central=p.s.central,
+                   estop_port_busy=False,
+                   pode=PodeState(SESSION, phase, alive, None, (("pode1", {}),), created=1000.0 - age))
+    assert client(p, hist).get("/api/state").json()["pode"]["stale"] is stale
 
 
 def test_api_video(hist):
