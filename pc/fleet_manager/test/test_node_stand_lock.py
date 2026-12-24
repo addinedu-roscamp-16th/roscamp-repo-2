@@ -295,6 +295,29 @@ def test_rl_a_stand_node_restart_relocks_but_a_fake_arm_restart_does_not(rl):
     assert wait_for(lambda: not released(rl))
 
 
+# ---- 관리자 화면의 출고 팔 줄: 락 판단과 같은 원천 (G-6) ----
+def _row(fms):
+    return next(r for r in fms._arm_rows() if r[0] == ARM)
+
+
+def test_normal_arm_row_follows_the_arm_state(normal):
+    _, msg, fresh, *_ = _row(normal.fms)
+    assert fresh and msg.boot_id == "fake1"
+
+
+def test_rl_arm_row_follows_stand_state(rl):
+    rl.stand_state = ArmState.STATE_PICKING
+    assert wait_for(lambda: _row(rl.fms)[1].state == ArmState.STATE_PICKING)
+    assert _row(rl.fms)[1].boot_id == "stand1" and _row(rl.fms)[2]
+
+
+def test_rl_arm_row_goes_stale_with_stand_state(rl):
+    rl.stand = False
+    time.sleep(STAND_STALE_S + 0.3)
+    assert time.monotonic() - rl.fms._arm_states[ARM][1] < 0.5   # 가짜 팔 상태는 살아 있음
+    assert _row(rl.fms)[2] is False
+
+
 # ---- RL 운영: 관제 재시작 ----
 def test_rl_restart_picks_up_a_lock_left_off_by_the_old_fleet():
     parts = _graph(True, lambda arm: setattr(arm, "stand_lock", False))

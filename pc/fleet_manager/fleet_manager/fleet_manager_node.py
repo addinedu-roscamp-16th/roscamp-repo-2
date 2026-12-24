@@ -868,8 +868,14 @@ class FleetManagerNode(Node):
     def _arm_rows(self) -> list:
         rows = []
         for arm in self.contract.placeholders.get("arm", []):
-            msg, at = self._arm_states.get(arm, (None, None))
-            fresh = at is not None and time.monotonic() - at <= self.core.params.comm_timeout_s
+            # 판단(_fresh_lock_state)과 표시를 같은 원천으로(G-6, 12-24)
+            if arm in self._stand_arms:
+                msg, at = self._stand_state or (None, None)
+                limit = STAND_STALE_S
+            else:
+                msg, at = self._arm_states.get(arm, (None, None))
+                limit = self.core.params.comm_timeout_s
+            fresh = at is not None and time.monotonic() - at <= limit
             rows.append((arm, msg, fresh, *self.core.arm_task(arm)))
         return rows
 
