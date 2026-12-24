@@ -1,13 +1,13 @@
 # 로그 서버 연결 · comm_log 사용 안내
 
-- **판:** v0.3 (2026-12-14)
+- **판:** v0.4 (2026-12-22)
 - **상태:** 초안 · 검토 중
 - **쓰는 사람:**
   - 자기 노드에 `comm_log`를 붙이거나 그 PR을 리뷰하는 사람(fleet 담당 포함)
   - 기록 파일을 확인 · 분석하는 사람
   - 로그 서버(받는 서비스)를 맡는 주문·운영 관제 담당. 받는 서비스 · 보내는 도구는 `pc/log_ingest`에 있습니다(설치 · 실행은 [`pc/log_ingest/README.md`](../pc/log_ingest/README.md))
 - **코드가 있는 브랜치:** 모두 팀 `dev`에 있습니다(12-14 확인). `comm_log` 라이브러리와 브리지 · central에 붙인 코드는 #57 `7181a00`(12-10), 이 문서와 로그 DB · 기록 노드 · 받는 서비스 · 보내는 도구(`design/logdb`, `pc/log_recorder`, `pc/log_ingest`)는 #59 `ab63030`(12-10)으로 들어갔습니다. v0.2까지는 두 브랜치에 나뉘어 있어 경로만 적은 곳이 있었습니다.
-- **12-14 상태:** 12-14 Gazebo 보충 시험(T-06)에서 관제 PC의 토픽 기록과 브리지 통신 기록이 로그 DB에 쌓였습니다(`reports/스프린트_6회차/연동_테스트_보고서.md`). fleet `Report*` 줄은 아직 코드에 없고 7회차로 넘겼습니다(TT-103). 0-1 · 0-2의 "지금(12-12 전)"은 12-10 기준 기록입니다.
+- **12-14 상태:** 12-14 Gazebo 보충 시험(T-06)에서 관제 PC의 토픽 기록과 브리지 통신 기록이 로그 DB에 쌓였습니다(`reports/스프린트_6회차/연동_테스트_보고서.md`). fleet `Report*` 줄은 8회차 TT-103으로 코드에 넣었습니다(12-22, 1-7). 0-1 · 0-2의 "지금(12-12 전)"은 12-10 기준 기록입니다.
 - **원칙:** 설계안의 스케치와 코드가 다르면 코드가 맞습니다. 줄 번호는 바뀌기 쉬워 함수 · 파일 이름으로 적습니다. 근거 문서는 6-1에 모았습니다.
 - **상태 표시:**
 
@@ -62,7 +62,7 @@ fleet PC의 키 쌍은 **12-12 시험 뒤에** 만듭니다. 만드는 법은 `p
 | 브리지에 붙임(`submit_trip` · 관리 명령 · `set_run_mode`) | 있음(코드) | `pc/service_bridge/service_bridge/ros/{dispatcher,command_sender,run_mode_sender}.py` | 지금 |
 | central에 붙임(`list_board_trips`) | 있음(코드) | `pc/central/central/central_node.py` | 지금 |
 | jsonl 기록(노드마다 실행마다 새 파일) | 있음(코드) | 기본 `~/iponic_logs/comm/` | 지금 |
-| fleet `Report*` 줄(`hello` · `report_trip` · `report_order` · `report_command`) | 아직 코드에 없음. 넣기로 정함(F-23 · CL-05, 12-09) | `pc/fleet_manager/fleet_manager/fleet_manager_node.py` `_flush_reports`. 주문·운영 관제 담당이 작은 PR로 넣고 fleet 담당이 리뷰 | 12-11 병합 순서의 끝 |
+| fleet `Report*` 줄(`hello` · `report_trip` · `report_order` · `report_command` · `report_event`) | 있음(코드, TT-103 12-22). 다섯 종류 모두(사용자 결정 12-22) | `pc/fleet_manager/fleet_manager/fleet_manager_node.py` `_flush_reports` · `_drop_reports`, `report_queue.py` `COMM_NAMES` · `comm_ref` (1-7) | 8회차 PR, fleet 담당 리뷰 |
 | fleet → 로봇 관리 명령 · `set_mode` 줄 | 12-12 필수에서 뺌(CL-03, 정함 12-08). RQ-F8이 끝났을 때만 붙임 | `fleet_manager_node.py`, `robot_calls.py` | 시험 뒤 |
 | 로그 DB · 기록 노드(`log_recorder`, 토픽 기록) | 있음(코드). `comm_log`와는 별개 | `design/logdb/`, `pc/log_recorder/` | 지금 |
 | 로그 서버 연결 방식 HTTP + JWT | 정함(CL-12, 12-09) | 설계안 3-7, 이 문서 3장 | |
@@ -263,57 +263,34 @@ def _abandon(self) -> None:                                   # 한도를 넘겨
 
 같은 모양이 `command_sender.py`(관리 명령, `ref=item.request_id`) · `run_mode_sender.py`(`set_run_mode`) · `central_node.py`(`list_board_trips`)에도 있습니다.
 
-**fleet `Report*`에 붙이기.** 상태: **아직 코드에 없음.** 정함(F-23, 12-09):
-1. 주문·운영 관제 담당이 `comm_log` PR(12-10) 위에서 브랜치를 따 작은 PR로 넣고, fleet 담당이 리뷰합니다.
-2. 병합은 fleet 담당의 RQ-F2 · F8 PR 뒤, 12-11 병합 순서의 끝입니다.
-3. `fleet_manager`는 이미 `fleet_core`에 의존합니다(`package.xml`). 그래서 fleet PC는 병합된 `dev`를 받아 평소처럼 빌드하면 됩니다. 따로 설치할 것은 없습니다.
-4. 12-12 시험에 fleet 줄이 못 실리면 브리지가 받는 쪽 기록으로 대신하기로 했습니다(F-23). 그 받는 쪽 기록(`side=server`, CL-10)은 제안이고 지금 코드에 없습니다.
-
-붙일 자리는 `fleet_manager_node.py` `_flush_reports`의 세 곳입니다: 한도를 넘긴 요청을 `remove_pending_request`로 버리는 자리, `ready` 딕셔너리를 만드는 `service_is_ready()` 자리, `call_async` 자리. 자리별 값은 fleet 개발 요청 AI용 RQ-F9의 자리 표를 따릅니다.
+**fleet `Report*`에 붙이기.** 상태: **있음(코드, TT-103 8회차).** 보고 다섯 종류(`HELLO` · `TRIP` · `ORDER` · `COMMAND` · `EVENT`)를 모두 기록합니다(사용자 결정 12-22). 붙인 자리는 `fleet_manager_node.py`의 `_flush_reports`와 `_drop_reports`, 이름 · `ref` 도우미는 `report_queue.py`의 `COMM_NAMES` · `comm_ref`입니다.
 
 | 종류 | `name` | `target` | `ref` | `limit_ms` |
 |---|---|---|---|---|
-| `HELLO` | `hello` | 노드 이름(RQ-F9 표 그대로. 어떤 값인지는 PR에서 확정) | `""` | 3000 |
+| `HELLO` | `hello` | `""` | fleet boot_id(`_fleet_boot_id`, 리셋마다 바뀜) | 3000 |
 | `TRIP` | `report_trip` | `""` | `f"{trip_id}#{report_epoch}.{report_n}"` | 3000 |
 | `ORDER` | `report_order` | `""` | `order_id` | 3000 |
 | `COMMAND` | `report_command` | `""` | `request_id` | 3000 |
+| `EVENT` | `report_event` | `""` | `event_id` | 3000 |
 
-- 3000 ms는 `ReportQueue`가 쓰는 응답 한도 `REPORT_REPLY_LIMIT_S`(3.0초, `fleet_core/common/params.py`)와 같은 값입니다. 코드에서는 이 상수로 넘기면 어긋나지 않습니다.
-- `ref`는 `Send.key`(대기열 안 번호)가 아니라 `send.payload`에서 꺼냅니다. payload는 종류마다 다릅니다: `HELLO`는 boot_id 문자열, `TRIP`은 `TripReport`(`trip_id` · `epoch` · `n`, 이것이 `ReportTrip`의 `report_epoch` · `report_n`), `ORDER`는 `ReportOrderCmd`(`order_id`), `COMMAND`는 `CommandReport`(`request_id`). `ReportTrip`에는 `request_id` 칸이 없습니다.
+- 3000 ms는 `ReportQueue`가 쓰는 응답 한도 `REPORT_REPLY_LIMIT_S`(3.0초, `fleet_core/common/params.py`)와 같은 값입니다. 코드는 이 상수에서 `_COMM_LIMIT_MS`를 만들어 넘깁니다.
+- `ref`는 `Send.key`(대기열 안 번호)가 아니라 `send.payload`에서 꺼냅니다(`comm_ref(kind, payload)`). payload는 종류마다 다릅니다: `HELLO`는 boot_id 문자열, `TRIP`은 `TripReport`(`trip_id` · `epoch` · `n`, 이것이 `ReportTrip`의 `report_epoch` · `report_n`), `ORDER`는 `ReportOrderCmd`(`order_id`), `COMMAND`는 `CommandReport`(`request_id`), `EVENT`는 `EventReport`(`event_id`). 모르는 종류는 `KeyError`입니다(빈 `ref`를 조용히 쓰지 않음).
+- `TRIP`의 `ref`에 `report_epoch` · `report_n`을 붙이는 까닭: 한 운반 건의 보고(ASSIGNED · FILLING ...)는 서로 다른 요청입니다. `trip_id`만 쓰면 다음 보고가 앞 보고의 다시 보냄처럼 `attempt`가 이어지고, 브리지가 받은 보고 줄과 맞춰 볼 수 없습니다.
+- `HELLO`의 `ref`에 boot_id를 넣는 까닭(v0.4에서 정함, 전에는 `target` 노드 이름 · `ref` 빈 값 안): 파일 이름의 boot_id는 프로세스마다 하나라 fleet 리셋(모드 전환 등)을 가리지 못합니다. 리셋마다 바뀌는 `_fleet_boot_id`를 `hello` 줄에 남겨 재시작을 따라갑니다. 받는 쪽은 브리지 하나뿐이라 `target`은 비웁니다.
 - 다시 보낼 때 대기열은 같은 payload를 보내므로 `ref`가 시도마다 같고, `attempt`가 이어서 세어집니다.
-
-붙인 모양의 **예**입니다. 제안 모양이고 PR에서 확정합니다. `HELLO_TARGET`은 PR에서 정할 자리입니다.
+- 버리는 줄: 한도를 넘긴 요청은 `TIMEOUT`, 모드 전환 등으로 대기열을 다시 시작하며 버린 요청은 `RESYNC`(`_drop_reports(keys, result)`가 `dropped` 뒤 `remove_pending_request`).
 
 ```python
-# 모듈 수준: 종류 → contract 키. 네 종류 모두
-_NAME = {HELLO: "hello", TRIP: "report_trip", ORDER: "report_order", COMMAND: "report_command"}
-
-def _report_ref(send) -> str:
-    p = send.payload
-    if send.kind == TRIP:
-        return f"{p.trip_id}#{p.epoch}.{p.n}"
-    if send.kind == ORDER:
-        return p.order_id
-    if send.kind == COMMAND:
-        return p.request_id
-    return ""                                  # HELLO
-
-# 생성자: self._fleet_boot_id를 만든 뒤 한 번
-self._comm = CommLog(self, mode=lambda: self._mode_sync.system_mode or "UNKNOWN",
-                     boot_id=self._fleet_boot_id)
+# 생성자: ReportQueue보다 먼저
+self._comm = CommLog(self, mode=lambda: self._mode_sync.system_mode or "UNKNOWN")
 
 # _flush_reports 안
-#  1) 한도를 넘겨 버리는 자리: remove_pending_request 바로 뒤
-self._report_clients[kind].remove_pending_request(future)
-self._comm.dropped(future, "TIMEOUT")
-#  2) service_is_ready 자리
-ready = {kind: self._comm.ready(client, _NAME[kind])
+self._drop_reports(self._reports.expire(now), "TIMEOUT")
+ready = {kind: self._comm.ready(client, COMM_NAMES[kind])
          for kind, client in self._report_clients.items()}
-#  3) call_async 바로 뒤
-future = self._report_clients[send.kind].call_async(_REQUEST[send.kind](send.payload))
-self._comm.sent(future, _NAME[send.kind],
-                target=HELLO_TARGET if send.kind == HELLO else "",
-                ref=_report_ref(send), limit_ms=int(REPORT_REPLY_LIMIT_S * 1000))
+#   call_async → _pending 등록 → add_done_callback 뒤
+self._comm.sent(future, COMM_NAMES[send.kind], ref=comm_ref(send.kind, send.payload),
+                limit_ms=_COMM_LIMIT_MS)
 
 # destroy_node: 1-5의 모양으로 self._comm.close()
 ```
@@ -326,9 +303,9 @@ self._comm.sent(future, _NAME[send.kind],
 - [ ] 생성자에서 `CommLog`를 한 번 만들고, `mode`가 받기 전 `"UNKNOWN"`을 돌려준다(1-1)
 - [ ] `destroy_node`에서 `close()`를 부른다(1-5)
 - [ ] `service_is_ready()` 자리를 `ready()`로 바꿨고, 종류마다 `name`이 다르다(1-4)
-- [ ] `_NAME`에 네 종류가 모두 있다. 빠지면 `_NAME[kind]`에서 `KeyError`가 나 fleet 노드가 멈춘다
-- [ ] `sent`는 `call_async` 바로 뒤이고, `ref`는 위 표대로 시도마다 같다(1-2)
-- [ ] 버리는 자리마다 `remove_pending_request` 바로 뒤에 `dropped`가 있다. 빠지면 `LOST`가 남는다(1-3 · 1-5)
+- [ ] `COMM_NAMES`에 다섯 종류가 모두 있다. 빠지면 `KeyError`가 나 fleet 노드가 멈춘다
+- [ ] `sent`는 `call_async`가 성공한 뒤이고, `ref`는 위 표대로 시도마다 같다(1-2)
+- [ ] 버리는 자리마다 `remove_pending_request`와 함께 `dropped`가 있다. 빠지면 `LOST`가 남는다(1-3 · 1-5)
 - [ ] `limit_ms`는 실제 쓰는 한도다. 0이면 `LOST` 기한이 120초로만 정해지고 분석에서 TIMEOUT 줄을 가르기 어렵다
 - [ ] 가짜 노드 시험은 `NULL_COMM_LOG`, 노드 전체를 띄우는 시험은 `DEFAULT_DIR`을 임시 폴더로(1-5)
 
@@ -781,6 +758,7 @@ PyJWT로 서명 · 확인하는 예는 부록 A에 있습니다(받는 서비스
 | 2026-12-09 | v0.1 | 첫 판(작성자 4명 · 검토자 2명 검토 반영) |
 | 2026-12-10 | v0.2 | 로그 서버 있음(`pc/log_ingest`): 요청 경로 · 포트 8090 · 응답 · 오류 코드, `ts` 지난 15일, fleet 보내기 12-27 전, 줄 기준 고르기, 12-12는 관제 PC 기록만 실제로 보냄(3-6 · 0-1 · 0-2 고침) |
 | 2026-12-14 | v0.3 | 코드 위치를 `dev`로(#57 `7181a00` · #59 `ab63030`): 머리 "코드가 있는 브랜치", 12-14 상태 줄(T-06 성공, `Report*` 줄 TT-103 7회차), 번호 표 설계안 v0.8, 0-2 위치 칸, 1-7 · 2-4 위치, 6-1 근거 문서 위치 · 판. 동작 설명은 바꾸지 않음 |
+| 2026-12-22 | v0.4 | 1-7 fleet `Report*`를 코드에 맞춤(TT-103): 다섯 종류(`EVENT` 더함), `HELLO`는 `target` 빈 값 · `ref` fleet boot_id로 정함, `TRIP` `ref`는 그대로 `trip_id#report_epoch.report_n`, 버림 `RESYNC`, 예시 코드 · 점검표를 실제 이름(`COMM_NAMES` · `comm_ref` · `_drop_reports`)으로 |
 
 ---
 

@@ -33,4 +33,5 @@ def test_the_first_line_holds_the_robots_the_params_and_the_map_text(zone_layer)
     written = []
     core.record_to(written.append)
     assert json.loads(written[0]) == {"recorded": True, "robots": ROBOTS,
-                                      "params": asdict(params), "map": "nodes: {}\n"}
+                                      "params": json.loads(json.dumps(asdict(params))),
+                                      "map": "nodes: {}\n"}

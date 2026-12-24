@@ -12,11 +12,12 @@ import pytest
 rclpy = pytest.importorskip("rclpy")
 pytest.importorskip("fleet_interfaces")
 
+from fleet_core.common.comm_log import NULL_COMM_LOG, CommLog  # noqa: E402
 from fleet_core.common.commands import ReportOrderCmd, ReportTripCmd  # noqa: E402
 from fleet_interfaces.srv import Hello, ReportCommand, ReportOrder, ReportTrip  # noqa: E402
 from fleet_manager.fleet_manager_node import FleetManagerNode  # noqa: E402
 from fleet_manager.open_trips import ListAsk, ListCaller  # noqa: E402
-from fleet_manager.report_queue import COMMAND, HELLO, ORDER, TRIP, ReportQueue  # noqa: E402
+from fleet_manager.report_queue import COMMAND, EVENT, HELLO, ORDER, TRIP, ReportQueue  # noqa: E402
 from rclpy.task import Future  # noqa: E402
 
 
@@ -41,7 +42,7 @@ class _ReportClient:
         self.removed.append(future)
 
 
-def report_node(limit=4):
+def report_node(limit=4, comm=None):
     events = []
     infos = []
     warnings = []
@@ -50,7 +51,8 @@ def report_node(limit=4):
     node = SimpleNamespace(
         _reports=ReportQueue("boot-1", 1.0, 10.0, 3.0, limit, rand=lambda: 0.5),
         _report_clients={HELLO: _ReportClient(), TRIP: _ReportClient(), ORDER: _ReportClient(),
-                         COMMAND: _ReportClient()},
+                         COMMAND: _ReportClient(), EVENT: _ReportClient()},
+        _comm=comm if comm is not None else NULL_COMM_LOG,
         _pending={}, _not_ready_logged=set(), command_reports=deque(), infos=infos,
         _open_trips=ListCaller(1.0, 10.0, 3.0, rand=lambda: 0.5),
         _fleet_boot_id="boot-1", warnings=warnings, applied=applied,
@@ -60,7 +62,52 @@ def report_node(limit=4):
         _dispatch=lambda command, now: events.append(command.code), events=events,
         _post=lambda handler, *args: handler(*args))  # 받은 편지함을 바로 비운 것과 같다
     node._report_answered = partial(FleetManagerNode._report_answered, node)
+    node._drop_reports = partial(FleetManagerNode._drop_reports, node)
     return node
+
+
+class _FakeLogger:
+    def __init__(self, sink):
+        self._sink = sink
+
+    def warning(self, msg):
+        self._sink.append(msg)
+
+
+class _FakeNode:
+    """CommLog가 읽는 만큼만 흉내 낸 노드 (test_comm_log.py 모양)."""
+
+    def __init__(self, params=None):
+        self.params = dict(params or {})
+        self.warnings = []
+
+    def get_name(self):
+        return "fleet_manager"
+
+    def get_logger(self):
+        return _FakeLogger(self.warnings)
+
+    def has_parameter(self, n):
+        return n in self.params
+
+    def declare_parameter(self, n, default):
+        self.params[n] = default
+
+    def get_parameter(self, n):
+        return SimpleNamespace(value=self.params[n])
+
+
+def comm_lines(node_params=None):
+    """sink에 줄을 모으는 실제 CommLog. 반환 (log, lines)."""
+    lines = []
+    log = CommLog(_FakeNode(node_params), mode=lambda: "NORMAL", boot_id="b", sink=lines,
+                  thread=False)
+    return log, lines
+
+
+class _BrokenClient(_ReportClient):
+    def call_async(self, request):
+        raise RuntimeError("rcl error")
 
 
 def answer(future, response):
@@ -90,7 +137,7 @@ def test_assigned_goes_to_the_bridge_after_hello():
     node = report_node()
     FleetManagerNode._dispatch(node, ReportTripCmd("T-1", "pode1", "ASSIGNED", {}, {}), 0.0)
     FleetManagerNode._flush_reports(node, 0.0)
-    assert [len(c.sent) for c in node._report_clients.values()] == [1, 0, 0, 0]   # hello만
+    assert [len(c.sent) for c in node._report_clients.values()] == [1, 0, 0, 0, 0]   # hello만
     answer(node._report_clients[HELLO].sent[0], Hello.Response(accepted=True, epoch=7))
     FleetManagerNode._flush_reports(node, 0.1)
     [req] = node._report_clients[TRIP].requests
@@ -111,7 +158,7 @@ def test_shipped_reaches_central_after_the_bridge_accepts():
     assert (req.order_id, req.status) == ("O-001", "SHIPPED")
     answer(node._report_clients[ORDER].sent[0], ReportOrder.Response(accepted=True))
     FleetManagerNode._flush_reports(node, 5.0)
-    assert [len(c.sent) for c in node._report_clients.values()] == [1, 1, 1, 0]
+    assert [len(c.sent) for c in node._report_clients.values()] == [1, 1, 1, 0, 0]
     assert node.events == [] and node._pending == {}
 
 
@@ -291,7 +338,7 @@ def test_command_result_without_request_id_is_kept_locally_only():
 # ---- 사건 알림 ReportEvent (C-09a) ----
 from fleet_core.common.commands import EventOut  # noqa: E402
 from fleet_interfaces.srv import ReportEvent  # noqa: E402
-from fleet_manager.report_queue import EVENT  # noqa: E402
+from fleet_manager.report_queue import CommandReport, EventReport  # noqa: E402
 
 
 def event_node():
@@ -376,3 +423,92 @@ def test_a_send_error_fails_only_that_request():
         k for k, (kind, _) in node._pending.items() if kind == TRIP}
     FleetManagerNode._flush_reports(node, 1.5)
     assert len(client.requests) == 1
+
+
+# ---- 통신 기록 줄 (TT-103) ----
+def test_each_kind_writes_answer():
+    log, lines = comm_lines()
+    node = report_node(comm=log)
+    hello(node)
+    node._reports.add(ReportTripCmd("T-1", "pode1", "ASSIGNED", {}, {}))
+    node._reports.add(shipped("O-1"))
+    node._reports.add_command(CommandReport("r-1", "force_partial", "T-1", "ACCEPTED", "", "", 0.0))
+    node._reports.add_event(EventReport("e-1", "WARN", "COMM_LOST", "x", "pode1", "", "", 0.0))
+    FleetManagerNode._flush_reports(node, 0.1)
+    for future in node._report_clients[TRIP].sent:   # T-1과 O-1(주문 보고는 ReportTrip이 먼저)
+        answer(future, ReportTrip.Response(accepted=True))
+    answer(node._report_clients[COMMAND].sent[0], ReportCommand.Response(accepted=True))
+    answer(node._report_clients[EVENT].sent[0], ReportEvent.Response(accepted=True))
+    FleetManagerNode._flush_reports(node, 0.2)
+    answer(node._report_clients[ORDER].sent[0], ReportOrder.Response(accepted=True))
+    srv = [ln for ln in lines if ln.get("kind") == "srv"]
+    assert sorted((ln["name"], ln["ref"], ln["phase"], ln["result"]) for ln in srv
+                  if ln["phase"] == "answer") == sorted([
+        ("hello", "boot-1", "answer", "OK"), ("report_trip", "T-1#7.1", "answer", "OK"),
+        ("report_trip", "O-1#7.2", "answer", "OK"),   # ref = trip_id#report_epoch.report_n
+        ("report_order", "O-1", "answer", "OK"), ("report_command", "r-1", "answer", "OK"),
+        ("report_event", "e-1", "answer", "OK")])
+    assert all(ln["limit_ms"] == 3000 and ln["target"] == "" for ln in srv)
+
+
+def test_timeout_writes_drop_and_removes():
+    log, lines = comm_lines()
+    node = report_node(comm=log)
+    FleetManagerNode._flush_reports(node, 0.0)
+    future = node._report_clients[HELLO].sent[0]
+    FleetManagerNode._flush_reports(node, 3.0)
+    assert [(ln["name"], ln["phase"], ln["result"]) for ln in lines if ln.get("phase") == "drop"] == [
+        ("hello", "drop", "TIMEOUT")]
+    assert node._report_clients[HELLO].removed[:1] == [future]
+
+
+def test_late_answer_after_timeout_adds_no_line():
+    log, lines = comm_lines()
+    node = report_node(comm=log)
+    FleetManagerNode._flush_reports(node, 0.0)
+    future = node._report_clients[HELLO].sent[0]
+    FleetManagerNode._flush_reports(node, 3.0)
+    count = len(lines)
+    answer(future, Hello.Response(accepted=True, epoch=7))
+    assert len(lines) == count
+
+
+def test_not_ready_writes_one_line():
+    log, lines = comm_lines()
+    node = report_node(comm=log)
+    node._report_clients[HELLO].service_is_ready = lambda: False
+    FleetManagerNode._flush_reports(node, 0.0)
+    FleetManagerNode._flush_reports(node, 1.0)
+    ready = [ln for ln in lines if ln.get("phase") == "ready"]
+    assert [(ln["name"], ln["result"]) for ln in ready] == [("hello", "NOT_READY")]
+    assert node._report_clients[HELLO].sent == []
+
+
+def test_reset_drops_pending_as_resync():
+    log, lines = comm_lines()
+    node = report_node(comm=log)
+    FleetManagerNode._flush_reports(node, 0.0)
+    future = node._report_clients[HELLO].sent[0]
+    [key] = list(node._pending)
+    FleetManagerNode._drop_reports(node, [key], "RESYNC")
+    assert [(ln["name"], ln["phase"], ln["result"]) for ln in lines if ln.get("phase") == "drop"] == [
+        ("hello", "drop", "RESYNC")]
+    assert node._report_clients[HELLO].removed == [future] and node._pending == {}
+
+
+def test_call_async_error_writes_no_line():
+    log, lines = comm_lines()
+    node = report_node(comm=log)
+    node._report_clients[TRIP] = _BrokenClient()
+    hello(node)
+    FleetManagerNode._dispatch(node, ReportTripCmd("T-1", "pode1", "ASSIGNED", {}, {}), 0.1)
+    FleetManagerNode._flush_reports(node, 0.1)
+    assert len(node.warnings) == 1
+    assert [ln for ln in lines if ln.get("name") == "report_trip"] == []
+
+
+def test_reports_still_go_with_comm_log_off():
+    log, lines = comm_lines({"comm_log": False})
+    node = report_node(comm=log)
+    hello(node)
+    assert node._reports.epoch == 7 and lines == []

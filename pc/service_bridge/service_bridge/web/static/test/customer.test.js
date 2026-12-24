@@ -4,7 +4,7 @@ import {
   initialState, applyMessage, setQty, setOnline, cartTotal, canOrder,
   beginSend, applyResponse, orderView, productView, makeUuid,
 } from "../customer/state.js";
-import { rejectMessage, noticeText, MAINTENANCE_TEXT, SERVICE_PAUSED_TEXT } from "../common/words.js";
+import { RL_PICKUP_HINT, rejectMessage, noticeText, MAINTENANCE_TEXT, SERVICE_PAUSED_TEXT } from "../common/words.js";
 
 const P = [
   { product_id: 1, kind: "snack", name: "미니멘토스", stock_qty: 12 },
@@ -344,4 +344,21 @@ test("customer: 재고 초과 거절은 가용을 거절 본문 수로 낮춤", 
   const r = applyResponse(a.state, res(422, { code: "OUT_OF_STOCK", message: "", detail: { items: [{ product_id: 1, qty: 2, stock_qty: 1 }] } }), a.body);
   eq(qtyOf(r.state, 1), 1);
   eq(productView(r.state).find(p => p.productId === 1).stock, 1);
+});
+
+test("customer: rl_pickup은 주문 줄의 rlPickup으로 옮기고 안내 글이 맞음 (스냅샷 · order_changed)", () => {
+  const rl = (v) => ({ order_id: "O-5", status_text: "RL 상품 준비 중", created_at: "2026-12-20T09:00:00Z", items: [{ product_id: 2, qty: 1 }], ...(v ? { rl_pickup: v } : {}) });
+  let s = ready({ orders: [rl("WITH_GENERAL")] });
+  eq(orderView(s)[0].rlPickup, "WITH_GENERAL");
+  eq(RL_PICKUP_HINT[orderView(s)[0].rlPickup], "먼저 나온 상품은 출고대에서 받으세요. 남은 상품은 준비되면 RL 적재대에서 받습니다.");
+  s = ready({ orders: [rl("RL_ONLY")] });
+  eq(RL_PICKUP_HINT[orderView(s)[0].rlPickup], "상품은 준비되면 RL 적재대에서 받습니다.");
+  s = ready({ orders: [rl(null)] });
+  eq(orderView(s)[0].rlPickup, undefined);
+  // order_changed가 받는 곳을 바꾸고, 없으면 지움
+  s = applyMessage(ready({ orders: [rl("WITH_GENERAL")] }), { type: "order_changed", data: { order_id: "O-5", status_text: "RL 상품 준비 중", rl_pickup: "RL_ONLY" } }).state;
+  eq(orderView(s)[0].rlPickup, "RL_ONLY");
+  s = applyMessage(s, { type: "order_changed", data: { order_id: "O-5", status_text: "출고 완료" } }).state;
+  eq(orderView(s)[0].rlPickup, undefined);
+  eq(orderView(s)[0].statusText, "출고 완료");
 });

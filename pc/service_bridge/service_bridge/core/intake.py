@@ -16,12 +16,17 @@ ORDER_ID_TRIES = 4
 
 
 # ---- 운반 건으로 나누기 (설계 5.3) ----
-def split_trips(items: Sequence[OrderLine], capacity: int) -> list[TripPlan]:
-    """요청 품목 순서대로 바구니를 capacity까지 채운다. 한 상품이 두 건에 걸쳐 나뉠 수 있다."""
+def split_trips(items: Sequence[OrderLine], capacity: int,
+                stand_ids: frozenset[int] = frozenset()) -> list[TripPlan]:
+    """요청 품목 순서대로 바구니를 capacity까지 채운다. 한 상품이 두 건에 걸쳐 나뉠 수 있다.
+
+    stand_ids(RL 상품)는 이 나누기에서 빼고, 일반 운반 건 뒤에 수량만큼 1개짜리 운반 건으로 잇는다."""
     plans: list[TripPlan] = []
     current: list[OrderLine] = []
     room = capacity
     for line in items:
+        if line.product_id in stand_ids:
+            continue
         left = line.qty
         while left > 0:
             take = min(left, room)
@@ -33,6 +38,10 @@ def split_trips(items: Sequence[OrderLine], capacity: int) -> list[TripPlan]:
                 current, room = [], capacity
     if current:
         plans.append(TripPlan(len(plans) + 1, tuple(current)))
+    for line in items:
+        if line.product_id in stand_ids:
+            for _ in range(line.qty):
+                plans.append(TripPlan(len(plans) + 1, (OrderLine(line.product_id, 1),)))
     return plans
 
 
@@ -108,8 +117,10 @@ def _place(conn: psycopg.Connection, req: OrderRequest, idem_key: str, prefix: s
     if not account_exists(conn, req.account_id):
         raise _Rollback(PlaceError(404, "UNKNOWN_ACCOUNT", "모르는 계정"))
     product_ids = [line.product_id for line in req.items]
-    known = {r[0] for r in conn.execute(
-        "SELECT product_id FROM product WHERE product_id = ANY(%s)", (product_ids,)).fetchall()}
+    rows = conn.execute("SELECT product_id, handling FROM product WHERE product_id = ANY(%s)",
+                        (product_ids,)).fetchall()
+    known = {r[0] for r in rows}
+    stand_ids = frozenset(r[0] for r in rows if r[1] == "STAND_LOAD")
     unknown = [pid for pid in product_ids if pid not in known]
     if unknown:
         raise _Rollback(PlaceError(422, "UNKNOWN_PRODUCT", "모르는 상품",
@@ -128,7 +139,7 @@ def _place(conn: psycopg.Connection, req: OrderRequest, idem_key: str, prefix: s
             (order_id, line.product_id, line.qty))
     # 5. 운반 건 · trip_item · trip_dispatch
     trip_ids = []
-    for plan in split_trips(req.items, settings["basket_capacity"]):
+    for plan in split_trips(req.items, settings["basket_capacity"], stand_ids):
         trip_id = f"{order_id}-{plan.seq}"
         trip_ids.append(trip_id)
         conn.execute(

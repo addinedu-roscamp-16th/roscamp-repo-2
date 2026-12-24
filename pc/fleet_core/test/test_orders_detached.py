@@ -217,3 +217,15 @@ def test_requeue_trip_while_recovering_is_not_ready():
     o.on_dispatch_gate({"recovery"})
     assert o.on_trip_command("requeue_trip", "T-1", {})[:2] == (False, "NOT_READY")
     assert o.on_force_ship("T-1") == (False, "NOT_READY")
+
+
+def test_requeue_of_a_stand_order_reports_received_and_dispatches_nothing():
+    rl = OrderRecord("T-5", {"box_blue": 1})
+    o = make()
+    o._detached["T-5"] = _DetachedHold("", "FLEET_RESTART", {"box_blue": 1}, {}, {})
+    o.on_order_board("RUN", [rl])
+    assert not dispatches(o.take_output())
+    assert o.on_trip_command("requeue_trip", "T-5", {}) == (True, "", "")
+    assert o.take_output() == [ReportTripCmd("T-5", "", TRIP_RECEIVED, {}, {})]
+    o.on_report_applied("T-5", "APPLIED")
+    assert not dispatches(o.take_output())

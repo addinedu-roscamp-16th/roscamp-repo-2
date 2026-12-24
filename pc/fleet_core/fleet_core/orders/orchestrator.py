@@ -163,7 +163,7 @@ class OrderOrchestrator(OrderRecovery):
 
         stations: 스테이션 id -> 스테이션. action이 FILL인 곳이 WORK, SWAP인 곳이 OUTBOUND다.
         params: FleetParams. 주문 처리는 basket_capacity, ship_partial, dispatch_retry_wait_s,
-            dispatch_retry_limit을 쓴다.
+            dispatch_retry_limit, stand_kinds(RL 상품은 대기 주문에서 뺌)를 쓴다.
         robots: 로봇 이름들.
         clock: 지금 시각(초)을 주는 함수.
         """
@@ -1533,13 +1533,17 @@ class OrderOrchestrator(OrderRecovery):
     def _waiting_orders(self) -> list:
         """주문판 순서대로, 묶이지 않았고 최종 보고도 보류도 재배정 대기도 아니며 용량 안인
         주문(설계 4.6). 재배정 대기 주문은 central 주문판에 남으므로 여기서 빼지 않으면 풀려난
-        Pode에 곧바로 다시 묶인다(C-04, 12-04 R-2)."""
+        Pode에 곧바로 다시 묶인다(C-04, 12-04 R-2).
+        RL 상품(`stand_kinds`)이 든 주문은 Pode가 담을 수 없어 빼고 `RECEIVED`로 둔다
+        (설계 6판 K-2, 처리는 계획 2 K-3)."""
+        stand = self.params.stand_kinds
         bound = {r.order.order_id for r in self._robots.values() if r.order is not None}
         return [o for o in self._board
                 if o.order_id not in bound and o.order_id not in self._final
                 and o.order_id not in self._holds and o.order_id not in self._detached
                 and o.order_id not in self._parked
-                and o.order_id not in self._over_capacity]
+                and o.order_id not in self._over_capacity
+                and not any(k in stand for k in o.items)]
 
     def _match_calls(self) -> None:
         """열린 WORK 호출 수를 대기 주문 수에 맞춘다. 넘치면 나중에 연 것부터 거둔다."""

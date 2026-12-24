@@ -8,4 +8,4 @@ sys.path += [str(HERE), str(HERE.parents[1] / "phony" / "test")]     # phony: êµ
 
 collect_ignore = []
 if find_spec("rclpy") is None or find_spec("fleet_interfaces") is None:
-    collect_ignore = ["test_node.py", "test_with_phony.py"]
+    collect_ignore = ["test_node.py", "test_stand_state.py", "test_with_phony.py"]

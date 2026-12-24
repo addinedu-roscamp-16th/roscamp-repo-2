@@ -20,6 +20,7 @@ from fake_robots.scenario_cfg import (  # noqa: F401  (다른 모듈이 여기�
     RANDOM_KEYS,
     REINSTATE_BASKETS,
     ROBOT_FAULTS,
+    STAND_OUTCOMES,
     TOP_LEVEL_KEYS,
     WORLD_FAULTS,
     ArmCfg,
@@ -108,7 +109,8 @@ def parse_scenario(data: dict, site, seed: int | None = None) -> Scenario:
         robots=robots,
         arm=ArmCfg(float(arm.get("seconds_per_item", 4.0)), float(arm.get("swap_seconds", 8.0)),
                    float(arm.get("fail_rate", 0.0)), float(arm.get("cancel_seconds", 0.0)),
-                   bool(arm.get("error_until_resolved", False))),
+                   bool(arm.get("error_until_resolved", False)),
+                   _positive(arm, "stand_seconds", 20.0), _stand_outcomes(arm.get("stand_outcomes"))),
         dock=DockCfg(float(dock.get("duration_s", 3.0)), float(dock.get("error_cm", 1.0)),
                      _dock_fails(dock.get("fails"), robots, site)),
         faults=faults,
@@ -117,6 +119,15 @@ def parse_scenario(data: dict, site, seed: int | None = None) -> Scenario:
                             if "force_ship_after_s" in data else None),
         plan_fail_retry=bool(data.get("plan_fail_retry", False)),
     )
+
+
+def _stand_outcomes(raw) -> tuple:
+    """arm.stand_outcomes: 가짜 출고 팔 StandBox 결과의 순서 목록(설계 6판 9장)."""
+    if raw is None:
+        return ()
+    if not isinstance(raw, list) or any(v not in STAND_OUTCOMES for v in raw):
+        raise ScenarioError(f"arm.stand_outcomes must be a list of {list(STAND_OUTCOMES)}, got {raw!r}")
+    return tuple(raw)
 
 
 def _dock_fails(raw, robots, site) -> dict:

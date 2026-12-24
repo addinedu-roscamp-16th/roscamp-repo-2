@@ -283,6 +283,24 @@ def test_rejected_and_unconfirmed_codes(fake_web):
     assert code == 3 and "--status" in out
 
 
+@pytest.mark.parametrize("extra,has_detail", [
+    ({"detail": "T-1: 지금 일부 출고를 받을 상태가 아님"}, True),
+    ({"detail": ""}, False),
+    ({}, False),
+])
+def test_rejected_prints_detail_when_present(fake_web, extra, has_detail):
+    flags = ["--trip", "T-1", "--stage", "plan", "--note", "계획 실패함"]
+    fake_web.get_replies = [(200, {"result": "REJECTED", "final_result": "REJECTED",
+                                   "reason": "ORDER_STATE", **extra})]
+    code, out, _ = run(fake_web, flags)
+    assert code == 1
+    assert "거절: ORDER_STATE" in out
+    if has_detail:
+        assert "T-1: 지금 일부 출고를 받을 상태가 아님" in out
+    else:
+        assert "거절: ORDER_STATE\n" in out and "·" not in out.split("거절: ORDER_STATE")[1]
+
+
 def test_trip_not_in_list_sends_nothing(fake_web):
     code, out, _ = run(fake_web, ["--trip", "T-없음"])
     assert code == 1

@@ -14,6 +14,7 @@ record:=PATH는 tools/replay.py용 FMS 기록을 남긴다.
 fake_arms: arm_left와 arm_right는 함께 적는다(fill_basket 서버 하나가 둘을 맡는다). arm_ship은 가짜 출고 팔이고,
 none은 가짜 팔 없음(셋 모두 실물)이다.
 monitor는 시뮬 전용 자세(/sim/truth)를 읽으므로 실물 시험에서는 false로 둔다.
+fake_stand_box: false면 가짜 출고 팔이 stand_box · stand_state를 열지 않는다. RL 운영(실물 세우기 노드)에서 false.
 dock_wait_robots: 실물 로봇의 도킹을 PC가 대신 받는다(fake_robots real_dock_wait_node).
 dock_node_robots: 실물 로봇마다 PC에서 도킹 노드(pode_dock dock.launch.py robot:=podeN
 params_file:=pode_dock의 config/dock.yaml)를 띄운다. 그 로봇은
@@ -110,6 +111,8 @@ def _setup(context):
                 "estop_stub": LaunchConfiguration("estop_stub", default="false").perform(context),
                 "estop_required": LaunchConfiguration(
                     "estop_required", default="false").perform(context),
+                "fake_stand_box": LaunchConfiguration(
+                    "fake_stand_box", default="true").perform(context),
             }.items(),
         ))
     dock_nodes = _dock_robots(LaunchConfiguration("dock_wait_robots", default="").perform(context),
@@ -196,6 +199,7 @@ def generate_launch_description():
         "bridge_stub": "true",  # 가짜 central과 함께 브리지 대역
         "estop_stub": "false",  # true면 비상정지 대역(estop_stub). use_fake:=true일 때만
         "estop_required": "false",  # true면 가짜 로봇 노드가 비상정지 상태를 받을 때까지 서 있음
+        "fake_stand_box": "true",  # false면 가짜 출고 팔이 stand_box를 열지 않음(RL 운영, 실물 세우기 노드)
     }
     declared = [DeclareLaunchArgument(k, default_value=v) for k, v in defaults.items()]
     return LaunchDescription([*declared, OpaqueFunction(function=_setup)])

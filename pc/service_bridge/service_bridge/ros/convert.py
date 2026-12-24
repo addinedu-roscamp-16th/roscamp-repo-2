@@ -20,7 +20,7 @@ from fleet_interfaces.srv import (
 from service_bridge.core.board_trips import BoardTrip
 from service_bridge.core.dispatch import DispatchItem
 from service_bridge.core.estop import EStopView
-from service_bridge.core.types import CommandIn, FleetEventIn, HelloIn, ReportIn
+from service_bridge.core.types import CommandIn, FleetEventIn, HelloIn, ReportIn, finite_or_none
 
 
 def items(items: list[OrderItem]) -> dict[str, int]:
@@ -146,7 +146,9 @@ def open_trip(t: BoardTrip) -> OpenTrip:
 def robots(msg: RobotStatusArray) -> list[dict]:
     return [
         {"robot_id": r.robot_id, "fsm_state": r.fsm_state, "fault": r.fault,
-         "battery": float(r.battery), "x": float(r.x), "y": float(r.y), "trip_id": r.order_id,
+         # 숫자 칸이 NaN · inf면 JSON이 깨져 robots 메시지 전체가 버려짐(TT-123 설계 4-6)
+         "battery": finite_or_none(r.battery), "x": finite_or_none(r.x), "y": finite_or_none(r.y),
+         "yaw": finite_or_none(r.yaw), "trip_id": r.order_id,
          "kind": r.kind, "fault_reason": r.fault_reason,
          # 시험 화면의 로봇 줄 · 강제 값 제거 확인용 (7회차 C-15 TM-13)
          "mode": r.mode, "forced": list(r.forced),

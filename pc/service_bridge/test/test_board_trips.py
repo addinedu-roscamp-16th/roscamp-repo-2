@@ -204,3 +204,35 @@ def test_list_waits_for_uncommitted_hello_then_rejects_old_epoch(pool, conn, see
     assert not t.is_alive()
     assert seen == [errors.SerializationFailure]   # 55P03이 아니라 40001 경로
     assert result["out"] == BoardTripsOut(False, [], "INVALID_REQUEST")   # DB_ERROR가 아님
+
+
+# ---- RL 운반 건: 같은 주문 일반 운반 건이 끝나기 전에는 central 복원 목록에서 뺌 ----
+def _rl_order(conn, seeded):
+    from service_bridge.core.intake import place_order
+    from service_bridge.core.types import OrderLine, OrderRequest
+    pid = seeded["products"]["box_blue"]
+    conn.execute("INSERT INTO stock_ledger (product_id, entry_type, change_qty, reason) "
+                 "VALUES (%s, 'INBOUND', 1, 'REGULAR')", (pid,))
+    items = (OrderLine(seeded["products"]["mentos"], 1), OrderLine(pid, 1))
+    res = place_order(conn, OrderRequest(seeded["accounts"]["tester"], items), "rl-bt")
+    assert not hasattr(res, "code"), res
+    return res                                            # -1 일반, -2 RL
+
+
+def test_board_trips_hides_held_rl(pool, conn, seeded):
+    assert apply_hello(pool, HelloIn("fleet", "b1"), D()) == HelloOut(True, 1)
+    res = _rl_order(conn, seeded)
+    general, rl = res.trip_ids
+    conn.execute("UPDATE trip SET status = 'TRANSPORTING' WHERE trip_id = %s", (general,))
+    conn.execute("UPDATE orders SET status = 'TRANSPORTING' WHERE order_id = %s", (res.order_id,))
+    assert [t.trip_id for t in list_board_trips(pool, _deadline()).trips] == [general]
+    # 주행 관제 복구 목록은 그대로(목록에 없으면 끝난 건이라는 판단을 바꾸지 않음)
+    assert [t.trip_id for t in list_open_trips(pool, 1, D()).trips] == [general, rl]
+
+
+def test_board_trips_shows_rl_after_general_done(pool, conn, seeded):
+    res = _rl_order(conn, seeded)
+    general, rl = res.trip_ids
+    conn.execute("UPDATE trip SET status = 'SHIPPED' WHERE trip_id = %s", (general,))
+    conn.execute("UPDATE orders SET status = 'ASSIGNED' WHERE order_id = %s", (res.order_id,))
+    assert [t.trip_id for t in list_board_trips(pool, _deadline()).trips] == [rl]

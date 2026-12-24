@@ -9,7 +9,7 @@ from launch.actions import DeclareLaunchArgument
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
-ARGS = ["robot_host", "config_file", "dry_run", "arm_state_required", "return_home"]
+ARGS = ["robot_host", "config_file", "dry_run", "return_home", "stand_only", "serve_set_lock", "probe_period_s"]
 
 
 def generate_launch_description():

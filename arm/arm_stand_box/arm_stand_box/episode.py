@@ -19,7 +19,7 @@ INDEX5 = np.array([-12.843036362342684, -26.523045178193204, -123.2225502613978,
                    80.83630923753604, -6.930117471296017, -73.21593764386174])
 BOX_START_M = np.array([0.2732, -0.05, 0.03])
 
-# ---- 결과 사유(액션 result.reason에 넣을 이름). STAND_FAILED는 contract에 아직 없다(개발 요청 R-2) ----
+# ---- 결과 사유(액션 result.reason에 넣을 이름, StandBox.action 1.11) ----
 NOT_READY = "NOT_READY"
 RECOGNITION_ERROR = "RECOGNITION_ERROR"
 STAND_FAILED = "STAND_FAILED"
@@ -75,6 +75,7 @@ class Episode:
             self._verify()
             result["success"] = True
             if self.return_home:
+                self.emit({"event": "phase", "phase": "RETURNING"})
                 result["home"] = self._go_home()
         except Exception as exc:
             end = exc if isinstance(exc, End) else End(ARM_FAULT, "internal_error", error=repr(exc))

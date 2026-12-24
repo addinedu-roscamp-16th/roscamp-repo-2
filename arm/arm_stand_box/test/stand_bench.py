@@ -12,11 +12,12 @@ import rclpy
 from action_msgs.msg import GoalStatus
 from arm_stand_box import node as stand_node
 from fleet_interfaces.action import StandBox
-from fleet_interfaces.msg import ArmState
+from fleet_interfaces.msg import ArmState, SystemMode
+from fleet_interfaces.srv import SetLock
 from rclpy.action import ActionClient
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.parameter import Parameter
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 
 HERE = Path(__file__).resolve().parent
 DOMAIN = 95                                # 실물 망(6)과 다른 시험이 쓰지 않는 번호. phony 시험(96)과도 나눔
@@ -124,20 +125,31 @@ class Goal:
 
     def answer(self):
         done = wait(self._future)
+        self.result = done.result
         return STATUS[done.status], done.result.success, done.result.reason
 
     def cancel(self):
         wait(self.handle.cancel_goal_async())
 
 
-class StandBench:
-    """세우기 노드 하나와 fleet 자리(액션 클라이언트). phony_state=True면 Phony 자리에서 팔 상태를 5 Hz로 낸다."""
+LATCHED = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+STATE = QoSProfile(depth=5, reliability=ReliabilityPolicy.BEST_EFFORT, durability=DurabilityPolicy.VOLATILE)
+# 시험대 기본값: 세우기만 하는 시험용(stand_only), 주기 점검은 끔(켜면 중계 프로세스가 끼어들어 프로세스 수 검사가 흔들림)
+BENCH_DEFAULTS = {"stand_only": True, "probe_period_s": 0.0}
 
-    def __init__(self, folder, phony_state=True, domain=DOMAIN, **parameters):
+
+class StandBench:
+    """세우기 노드 하나와 fleet · 브리지 자리(액션 클라이언트, /system/mode, set_lock, stand_state 구독).
+
+    mode: 브리지처럼 /system/mode로 낼 운영 모드. None이면 내지 않는다(IR-72의 모르는 모드).
+    """
+
+    def __init__(self, folder, mode="TEST", domain=DOMAIN, **parameters):
         self.folder = folder
         self.context = rclpy.Context()
         rclpy.init(context=self.context, domain_id=domain)
-        overrides = [Parameter(k, value=v) for k, v in {**write_files(folder), **parameters}.items()]
+        overrides = [Parameter(k, value=v)
+                     for k, v in {**write_files(folder), **BENCH_DEFAULTS, **parameters}.items()]
         original = stand_node.Node.__init__
         stand_node.Node.__init__ = lambda node, name: original(
             node, name, context=self.context, parameter_overrides=overrides)
@@ -147,28 +159,44 @@ class StandBench:
             stand_node.Node.__init__ = original
         self.user = rclpy.create_node("fleet_stand_in", context=self.context)
         self.client = ActionClient(self.user, StandBox, "/arm_ship/stand_box")
-        self.arm_state = {"state": "IDLE", "mode": "TEST", "lock": True}
-        if phony_state:
-            publisher = self.user.create_publisher(ArmState, "/arm_ship/state", qos_profile_sensor_data)
-            self.user.create_timer(0.1, lambda: self.arm_state and publisher.publish(
-                ArmState(arm_id="arm_ship", **self.arm_state)))
+        self.mode_pub = self.user.create_publisher(SystemMode, "/system/mode", LATCHED)
+        self.lock_client = self.user.create_client(SetLock, "/arm_ship/set_lock")
+        self.states = []
+        self.user.create_subscription(ArmState, "/arm_ship/stand_state", self.states.append, STATE)
         self.executor = MultiThreadedExecutor(num_threads=8, context=self.context)
         self.executor.add_node(self.node)
         self.executor.add_node(self.user)
         self.thread = threading.Thread(target=self.executor.spin, daemon=True)
         self.thread.start()
         assert self.client.wait_for_server(timeout_sec=10)
-        if phony_state:
-            wait_until(lambda: self.node.arm is not None, what="arm state")
+        if mode is not None:
+            self.system_mode(mode)
 
-    def says(self, **values):
-        """Phony가 내는 상태를 바꾸고 노드가 받을 때까지 기다린다."""
-        self.arm_state = {**self.arm_state, **values}
-        wait_until(lambda: all(getattr(self.node.arm, k) == v for k, v in values.items()), what="arm state")
+    def system_mode(self, mode):
+        """브리지처럼 /system/mode를 내고 노드가 받을 때까지 기다린다."""
+        self.mode_pub.publish(SystemMode(mode=mode))
+        wait_until(lambda: self.node.mode == mode, what="system mode")
 
-    def stand(self, request_id=None):
+    def lock(self, locked, request_id=None, robot_id="arm_ship"):
+        """fleet처럼 /arm_ship/set_lock을 부른다. → 응답"""
+        assert self.lock_client.wait_for_service(timeout_sec=10)
+        return wait(self.lock_client.call_async(SetLock.Request(
+            request_id=request_id or str(uuid.uuid4()), robot_id=robot_id, locked=locked)), 10)
+
+    def state(self, timeout_s=3.0):
+        """새로 받은 stand_state 하나."""
+        seen = len(self.states)
+        wait_until(lambda: len(self.states) > seen, timeout_s, "stand_state")
+        return self.states[-1]
+
+    def state_becomes(self, state, detail="", timeout_s=15.0):
+        wait_until(lambda: self.states and (self.states[-1].state, self.states[-1].detail) == (state, detail),
+                   timeout_s, f"stand_state {state} {detail}")
+        return self.states[-1]
+
+    def stand(self, request_id=None, kind="box_blue"):
         phases = []
-        goal = StandBox.Goal(request_id=request_id or str(uuid.uuid4()), order_id="T1")
+        goal = StandBox.Goal(request_id=request_id or str(uuid.uuid4()), order_id="T1", kind=kind)
         return Goal(wait(self.client.send_goal_async(
             goal, feedback_callback=lambda m: phases.append(m.feedback.phase))), phases)
 
@@ -187,7 +215,7 @@ class StandBench:
         wait_until(lambda: self.arm()[-1]["cmd"] == "stop", timeout_s, "arm stopped")
 
     def close(self):
-        self.node.closing = True
+        self.node.close()
         self.executor.shutdown(timeout_sec=15)
         self.thread.join(timeout=10)
         self.client.destroy()

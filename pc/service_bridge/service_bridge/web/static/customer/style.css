@@ -56,6 +56,7 @@ body { background: var(--bg); color: var(--text); }
 .o-status { font-weight: 700; font-size: 15px; color: var(--text); }
 .o-status.s2, .o-status.s3 { color: var(--bar); }
 .o-status.s4 { color: var(--green-dark); }
+.o-hint { color: var(--sub); font-size: 13px; margin: 10px 0 0; }
 .o-items { color: var(--sub); font-size: 14px; margin: 6px 0 14px; }
 .bars { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
 .bars i { height: 6px; border-radius: 3px; background: var(--bar-empty); }

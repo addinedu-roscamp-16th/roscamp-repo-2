@@ -63,7 +63,9 @@ def test_the_only_intended_omission_is_zone_clear_m():
                                   # 청소 로봇 집 칸 마커 도킹(12-14, 팀 dee75d3b0): 없으면 끔
                                   "clean_home_dock",
                                   # ETA 프로필 이름(12-11): 없으면 rpp
-                                  "eta_profile"})
+                                  "eta_profile",
+                                  # RL 상품 종류(12-22, PR #97 K-2): 없으면 box_blue
+                                  "stand_kinds"})
     assert set(FIELDS) - set(SHIPPED) == {"zone_clear_m", "swap_timeout_by_arm"}
 
 
@@ -230,9 +232,10 @@ RECORD_COMPAT = {"idle_watch_s", "silent_limit_s", "start_limit_s", "nav_pass_m"
 
 def test_code_defaults_match_the_shipped_file_except_record_compat_watches():
     """FleetParams(**fields)로 바로 만들 때(tools/replay.py의 옛 기록)의 기본값. 0이 '끔'인 감시는 그 키가 없는 옛 기록을 감시 없이 재생하려고 0이다."""
-    differ = {name: (f.default, SHIPPED[name]) for name, f in FIELDS.items()
-              if f.default is not dataclasses.MISSING and name in SHIPPED
-              and f.default != SHIPPED[name]}
+    shipped = {k: tuple(v) if isinstance(v, list) else v for k, v in SHIPPED.items()}
+    differ = {name: (f.default, shipped[name]) for name, f in FIELDS.items()
+              if f.default is not dataclasses.MISSING and name in shipped
+              and f.default != shipped[name]}
     assert set(differ) == RECORD_COMPAT
     assert all(FIELDS[name].default == 0.0 for name in RECORD_COMPAT)
     assert RECORD_COMPAT <= ZERO_MEANS_OFF
@@ -467,3 +470,36 @@ def test_report_retry_defaults_follow_ir40():
 def test_report_retry_max_is_not_below_the_first(tmp_path):
     with pytest.raises(ValueError, match="report_retry_max_s"):
         load_params(write(tmp_path, {**SHIPPED, "report_retry_s": 4.0, "report_retry_max_s": 2.0}))
+
+
+# ---- stand_kinds: RL 상품 종류(Pode에 배차하지 않음) ----
+def test_the_shipped_file_holds_back_box_blue():
+    assert load_params().stand_kinds == ("box_blue",)
+
+
+def test_an_old_file_without_stand_kinds_reads_as_box_blue(tmp_path):
+    assert load_params(write(tmp_path, without("stand_kinds"))).stand_kinds == ("box_blue",)
+
+
+def test_stand_kinds_reads_a_list_as_a_tuple(tmp_path):
+    params = load_params(write(tmp_path, {**SHIPPED, "stand_kinds": ["box_blue", "box_red"]}))
+    assert params.stand_kinds == ("box_blue", "box_red")
+
+
+def test_an_empty_stand_kinds_is_allowed(tmp_path):
+    assert load_params(write(tmp_path, {**SHIPPED, "stand_kinds": []})).stand_kinds == ()
+
+
+@pytest.mark.parametrize("bad", ["box_blue", [1], [""], [True], None])
+def test_stand_kinds_must_be_a_list_of_names(tmp_path, bad):
+    path = write(tmp_path, {**SHIPPED, "stand_kinds": bad})
+    with pytest.raises(ValueError, match="params.yaml: stand_kinds must be a list of product kinds"):
+        load_params(path)
+
+
+def test_direct_construction_turns_stand_kinds_into_a_tuple():
+    """tools/replay.py처럼 yaml을 거치지 않는 길."""
+    params = dataclasses.replace(load_params(), stand_kinds=["box_blue"])
+    assert params.stand_kinds == ("box_blue",)
+    with pytest.raises(ValueError, match="stand_kinds must be a list of product kinds"):
+        dataclasses.replace(load_params(), stand_kinds="box_blue")

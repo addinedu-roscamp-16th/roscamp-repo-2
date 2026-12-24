@@ -22,6 +22,13 @@ def _destroy_actions_with_the_node(monkeypatch):
     monkeypatch.setattr(rclpy_node.Node, "destroy_node", destroy_node)
 
 
+# ---- 통신 기록 파일은 시험마다 임시 폴더에 (노드가 늘 기록함, 순수 Python이라 rclpy 없이도 됨) ----
+@pytest.fixture(autouse=True)
+def _comm_log_to_tmp(monkeypatch, tmp_path):
+    from fleet_core.common import comm_log
+    monkeypatch.setattr(comm_log, "DEFAULT_DIR", str(tmp_path / "comm"))
+
+
 # ---- 비상정지 값 넣기 (ES-09): 실제 구독 콜백 → 받은 편지함 → _on_estop ----
 # 노드는 /safety/estop 값을 받기 전에는 정지와 같이 goal을 보내지 않는다(규칙 2). goal을 기대하는 시험은
 # estop_clear로 EStop(active=False)를 먼저 넣는다. 그래프로 도는 시험은 시험 세계가 LATCHED로 낸다

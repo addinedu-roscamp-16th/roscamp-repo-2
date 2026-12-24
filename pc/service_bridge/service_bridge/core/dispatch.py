@@ -32,13 +32,16 @@ class DispatchItem:
 
 # ---- 맨 앞 빈 줄 (접수 순서) ----
 def head_item(conn: psycopg.Connection) -> DispatchItem | None:
-    """central 확정 답 전인 줄 중 가장 이른 것 하나. next_attempt_at(쉼)은 호출한 쪽이 본다."""
+    """central 확정 답 전인 줄 중 가장 이른 것 하나(아직 넘길 수 없는 RL 운반 건 제외).
+    next_attempt_at(쉼)은 호출한 쪽이 본다."""
     with conn.transaction():
         row = conn.execute(
             "SELECT t.trip_id, t.order_id, t.seq, t.created_at, d.attempts, d.next_attempt_at, "
             "(SELECT count(*) FROM trip t2 WHERE t2.order_id = t.order_id) "
             "FROM trip_dispatch d JOIN trip t USING (trip_id) "
             "WHERE d.central_acked_at IS NULL "
+            # 같은 주문 일반 운반 건이 끝나기 전의 RL 운반 건은 건너뜀(뒤 주문이 막히지 않게)
+            "AND t.trip_id NOT IN (SELECT trip_id FROM v_rl_trip_held) "
             "ORDER BY t.created_at, t.trip_id LIMIT 1").fetchone()
         if row is None:
             return None

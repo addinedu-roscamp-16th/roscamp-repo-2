@@ -14,7 +14,12 @@
 <header class="top">
   <div class="brand"><span class="logo"></span><span class="brand-name">IFP 관제</span></div>
   <nav class="menu">
-    <span id="m-status" class="m-on">현황</span><span id="m-test" class="m-off m-tab" hidden></span><span class="m-off">주문 관리</span><span class="m-off">로봇</span><span class="m-off">재고</span><span class="m-off">이력</span>
+    <a id="m-status" href="#status">현황 <span id="alert-badge" hidden></span></a>
+    <a id="m-orders" href="#orders">주문 관리</a>
+    <a id="m-robots" href="#robots">로봇</a>
+    <a id="m-stock" href="#stock">재고 <small id="closing" hidden>마감 중</small></a>
+    <span class="m-off" aria-disabled="true">이력</span>
+    <a id="m-test" href="#test" hidden></a>
   </nav>
   <div class="top-right">
     <span id="conn" class="conn wait"><i class="dot"></i><span id="conn-text">연결 중</span></span>
@@ -29,46 +34,61 @@
     <span id="estop-msg" class="mode" hidden></span>
     <!-- 해제 결과는 판 밖: 해제되어 판이 닫혀도 남음 -->
     <span id="estop-release-msg" class="mode warn" hidden></span>
+    <span id="estop-notice" class="mode warn" hidden></span>
+    <a id="to-status" class="mode warn" href="#status" hidden>현황으로</a>
     <button id="estop" class="btn-stop" type="button">비상정지</button>
   </div>
 </header>
-<main class="layout">
-  <aside class="alerts">
-    <h2 class="sec">알림</h2>
-    <div id="alerts"></div>
-    <div class="stock-box"><div id="stock" class="stock"></div><button id="stock-out" class="stock-btn" type="button" hidden></button></div>
-  </aside>
-  <!-- 시험 화면 (7회차 C-15 TM-13): "시험" 메뉴를 누르면 현황 대신 보임. 글은 app.js가 words.js에서 넣음 -->
-  <section id="test-view" class="main" hidden>
-    <h2 id="test-title" class="sec"></h2>
-    <table class="test-table"><thead><tr id="test-cols"></tr></thead><tbody id="test-rows"></tbody></table>
-  </section>
-  <section id="status-view" class="main">
-    <div id="estop-notice" class="mode warn" hidden></div>
-    <!-- 비상조치 판 (ES-05): 비상정지 중 · 상태 모름일 때만 보임. 글은 app.js가 state.js · words.js에서 넣음 -->
-    <div id="estop-box" hidden>
-      <div class="close-panel estop-panel">
-        <div id="estop-head" class="estop-head"></div>
-        <ul id="estop-robots" class="cl-list estop-robots"></ul>
-        <div id="estop-robots-note" class="cl-note"></div>
-        <div id="estop-trips" class="estop-trips"></div>
-        <div class="cl-btns"><button id="estop-release" class="cl-btn" type="button"></button></div>
-        <div id="estop-release-note" class="cl-note"></div>
+<main>
+  <section id="status-view" class="layout">
+    <aside class="alerts">
+      <h2 id="status-title" class="sec" tabindex="-1">현황</h2>
+      <h2 class="sec">알림</h2>
+      <div id="alerts"></div>
+    </aside>
+    <div class="main">
+      <!-- 비상조치 판 (ES-05): 비상정지 중 · 상태 모름일 때만 보임. 글은 app.js가 state.js · words.js에서 넣음 -->
+      <div id="estop-box" hidden>
+        <div class="close-panel estop-panel">
+          <div id="estop-head" class="estop-head"></div>
+          <div id="estop-device" class="estop-device" hidden></div>
+          <ul id="estop-robots" class="cl-list estop-robots"></ul>
+          <div id="estop-robots-note" class="cl-note"></div>
+          <div id="estop-trips" class="estop-trips"></div>
+          <div class="cl-btns"><button id="estop-release" class="cl-btn" type="button"></button></div>
+          <div id="estop-release-note" class="cl-note"></div>
+        </div>
       </div>
+      <!-- 운영 모드 전환 중 칸 (마감 칸과 같은 모양): 전환이 있을 때만 보임 -->
+      <div id="switch-box" hidden>
+        <h2 id="switch-title" class="sec"></h2>
+        <div id="switch-panel" class="close-panel switch-panel"></div>
+      </div>
+      <h2 class="sec">로봇 상태</h2>
+      <div id="robot-summary" class="robots"></div>
+      <!-- 지도 자리 (TT-123 예약): 이 칸 안을 TT-123이 지도로 바꿈 -->
+      <div id="map-box" class="map-box"><p class="map-wait">네비게이션 화면 준비 중</p></div>
+      <h2 class="sec">주문 진행</h2>
+      <div id="order-summary" class="cols"></div>
     </div>
-    <!-- 운영 모드 전환 중 칸 (마감 칸과 같은 모양): 전환이 있을 때만 보임 -->
-    <div id="switch-box" hidden>
-      <h2 id="switch-title" class="sec"></h2>
-      <div id="switch-panel" class="close-panel switch-panel"></div>
-    </div>
+  </section>
+  <section id="robots-view" hidden>
+    <h2 id="robots-title" class="sec" tabindex="-1">로봇</h2>
+    <div id="robots" class="robots"></div>
+  </section>
+  <section id="stock-view" hidden>
+    <h2 id="stock-title" class="sec" tabindex="-1">재고</h2>
+    <div class="stock-box"><div id="stock" class="stock"></div><button id="stock-out" class="stock-btn" type="button" hidden></button></div>
     <h2 class="sec">재고 마감</h2>
     <div id="close-panel" class="close-panel"></div>
     <div id="ledger-box" hidden><h2 class="sec">재고 이력</h2><div id="ledger-panel" class="close-panel"></div></div>
-    <h2 class="sec">로봇 상태</h2>
-    <div id="robots" class="robots"></div>
-    <!-- 지도 자리 (TT-123 예약): 이 칸 안을 TT-123이 지도로 바꿈 -->
-    <div id="map-box" class="map-box"><p class="map-wait">네비게이션 화면 준비 중</p></div>
-    <h2 class="sec">주문 진행</h2>
+  </section>
+  <section id="test-view" hidden>
+    <h2 id="test-title" class="sec" tabindex="-1"></h2>
+    <table class="test-table"><thead><tr id="test-cols"></tr></thead><tbody id="test-rows"></tbody></table>
+  </section>
+  <section id="orders-view" hidden>
+    <h2 id="orders-title" class="sec" tabindex="-1">주문 관리</h2>
     <div id="cols" class="cols"></div>
   </section>
 </main>

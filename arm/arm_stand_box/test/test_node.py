@@ -47,7 +47,7 @@ def make(tmp_path, monkeypatch):
 # ---- fleet이 받는 답
 @pytest.mark.parametrize("result, expected, moved", [
     ('{"success": true, "reason": ""}', ("SUCCEEDED", True, ""), True),
-    ('{"success": false, "reason": "STAND_FAILED"}', ("ABORTED", False, "PICK_FAILED"), True),
+    ('{"success": false, "reason": "STAND_FAILED"}', ("ABORTED", False, "STAND_FAILED"), True),
     ('{"success": false, "reason": "RECOGNITION_ERROR"}', ("ABORTED", False, "RECOGNITION_ERROR"), False)])
 def test_every_end_turns_the_relay_off(make, tmp_path, result, expected, moved):
     bench = make()
@@ -76,6 +76,7 @@ def test_one_at_a_time_and_a_finished_request_is_not_run_again(make, tmp_path):
     assert bench.stand().answer() == ("ABORTED", False, "NOT_READY")
     first.cancel()
     first.answer()
+    hold(tmp_path).unlink()                             # 사람이 팔을 홈으로 옮기고 지움
     set_mode(tmp_path, '{"success": true, "reason": "", "moved": false}')
     request_id = str(uuid.uuid4())
     before = runs(tmp_path)
@@ -105,40 +106,97 @@ def test_without_home_the_next_stand_is_refused(make, tmp_path):
     assert runs(tmp_path) == before
 
 
-# ---- 시작 검사: Phony가 내는 팔 상태
-@pytest.mark.parametrize("values, reason", [
-    ({"state": "ERROR"}, "NOT_READY"), ({"state": "TAKING_FULL"}, "NOT_READY"),
-    ({"mode": "UNKNOWN"}, "MODE_MISMATCH"), ({"lock": False}, "LOCK_RELEASED")])
-def test_the_arm_must_be_free(make, tmp_path, values, reason):
+# ---- 시작 검사: /system/mode · 이 노드가 받는 락 · goal kind (Phony 상태는 보지 않음)
+@pytest.mark.parametrize("change, reason", [
+    ("mode", "MODE_MISMATCH"), ("lock", "LOCK_RELEASED"), ("kind", "UNKNOWN_TARGET"), ("empty_kind", "UNKNOWN_TARGET")])
+def test_the_arm_must_be_free(make, tmp_path, change, reason):
     bench = make()
-    bench.says(**values)
+    if change == "mode":
+        bench.system_mode("UNKNOWN")
+    if change == "lock":
+        assert bench.lock(False).accepted
+    kind = {"kind": "box_red", "empty_kind": ""}.get(change, "box_blue")
     request_id = str(uuid.uuid4())
-    assert bench.stand(request_id).answer() == ("ABORTED", False, reason)
+    goal = bench.stand(request_id, kind=kind)
+    assert goal.answer() == ("ABORTED", False, reason)
+    assert (goal.result.box_at, goal.result.home_pending) == ("PLATE", False)
     assert bench.arm() == [] and runs(tmp_path) == 0
-    bench.says(state="IDLE", mode="TEST", lock=True)
+    bench.system_mode("TEST")
+    assert bench.lock(True).accepted
     set_mode(tmp_path, '{"success": true, "reason": "", "moved": false}')
     assert bench.stand(request_id).answer()[0] == "SUCCEEDED", "a refused request may be sent again"
 
 
-def test_an_unknown_arm_state_is_not_ready(make, tmp_path):
-    bench = make(phony_state=False)
-    assert bench.stand().answer() == ("ABORTED", False, "NOT_READY")
-    assert bench.arm() == []
+def test_without_the_system_mode_nothing_starts(make, tmp_path):
+    """IR-72: /system/mode를 받기 전 목표는 MODE_MISMATCH. Phony가 없어도 모드는 브리지에서 받는다."""
+    bench = make(mode=None)
+    assert bench.stand().answer() == ("ABORTED", False, "MODE_MISMATCH")
+    assert bench.arm() == [] and runs(tmp_path) == 0
+    bench.system_mode("NORMAL")
+    set_mode(tmp_path, '{"success": true, "reason": "", "moved": false}')
+    assert bench.stand().answer()[0] == "SUCCEEDED"
 
 
-def test_a_state_that_stopped_coming_is_not_ready(make):
+def test_the_lock_starts_locked_and_takes_a_target_value_once(make):
+    """IR-72 잠김으로 시작, IR-20 · IR-21 같은 번호는 한 번만 반영하고 같은 답."""
     bench = make()
-    bench.arm_state = None
-    time.sleep(stand_node.STATE_FRESH_S + 0.3)
-    assert bench.stand().answer() == ("ABORTED", False, "NOT_READY")
+    assert bench.node.locked
+    request_id = str(uuid.uuid4())
+    assert bench.lock(False, request_id).accepted and not bench.node.locked
+    assert bench.lock(True).accepted and bench.node.locked
+    again = bench.lock(False, request_id)
+    assert (again.accepted, again.request_id) == (True, request_id) and bench.node.locked, "not applied again"
+    other = bench.lock(False, robot_id="arm_left")
+    assert (other.accepted, other.reason) == (False, "UNKNOWN_TARGET") and bench.node.locked
 
 
 def test_releasing_the_lock_stops_the_arm(make, tmp_path):
     bench = make(move_s=5.0)
     goal = bench.standing()
-    bench.says(lock=False)
+    assert bench.lock(False).accepted
     assert goal.answer() == ("ABORTED", False, "LOCK_RELEASED")
     assert bench.arm()[-1]["cmd"] == "stop"
+    assert goal.result.home_pending and goal.result.box_at == "UNKNOWN"
+
+
+def test_pick_and_load_are_not_ready_yet(make, tmp_path):
+    """stand_only가 아니면(기본) 집기 · 적재가 없으므로 팔을 움직이지 않고 NOT_READY로 끝낸다."""
+    bench = make(stand_only=False)
+    goal = bench.stand()
+    assert goal.answer() == ("ABORTED", False, "NOT_READY")
+    assert (goal.result.box_at, goal.result.home_pending) == ("PLATE", False)
+    assert bench.arm() == [] and runs(tmp_path) == 0 and processes(tmp_path, "ssh") == []
+
+
+def test_a_held_mark_refuses_the_next_stand_even_without_return_home(make, tmp_path):
+    """설계 5-1: home_pending이 남으면 사람이 풀 때까지 세우기도 NOT_READY(--refuse-hold)."""
+    bench = make(move_s=5.0)
+    goal = bench.standing()
+    goal.cancel()
+    assert goal.answer()[2] == "CANCELED" and goal.result.home_pending
+    set_mode(tmp_path, '{"success": true, "reason": "", "moved": false}')
+    before = runs(tmp_path)
+    assert bench.stand().answer() == ("ABORTED", False, "NOT_READY")
+    assert runs(tmp_path) == before
+    hold(tmp_path).unlink()
+    assert bench.stand().answer()[0] == "SUCCEEDED"
+
+
+@pytest.mark.parametrize("result, box_at, home_pending", [
+    ('{"success": true, "reason": "", "moved": true, "home": true}', "PLATE", False),
+    ('{"success": true, "reason": "", "moved": true}', "PLATE", True),
+    ('{"success": false, "reason": "RECOGNITION_ERROR", "moved": false}', "PLATE", False),
+    ('{"success": false, "reason": "STAND_FAILED", "moved": true}', "PLATE", True),
+    ('{"success": false, "reason": "ARM_FAULT", "moved": true}', "UNKNOWN", True),
+    ('{"success": false, "reason": "NOT_READY", "moved": false}', "PLATE", False)])
+def test_the_result_says_where_the_box_is_and_whether_home_is_pending(make, tmp_path, result, box_at,
+                                                                      home_pending):
+    bench = make()
+    set_mode(tmp_path, result)
+    goal = bench.stand()
+    goal.answer()
+    assert (goal.result.box_at, goal.result.home_pending) == (box_at, home_pending)
+    assert goal.result.reason == json.loads(result)["reason"]
 
 
 def test_the_real_arm_is_refused_by_default(make, tmp_path):
@@ -335,7 +393,7 @@ def test_a_whole_run_with_the_real_worker(make, tmp_path, real_worker):
     """상자가 누워 있는 자세만 주므로 서지 않았다고 끝나는 것이 맞다."""
     bench = make(**real_worker)
     goal = bench.stand()
-    assert goal.answer() == ("ABORTED", False, "PICK_FAILED")
+    assert goal.answer() == ("ABORTED", False, "STAND_FAILED")
     assert goal.phases == ["DETECTING", "STANDING", "VERIFYING"]
     assert bench.arm() == [] and not hold(tmp_path).exists(), "the dry-run relay never opens the arm"
     no_relay_left(tmp_path)

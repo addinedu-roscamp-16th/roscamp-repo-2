@@ -1,6 +1,6 @@
 // ---- 고객 주문 화면: 상태 하나를 들고, 메시지 · 누름마다 state.js를 불러 다시 그림 ----
 import { readParams, openSource } from "../common/source.js";
-import { PROGRESS_STEPS, noticeText } from "../common/words.js";
+import { PROGRESS_STEPS, RL_PICKUP_HINT, noticeText } from "../common/words.js";
 import {
   initialState, applyMessage, applyResponse, setQty, setOnline, beginSend,
   canOrder, cartTotal, orderView, productView,
@@ -97,6 +97,7 @@ function renderOrders() {
       warned.add(o.statusText);
       console.warn(`모르는 상태 말: ${o.statusText}`);
     }
+    if (o.rlPickup && RL_PICKUP_HINT[o.rlPickup]) card.append(h("p", "o-hint", RL_PICKUP_HINT[o.rlPickup]));
     box.append(card);
   }
 }

@@ -11,6 +11,7 @@ from functools import partial, wraps
 
 import rclpy
 from ament_index_python.packages import get_package_share_directory
+from fleet_core.common.comm_log import CommLog
 from fleet_core.common.commands import (
     CANCELED,
     GATE_ESTOP,
@@ -98,6 +99,7 @@ from fleet_manager.mode_sync import ModeSync
 from fleet_manager.open_trips import ListCaller, Recovered, outside_rest_spot
 from fleet_manager.order_goals import apply_overrides
 from fleet_manager.report_queue import (
+    COMM_NAMES,
     COMMAND,
     EVENT,
     HELLO,
@@ -109,6 +111,7 @@ from fleet_manager.report_queue import (
     EventReport,
     ReportQueue,
     Send,
+    comm_ref,
 )
 from fleet_manager.robot_calls import (
     ACCEPTED,
@@ -137,6 +140,9 @@ DOCK_SERVER_DUP_S = 30.0
 COMMAND_REPORTS_KEPT = 100  # 최근 관리 명령 결과를 기억하는 수(시험 · 확인용). 브리지 송신은 보고 대기열이 맡음
 POD_MOVING = (RobotState.STATE_MOVING, RobotState.STATE_DOCKING, RobotState.STATE_RECOVERING)
 ARM_STOPPED = (ArmState.STATE_IDLE, ArmState.STATE_PAUSED, ArmState.STATE_ERROR)
+# 통신 기록 줄에 적는 응답 한도(ms)
+_COMM_LIMIT_MS = int(REPORT_REPLY_LIMIT_S * 1000)
+
 TRIP_COMMANDS = ("resume_fill", "force_ship", "force_partial", "return_to_shelf", "resume_held",
                  "requeue_trip", "abort_trip")
 # 보고 종류마다 요청 만들기 (payload: HELLO는 boot_id, TRIP은 TripReport, ORDER는 ReportOrderCmd,
@@ -226,6 +232,8 @@ class FleetManagerNode(Node):
         self._goals = GoalTracker()
         # 보고: Hello 뒤 ReportTrip, 끝 상태 · HELD는 브리지가 받은 뒤 ReportOrder
         self._fleet_boot_id = str(uuid.uuid4())
+        # 통신 기록(TT-103): 보고 다섯 종류의 보냄 · 답 · 버림을 파일에 남긴다. 모드는 시스템 모드
+        self._comm = CommLog(self, mode=lambda: self._mode_sync.system_mode or "UNKNOWN")
         self._reports = ReportQueue(self._fleet_boot_id, params.report_retry_s,
                                     params.report_retry_max_s, REPORT_REPLY_LIMIT_S,
                                     params.report_max_in_flight)
@@ -281,6 +289,9 @@ class FleetManagerNode(Node):
     def destroy_node(self) -> None:
         if self._record_file:
             self._record_file.close()
+        comm = getattr(self, "_comm", None)
+        if comm is not None:
+            comm.close()
         super().destroy_node()
 
     def _now(self) -> float:
@@ -683,11 +694,7 @@ class FleetManagerNode(Node):
         self._estop.forget_pause()
         # 새 boot_id: epoch를 비우고 Hello를 다시 한다. 답을 기다리던 옛 Hello는 버린다(늦은 답은 대기열이 무시)
         self._fleet_boot_id = str(uuid.uuid4())
-        for key in self._reports.restart(self._fleet_boot_id):
-            pending = self._pending.pop(key, None)
-            if pending is not None:
-                kind, future = pending
-                self._report_clients[kind].remove_pending_request(future)
+        self._drop_reports(self._reports.restart(self._fleet_boot_id), "RESYNC")
         # 목록 부르기를 시작 전으로. 새 epoch의 Hello 답이 _report_answered에서 다시 시작한다.
         # stop은 보관한 주문판도 지워 리셋 전에 온 판정용 주문판은 버려진다: central이 RUNNING 동안
         # 1초마다 다시 내므로 최대 1초 늦을 뿐이다(설계 5-6 4번 "리셋 전에 왔어도 씀"과 다른 점, 최종 리뷰)
@@ -1187,14 +1194,20 @@ class FleetManagerNode(Node):
         for robot, goal_id in self._goals.take_dropped():
             self.core.on_goal_lost(robot, goal_id)
 
-    def _flush_reports(self, now: float) -> None:
-        # IR-41: 응답 한도를 넘긴 요청은 그 클라이언트에서 버린다 (대기열이 다시 보낼 때를 정함)
-        for key in self._reports.expire(now):
+    def _drop_reports(self, keys: list[int], result: str) -> None:
+        # 답을 기다리던 요청을 버린다. 통신 기록에 버림 줄을 남기고(늦은 답은 줄을 늘리지 않음) 클라이언트에서도 지운다
+        for key in keys:
             pending = self._pending.pop(key, None)
             if pending is not None:
                 kind, future = pending
+                self._comm.dropped(future, result)
                 self._report_clients[kind].remove_pending_request(future)
-        ready = {kind: client.service_is_ready() for kind, client in self._report_clients.items()}
+
+    def _flush_reports(self, now: float) -> None:
+        # IR-41: 응답 한도를 넘긴 요청은 그 클라이언트에서 버린다 (대기열이 다시 보낼 때를 정함)
+        self._drop_reports(self._reports.expire(now), "TIMEOUT")
+        ready = {kind: self._comm.ready(client, COMM_NAMES[kind])
+                 for kind, client in self._report_clients.items()}
         for send in self._reports.due(now, ready):
             try:
                 future = self._report_clients[send.kind].call_async(
@@ -1206,6 +1219,9 @@ class FleetManagerNode(Node):
                 continue
             self._pending[send.key] = (send.kind, future)
             future.add_done_callback(partial(self._post, self._report_answered, send))
+            # 기록은 등록을 마친 뒤에 한다: 기록이 실패해도 요청 등록과 같은 틱의 다른 보고는 영향이 없다
+            self._comm.sent(future, COMM_NAMES[send.kind], ref=comm_ref(send.kind, send.payload),
+                            limit_ms=_COMM_LIMIT_MS)
 
     def _report_answered(self, send: Send, future) -> None:
         # _post로 코어 그룹에서 돈다. 한도를 넘겨 버린 요청의 늦은 답은 대기열이 무시한다

@@ -1,4 +1,4 @@
-# ---- 로봇 대상 단순 명령 (fault_resolved · resume_arm · charge_end) ----
+# ---- 로봇 대상 단순 명령 (fault_resolved · resume_arm · charge_end · manual_ship · rl_basket_ready) ----
 string request_id
 string robot_id
 ---

@@ -121,3 +121,20 @@ def test_log_file_is_a_directory_warns_once(tmp_path, capsys):
     assert len([ln for ln in err.splitlines() if "로그 파일" in ln]) == 1
     assert _marked("service_bridge", "_bridge_file_handler") == []
     assert _marked("uvicorn.error", "_bridge_file_handler") == []
+
+
+def test_log_of_sees_only_records_made_while_capturing(caplog, log_of):
+    """log_of는 잡기 시작한 뒤의 기록만 돌려준다(PR #111).
+
+    ROS CI에서 test_web의 request_line 시험이 잡기 전에 보낸 `POST /api/orders` 줄까지 받아
+    두 줄이 되며 실패했다(PR #109). 그 상황을 환경과 상관없이 만든다: 잡기 전에 caplog에
+    기록 하나를 먼저 쌓고, 잡는 동안 낸 기록 하나만 돌아오는지 본다.
+    """
+    # 루트 로거 WARNING은 service_bridge 로거의 propagate 설정(ROS 여부로 다름)과 상관없이
+    # caplog에 쌓인다. 그래서 "잡기 전 기록"을 어느 환경에서나 같게 만들 수 있다
+    logging.getLogger().warning("before")
+    assert [r.getMessage() for r in caplog.records] == ["before"]  # 전제: 먼저 쌓였음
+    with log_of("service_bridge.http", logging.INFO) as cap:
+        logging.getLogger("service_bridge.http").info("during")
+    # 고치기 전에는 ["before", "during"]이 되어 실패했다
+    assert [r.getMessage() for r in cap.records] == ["during"]

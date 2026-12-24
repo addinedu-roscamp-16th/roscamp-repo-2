@@ -16,6 +16,7 @@
   - 잠금 파일로 시리얼 포트를 한 프로그램만 쓰게 한다. 잠금을 모르는 프로그램이 포트를 열고 있어도 시작하지 않는다.
   - 팔을 처음 움직이기 전에 <잠금 파일>.hold를 만든다. 이 파일이 있으면 교환(Phony)이 시작되지 않는다.
     사람이 지우거나, --return-home이면 confirm_home으로 HOME을 확인했을 때 지운다.
+  - --return-home · --refuse-hold이면 이 파일이 남아 있을 때 시작하지 않는다. ping은 이 파일이 있는지(hold)도 알려 준다.
   - 서보 힘 풀기(release)와 진단 명령은 넣지 않았다.
 """
 import argparse
@@ -193,7 +194,7 @@ class Relay:
         robot, args = self.robot, self.args
         if command == "ping":
             return {"dry_run": args.dry_run, "max_step_deg": args.max_step_deg,
-                    "session": args.session}
+                    "session": args.session, "hold": os.path.exists(args.lock_file + ".hold")}
         if command == "get_angles":
             return {"angles": robot.angles()}
         if command == "is_moving":
@@ -391,6 +392,8 @@ def main():
     ap.add_argument("--session", default="", help="켠 쪽이 정한 이름. ping이 돌려준다")
     ap.add_argument("--return-home", action="store_true",
                     help="회차가 끝나면 홈으로 돌아오는 방식. 앞 작업의 .hold가 남아 있으면 시작하지 않는다")
+    ap.add_argument("--refuse-hold", action="store_true",
+                    help="앞 작업의 .hold가 남아 있으면 시작하지 않는다(--return-home 없이도)")
     ap.add_argument("--lock-file", default="/tmp/jetcobot_serial.lock")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--dry-run-deg-per-s", type=float, default=60.0)
@@ -404,7 +407,7 @@ def main():
                 ends = json.load(f)
         robot = FakeRobot(args.dry_run_deg_per_s, ends)
     else:
-        args.arm_lock = take_arm(args.lock_file, args.serial, args.return_home)      # 끝날 때까지 열어 둔다
+        args.arm_lock = take_arm(args.lock_file, args.serial, args.return_home or args.refuse_hold)      # 끝날 때까지 열어 둔다
         robot = RealRobot(args.serial, args.baud)
     relay = Relay(robot, args)
     threading.Thread(target=lambda: (signal.sigwait(SIGNALS), relay.close()), daemon=True).start()

@@ -1,10 +1,13 @@
-"""Phony 노드와 세우기 노드를 함께 켠다: 같은 팔을 두고 서로 겹치지 않는지."""
+"""Phony 노드와 세우기 노드를 함께 켠다: 같은 팔을 두고 서로 겹치지 않는지.
+
+운영에서는 둘을 함께 켜지 않는다(설계 6판 4-3). 여기서는 그래도 겹치지 않게 하는 뒷받침(Pi 잠금 · .hold)을 본다.
+세우기 노드는 Phony 상태를 보지 않고(1.11), /arm_ship/set_lock은 Phony가 받으므로 serve_set_lock=false로 켠다.
+"""
 import json
 import sys
 from importlib.util import find_spec
 
 import pytest
-from phony_bench import DOMAIN as PHONY_DOMAIN
 from phony_bench import Bench as PhonyBench
 from stand_bench import (
     StandBench,
@@ -18,15 +21,17 @@ from stand_bench import (
 
 pytestmark = pytest.mark.skipif(find_spec("phony") is None, reason="the phony package is not here")
 
+# 두 노드를 한 도메인에 둔다. phony 시험(96) · 세우기 노드 시험(95)과 동시에 돌아도 섞이지 않게 따로 둔다
+WITH_PHONY_DOMAIN = 94
+
 
 @pytest.fixture
 def both(tmp_path, monkeypatch):
     setup_environment(tmp_path, monkeypatch, 1.0)
-    phony = PhonyBench(tmp_path)
+    phony = PhonyBench(tmp_path, domain=WITH_PHONY_DOMAIN)
     phony.estop(False)
     phony.mode()
-    stand = StandBench(tmp_path, phony_state=False, domain=PHONY_DOMAIN)
-    wait_until(lambda: stand.node.arm is not None, what="the state from the real Phony node")
+    stand = StandBench(tmp_path, domain=WITH_PHONY_DOMAIN, serve_set_lock=False)
     yield phony, stand
     stand.close()
     phony.close()
@@ -36,11 +41,10 @@ def both(tmp_path, monkeypatch):
 def both_home(tmp_path, monkeypatch):
     """두 노드 모두 return_home을 켠 경우."""
     setup_environment(tmp_path, monkeypatch, 0.1)
-    phony = PhonyBench(tmp_path, return_home=True)
+    phony = PhonyBench(tmp_path, domain=WITH_PHONY_DOMAIN, return_home=True)
     phony.estop(False)
     phony.mode()
-    stand = StandBench(tmp_path, phony_state=False, domain=PHONY_DOMAIN, return_home=True)
-    wait_until(lambda: stand.node.arm is not None, what="the state from the real Phony node")
+    stand = StandBench(tmp_path, domain=WITH_PHONY_DOMAIN, serve_set_lock=False, return_home=True)
     yield phony, stand
     stand.close()
     phony.close()
@@ -52,7 +56,6 @@ def test_swap_and_stand_take_turns_without_a_person(both_home, tmp_path):
     for _ in range(2):
         assert phony.swap().result()[0] == "SUCCEEDED"
         assert phony.state().state == "IDLE"
-        wait_until(lambda: stand.node.arm.state == "IDLE", what="IDLE seen")
         assert stand.stand().answer() == ("SUCCEEDED", True, "")
         assert not hold(tmp_path).exists()
 
@@ -101,9 +104,9 @@ def test_no_stand_while_swapping(both, tmp_path):
 
 
 def test_the_pi_lock_decides_when_the_state_is_late(both, tmp_path):
-    """교환이 막 시작돼 상태가 아직 IDLE로 보여도, Pi의 잠금이 둘째 프로그램을 막는다."""
+    """노드의 시작 검사를 건너뛰어도 Pi의 잠금이 둘째 프로그램을 막는다."""
     phony, stand = both
-    stand.node.refusal = lambda: None
+    stand.node.refusal = lambda kind: None
     swap = phony.swap(put_empty=False)
     phony.wait_moves(1)
     assert stand.stand().answer() == ("ABORTED", False, "NOT_READY")
@@ -118,21 +121,23 @@ def test_a_stand_that_never_moved_leaves_the_swap_free(both, tmp_path):
     assert phony.swap(put_empty=False).result()[0] == "SUCCEEDED"
 
 
-def test_releasing_the_phony_lock_stops_a_stand(both):
+def test_the_phony_state_is_not_read_by_this_node(both):
+    """1.11: 세우기 노드는 Phony 상태를 보지 않는다. 락은 세우기 노드가 직접 받는 /arm_ship/set_lock을 따른다."""
     phony, stand = both
     goal = stand.standing()
     assert phony.lock(False) == (True, "")
-    assert goal.answer() == ("ABORTED", False, "LOCK_RELEASED")
-    assert stand.stand().answer()[2] == "LOCK_RELEASED"
+    assert stand.arm("stop") == [], "the Phony lock does not stop a stand"
+    goal.cancel()
+    assert goal.answer()[2] == "CANCELED"
 
 
 def test_the_emergency_stop_is_not_read_by_this_node(both):
-    """2026-12-16 결정: 세우기 노드는 /safety/estop을 받지 않는다. 다만 Phony가 IDLE이 아니므로 새로 시작하지는 않는다."""
+    """2026-12-16 결정: 세우기 노드는 /safety/estop을 받지 않는다. 멈추는 것은 관제의 취소다."""
     phony, stand = both
     goal = stand.standing()
     phony.estop(True)
-    wait_until(lambda: stand.node.arm.state == "ESTOP", what="ESTOP seen")
+    wait_until(lambda: phony.state().state == "ESTOP", what="ESTOP seen")
     assert stand.arm("stop") == [], "a running stand goes on"
-    assert stand.stand().answer()[2] == "NOT_READY"
+    assert stand.stand().answer()[2] == "NOT_READY", "busy"
     goal.cancel()
     assert goal.answer()[2] == "CANCELED"

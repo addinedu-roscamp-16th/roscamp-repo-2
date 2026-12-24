@@ -21,10 +21,13 @@ from arm_stand_box.robot import Robot, RobotError
 LISTENING = "relay listening "
 CLOSED = "[RELAY_CLOSED] still="
 ARM_IN_USE = "[ARM_IN_USE]"
+HOLD_LEFT = ".hold: the arm was left away from home"
 START_TIMEOUT_S = 20.0
 
 # start()의 답
 READY, STOPPED, REFUSED = "ready", "stopped", "refused"
+# REFUSED일 때 Relay.refused_by에 남기는 까닭(stand_state의 detail에 그대로 씀)
+ARM_BUSY, HOLD_FILE, ARM_MOVING, RELAY_DOWN = "ARM_IN_USE", "HOLD_FILE", "ARM_MOVING", "RELAY_DOWN"
 
 
 def free_port() -> int:
@@ -61,7 +64,7 @@ class Relay:
     """세우기 한 번에 하나. start()가 READY가 아니어도 close()를 부른다."""
 
     def __init__(self, source, host, python, serial, baud, lock_file, port, max_step_deg, dry_run,
-                 idle_exit_s, return_home, log):
+                 idle_exit_s, return_home, log, refuse_hold=False):
         self.session = uuid.uuid4().hex
         self.address = ("127.0.0.1", free_port(), self.session)
         self._dry_run, self._max_step_deg, self._log = dry_run, max_step_deg, log
@@ -70,7 +73,7 @@ class Relay:
                 "--idle-exit-s", str(idle_exit_s), "--session", self.session]
         self._command = ssh_command(
             host, python, source, 
-            args + ["--dry-run"] * dry_run + ["--return-home"] * return_home,
+            args + ["--dry-run"] * dry_run + ["--return-home"] * return_home + ["--refuse-hold"] * refuse_hold,
             ["-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=1",
              "-o", "ServerAliveCountMax=3",
              "-L", f"127.0.0.1:{self.address[1]}:127.0.0.1:{port}"])
@@ -78,6 +81,8 @@ class Relay:
         self._reader = None
         self._marks = set()
         self._listening = threading.Event()
+        self.refused_by = ""               # REFUSED의 까닭: ARM_BUSY · HOLD_FILE · ARM_MOVING · RELAY_DOWN
+        self.hold = None                   # 켤 때 Pi에 .hold가 있었는가(READY일 때만 앎)
 
     def start(self, should_stop) -> str:
         """켜고, 쓸 수 있을 때까지 기다린다. 여기서는 팔에 움직임 명령을 보내지 않는다."""
@@ -95,34 +100,38 @@ class Relay:
                 return STOPPED
             if self._process.poll() is not None:
                 self._reader.join(timeout=1.0)
-                return self._refuse("다른 프로그램이 팔을 쓰고 있습니다" if ARM_IN_USE in self._marks
-                                    else f"중계가 켜지지 않았습니다(종료 코드 {self._process.returncode})")
+                if HOLD_LEFT in self._marks:
+                    return self._refuse("팔이 HOME 밖에 남았다는 표시(.hold)가 있습니다", HOLD_FILE)
+                if ARM_IN_USE in self._marks:
+                    return self._refuse("다른 프로그램이 팔을 쓰고 있습니다", ARM_BUSY)
+                return self._refuse(f"중계가 켜지지 않았습니다(종료 코드 {self._process.returncode})")
             if time.monotonic() > deadline:
                 return self._refuse(f"중계가 {START_TIMEOUT_S:.0f} s 안에 켜지지 않았습니다")
         problem = self._check()
         if problem:
-            return self._refuse(problem)
+            return self._refuse(*problem)
         return STOPPED if should_stop() else READY
 
-    def _check(self) -> str:
-        """터널 끝의 중계가 방금 켠 것인지, 팔이 답하고 멈춰 있는지. → 문제 또는 ""."""
+    def _check(self) -> tuple:
+        """터널 끝의 중계가 방금 켠 것인지, 팔이 답하고 멈춰 있는지. → (문제, 까닭) 또는 ()."""
         robot = None
         try:
             robot = Robot(*self.address[:2])
             info = robot.call("ping")
             if info.get("session") != self.session:
-                return "터널 끝에 있는 것이 방금 켠 중계가 아닙니다"
+                return ("터널 끝에 있는 것이 방금 켠 중계가 아닙니다",)
             if info["dry_run"] != self._dry_run or info["max_step_deg"] < self._max_step_deg:
-                return f"중계 설정이 다릅니다: {info}"
+                return (f"중계 설정이 다릅니다: {info}",)
+            self.hold = bool(info.get("hold"))
             robot.call("get_angles")
             if robot.call("is_moving")["moving"]:
-                return "팔이 이미 움직이고 있습니다"
+                return "팔이 이미 움직이고 있습니다", ARM_MOVING
         except RobotError as exc:
-            return f"중계나 팔이 답하지 않습니다: {exc}"
+            return (f"중계나 팔이 답하지 않습니다: {exc}",)
         finally:
             if robot is not None:
                 robot.close()
-        return ""
+        return ()
 
     def close(self) -> bool:
         """중계를 끈다. → 팔이 선 것과 중계가 끝난 것을 확인했는가."""
@@ -135,7 +144,8 @@ class Relay:
         # 요청을 받기 전에 스스로 끝났으면 팔에 보낸 것이 없다.
         return ended_itself and not self._listening.is_set()
 
-    def _refuse(self, why) -> str:
+    def _refuse(self, why, code=RELAY_DOWN) -> str:
+        self.refused_by = code
         self._log.error(f"상자 세우기를 시작하지 않습니다: {why}")
         return REFUSED
 
@@ -143,7 +153,7 @@ class Relay:
         for line in self._process.stdout:
             line = line.rstrip("\r\n")
             self._log.info(f"[중계] {line}")
-            for mark in (ARM_IN_USE, CLOSED + "True"):
+            for mark in (ARM_IN_USE, HOLD_LEFT, CLOSED + "True"):
                 if mark in line:
                     self._marks.add(mark)
             if line.startswith(LISTENING):

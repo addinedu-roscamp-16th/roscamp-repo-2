@@ -2,13 +2,14 @@
 import datetime
 import json
 
-from service_bridge.core.customer import STATUS_TEXT, status_text
+from service_bridge.core.customer import RL_WAIT_TEXT, STATUS_TEXT, status_text
 from service_bridge.core.estop import UNKNOWN
 from service_bridge.core.events import Outgoing, envelope, read_event, route
 from service_bridge.core.intake import place_order
 from service_bridge.core.run_mode import RunModeView
 from service_bridge.core.snapshot import admin_snapshot, customer_snapshot, stock
 from service_bridge.core.types import OrderLine, OrderRequest, PlaceOk
+from service_bridge.tools.seed import KINDS
 
 NINE = ["RECEIVED", "ASSIGNED", "FILLING", "FILLING_PAUSE", "TRANSPORTING",
         "SHIPPED", "PARTIAL", "HELD", "CANCELLED"]
@@ -26,6 +27,23 @@ def test_status_text_covers_all_nine():
     assert set(STATUS_TEXT) == set(NINE)
     assert status_text("FILLING_PAUSE") == "준비 중"
     assert status_text("SHIPPED") == "출고 완료"
+
+
+def test_status_text_rl_wait():
+    assert RL_WAIT_TEXT == "RL 상품 준비 중"
+    assert status_text("ASSIGNED", rl_wait=True) == RL_WAIT_TEXT
+    assert status_text("ASSIGNED") == "준비 중"
+
+
+def test_route_trip_terminal_rl_wait():
+    d = {"trip_id": "O-1-1", "order_id": "O-1", "status": "SHIPPED"}
+    out = route("trip_changed", 2, d, "T", rl_wait=(7, True))
+    assert out == [
+        Outgoing("admin", None, envelope("trip_changed", d, "T", 2)),
+        Outgoing("customer", 7, envelope("order_changed", {
+            "order_id": "O-1", "status_text": RL_WAIT_TEXT, "rl_pickup": "WITH_GENERAL"}, "T", 2))]
+    assert route("trip_changed", 2, d, "T") == [
+        Outgoing("admin", None, envelope("trip_changed", d, "T", 2))]
 
 
 # ---- 나누기 ----
@@ -78,11 +96,12 @@ def test_read_event(conn, seeded):
 def test_stock_sorted(conn, seeded):
     s = stock(conn)
     assert [i["product_id"] for i in s["items"]] == sorted(seeded["products"].values())
-    assert all(i["stock_qty"] == 20 for i in s["items"])
+    # 기존 상품 다섯 개는 20, RL 상품 box_blue는 입고하지 않아 0
+    assert {i["kind"]: i["stock_qty"] for i in s["items"]} == {**{k: 20 for k in KINDS}, "box_blue": 0}
     # N-05: 상품 코드 · 이름을 같이 싣는다
     names = dict(conn.execute("SELECT product_id, name FROM product").fetchall())
     for i in s["items"]:
-        assert set(i) == {"product_id", "kind", "name", "stock_qty", "available_qty"}
+        assert set(i) == {"product_id", "kind", "name", "stock_qty", "available_qty", "handling"}
         assert seeded["products"][i["kind"]] == i["product_id"]
         assert i["name"] == names[i["product_id"]]
 
@@ -281,3 +300,46 @@ def test_customer_snapshot_has_no_alerts_or_hold_reason(conn, seeded):
     snap = customer_snapshot(conn, seeded["accounts"]["tester"], "NORMAL", "RUN")
     assert set(snap) == {"orders", "stock", "limits", "notice"}
     assert "hold_reason" not in json.dumps(snap)
+
+
+# ---- RL 상품 준비 중 (일반 운반 건이 끝나고 RL 운반 건만 남음) ----
+def _stock_box_blue(conn, seeded, qty):
+    conn.execute("INSERT INTO stock_ledger (product_id, entry_type, change_qty, reason) "
+                 "VALUES (%s, 'INBOUND', %s, 'REGULAR')", (seeded["products"]["box_blue"], qty))
+
+
+def test_snapshot_rl_wait(conn, seeded):
+    _stock_box_blue(conn, seeded, 2)
+    res = _place(conn, seeded, "tester", "rl1", (("mentos", 1), ("box_blue", 1)))
+    g = res.trip_ids[0]
+    conn.execute("UPDATE trip SET status = 'SHIPPED' WHERE trip_id = %s", (g,))
+    conn.execute("UPDATE trip_item SET qty_placed = 1 WHERE trip_id = %s", (g,))
+    conn.execute("UPDATE orders SET status = 'ASSIGNED' WHERE order_id = %s", (res.order_id,))
+    snap = customer_snapshot(conn, seeded["accounts"]["tester"], "NORMAL", "RUN")
+    o, = snap["orders"]
+    assert (o["status_text"], o["rl_pickup"]) == (RL_WAIT_TEXT, "WITH_GENERAL")
+    adm = admin_snapshot(conn, "NORMAL", [], "RUNNING", RunModeView("RUN", True))
+    assert set(adm["orders"][0]) == {"order_id", "status", "created_at", "items"}
+
+
+def test_stock_has_handling(conn, seeded):
+    got = {i["kind"]: i["handling"] for i in stock(conn)["items"]}
+    assert got == {**{k: "PICK" for k in KINDS}, "box_blue": "STAND_LOAD"}
+
+
+def test_snapshot_rl_only_after_general_cancelled(conn, seeded):
+    """일반 운반 건이 하나도 안 놓이고 취소되면 RL만 남은 주문: 받는 곳은 RL 적재대뿐 (RL_ONLY)."""
+    _stock_box_blue(conn, seeded, 2)
+    res = _place(conn, seeded, "tester", "rl3", (("mentos", 1), ("box_blue", 1)))
+    conn.execute("UPDATE trip SET status = 'CANCELLED' WHERE trip_id = %s", (res.trip_ids[0],))
+    conn.execute("UPDATE orders SET status = 'ASSIGNED' WHERE order_id = %s", (res.order_id,))
+    o, = customer_snapshot(conn, seeded["accounts"]["tester"], "NORMAL", "RUN")["orders"]
+    assert (o["status_text"], o["rl_pickup"]) == (RL_WAIT_TEXT, "RL_ONLY")
+
+
+def test_rl_only_received_is_plain(conn, seeded):
+    _stock_box_blue(conn, seeded, 2)
+    _place(conn, seeded, "tester", "rl2", (("box_blue", 1),))
+    o, = customer_snapshot(conn, seeded["accounts"]["tester"], "NORMAL", "RUN")["orders"]
+    assert o["status_text"] == "접수됨"
+    assert "rl_pickup" not in o

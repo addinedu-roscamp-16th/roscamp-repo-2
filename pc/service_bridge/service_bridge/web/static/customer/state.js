@@ -58,6 +58,7 @@ export function applyMessage(s, msg) {
     const orders = (data.orders || []).map(o => ({
       order_id: o.order_id, status_text: o.status_text, created_at: o.created_at,
       items: o.items || s.knownItems[o.order_id] || [],
+      ...(o.rl_pickup ? { rl_pickup: o.rl_pickup } : {}),
     }));
     const pendingChanges = { ...s.pendingChanges };
     for (const o of orders) delete pendingChanges[o.order_id];
@@ -69,7 +70,12 @@ export function applyMessage(s, msg) {
   }
   if (msg.type === "order_changed") {
     if (s.orders.some(o => o.order_id === data.order_id)) {
-      const orders = s.orders.map(o => o.order_id === data.order_id ? { ...o, status_text: data.status_text } : o);
+      // 받는 곳(rl_pickup)은 RL 상품 준비 중일 때만 옴: 없으면 지움
+      const orders = s.orders.map(o => {
+        if (o.order_id !== data.order_id) return o;
+        const { rl_pickup: _old, ...rest } = o;
+        return { ...rest, status_text: data.status_text, ...(data.rl_pickup ? { rl_pickup: data.rl_pickup } : {}) };
+      });
       return { state: { ...s, orders }, effects: [] };
     }
     const first = !Object.hasOwn(s.pendingChanges, data.order_id);
@@ -194,6 +200,7 @@ export function orderView(s) {
     statusText: o.status_text,
     step: progressIndex(o.status_text),
     itemsText: (o.items || []).map(it => `${names[it.product_id] || productName({ product_id: it.product_id })} ${it.qty}`).join(" · "),
+    ...(o.rl_pickup ? { rlPickup: o.rl_pickup } : {}),
   }));
 }
 

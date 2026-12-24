@@ -23,7 +23,7 @@ OPTIONAL = frozenset({"zone_clear_m", "clean_edge_every", "clean_max_laps",
                        "clean_avoid_costmap_topic", "clean_avoid_detour_half_m",
                        "clean_route_legs", "clean_wait_near_m", "clean_skip_parked",
                        "clean_nav2_avoid", "clean_trim_parked", "clean_avoid_remember", "clean_home_dock",
-                       "eta_profile"})
+                       "eta_profile", "stand_kinds"})
 # 0이 '끔'인 키. 다른 시간·거리 키는 0보다 커야 한다
 ZERO_MEANS_OFF = frozenset({"zone_clear_m", "idle_watch_s", "silent_limit_s", "start_limit_s",
                             "battery_low_pct", "nav_pass_m", "nav_turn_rps",
@@ -188,6 +188,8 @@ class FleetParams:
     queue_spot_wait_max_s: float = 20.0  # 이만큼 기다려도 안 비면 지금 규칙(다른 자리, 주차)으로
     # 팔 서버 이름(arm_ship) -> swap 제한 시간(s). 없는 팔은 swap_timeout_s. 기본은 비어 있다
     swap_timeout_by_arm: dict = field(default_factory=dict)
+    # RL 상품(출고 팔이 세워 싣는 상품) 종류. 이 상품이 든 운반 건은 Pode에 배차하지 않는다(설계 6판 K-2). 빈 목록이면 거르지 않음
+    stand_kinds: tuple = ("box_blue",)
     # 켜면 청소 줄 위 장애물을 청소 로봇 Nav2 전역 비용 지도의 치명 칸으로 보고 닿기 전에 멈춘 뒤,
     # 같은 줄에서 장애물 너머 첫 빈자리로 Nav2 다리를 보내 줄을 잇는다(clean_avoid.py). 기본 끔
     clean_avoid: bool = False
@@ -223,6 +225,8 @@ class FleetParams:
 
     # ---- 파라미터 값 검사 ----
     def __post_init__(self):
+        # replace() · 직접 생성도 yaml 읽기와 같은 검사 · 변환을 거친다(frozen이라 object.__setattr__)
+        object.__setattr__(self, "stand_kinds", _stand_kinds(self.stand_kinds))
         if self.comm_loss_policy not in COMM_LOSS_POLICIES:
             raise ValueError(f"comm_loss_policy must be one of {COMM_LOSS_POLICIES}, "
                              f"got {self.comm_loss_policy!r}")
@@ -327,6 +331,13 @@ def _finite(value) -> bool:
         return False
 
 
+def _stand_kinds(value) -> tuple:
+    """RL 상품 종류 목록을 tuple[str, ...]로 돌려준다. 목록이 아니거나 빈 글자 · 문자열이 아닌 원소가 있으면 오류."""
+    if isinstance(value, (list, tuple)) and all(isinstance(k, str) and k for k in value):
+        return tuple(value)
+    raise ValueError(f"stand_kinds must be a list of product kinds, got {value!r}")
+
+
 # ---- 타입 검사: 불리언·문자열은 숫자가 아니고, 실수는 유한 ----
 def check_types(data: dict, source="params") -> None:
     for f in fields(FleetParams):
@@ -337,6 +348,12 @@ def check_types(data: dict, source="params") -> None:
             ok = isinstance(value, dict) and all(
                 isinstance(k, str) and isinstance(v, (int, float)) and not isinstance(v, bool)
                 and _finite(v) and v > 0 for k, v in value.items())
+        elif f.name == "stand_kinds":
+            try:
+                _stand_kinds(value)
+            except ValueError as exc:
+                raise ValueError(f"{source}: {exc}") from None
+            continue
         elif f.type == "bool":
             ok = isinstance(value, bool)
         elif f.type == "str":

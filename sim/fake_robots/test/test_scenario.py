@@ -62,6 +62,21 @@ def test_defaults_are_filled(site):
     assert sc.robots["pode1"].report_delay_s == 0.0 and sc.robots["pode1"].stop_error_m == 0.0
 
 
+def test_the_ship_arm_stand_settings(site):
+    """설계 6판 9장: 가짜 출고 팔 StandBox의 시간 하나와 결과 순서 목록. 기본은 20 s, 모두 ok."""
+    sc = parse_scenario(minimal(), site)
+    assert (sc.arm.stand_seconds, sc.arm.stand_outcomes) == (20.0, ())
+    sc = parse_scenario(minimal(arm={"stand_seconds": 3, "stand_outcomes": ["STAND_FAILED", "ok"]}), site)
+    assert (sc.arm.stand_seconds, sc.arm.stand_outcomes) == (3.0, ("STAND_FAILED", "ok"))
+
+
+@pytest.mark.parametrize("arm", [{"stand_seconds": 0}, {"stand_outcomes": ["PLACE_FAILED"]},
+                                 {"stand_outcomes": "ok"}])
+def test_bad_stand_settings_are_refused(site, arm):
+    with pytest.raises(ScenarioError):
+        parse_scenario(minimal(arm=arm), site)
+
+
 def test_a_robot_can_fail_its_first_dockings_at_a_station(site):
     """S7-6: dock.fails = 로봇 · 스테이션마다 처음 몇 번의 도킹을 success=false로 끝낼지. 기본은 없다."""
     assert parse_scenario(minimal(), site).dock.fails == {}

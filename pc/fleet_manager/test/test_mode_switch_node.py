@@ -619,3 +619,23 @@ def test_switch_reset_waits_for_estop_decision(bench, first):
         ("O-001", "FILLING", old_epoch), ("O-001", "HELD", old_epoch)}
     assert [(r.order_id, r.status, r.hold_reason) for r in bench.reports] == [
         ("O-001", "HELD", "ESTOP")]
+
+
+def test_node_writes_comm_log_to_its_file(tmp_path):
+    """진짜 노드가 통신 기록을 자기 파일(시험 임시 폴더)에 만들고, 닫으면 머리 줄이 남는다 (TT-103)."""
+    import json
+
+    from fleet_manager.report_queue import COMM_NAMES
+
+    rclpy.init(args=["--ros-args", "-p", "robots:=[pode1]"])
+    fms = FleetManagerNode()
+    try:
+        assert fms._comm.enabled and fms._comm.path.startswith(str(tmp_path))
+        assert set(fms._report_clients) == set(COMM_NAMES)   # 이름표와 클라이언트가 같은 종류
+        path, name = fms._comm.path, fms.get_name()
+    finally:
+        fms.destroy_node()
+        rclpy.shutdown()
+    with open(path) as f:
+        header = json.loads(f.readline())
+    assert header["kind"] == "header" and header["node"] == name

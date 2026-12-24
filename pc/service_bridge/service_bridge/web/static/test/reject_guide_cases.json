@@ -1,0 +1,244 @@
+[
+  {
+    "commands": [
+      "reinstate",
+      "reinstate_empty",
+      "reinstate_none"
+    ],
+    "reason": "ORDER_STATE",
+    "match": "still has a revived or estop hold, finish it first",
+    "source": "pc/fleet_core/fleet_core/manager.py",
+    "line": 402,
+    "sample": "pode1 still has a revived or estop hold, finish it first",
+    "expected": "거절: 이 Pode에 끝나지 않은 보류 건이 있습니다. 주문 관리에서 그 건을 먼저 정리한 뒤 다시 투입하세요."
+  },
+  {
+    "commands": [
+      "reinstate",
+      "reinstate_empty",
+      "reinstate_none"
+    ],
+    "reason": "ORDER_STATE",
+    "match": "bound, clear it first",
+    "source": "pc/fleet_core/fleet_core/manager.py",
+    "line": 407,
+    "sample": "pode1 is isolated with T-12 bound, clear it first",
+    "expected": "거절: 격리된 이 Pode의 운반 건이 아직 팔 결과를 기다리고 있습니다. 잠시 뒤 다시 누르거나, 결과가 오지 않으면 [운행 복귀 확인]을 먼저 하세요."
+  },
+  {
+    "commands": [
+      "reinstate",
+      "reinstate_empty",
+      "reinstate_none"
+    ],
+    "reason": "NOT_READY",
+    "match": "is not on the map yet",
+    "source": "pc/fleet_core/fleet_core/traffic/zone/health.py",
+    "line": 147,
+    "sample": "pode1 is not on the map yet, wait until it reports",
+    "expected": "거절: 로봇 위치가 아직 보고되지 않았습니다. 로봇이 켜져 위치를 보고하는지(도킹 · 위치 프로그램이 떠 있는지) 확인한 뒤 다시 누르세요."
+  },
+  {
+    "commands": [
+      "reinstate",
+      "reinstate_empty",
+      "reinstate_none"
+    ],
+    "reason": "NOT_READY",
+    "match": "wait until it reports again",
+    "source": "pc/fleet_core/fleet_core/traffic/zone/health.py",
+    "line": 145,
+    "sample": "pode1 is COMM_LOST, wait until it reports again",
+    "expected": "거절: 로봇 연결이 끊겼거나 막 돌아왔습니다. 로봇이 다시 보고할 때까지 기다린 뒤 누르세요."
+  },
+  {
+    "commands": [
+      "reinstate",
+      "reinstate_empty",
+      "reinstate_none"
+    ],
+    "reason": "NOT_READY",
+    "match": ", clear it first",
+    "source": "pc/fleet_core/fleet_core/traffic/zone/health.py",
+    "line": 143,
+    "sample": "pode1 is ERROR, clear it first",
+    "expected": "거절: 로봇 장애가 남아 있습니다. 현장에서 로봇 상태를 확인하고 [운행 복귀 확인]을 먼저 하세요."
+  },
+  {
+    "commands": [
+      "reinstate",
+      "reinstate_empty",
+      "reinstate_none"
+    ],
+    "reason": "NOT_READY",
+    "match": "not OUT_OF_SERVICE",
+    "source": "pc/fleet_core/fleet_core/traffic/zone/health.py",
+    "line": 128,
+    "sample": "pode1 is IDLE, not OUT_OF_SERVICE",
+    "expected": "거절: 이 Pode는 운행에서 빠진 상태가 아니라 다시 투입할 필요가 없습니다.",
+    "source_text": "not {OUT_OF_SERVICE}"
+  },
+  {
+    "commands": [
+      "reinstate",
+      "reinstate_empty",
+      "reinstate_none"
+    ],
+    "reason": "NOT_READY",
+    "match": "confirm_clear them first",
+    "source": "pc/fleet_core/fleet_core/traffic/zone/health.py",
+    "line": 131,
+    "sample": "pode1 still holds ['HALL'], confirm_clear them first",
+    "expected": "거절: 아직 차지한 구역이 있습니다. [운행 복귀 확인]을 먼저 하세요."
+  },
+  {
+    "commands": [
+      "confirm_clear"
+    ],
+    "reason": "NOT_STOPPED",
+    "match": "may still be driving to the end of its base",
+    "source": "pc/fleet_core/fleet_core/traffic/zone/health.py",
+    "line": 92,
+    "sample": "pode1: it may still be driving to the end of its base for 12 s",
+    "expected": "거절: 아직 움직이고 있을 수 있습니다. 12초 뒤 다시 누르세요."
+  },
+  {
+    "commands": [
+      "confirm_clear"
+    ],
+    "reason": "NOT_READY",
+    "match": "no zones listed while it holds",
+    "source": "pc/fleet_core/fleet_core/traffic/zone/health.py",
+    "line": 94,
+    "sample": "no zones listed while it holds ['HALL']",
+    "expected": "거절: 확인할 구역 목록이 비어 있습니다. 화면을 새로 고쳐 쥔 구역을 다시 확인한 뒤 누르세요."
+  },
+  {
+    "commands": [
+      "manual_ship"
+    ],
+    "reason": "ORDER_STATE",
+    "match": "dock or queue",
+    "source": "pc/fleet_core/fleet_core/manager.py",
+    "line": 679,
+    "sample": "pode1 is at n12, not at the OUT dock or queue",
+    "expected": "거절: Pode가 출고 자리(도킹 · 대기 줄)에 있지 않습니다. 출고 자리로 옮긴 뒤 누르세요."
+  },
+  {
+    "commands": [
+      "manual_ship"
+    ],
+    "reason": "NOT_READY",
+    "match": "is already in a manual ship",
+    "source": "pc/fleet_core/fleet_core/arm/jobs.py",
+    "line": 556,
+    "sample": "pode1 is already in a manual ship",
+    "expected": "거절: 이미 수동 출고 확인을 기다리는 중입니다."
+  },
+  {
+    "commands": [
+      "manual_ship"
+    ],
+    "reason": "NOT_READY",
+    "match": "can still move: not ERROR",
+    "source": "pc/fleet_core/fleet_core/arm/jobs.py",
+    "line": 560,
+    "sample": "arm1, arm2 can still move: not ERROR, lock held, no failed swap of pode1",
+    "expected": "거절: 수동 출고는 출고 팔이 고장 났거나 락이 풀렸을 때, 또는 이 Pode의 교환이 실패했을 때만 쓸 수 있습니다."
+  },
+  {
+    "commands": [
+      "manual_ship"
+    ],
+    "reason": "ORDER_STATE",
+    "match": "emergency stop hold, clear it with the hold buttons",
+    "source": "pc/fleet_core/fleet_core/orders/orchestrator.py",
+    "line": 1279,
+    "sample": "pode1: emergency stop hold, clear it with the hold buttons and reinstate",
+    "expected": "거절: 비상정지 보류가 있습니다. 주문 관리의 정리 버튼으로 끝내고 다시 투입한 뒤 누르세요."
+  },
+  {
+    "commands": [
+      "manual_ship"
+    ],
+    "reason": "ORDER_STATE",
+    "match": "is isolated",
+    "source": "pc/fleet_core/fleet_core/orders/orchestrator.py",
+    "line": 1275,
+    "sample": "pode1 is isolated",
+    "expected": "거절: Pode가 격리되어 있습니다. [운행 복귀 확인] 뒤 [다시 투입]을 하고 누르세요.",
+    "source_text": "f\"{robot} is isolated\""
+  },
+  {
+    "commands": [
+      "manual_ship"
+    ],
+    "reason": "NOT_READY",
+    "match": "manual ship pending",
+    "source": "pc/fleet_core/fleet_core/orders/orchestrator.py",
+    "line": 1281,
+    "sample": "manual ship pending",
+    "expected": "거절: 수동 출고 확인을 기다리는 중입니다."
+  },
+  {
+    "commands": [
+      "manual_ship"
+    ],
+    "reason": "ORDER_STATE",
+    "match": "is not on the outbound side",
+    "source": "pc/fleet_core/fleet_core/orders/orchestrator.py",
+    "line": 1292,
+    "sample": "T-3 is not on the outbound side (stage idle, basket EMPTY)",
+    "expected": "거절: 이 주문은 아직 출고 단계가 아닙니다."
+  },
+  {
+    "commands": [
+      "force_partial",
+      "abort_trip",
+      "resume_fill",
+      "force_ship",
+      "requeue_trip"
+    ],
+    "reason": "NOT_READY",
+    "match": "recovering after a fleet restart",
+    "source": "pc/fleet_core/fleet_core/orders/orchestrator.py",
+    "line": 969,
+    "sample": "recovering after a fleet restart",
+    "expected": "거절: 로봇 관제가 다시 켜진 뒤 복구하는 중입니다. 잠시 뒤 다시 누르세요."
+  },
+  {
+    "commands": [
+      "manual_ship"
+    ],
+    "reason": "NOT_READY",
+    "match": "recovering after a fleet restart",
+    "source": "pc/fleet_core/fleet_core/orders/orchestrator.py",
+    "line": 1272,
+    "sample": "recovering after a fleet restart",
+    "expected": "거절: 로봇 관제가 다시 켜진 뒤 복구하는 중입니다. 잠시 뒤 다시 누르세요."
+  },
+  {
+    "commands": [
+      "force_partial",
+      "abort_trip"
+    ],
+    "reason": "ORDER_STATE",
+    "match": "isolated, waiting for the arm result",
+    "source": "pc/fleet_core/fleet_core/orders/orchestrator.py",
+    "line": 990,
+    "sample": "T-1: pode1 isolated, waiting for the arm result",
+    "expected": "거절: 로봇이 격리되어 팔 결과를 기다리는 중입니다. 잠시 뒤 다시 누르세요. 결과가 오지 않으면 그 Pode의 [운행 복귀 확인]을 먼저 하세요."
+  },
+  {
+    "commands": [
+      "force_partial",
+      "abort_trip"
+    ],
+    "reason": "ORDER_STATE",
+    "match": "emergency stop, waiting for the arm answer",
+    "source": "pc/fleet_core/fleet_core/orders/orchestrator.py",
+    "line": 995,
+    "sample": "T-1: pode1 emergency stop, waiting for the arm answer",
+    "expected": "거절: 비상정지 뒤 팔 답을 기다리는 중입니다. 잠시 뒤 다시 누르세요."
+  }
+]

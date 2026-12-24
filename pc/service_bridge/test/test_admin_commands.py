@@ -150,13 +150,41 @@ def test_read_command_adds_trip_status(conn, seeded, admin, held):
     got = read_command(conn, K1)
     assert got.get_body() == {"request_id": K1, "command": "force_partial",
                               "target": held.trip_id, "result": "SENT", "reason": "",
-                              "final_result": None, "trip_status": "HELD"}
+                              "final_result": None, "trip_status": "HELD", "detail": ""}
     assert read_command(conn, str(uuid.uuid4())) is None
     k2 = str(uuid.uuid4())
     place_command(conn, AdminCommandIn("fault_resolved", k2, admin, "arm_right"))
     got = read_command(conn, k2)
     assert got.target == "arm_right" and got.trip_status is None
     assert got.get_body()["trip_status"] is None
+
+
+def test_read_command_carries_fleet_detail(conn, seeded, admin, held):
+    place_command(conn, AdminCommandIn("force_partial", K1, admin, held.trip_id))
+    sentence = "pode1 still has a revived or estop hold, finish it first"
+    record_reply(conn, K1, False, "ORDER_STATE", sentence)
+    body = read_command(conn, K1).get_body()
+    assert body["detail"] == sentence
+    assert body["reason"] == "ORDER_STATE"
+
+
+def test_read_command_detail_ignores_events_of_another_result(conn, seeded, admin, held):
+    place_command(conn, AdminCommandIn("force_partial", K1, admin, held.trip_id))
+    assert read_command(conn, K1).get_body()["detail"] == ""   # 사건 없음
+    record_unconfirmed(conn, K1, DETAIL_NO_ANSWER)
+    got = read_command(conn, K1).get_body()
+    assert got["final_result"] == "UNCONFIRMED" and got["detail"] == DETAIL_NO_ANSWER
+    sentence = "pode1 is not on the map yet, wait until it reports"
+    record_reply(conn, K1, False, "NOT_READY", sentence)
+    got = read_command(conn, K1).get_body()
+    assert got["final_result"] == "REJECTED" and got["detail"] == sentence
+    # 늦은 수락은 끝 상태를 바꾸지 않음: 결과 모름이 최종이면 그 사건 글만
+    k2 = str(uuid.uuid4())
+    place_command(conn, AdminCommandIn("force_partial", k2, admin, held.trip_id))
+    record_unconfirmed(conn, k2, DETAIL_NO_ANSWER)
+    record_reply(conn, k2, True, "", "")
+    got = read_command(conn, k2).get_body()
+    assert got["final_result"] == "UNCONFIRMED" and got["detail"] == DETAIL_NO_ANSWER
 
 
 def test_commands_and_arms_match_contract():

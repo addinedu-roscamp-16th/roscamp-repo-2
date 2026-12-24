@@ -113,10 +113,10 @@ def test_order_report_keeps_the_team_0_6_text():
 
 
 # ---- 계약 0.9: 인터페이스 명세 v0.2 ----
-def test_the_contract_is_version_1_10():
+def test_the_contract_is_version_1_11():
     import yaml
-    # 따옴표로 써야 글자 "1.10"으로 읽힌다(없으면 수 1.1)
-    assert yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))["version"] == "1.10"
+    # 따옴표로 써야 글자 "1.11"로 읽힌다
+    assert yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))["version"] == "1.11"
 
 
 # ---- 계약 1.7: 개발자 강제 종료 · 수동 출고 완료 명령, 사건 코드 ----
@@ -182,6 +182,43 @@ def test_contract_1_10_estop_values_in_the_message_files():
     # Dock 결과에는 사유 칸을 더하지 않음(12-15 결정)
     dock_result = re.split(r"^---$", (pkg / "action/Dock.action").read_text(encoding="utf-8"), flags=re.M)[1]
     assert "reason" not in dock_result
+
+
+# ---- 계약 1.11: RL 상품 StandBox 적재(설계 6판) ----
+def test_contract_1_11_opens_stand_box_and_stand_state_in_the_fake_system(contract):
+    assert contract.name("stand_state", arm="arm_ship") == "/arm_ship/stand_state"
+    assert contract.type("stand_state") == "fleet_interfaces/msg/ArmState"
+    assert contract.entries["stand_state"].qos_name == "STATE"
+    fake = {e.name for e in contract.expanded(include_real_only=False)}
+    real = {e.name for e in contract.expanded(include_real_only=True)}
+    for name in ("/arm_ship/stand_box", "/arm_ship/stand_state"):
+        assert name in fake
+    for arm in ("arm_left", "arm_right"):
+        assert f"/{arm}/stand_box" not in real and f"/{arm}/stand_state" not in real
+    assert "/fleet/rl_basket_ready" in real and "/fleet/rl_basket_ready" not in fake
+    assert contract.type("rl_basket_ready") == "fleet_interfaces/srv/RobotCommand"
+
+
+def test_contract_1_11_stand_box_action_fields_and_values():
+    goal, result, feedback = re.split(r"^---$", (CONTRACT.parent / "action/StandBox.action").read_text(
+        encoding="utf-8"), flags=re.M)
+    for line in ("string request_id", "string order_id", "string kind"):
+        assert line in goal
+    reasons = re.findall(r'^string REASON_(\w+)="(\w+)"', result, flags=re.M)
+    assert all(name == value for name, value in reasons)
+    assert [v for _, v in reasons] == ["CANCELED", "NOT_READY", "UNKNOWN_TARGET", "MODE_MISMATCH", "LOCK_RELEASED",
+                                       "RECOGNITION_ERROR", "STAND_FAILED", "PICK_FAILED", "ARM_FAULT", "ESTOP"]
+    assert re.findall(r'^string BOX_\w+="(\w+)"', result, flags=re.M) == ["PLATE", "GRIPPER", "BASKET", "UNKNOWN"]
+    for line in ("bool success", "string reason", "string box_at", "bool home_pending"):
+        assert re.search(rf"^{line}\b", result, flags=re.M)
+    assert re.findall(r'^string PHASE_\w+="(\w+)"', feedback, flags=re.M) == [
+        "DETECTING", "STANDING", "VERIFYING", "PICKING", "LOADING", "RETURNING"]
+    assert re.search(r"^string phase\b", feedback, flags=re.M)
+
+
+def test_contract_1_11_keeps_the_reason_table(contract):
+    """STAND_FAILED는 액션 결과에만 있고, 운반 건 사유 표에는 더하지 않는다(관제가 PICK_FAILED로 바꿈)."""
+    assert all("STAND_FAILED" not in codes for codes in contract.reason_codes.values())
 
 
 def test_every_bridge_alert_code_is_in_the_contract(contract):

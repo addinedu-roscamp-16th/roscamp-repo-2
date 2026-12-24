@@ -16,6 +16,7 @@ CREATE TABLE "product" (
   "name" text NOT NULL,
   "stock_qty" integer NOT NULL DEFAULT 0,
   "low_stock_threshold" integer NOT NULL DEFAULT 0,
+  "handling" text NOT NULL DEFAULT 'PICK',
   "updated_at" timestamptz NOT NULL
 );
 
@@ -228,6 +229,8 @@ COMMENT ON COLUMN "product"."name" IS '화면 표시 이름 (검색 대상)';
 COMMENT ON COLUMN "product"."stock_qty" IS '지금 재고, 창고 기준. CHECK >= 0. stock_ledger 트리거로만 바뀜';
 
 COMMENT ON COLUMN "product"."low_stock_threshold" IS '재고 부족 알림 기준 (OMS-09). CHECK >= 0';
+
+COMMENT ON COLUMN "product"."handling" IS 'PICK = Phody 담기 · STAND_LOAD = 출고 팔이 세워 RL 바구니에 실음(RL 상품). CHECK';
 
 COMMENT ON TABLE "stock_ledger" IS '재고 변동 기록 (OMS-06 · 08 · 15 · 18, SCR-18 · 19)
 INSERT만 받음 (UPDATE · DELETE 금지). BEFORE INSERT 트리거: 공유 잠금 → 마감 중 막기 → 바로잡기 확인 → product.stock_qty 반영 · qty_after

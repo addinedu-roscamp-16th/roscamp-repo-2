@@ -147,3 +147,47 @@ def test_retry_delay():
     assert retry_delay(0, lambda: 0.5) == 1.0
     assert retry_delay(4, lambda: 0.0) == pytest.approx(0.8)
     assert retry_delay(5) is None
+
+
+# ---- RL 운반 건: 같은 주문 일반 운반 건이 끝나기 전에는 넘기지 않음 ----
+def _stock_box_blue(conn, seeded, qty):
+    conn.execute("INSERT INTO stock_ledger (product_id, entry_type, change_qty, reason) "
+                 "VALUES (%s, 'INBOUND', %s, 'REGULAR')", (seeded["products"]["box_blue"], qty))
+
+
+def _set_trip(conn, order_id, trip_id, status):
+    """운반 건 상태를 직접 바꾸고 orders.status를 요약 규칙대로 맞춘다."""
+    from service_bridge.core.transitions import order_summary
+    conn.execute("UPDATE trip SET status = %s WHERE trip_id = %s", (status, trip_id))
+    sts = [r[0] for r in conn.execute(
+        "SELECT status FROM trip WHERE order_id = %s", (order_id,)).fetchall()]
+    conn.execute("UPDATE orders SET status = %s WHERE order_id = %s",
+                 (order_summary(sts), order_id))
+
+
+def _order_a_then_b(conn, seeded):
+    _stock_box_blue(conn, seeded, 3)
+    a = _place(conn, seeded, [("mentos", 1), ("box_blue", 1)], "rl-a")   # -1 일반, -2 RL
+    record_ack(conn, a.trip_ids[0], True, "")
+    b = _place(conn, seeded, [("choco_bar", 1)], "rl-b")
+    return a, b
+
+
+def test_head_skips_waiting_rl_trip(conn, seeded):
+    a, b = _order_a_then_b(conn, seeded)
+    assert head_item(conn).trip_id == b.trip_ids[0]
+
+
+@pytest.mark.parametrize("end_status", ["PARTIAL", "CANCELLED"])
+def test_rl_held_then_released(conn, seeded, end_status):
+    a, b = _order_a_then_b(conn, seeded)
+    _set_trip(conn, a.order_id, a.trip_ids[0], "HELD")
+    assert head_item(conn).trip_id == b.trip_ids[0]
+    _set_trip(conn, a.order_id, a.trip_ids[0], end_status)
+    assert head_item(conn).trip_id == a.trip_ids[1]      # A의 RL 건이 B보다 먼저
+
+
+def test_rl_only_order_goes_at_once(conn, seeded):
+    _stock_box_blue(conn, seeded, 2)
+    res = _place(conn, seeded, [("box_blue", 2)], "rl-only")
+    assert head_item(conn).trip_id == res.trip_ids[0]

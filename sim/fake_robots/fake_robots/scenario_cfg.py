@@ -74,6 +74,11 @@ class RobotCfg:
     localizing_s: float = 0.0  # 시작하고 이만큼 LOCALIZING으로 보고한다(계약 3절 6번)
 
 
+# 가짜 출고 팔 stand_box의 결과(설계 6판 9장). 순서 목록으로 목표마다 하나씩 쓰고, 다 쓰면 ok
+STAND_OUTCOMES = ("ok", "RECOGNITION_ERROR", "STAND_FAILED", "PICK_FAILED", "LOAD_MISS", "HELD_IN_GRIPPER",
+                  "ARM_FAULT", "HOME_FAIL")
+
+
 @dataclass(frozen=True)
 class ArmCfg:
     seconds_per_item: float = 4.0
@@ -81,6 +86,8 @@ class ArmCfg:
     fail_rate: float = 0.0
     cancel_seconds: float = 0.0  # 가짜 작업셀: 취소부터 결과까지 걸리는 시간(서버는 바쁨)
     error_until_resolved: bool = False  # true면 arm_fail의 ERROR가 fault_resolved까지 남음
+    stand_seconds: float = 20.0  # 가짜 출고 팔: StandBox 한 번(6단계 합)
+    stand_outcomes: tuple = ()  # STAND_OUTCOMES 값의 순서 목록
 
 
 @dataclass(frozen=True)

@@ -2,6 +2,13 @@
 
 새 항목은 위에 추가합니다. 형식: `## 날짜` 아래에 `- 문서 버전: 바뀐 내용`.
 
+## 2026-12-22
+
+- 인터페이스 명세 v0.28 · contract 1.11: RL 상품(`box_blue`) StandBox 적재(설계 6판, PR #96). `StandBox.action` 다시 씀(goal `kind`, 사유 상수 10개, result `box_at` · `home_pending`, 단계 6개), 새 토픽 `/arm_ship/stand_state`(`ArmState` 재사용), 새 관리 명령 `/fleet/rl_basket_ready`(`RobotCommand`), `stand_box`를 가짜 시스템에도 엶(가짜 출고 팔 `stand_box_enabled`). 명세 3.1에 PR #97이 요청한 고객 상태 말 "RL 상품 준비 중" · `rl_pickup` · 재고 줄 `handling`(병합 때 적용). 그림(인터페이스 명세 그림 · IFP 다이어그램)은 아직 고치지 않음
+- (판 번호) 설계 6판과 PR #97은 이 판을 "명세 v0.27"로 불렀으나, v0.27은 2026-12-21 #98이 먼저 씀
+- 설계 6판(`reports/스프린트_7회차/설계_RL상품_StandBox_적재_2026-12-19.md`, #96 병합): 구현과 맞춤. 명세 판 번호 v0.27 → v0.28, 5-4 `stand_state.lock`을 "Pi 잠금 확인"에서 관제 락 값으로(Pi 잠금 충돌은 `detail = ARM_IN_USE`), `IDLE` 기준에 `/system/mode` 받음 · 락 잠김, `detail` 12개. 설계와 달라진 점 표 12-1(D-1 ~ D-9) 더함. 백엔드 요청서 두 개의 판 번호도 v0.28로
+- launch: `fakes.launch.py` · `pc.launch.py`에 `fake_stand_box`(기본 true). false면 가짜 출고 팔이 `stand_box` · `stand_state`를 열지 않음(RL 운영, 실물 세우기 노드와 함께)
+
 ## 2026-12-21
 
 12-08 개정(PR #40) 뒤 `dev`에 들어온 contract 1.7 ~ 1.10, 6회차 C-01, 7회차 구현을 그림에 반영 (TT-176). 기준은 `dev` `96ad366`, contract 1.10, 인터페이스 명세 v0.26. 열린 PR #97(RL 상품, contract 1.11)은 넣지 않음. 그림은 구현 · contract 기준이고, 명세 본문과 어긋나는 곳은 아래 "후속"에 적음.
@@ -14,6 +21,8 @@
 - 사용자 주문 페이지 스토리보드 v1.3: 재고 숫자를 가용 재고(주문 접수 때 바로 줄어듦) 기준으로. 0 · 5 · 6번에 "7회차 구현과 다른 점" 노트(마감 뒤 거절 없음, 점검 중은 위쪽 안내 줄, "운영 준비 중입니다.")
 - 명세 본문 정리 (같은 날 인터페이스 명세 v0.27에 반영): 3.1 표에 화면 → estop 노드 HTTP [비상정지] 줄 없음, 3.1 `work_state`의 복구 중 칸이 코드에 없음, 3.3 "로봇에 보내지 않는 명령"에 `manual_ship` 없음, `/safety/set_lock` · 비상정지 중 `/{robot}/set_lock` 미구현, `SetAssignHold` · 마감 상태 서비스 미구현(마감은 작업 모드 PAUSE), `requeue_trip` 보고는 사유 없이 `RECEIVED`
 - 같은 날 검토 반영 (AI 검토자 3명: UML 형식 · 표현, 구현 · 그림 간 대조, 문장 형식 · 용어 · 관리 규칙. 고쳐야 함 19건 모두 반영): alt 거절 피연산자 뒤 정상 흐름을 첫 피연산자 안으로(IFP 6-8 · 6-10 · 6-11 · 6-13, 명세 4-2), 응답이 있는 HTTP 요청을 동기 호출(채운 화살촉 + 실행 막대)로 하고 범례를 통일, IFP 0 central 상태도에 RUNNING → SYNCING, 순서도 갈라짐 · 합침과 끝 기호, IFP 2에 복합 상태 "로봇에 묶여 진행 중"과 테두리 전이(ESTOP · FLEET_RESTART · ROBOT_FAULT). [다시 투입] 거절 조건을 구현대로(Pode 장애 보류는 막지 않음, 격리 길은 `NOT_READY`), 비상정지 때 팔 장애 보류도 `ESTOP` 보류로 바뀜(격리 · 수동 출고 대기 Pode는 빠짐), Pode 격리 판단은 단계와 상관없이 팔 답을 기다린 뒤 담은 수(팔이 쥔 상품 포함)로, [작업 시작] 거절 순서 `ESTOP` → `CLOSING` → `MODE_SWITCHING`, IFP 6-12 `FORCE_NOT_HELD` → `ORDER_STATE`. 관리자 7 마감 장면을 작업 모드 PAUSE · "서비스 정지 · 마감"으로, 관리자 8 운영 모드 전환은 재시작 없이 DB만 바꿈, 관리자 11 [운행 복귀 확인] 설명, 사용자 5 마감 중 새 주문 503 거절. 용어 "운행 모드" → "작업 모드", "현장 정리" → "보류 정리", 조사 "[보충 불가]는". 반영하지 않은 것: 명세 4-2 아래 central 시퀀스의 생명선 순서 · sd 틀(이번에 내용을 바꾸지 않음), 이전 판부터 있던 작은 배치 문제(IFP 6-1-1 1b 겹침 등)
+
+- 주문 DB v1.5: `product.handling`(`PICK` 기본 · `STAND_LOAD`, CHECK `ck_product_handling`), 뷰 `v_rl_trip` · `v_rl_trip_held` · `v_order_rl_wait`, `v_in_flight`가 접수됨 RL 운반 건을 세지 않음, `fn_recheck_rejects`가 일반 운반 건이 모두 끝나고 접수됨 RL 운반 건만 남은 주문도 봄(접수됨 운반 건 품목 합으로 비교), 처음 설정 값에 상품 `box_blue`(파란 상자, `STAND_LOAD`, 재고 0). 마이그레이션 `migrate/2026-12-21-rl-product.sql`. 7회차 RL 주문 흐름
 
 ## 2026-12-17
 

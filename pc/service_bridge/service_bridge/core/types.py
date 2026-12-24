@@ -1,4 +1,5 @@
 # ---- 서비스 요청 · 응답 값 (core가 ROS 메시지를 모르게 둔 순수 자료형) ----
+import math
 from dataclasses import dataclass, field
 
 
@@ -127,3 +128,8 @@ class OutboundOk:
     stock_qty: int
     available_qty: int
     replayed: bool = False        # 같은 키 · 같은 본문으로 다시 온 요청
+
+
+def finite_or_none(v: float) -> float | None:
+    """NaN · inf는 None. 숫자 칸이 그대로 나가면 JSON이 깨져 robots 메시지 전체가 버려짐(TT-123 설계 4-6)."""
+    return float(v) if math.isfinite(v) else None

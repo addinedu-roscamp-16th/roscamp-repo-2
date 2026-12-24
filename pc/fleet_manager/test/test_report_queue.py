@@ -10,6 +10,7 @@ from fleet_core.common.commands import (
     ReportTripCmd,
 )
 from fleet_manager.report_queue import (
+    COMM_NAMES,
     COMMAND,
     EVENT,
     HELLO,
@@ -18,6 +19,8 @@ from fleet_manager.report_queue import (
     CommandReport,
     EventReport,
     ReportQueue,
+    TripReport,
+    comm_ref,
 )
 
 READY = {HELLO: True, TRIP: True, ORDER: True, COMMAND: True, EVENT: True}
@@ -699,3 +702,25 @@ def test_restart_keeps_waiting_command_results_and_events():
     assert h.kind == HELLO
     q.answer(h.key, 1.1, True, 8)
     assert sorted(s.kind for s in q.due(1.2, READY)) == [COMMAND, EVENT]
+
+
+def test_comm_names_cover_every_kind():
+    assert COMM_NAMES == {HELLO: "hello", TRIP: "report_trip", ORDER: "report_order",
+                          COMMAND: "report_command", EVENT: "report_event"}
+
+
+@pytest.mark.parametrize("kind, payload, ref", [
+    (HELLO, "boot-1", "boot-1"),
+    (TRIP, TripReport("T-1", "pode1", "ASSIGNED", "", {}, {}, 7, 1, 0.0), "T-1#7.1"),
+    (TRIP, TripReport("T-1", "pode1", "FILLING", "", {}, {}, 7, 2, 0.0), "T-1#7.2"),
+    (ORDER, ReportOrderCmd("O-1", "pode1", SHIPPED, {"A": 1}, {}, ""), "O-1"),
+    (COMMAND, CommandReport("r-1", "abort_trip", "T-1", "ACCEPTED", "", "", 0.0), "r-1"),
+    (EVENT, EventReport("e-1", "WARN", "fleet", "X", "pode1", "T-1", "", 0.0), "e-1"),
+])
+def test_comm_ref_per_kind(kind, payload, ref):
+    assert comm_ref(kind, payload) == ref
+
+
+def test_comm_ref_unknown_kind_raises():
+    with pytest.raises(KeyError):
+        comm_ref("nope", "x")

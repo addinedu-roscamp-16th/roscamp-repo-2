@@ -11,6 +11,9 @@ PRODUCTS = (
     ("bungeo_cake", "참붕어빵"),
 )
 KINDS = tuple(k for k, _ in PRODUCTS)
+# RL 상품(handling = STAND_LOAD): 출고 팔이 세워 RL 바구니에 싣는다. 시험 DB에도 줄만 두고 입고하지 않는다(재고 0).
+# 운영 DB는 migrate/2026-12-21-rl-product.sql이 같은 줄을 넣는다
+RL_PRODUCTS = (("box_blue", "파란 상자"),)
 STOCK = 20
 TEST_LOGIN = "tester"
 
@@ -39,6 +42,11 @@ def seed(conn: psycopg.Connection) -> dict:
                 "INSERT INTO stock_ledger (product_id, entry_type, change_qty, reason) "
                 "VALUES (%s, 'INBOUND', %s, 'REGULAR')", (pid, STOCK))
             products[kind] = pid
+        for kind, name in RL_PRODUCTS:
+            products[kind] = conn.execute(
+                "INSERT INTO product (kind, name, handling) VALUES (%s, %s, 'STAND_LOAD') "
+                "ON CONFLICT (kind) DO UPDATE SET handling = 'STAND_LOAD' RETURNING product_id",
+                (kind, name)).fetchone()[0]
         # 시험 DB는 바로 일하는 상태: 처음 값 PAUSE(D-11a)를 RUN으로 (로드맵 #9)
         conn.execute("UPDATE run_state SET run_mode = 'RUN'")
     return {"account_id": account_id, "accounts": accounts, "products": products}

@@ -1,4 +1,7 @@
 """ROS 요청 → core 자료형 변환."""
+import json
+import math
+
 import pytest
 
 pytest.importorskip("fleet_interfaces")
@@ -20,11 +23,26 @@ def test_report_in_sums_same_kind():
 def test_robots_renames_order_id():
     msg = RobotStatusArray(robots=[RobotStatus(
         robot_id="pode1", fsm_state="MOVING", fault="NONE", order_id="T-1",
-        battery=50.0, x=1.5, y=2.5)])
+        battery=50.0, x=1.5, y=2.5, yaw=0.25)])
     out = convert.robots(msg)
     assert out == [{"robot_id": "pode1", "fsm_state": "MOVING", "fault": "NONE",
-                    "battery": 50.0, "x": 1.5, "y": 2.5, "trip_id": "T-1", "kind": "",
+                    "battery": 50.0, "x": 1.5, "y": 2.5, "yaw": 0.25, "trip_id": "T-1", "kind": "",
                     "fault_reason": "", "mode": "", "forced": [], "lock": False}]
+
+
+def test_robots_yaw_is_float():
+    out = convert.robots(RobotStatusArray(robots=[RobotStatus(robot_id="pode1", yaw=-math.pi)]))
+    assert type(out[0]["yaw"]) is float and out[0]["yaw"] == -math.pi
+
+
+def test_robots_nonfinite_become_null():
+    msg = RobotStatusArray(robots=[
+        RobotStatus(robot_id="pode1", battery=math.inf, x=math.nan, y=-math.inf, yaw=math.nan),
+        RobotStatus(robot_id="pode2", battery=50.0, x=0.12, y=0.103, yaw=1.5)])
+    out = convert.robots(msg)
+    assert [out[0][k] for k in ("battery", "x", "y", "yaw")] == [None, None, None, None]
+    assert (out[1]["battery"], out[1]["x"], out[1]["y"], out[1]["yaw"]) == (50.0, 0.12, 0.103, 1.5)
+    json.dumps(out, allow_nan=False)   # 예외 없음
 
 
 def test_robots_carry_the_kind():

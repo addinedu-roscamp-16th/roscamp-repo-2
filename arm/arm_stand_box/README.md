@@ -53,19 +53,27 @@ python3 -m venv ~/venv/stand_box
 ### 노드 켜기
 
 ```bash
-ros2 launch arm_stand_box stand_box.launch.py dry_run:=true      # 중계를 가짜 로봇으로
+ros2 launch arm_stand_box stand_box.launch.py dry_run:=true stand_only:=true   # 중계를 가짜 로봇으로, 세우기만
 ```
 
-`phony` 패키지 없이 빌드하고 켤 수 있습니다. 같은 팔을 쓰므로 아래 세 가지로 Phony(바구니 교환)와 겹치지 않게 합니다.
+`phony` 패키지 없이 빌드하고 켤 수 있습니다. **실물 Phony 노드와 함께 켜지 않습니다**(설계 6판 4-3, RL 운영에서만 켬).
 
-| 막는 것 | 방법 |
+- **액션(contract 1.11):** `/arm_ship/stand_box`(`StandBox`). goal `kind`는 `stand_kinds`(기본 `box_blue`)에 있어야 하고, 아니면 `UNKNOWN_TARGET`입니다. 결과에 `box_at` · `home_pending`이 있습니다.
+- **집기 · 적재는 아직 없습니다.** 기본(`stand_only:=false`)에서는 모든 목표를 팔을 움직이지 않고 `NOT_READY`로 끝냅니다. `stand_only:=true`는 세우기만 하는 시험용이고 관제와 함께 쓰지 않습니다(성공 = 섰음, `box_at = PLATE`).
+- **Phony 상태(`/arm_ship/state`)는 보지 않습니다.** 대신 아래를 직접 봅니다.
+
+| 보는 것 | 방법 |
 |---|---|
-| 팔이 바쁘거나 사람이 만지는 중에 시작 | `/arm_ship/state`가 `IDLE` · 모드 있음 · 락 잠김이 아니면 거절. 도중에 락이 풀리면 멈춤. Phony 없이 혼자 시험할 때만 `arm_state_required:=false` |
-| 교환과 세우기가 동시에 | Pi의 잠금 파일. 두 패키지의 `arm_lock_file`이 같아야 함 |
-| 세운 뒤 팔이 상자 옆에 있는데 교환 | Pi에 `<잠금 파일>.hold`가 남아 교환이 `NOT_READY`. 팔을 HOME으로 옮긴 뒤 `ros2 run phony arm_home`으로 확인하면 풀림(`phony`가 없으면 `ssh <Pi> rm /tmp/jetcobot_serial.lock.hold`) |
+| 운영 모드 | `/system/mode`(LATCHED)를 받음. 받기 전 목표는 `MODE_MISMATCH`(IR-72) |
+| 사람이 팔을 만지는 중 | `/arm_ship/set_lock`을 이 노드가 받음(`serve_set_lock`, 켜질 때 잠김). 풀려 있으면 `LOCK_RELEASED`, 도중에 풀리면 팔을 세우고 `LOCK_RELEASED` |
+| 교환과 세우기가 동시에 | Pi의 잠금 파일. Phony와 `arm_lock_file`이 같아야 함 |
+| 팔이 HOME 밖에 남음 | Pi에 `<잠금 파일>.hold`가 남으면 교환도 세우기도 `NOT_READY`. 팔을 HOME으로 옮긴 뒤 `ros2 run phony arm_home`으로 확인하면 풀림(`phony`가 없으면 `ssh <Pi> rm /tmp/jetcobot_serial.lock.hold`) |
+| 실제 팔이 준비됐는지 | `probe_period_s`(기본 5 s)마다 Pi 중계를 잠깐 켜서 잠금 · `.hold` · HOME · 멈춤을 보고(팔은 움직이지 않음), 카메라 장치가 있는지 봄. 결과를 `/arm_ship/stand_state`(`ArmState`)로 0.2 s마다 냄 |
 
-- **비상정지(`/safety/estop`)는 받지 않습니다.** 세우는 중에 멈추려면 액션을 취소하거나 Phony 락을 풉니다.
-- `dry_run`도 아니고 설정의 `allow_real`도 `false`이면 중계를 켜지 않고 `NOT_READY`로 끝납니다.
+- **`/arm_ship/stand_state`:** `IDLE` = 시작할 수 있음, `PICKING` = 도는 중, `ERROR` = 준비 안 됨(`detail`에 까닭: `NOT_CHECKED` · `CHECK_STALE` · `REAL_NOT_ALLOWED` · `CAMERA_DOWN` · `RELAY_DOWN` · `ARM_IN_USE` · `HOLD_FILE` · `ARM_MOVING` · `HOME_PENDING` · `MODE_UNKNOWN` · `LOCK_RELEASED` · `PICK_LOAD_NOT_IMPLEMENTED`). 온도는 준비 판정에 넣지 않고, 회차 안의 온도 검사(시작 때 `NOT_READY`, 도중 `ARM_FAULT`)는 그대로입니다.
+- **비상정지(`/safety/estop`)는 받지 않습니다.** 세우는 중에 멈추려면 관제가 액션을 취소하거나 락을 풉니다.
+- `dry_run`도 아니고 설정의 `allow_real`도 `false`이면 중계를 켜지 않고 `NOT_READY`로 끝납니다(`stand_state`는 `REAL_NOT_ALLOWED`).
+- 실물 Phony 노드와 함께 켜는 시험에서는 `serve_set_lock:=false`로 켭니다(`set_lock`은 Phony가 받음).
 
 ### HOME 복귀 (`return_home`, 기본 꺼짐)
 
@@ -165,7 +173,7 @@ ros2 action send_goal -f /arm_ship/stand_box fleet_interfaces/action/StandBox "{
 | `STAND_FAILED` | 끝까지 했지만 서지 않음, 또는 다음 걸음이 안전 검사에 걸림 | 마지막 자세 그대로 |
 | `ARM_FAULT` | 통신 · 추종 · 온도 등 사람이 봐야 하는 정지 | `stop_confirmed`가 `false`면 **멈췄는지 확인되지 않음** |
 
-`STAND_FAILED`는 아직 contract에 없는 이름입니다(개발 요청 R-2).
+`STAND_FAILED`는 contract 1.11의 `StandBox` 사유 상수입니다. 운반 건 사유 표에는 없으므로 관제가 운반 건 보고에서 `PICK_FAILED`로 바꿉니다.
 
 ## 8. 지켜야 할 것
 

@@ -14,6 +14,8 @@ fake_robots:=none은 가짜 로봇 없음이다(ros2 launch는 빈 값을 받지
 dock_wait_robots: 실물 로봇의 도킹을 PC가 대신 받는다. 로봇은 DOCK_STUB=1로 떠야 하고, 시뮬 시계나 가짜 로봇과는 같이 못 쓴다.
 estop_stub: true면 비상정지 대역(estop 패키지 estop_stub, active=false 한 번)을 띄운다. 진짜 estop 노드와는 같이 쓰지 않는다(발행기는 하나).
 estop_required: true면 가짜 Pode · 작업셀 · 출고 팔이 비상정지 상태를 받을 때까지 움직이지 않는다(노드 파라미터 estop_required).
+fake_stand_box: false면 가짜 출고 팔이 /arm_ship/stand_box · /arm_ship/stand_state를 열지 않는다(노드 파라미터
+stand_box_enabled). RL 운영에서 실물 세우기 노드(arm_stand_box)를 함께 켤 때 false로 둔다(이름이 겹치지 않게).
 """
 import os
 
@@ -67,6 +69,7 @@ def _setup(context):
     # 인자를 선언하지 않고 부르는 쪽(시험 등)에서도 꺼진 채로 돈다
     estop_stub = _truthy(LaunchConfiguration("estop_stub", default="false").perform(context))
     estop_required = _truthy(LaunchConfiguration("estop_required", default="false").perform(context))
+    stand_box = _truthy(LaunchConfiguration("fake_stand_box", default="true").perform(context))
     scenario = _scenario_path(arg["scenario"])
     if not arg["map_file"]:
         arg["map_file"] = scenario_map_file(scenario)  # 시나리오가 고른 지도, 없으면 기본
@@ -116,7 +119,8 @@ def _setup(context):
     if workcell:
         actions.append(node("fake_workcell_node", "fake_workcell", **estop))
     for arm in swap_arms:
-        actions.append(node("fake_arm_node", f"fake_{arm}", arm_id=arm, **estop))
+        actions.append(node("fake_arm_node", f"fake_{arm}", arm_id=arm,
+                            stand_box_enabled=stand_box, **estop))
     if _truthy(arg["fake_central"]):
         actions.append(node("fake_central_node", "fake_central", params_file=arg["params_file"]))
     if dock_robots:
@@ -150,5 +154,7 @@ def generate_launch_description():
                 "real robots whose dock the PC answers (they run DOCK_STUB=1)"),
         declare("estop_stub", "false", "true runs the estop stand-in (estop_stub); not with the real estop node"),
         declare("estop_required", "false", "true makes the fake robot nodes wait for the estop state"),
+        declare("fake_stand_box", "true",
+                "false keeps the fake ship arm off stand_box and stand_state (real arm_stand_box runs)"),
         OpaqueFunction(function=_setup),
     ])

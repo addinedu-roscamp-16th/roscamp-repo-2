@@ -1,4 +1,5 @@
 # ---- 관리 명령 접수 · 읽기 (설계 4.1 · 4.2 ①, ROS 의존 없음) ----
+import dataclasses
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -178,13 +179,14 @@ class AdminCommandView:
     final_result: str | None
     trip_status: str | None = None
     replayed: bool = False   # 같은 키로 다시 온 요청(아무것도 쓰지 않음)
+    detail: str = ""         # 최종 결과 command_result 사건의 fleet 문장(뷰에는 늘 있고 POST body()에서만 뺌). 없으면 ""
 
     def body(self) -> dict:
         return {"request_id": self.request_id, "command": self.command, "target": self.target,
                 "result": self.result, "reason": self.reason, "final_result": self.final_result}
 
     def get_body(self) -> dict:
-        return {**self.body(), "trip_status": self.trip_status}
+        return {**self.body(), "trip_status": self.trip_status, "detail": self.detail}
 
 
 class _KeyRace(Exception):
@@ -354,16 +356,24 @@ def _replay_or_conflict(conn: psycopg.Connection,
     return view
 
 
+# 최종 결과(final_result)와 같은 result의 command_result 사건 글만 (결과 모름 → 거절처럼 사건이 여럿일 때 가장 나중 것)
+_EVENT_DETAIL = ("coalesce((SELECT e.data->>'detail' FROM ws_event e "
+                 "WHERE e.type = 'command_result' AND e.data->>'request_id' = a.request_id::text "
+                 "AND e.data->>'result' = a.final_result ORDER BY e.seq DESC LIMIT 1), '')")
+
+
 def read_command(conn: psycopg.Connection, request_id: str) -> AdminCommandView | None:
-    row = conn.execute(f"SELECT {_COLUMNS} FROM admin_action WHERE request_id = %s",
-                       (request_id,)).fetchone()
+    row = conn.execute(
+        f"SELECT {_COLUMNS}, {_EVENT_DETAIL} FROM admin_action a WHERE a.request_id = %s",
+        (request_id,)).fetchone()
     if row is None or row[1] not in _COMMAND_OF_ACTION:
         return None
+    event_detail, row = row[-1], row[:-1]
     status = None
     if row[3] is not None:
         r = conn.execute("SELECT status FROM trip WHERE trip_id = %s", (row[3],)).fetchone()
         status = r[0] if r else None
-    return _view_of(row, status, False)[0]
+    return dataclasses.replace(_view_of(row, status, False)[0], detail=event_detail)
 
 
 # ---- 보내기 결과 쓰기 (설계 4.2 ②~⑦). 각 함수가 자기 트랜잭션을 연다 ----

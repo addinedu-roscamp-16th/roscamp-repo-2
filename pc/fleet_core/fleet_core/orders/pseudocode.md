@@ -69,7 +69,7 @@ HELD는 끝이 아니다. 보류된 주문은 주문판에 남아 있는 동안 
      - 품목 수 합이 `basket_capacity`(4)보다 큰 주문은 배정하지 않는다. ReportOrder는 보내지 않는다.
        처음 넘을 때 `EventOut(WARN, ORDER_OVER_CAPACITY, "O-xxx: N items exceed the basket capacity of 4")`를 한 번 낸다.
        그 id가 주문판에서 빠지거나 용량 안으로 줄면 기록을 지운다. 그 뒤 다시 넘으면 다시 낸다.
-   - 대기 주문 = 주문판 순서대로, 아직 묶이지 않았고, 최종 보고도 보류도 아니고, 용량 안인 주문. 목록 순서가 곧 우선순위다.
+   - 대기 주문 = 주문판 순서대로, 아직 묶이지 않았고, 최종 보고도 보류도 아니고, 용량 안이고, RL 상품(`stand_kinds`)이 들지 않은 주문. 목록 순서가 곧 우선순위다.
    - 열린 호출 맞추기: 열린 호출 수가 대기 주문 수보다 적으면 로봇 이름 없는 `DispatchCmd(id, WORK)`를 더 내고,
      많으면 가장 나중에 연 것부터 `CancelDispatchCmd(id)`를 낸다.
    - 실제로 주문을 로봇에 묶는 때는 3단계가 끝난 뒤다. `on_dispatch_result`가 열린 호출의 id로 오면
