@@ -1,3 +1,5 @@
+import dataclasses
+
 from fleet_core.common.commands import (
     NO_ROBOT,
     TRIP_ASSIGNED,
@@ -145,3 +147,44 @@ def test_no_robot_feedback_names_the_waiting_orders():
                                         "['T-1', 'T-2'] wait and no robot can take them")]
     o.on_dispatch_feedback(1, "r1", "MOVING")
     assert o.take_output() == []
+
+
+RL = OrderRecord("T-5", {"box_blue": 1})
+
+
+def test_a_stand_order_opens_no_work_call():
+    o = make()
+    o.on_order_board("RUN", [RL])
+    assert o.take_output() == []
+
+
+def test_a_stand_order_ahead_does_not_block_the_next_order():
+    o = make()
+    o.on_order_board("RUN", [RL, T1])
+    assert o.take_output() == [DispatchCmd(1, "WORK")]
+    o.on_dispatch_result(1, True, "r1")
+    assert o.order_of("r1") == "T-1"
+
+
+def test_no_robot_feedback_leaves_out_stand_orders():
+    o = make()
+    o.on_order_board("RUN", [RL, T1])
+    o.take_output()
+    o.on_dispatch_feedback(1, "", NO_ROBOT)
+    assert o.take_output() == [EventOut("WARN", "NO_ROBOT_AVAILABLE",
+                                        "['T-1'] wait and no robot can take them")]
+
+
+def test_a_stand_order_leaving_the_board_cancels_nothing():
+    o = make()
+    o.on_order_board("RUN", [RL, T1])
+    o.take_output()
+    o.on_order_board("RUN", [T1])
+    assert o.take_output() == []
+
+
+def test_empty_stand_kinds_dispatches_rl_orders_too():
+    params = dataclasses.replace(load_params(), stand_kinds=())
+    o = OrderOrchestrator(STATIONS, params, ["r1", "r2"], lambda: 0.0)
+    o.on_order_board("RUN", [RL])
+    assert o.take_output() == [DispatchCmd(1, "WORK")]

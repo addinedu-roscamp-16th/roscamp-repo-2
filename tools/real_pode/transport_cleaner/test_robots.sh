@@ -24,7 +24,7 @@ host=${*: -2:1}; cmd=${*: -1}; h=${host#pinky@}
 # FAKE_LOG가 있으면 로봇마다 받은 원격 명령을 남긴다(앞뒤 비교용)
 [ -n "${FAKE_LOG:-}" ] && printf '%s\n---\n' "$cmd" >> "$FAKE_LOG.$h"
 # 실제 ssh처럼 PC의 LOC_TRUST · 주행 스위치 · PLAN_KEEP는 로봇에 따라가지 않는다(명령 안에 적어야 닿는다)
-HOME="$FAKE_ROOT/$h" exec env -u LOC_TRUST -u NAV_CTL -u NAV_PLANNER -u LOCAL_INFLATION -u PLAN_KEEP -u CLEANER_PLAN_KEEP -u KEEP_TIMED -u BAG_COSTMAP -u AISLE_FIRST -u PLAN_FAIL_RETRY -u RPP_CENTER -u NO_JSP -u NO_JOINT_STATES -u POSE_RELAY -u FSM_LEAN -u WATCHDOG_CPP -u NAV_LEAN -u BAG_LEAN -u POSE_HOLD bash -c "$cmd"
+HOME="$FAKE_ROOT/$h" exec env -u DISCOVERY_SERVER -u NET_DOMAIN -u LOC_TRUST -u NAV_CTL -u NAV_PLANNER -u LOCAL_INFLATION -u PLAN_KEEP -u CLEANER_PLAN_KEEP -u KEEP_TIMED -u BAG_COSTMAP -u AISLE_FIRST -u PLAN_FAIL_RETRY -u KEEPOUT_ESCAPE -u RPP_CENTER -u NO_JSP -u NO_JOINT_STATES -u POSE_RELAY -u FSM_LEAN -u WATCHDOG_CPP -u NAV_LEAN -u BAG_LEAN -u IMU_REC -u BAG_IMU -u POSE_HOLD -u EARLY_YIELD -u AMCL_REFRESH -u AMCL_ALPHA -u NAV_PROGRESS_S -u MPPI_REGEN -u EKF -u SCAN_DESKEW -u VISION_LINK -u VISION_OFF bash -c "$cmd"
 EOF
 # 가짜 ros2: /<ns>/state를 $FAKE_ROOT/state_<ns> 파일에서 읽는다(없으면 IDLE). 값이 IDLE이면 order에 "idle <ns>"를 남긴다
 cat > "$root/bin/ros2" <<'EOF'
@@ -43,10 +43,11 @@ setup() {  # 로봇 셋의 가짜 실행 묶음을 새로 만든다
     k="$root/$h/nav2fleet_real"
     rm -rf "${k:?}"; mkdir -p "$k/logs"
     printf '#!/usr/bin/env bash\ncd "$(dirname "$0")"; date +%%s.%%N >> logs/stop_called; [ -e fail_stop ] && exit 1; rm -f logs/started; echo stopped\n' > "$k/stop.sh"
-    printf '#!/usr/bin/env bash\ncd "$(dirname "$0")"; [ -e fail_start ] && { touch logs/started; exit 1; }; sleep "${FAKE_START_DELAY:-0}"; date +%%s.%%N >> logs/start_count; touch logs/started logs/start_ran; echo "$* ${PEER_ROBOTS:-} ${DOCK_STUB:-}" > logs/start_args; echo "${LOC_TRUST-unset}" > logs/loc_trust; echo "${NAV_CTL-unset} ${NAV_PLANNER-unset} ${LOCAL_INFLATION-unset}" > logs/nav; echo "${PLAN_KEEP-unset}" > logs/plan_keep; echo "${KEEP_TIMED-unset}" > logs/keep_timed; echo "${AISLE_FIRST-unset}" > logs/aisle; echo "${RPP_CENTER-unset}" > logs/center; echo "${PLAN_FAIL_RETRY-unset}" > logs/planfail; echo "${NO_JSP-unset}" > logs/nojsp; echo "${POSE_HOLD-unset}" > logs/posehold; echo "${NO_JOINT_STATES-unset} ${POSE_RELAY-unset} ${FSM_LEAN-unset} ${WATCHDOG_CPP-unset} ${NAV_LEAN-unset}" > logs/lean; echo "start $1" >> "$FAKE_ROOT/order"; echo started\n' > "$k/start.sh"
-    printf '#!/usr/bin/env bash\ncd "$(dirname "$0")"; [ "$1" = stop ] && touch logs/bag_stop_called; [ "$1" = start ] && { echo "${BAG_COSTMAP-unset}" > logs/bag_costmap; echo "${BAG_LEAN-unset}" > logs/bag_lean; touch logs/bag_waiting; sleep "${FAKE_BAG_DELAY:-0}"; }; exit 0\n' > "$k/bag_record.sh"
+    printf '#!/usr/bin/env bash\ncd "$(dirname "$0")"; [ -e fail_start ] && { touch logs/started; exit 1; }; sleep "${FAKE_START_DELAY:-0}"; date +%%s.%%N >> logs/start_count; touch logs/started logs/start_ran; echo "$* ${PEER_ROBOTS:-} ${DOCK_STUB:-}" > logs/start_args; echo "${LOC_TRUST-unset}" > logs/loc_trust; echo "${NAV_CTL-unset} ${NAV_PLANNER-unset} ${LOCAL_INFLATION-unset}" > logs/nav; echo "${PLAN_KEEP-unset}" > logs/plan_keep; echo "${KEEP_TIMED-unset}" > logs/keep_timed; echo "${AISLE_FIRST-unset}" > logs/aisle; echo "${RPP_CENTER-unset}" > logs/center; echo "${PLAN_FAIL_RETRY-unset}" > logs/planfail; echo "${KEEPOUT_ESCAPE-unset}" > logs/escape; echo "${NO_JSP-unset}" > logs/nojsp; echo "${NO_JOINT_STATES-unset} ${POSE_RELAY-unset} ${FSM_LEAN-unset} ${WATCHDOG_CPP-unset} ${NAV_LEAN-unset}" > logs/lean; echo "${IMU_REC-unset}" > logs/imu; echo "${POSE_HOLD-unset}" > logs/posehold; echo "${EARLY_YIELD-unset}" > logs/earlyyield; echo "${AMCL_REFRESH-unset}" > logs/amclrefresh; echo "${VISION_LINK-unset}" > logs/vision; echo "${AMCL_ALPHA-unset} ${EKF-unset}" > logs/loc; echo "${SCAN_DESKEW-unset}" > logs/deskew; echo "${NAV_PROGRESS_S-unset} ${MPPI_REGEN-unset}" > logs/mppistuck; echo "start $1" >> "$FAKE_ROOT/order"; echo started\n' > "$k/start.sh"
+    printf '#!/usr/bin/env bash\ncd "$(dirname "$0")"; [ "$1" = stop ] && touch logs/bag_stop_called; [ "$1" = start ] && { echo "${BAG_COSTMAP-unset}" > logs/bag_costmap; echo "${BAG_LEAN-unset}" > logs/bag_lean; echo "${BAG_IMU-unset}" > logs/bag_imu; touch logs/bag_waiting; sleep "${FAKE_BAG_DELAY:-0}"; }; exit 0\n' > "$k/bag_record.sh"
     # 실물에서 본 것처럼 SIGINT를 무시하는 로거
     printf 'import signal, time\nsignal.signal(signal.SIGINT, signal.SIG_IGN)\nwhile True:\n    time.sleep(0.2)\n' > "$k/cpu_log.py"
+    printf '#!/usr/bin/env bash\nexit 0\n' > "$k/lidar_free.sh"
     chmod +x "$k"/*.sh
   done
 }
@@ -375,7 +376,7 @@ host=${*: -2:1}; cmd=${*: -1}; h=${host#pinky@}
 # pode2(robot-b)가 IDLE이 된 뒤의 정지 기록 확인만 실패시킨다(시작 · 정지 명령은 start.gate를 쓴다)
 if [ "$h" = robot-b ] && [[ $cmd == *estop.log* ]] && [[ $cmd != *start.gate* ]] && grep -q 'idle pode2' "$FAKE_ROOT/order" 2>/dev/null; then
   echo "estop_check_failed $h" >> "$FAKE_ROOT/order"; echo "ssh: connect to host $h: Connection timed out" >&2; exit 255; fi
-HOME="$FAKE_ROOT/$h" exec env -u LOC_TRUST bash -c "$cmd"
+HOME="$FAKE_ROOT/$h" exec env -u DISCOVERY_SERVER -u NET_DOMAIN -u LOC_TRUST bash -c "$cmd"
 EOS
 chmod +x "$root/bin35/ssh"
 PATH="$root/bin35:$PATH" FAKE_ROOT="$root" CONF=/dev/null HOSTS="$ALL" IDLE_POLL=0.2 IDLE_TIMEOUT=5 bash "$target" start t35 > "$root/out" 2>&1; rc=$?
@@ -454,7 +455,7 @@ setup; LOC_TRUST=yes run stop > /dev/null 2>&1; rc=$?
 check "LOC_TRUST가 틀려도 stop은 세 대에 닿는다(rc $rc, stop.sh $(called)대)" "$([ $rc = 0 ] && [ "$(called)" = 3 ] && echo 0 || echo 1)"
 
 repo_yaml=$(readlink -f "$here/../../..")/pc/fleet_core/fleet_core/data/fleet_params.yaml
-# 44~51. 주행 스위치(NAV_CTL · NAV_PLANNER · LOCAL_INFLATION): 운반 로봇 start.sh에만 붙고, 청소 로봇은 CLEANER_NAV=1일 때만
+# 44~51. 주행 스위치(NAV_CTL · NAV_PLANNER · LOCAL_INFLATION): 운반 로봇 start.sh에만 붙고, 청소 로봇은 CLEANER_NAV=1일 때만(NAV_PLANNER는 그때도 안 붙음)
 nav() { local h out=; for h in "${H[@]}"; do out+="$(cat "$root/$h/nav2fleet_real/logs/nav" 2>/dev/null || echo none)|"; done; echo "$out"; }
 setup; run start t44 > "$root/out" 2>&1; rc=$?
 check "주행 스위치가 없으면 로봇에 넘기지 않는다(rc $rc, $(nav))" \
@@ -470,6 +471,18 @@ setup; PARALLEL=1 CLEANER_NAV=1 NAV_CTL=rpp run start t46 > "$root/out" 2>&1; rc
 check "CLEANER_NAV=1이면 청소 로봇도 받는다(PARALLEL=1, rc $rc, $(nav))" \
   "$([ $rc = 0 ] && [ "$(nav)" = "rpp unset unset|rpp unset unset|rpp unset unset|" ] && echo 0 || echo 1)"
 run stop > /dev/null 2>&1
+setup; CLEANER_NAV=1 NAV_CTL=a3g NAV_PLANNER=smac2d run start t46b > "$root/out" 2>&1; rc=$?
+check "CLEANER_NAV=1이어도 계획기(NAV_PLANNER)는 운반 로봇에만 넘긴다(rc $rc, $(nav))" \
+  "$([ $rc = 0 ] && [ "$(nav)" = "a3g smac2d unset|a3g unset unset|a3g smac2d unset|" ] \
+     && grep -q '청소 로봇 pode2 같이 받음(CLEANER_NAV=1, NAV_PLANNER는 빼고)' "$root/out" \
+     && ! grep -q 'pode2 시작 (.*NAV_PLANNER' "$root/out" && echo 0 || echo 1)"
+run stop > /dev/null 2>&1
+# 청소 로봇이 pode3이고 세 대를 동시에 켜도 같다. 청소 로봇의 start.sh가 NAV_PLANNER를 몰라도 사전 확인에 걸리지 않는다
+setup; sed -i 's/NAV_PLANNER/NAV_X/g' "$root/robot-c/nav2fleet_real/start.sh"
+PARALLEL=1 CLEANER=pode3 CLEANER_NAV=1 NAV_CTL=a3g NAV_PLANNER=smac2d run start t46c > "$root/out" 2>&1; rc=$?
+check "청소 로봇 pode3 · PARALLEL=1: 계획기는 운반 로봇에만 넘긴다(rc $rc, $(nav))" \
+  "$([ $rc = 0 ] && [ "$(nav)" = "a3g smac2d unset|a3g smac2d unset|a3g unset unset|" ] && echo 0 || echo 1)"
+CLEANER=pode3 run stop > /dev/null 2>&1
 setup; CLEANER=pode3 NAV_CTL=a3h1 run start t47 > "$root/out" 2>&1; rc=$?
 check "CLEANER=pode3이면 pode3이 빠진다(rc $rc, $(nav))" \
   "$([ $rc = 0 ] && [ "$(nav)" = "a3h1 unset unset|a3h1 unset unset|unset unset unset|" ] && echo 0 || echo 1)"
@@ -790,6 +803,16 @@ PLAN_FAIL_RETRY=1 run start t66c > "$root/out" 2>&1; rc=$?
 check "start.sh가 PLAN_FAIL_RETRY를 모르는 묶음이면 아무 로봇도 안 켠다(rc $rc)" "$([ $rc = 1 ] && none_started && grep -q 'start.sh는 PLAN_FAIL_RETRY를 쓰지 않는다' "$root/out" && echo 0 || echo 1)"
 run stop > /dev/null 2>&1
 
+# 66-2. KEEPOUT_ESCAPE: 1이면 운반 로봇 start.sh에만 붙는다. 기본은 안 붙임
+escape() { local h out=; for h in "${H[@]}"; do out+="$(cat "$root/$h/nav2fleet_real/logs/escape" 2>/dev/null || echo none)|"; done; echo "$out"; }
+setup; run start t67e > /dev/null 2>&1; rc=$?; run stop > /dev/null 2>&1
+check "KEEPOUT_ESCAPE가 없으면 로봇에 넘기지 않는다(rc $rc, $(escape))" "$([ $rc = 0 ] && [ "$(escape)" = "unset|unset|unset|" ] && echo 0 || echo 1)"
+setup; CLEANER_NAV=1 KEEPOUT_ESCAPE=1 run start t67f > "$root/out" 2>&1; rc=$?; run stop > /dev/null 2>&1
+check "KEEPOUT_ESCAPE=1은 운반 로봇에만 넘긴다(rc $rc, $(escape))" \
+  "$([ $rc = 0 ] && [ "$(escape)" = "1|unset|1|" ] && grep -q '금지 구역 탈출 1(운반 로봇만)' "$root/out" && echo 0 || echo 1)"
+setup; KEEPOUT_ESCAPE=yes run start t67g > "$root/out" 2>&1; rc=$?
+check "틀린 KEEPOUT_ESCAPE는 아무 로봇도 안 켠다(rc $rc)" "$([ $rc = 2 ] && none_started && grep -q 'bad KEEPOUT_ESCAPE' "$root/out" && echo 0 || echo 1)"
+
 # 65. CPU 줄이기 스위치: 1이면 세 대 모두의 start.sh에, BAG_LEAN은 bag_record.sh에 붙는다. 기본은 안 붙임
 lean() { local h out=; for h in "${H[@]}"; do out+="$(cat "$root/$h/nav2fleet_real/logs/$1" 2>/dev/null || echo none)|"; done; echo "$out"; }
 setup; run start t65 > /dev/null 2>&1; rc=$?; run stop > /dev/null 2>&1
@@ -818,18 +841,105 @@ BAG_LEAN=1 run start t65f > "$root/out" 2>&1; rc=$?
 check "bag_record.sh가 BAG_LEAN을 모르는 로봇이 있으면 아무 로봇도 안 켠다(rc $rc)" "$([ $rc = 1 ] && none_started && grep -q 'bag_record.sh는 BAG_LEAN' "$root/out" && echo 0 || echo 1)"
 run stop > /dev/null 2>&1
 
-# 67. POSE_HOLD: 1이면 세 대 모두의 start.sh에 붙는다. 기본은 안 붙임. 틀린 값과 모르는 묶음은 아무 로봇도 안 켬
-setup; run start t67 > /dev/null 2>&1; rc=$?; run stop > /dev/null 2>&1
+# 67. IMU_REC: 1이면 세 대 모두의 start.sh에 IMU_REC=1, bag_record.sh에 BAG_IMU=1, cpu_log에 IMU 노드를 더한다. 기본은 안 붙임
+cpuargs() { local h; for h in "${H[@]}"; do grep -c 'match pinky_imu_bno055' "$root/ssh_log.$h"; done | tr '\n' '|'; }
+setup; rm -f "$root"/ssh_log.*; FAKE_LOG="$root/ssh_log" run start t67 > "$root/out" 2>&1; rc=$?; run stop > /dev/null 2>&1
+check "IMU_REC가 없으면 넘기지 않는다(rc $rc, $(lean imu), $(lean bag_imu))" \
+  "$([ $rc = 0 ] && [ "$(lean imu)$(lean bag_imu)" = "unset|unset|unset|unset|unset|unset|" ] && [ "$(cpuargs)" = "0|0|0|" ] && ! grep -q 'IMU 녹화' "$root/out" && echo 0 || echo 1)"
+setup; rm -f "$root"/ssh_log.*; IMU_REC=1 BAG_LEAN=1 FAKE_LOG="$root/ssh_log" run start t67a > "$root/out" 2>&1; rc=$?; run stop > /dev/null 2>&1
+check "IMU_REC=1은 세 대 모두의 start.sh · bag · cpu_log에 붙는다(rc $rc, $(lean imu), $(lean bag_imu))" \
+  "$([ $rc = 0 ] && [ "$(lean imu)$(lean bag_imu)$(lean bag_lean)" = "1|1|1|1|1|1|1|1|1|" ] && [ "$(cpuargs)" = "1|1|1|" ] && grep -q 'IMU 녹화: IMU_REC=1' "$root/out" && echo 0 || echo 1)"
+setup; IMU_REC=yes run start t67b > "$root/out" 2>&1; rc=$?
+check "틀린 IMU_REC는 아무 로봇도 안 켠다(rc $rc)" "$([ $rc = 2 ] && none_started && grep -q 'bad IMU_REC' "$root/out" && echo 0 || echo 1)"
+for f in start bag_record; do
+  setup; sed -i 's/IMU_REC/IMU_X/g; s/BAG_IMU/BAG_X/g' "$k1/$f.sh"
+  IMU_REC=1 run start t67c > "$root/out" 2>&1; rc=$?
+  check "$f.sh가 IMU 스위치를 모르는 옛 묶음이 있으면 아무 로봇도 안 켠다(rc $rc)" "$([ $rc = 1 ] && none_started && grep -q "$f.sh는 .*쓰지 않는다" "$root/out" && echo 0 || echo 1)"
+done
+printf 'IMU_REC=1\n' > "$root/imu.prof"
+setup; IMU_REC=0 PROFILE="$root/imu.prof" run start t67d > /dev/null 2>&1; rc=$?; run stop > /dev/null 2>&1
+check "명령행 IMU_REC=0이 프로필보다 앞선다(rc $rc, $(lean imu))" "$([ $rc = 0 ] && [ "$(lean imu)" = "unset|unset|unset|" ] && echo 0 || echo 1)"
+setup; for h in "${H[@]}"; do printf '#!/usr/bin/env bash\necho "IMU 점검: ok $1"\n' > "$root/$h/nav2fleet_real/imu_check.sh"; chmod +x "$root/$h/nav2fleet_real/imu_check.sh"; done
+run imu-check > "$root/out" 2>&1; rc=$?
+check "imu-check는 세 대에서 점검만 하고 아무것도 켜지 않는다(rc $rc)" "$([ $rc = 0 ] && none_started && [ "$(grep -c 'ok pode[123]$' "$root/out")" = 3 ] && echo 0 || echo 1)"
+rm "$k2/imu_check.sh"; run imu-check > "$root/out" 2>&1; rc=$?
+check "점검 도구가 없는 로봇이 있으면 imu-check가 알린다(rc $rc)" "$([ $rc = 1 ] && grep -q 'IMU 점검을 못 한 로봇' "$root/out" && echo 0 || echo 1)"
+# 68. POSE_HOLD: 1이면 세 대 모두의 start.sh에 붙는다. 기본은 안 붙임. 틀린 값과 모르는 묶음은 아무 로봇도 안 켬
+setup; run start t68 > /dev/null 2>&1; rc=$?; run stop > /dev/null 2>&1
 check "POSE_HOLD가 없으면 로봇에 넘기지 않는다(rc $rc, $(lean posehold))" "$([ $rc = 0 ] && [ "$(lean posehold)" = "unset|unset|unset|" ] && echo 0 || echo 1)"
-setup; POSE_HOLD=1 run start t67a > "$root/out" 2>&1; rc=$?; run stop > /dev/null 2>&1
+setup; POSE_HOLD=1 run start t68a > "$root/out" 2>&1; rc=$?; run stop > /dev/null 2>&1
 check "POSE_HOLD=1은 세 대 모두에 넘긴다(rc $rc, $(lean posehold))" \
   "$([ $rc = 0 ] && [ "$(lean posehold)" = "1|1|1|" ] && grep -q '마지막 자세 보내기 1(모든 로봇)' "$root/out" && echo 0 || echo 1)"
-setup; POSE_HOLD=yes run start t67b > "$root/out" 2>&1; rc=$?
+setup; POSE_HOLD=yes run start t68b > "$root/out" 2>&1; rc=$?
 check "틀린 POSE_HOLD는 아무 로봇도 안 켠다(rc $rc)" "$([ $rc = 2 ] && none_started && grep -q 'bad POSE_HOLD' "$root/out" && echo 0 || echo 1)"
 setup; sed -i 's/POSE_HOLD/POSE_X/g' "$k1/start.sh"
-POSE_HOLD=1 run start t67c > "$root/out" 2>&1; rc=$?
+POSE_HOLD=1 run start t68c > "$root/out" 2>&1; rc=$?
 check "start.sh가 POSE_HOLD를 모르는 묶음이면 아무 로봇도 안 켠다(rc $rc)" "$([ $rc = 1 ] && none_started && grep -q 'start.sh는 POSE_HOLD를 쓰지 않는다' "$root/out" && echo 0 || echo 1)"
+# 69. AMCL_ALPHA · EKF: 청소 로봇까지 세 대 모두에 붙는다. 기본은 안 붙임. 틀린 값은 ssh도 안 부른다
+setup; run start t69 > "$root/out" 2>&1; rc=$?; run stop > /dev/null 2>&1; u="unset unset"
+check "AMCL_ALPHA · EKF가 없으면 넘기지 않는다(rc $rc, $(lean loc))" "$([ $rc = 0 ] && [ "$(lean loc)" = "$u|$u|$u|" ] && echo 0 || echo 1)"
+setup; AMCL_ALPHA=0.05 run start t69a > "$root/out" 2>&1; rc=$?; run stop > /dev/null 2>&1; u="0.05 unset"
+check "AMCL_ALPHA=0.05는 세 대 모두에 넘긴다(rc $rc, $(lean loc))" \
+  "$([ $rc = 0 ] && [ "$(lean loc)" = "$u|$u|$u|" ] && grep -q 'AMCL_ALPHA=0.05 EKF=0 SCAN_DESKEW=0' "$root/out" && echo 0 || echo 1)"
+for bad in 0 0.04 0.5 5 0.0.5 -0.1 x '0.05;id'; do
+  setup; rm -f "$root"/ssh_log.*; AMCL_ALPHA=$bad FAKE_LOG="$root/ssh_log" run start t69b > "$root/out" 2>&1; rc=$?
+  check "틀린 AMCL_ALPHA($bad)는 아무 로봇도 안 켜고 ssh도 안 부른다(rc $rc)" \
+    "$([ $rc = 2 ] && none_started && ! ls "$root"/ssh_log.* > /dev/null 2>&1 && grep -q 'bad AMCL_ALPHA' "$root/out" && echo 0 || echo 1)"
+done
+setup; NO_JSP=1 EKF=1 run start t69c > "$root/out" 2>&1; rc=$?; run stop > /dev/null 2>&1; u="unset 1"
+check "EKF=1은 세 대 모두에 넘기고 bag에 IMU를 더한다(rc $rc, $(lean loc), $(lean bag_imu))" \
+  "$([ $rc = 0 ] && [ "$(lean loc)" = "$u|$u|$u|" ] && [ "$(lean bag_imu)" = "1|1|1|" ] && echo 0 || echo 1)"
+setup; EKF=1 run start t69d > "$root/out" 2>&1; rc=$?
+check "NO_JSP 없이 EKF=1이면 아무 로봇도 안 켠다(rc $rc)" "$([ $rc = 2 ] && none_started && grep -q 'EKF=1 needs NO_JSP=1' "$root/out" && echo 0 || echo 1)"
+setup; NO_JSP=1 EKF=1 IMU_REC=1 run start t69i > "$root/out" 2>&1; rc=$?
+check "EKF=1과 IMU_REC=1을 함께 주면 아무 로봇도 안 켠다(rc $rc)" "$([ $rc = 2 ] && none_started && grep -q 'EKF=1 already runs the IMU node' "$root/out" && echo 0 || echo 1)"
+setup; run start t69f > "$root/out" 2>&1; rc=$?; run stop > /dev/null 2>&1
+check "SCAN_DESKEW가 없으면 넘기지 않는다(rc $rc, $(lean deskew))" "$([ $rc = 0 ] && [ "$(lean deskew)" = "unset|unset|unset|" ] && echo 0 || echo 1)"
+setup; SCAN_DESKEW=1 run start t69g > "$root/out" 2>&1; rc=$?; run stop > /dev/null 2>&1
+check "SCAN_DESKEW=1은 세 대 모두에 넘긴다(rc $rc, $(lean deskew))" "$([ $rc = 0 ] && [ "$(lean deskew)" = "1|1|1|" ] && echo 0 || echo 1)"
+setup; SCAN_DESKEW=yes run start t69h > "$root/out" 2>&1; rc=$?
+check "틀린 SCAN_DESKEW는 아무 로봇도 안 켠다(rc $rc)" "$([ $rc = 2 ] && none_started && grep -q 'bad SCAN_DESKEW' "$root/out" && echo 0 || echo 1)"
+for sw in AMCL_ALPHA=0.05 EKF=1 SCAN_DESKEW=1; do
+  setup; sed -i "s/${sw%=*}/LOC_X/g" "$k1/start.sh"; env NO_JSP=1 "$sw" PATH="$root/bin:$PATH" FAKE_ROOT="$root" CONF=/dev/null HOSTS="$ALL" IDLE_POLL=0.2 bash "$target" start t69e > "$root/out" 2>&1; rc=$?
+  check "start.sh가 ${sw%=*}를 모르는 로봇이 있으면 아무 로봇도 안 켠다(rc $rc)" "$([ $rc = 1 ] && none_started && grep -q "start.sh는 ${sw%=*}를 쓰지 않는다" "$root/out" && echo 0 || echo 1)"
+done
+check "시연 프로필에는 AMCL_ALPHA · EKF · SCAN_DESKEW가 없다" "$(grep -v '^ *#' "$here/demo_1214.conf" | grep -qE 'AMCL_ALPHA|EKF|SCAN_DESKEW' && echo 1 || echo 0)"
 run stop > /dev/null 2>&1
+
+# 68. VISION_LINK: POSE_HOLD와 같다. 1이면 세 대 모두의 start.sh에 붙는다
+setup; run start t68 > /dev/null 2>&1; rc=$?; run stop > /dev/null 2>&1
+check "VISION_LINK가 없으면 로봇에 넘기지 않는다(rc $rc, $(lean vision))" "$([ $rc = 0 ] && [ "$(lean vision)" = "unset|unset|unset|" ] && echo 0 || echo 1)"
+setup; VISION_LINK=1 run start t68a > "$root/out" 2>&1; rc=$?; run stop > /dev/null 2>&1
+check "VISION_LINK=1은 세 대 모두에 넘긴다(rc $rc, $(lean vision))" \
+  "$([ $rc = 0 ] && [ "$(lean vision)" = "1|1|1|" ] && grep -q '비전 연결 1(모든 로봇)' "$root/out" && echo 0 || echo 1)"
+setup; VISION_LINK=1 VISION_OFF="pode3" run start t68d > "$root/out" 2>&1; rc=$?; run stop > /dev/null 2>&1
+check "VISION_OFF에 적은 로봇에는 VISION_LINK를 넘기지 않는다(rc $rc, $(lean vision))" \
+  "$([ $rc = 0 ] && [ "$(lean vision)" = "1|1|unset|" ] && grep -q '비전 연결 1(pode3 빼고 모든 로봇)' "$root/out" && echo 0 || echo 1)"
+setup; VISION_LINK=1 VISION_OFF="pode9" run start t68e > "$root/out" 2>&1; rc=$?
+check "모르는 이름의 VISION_OFF는 아무 로봇도 안 켠다(rc $rc)" "$([ $rc = 2 ] && none_started && grep -q 'bad VISION_OFF' "$root/out" && echo 0 || echo 1)"
+setup; VISION_LINK=yes run start t68b > "$root/out" 2>&1; rc=$?
+check "틀린 VISION_LINK는 아무 로봇도 안 켠다(rc $rc)" "$([ $rc = 2 ] && none_started && grep -q 'bad VISION_LINK' "$root/out" && echo 0 || echo 1)"
+setup; sed -i 's/VISION_LINK/VISION_X/g' "$k1/start.sh"
+VISION_LINK=1 run start t68c > "$root/out" 2>&1; rc=$?
+check "start.sh가 VISION_LINK를 모르는 묶음이면 아무 로봇도 안 켠다(rc $rc)" "$([ $rc = 1 ] && none_started && grep -q 'start.sh는 VISION_LINK를 쓰지 않는다' "$root/out" && echo 0 || echo 1)"
+run stop > /dev/null 2>&1
+
+# 73. AMCL_REFRESH: POSE_HOLD와 같다. 1이면 청소 로봇까지 세 대 모두의 start.sh에 붙는다. 기본은 안 붙임
+setup; run start t73 > "$root/out" 2>&1; rc=$?; run stop > /dev/null 2>&1
+check "AMCL_REFRESH가 없으면 로봇에 넘기지 않는다(rc $rc, $(lean amclrefresh))" \
+  "$([ $rc = 0 ] && [ "$(lean amclrefresh)" = "unset|unset|unset|" ] && grep -q 'AMCL_REFRESH=0' "$root/out" && echo 0 || echo 1)"
+setup; AMCL_REFRESH=1 run start t73a > "$root/out" 2>&1; rc=$?; run stop > /dev/null 2>&1
+check "AMCL_REFRESH=1은 세 대 모두에 넘긴다(rc $rc, $(lean amclrefresh))" \
+  "$([ $rc = 0 ] && [ "$(lean amclrefresh)" = "1|1|1|" ] && grep -q 'AMCL_REFRESH=1' "$root/out" && echo 0 || echo 1)"
+setup; AMCL_REFRESH=yes run start t73b > "$root/out" 2>&1; rc=$?
+check "틀린 AMCL_REFRESH는 아무 로봇도 안 켠다(rc $rc)" "$([ $rc = 2 ] && none_started && grep -q 'bad AMCL_REFRESH' "$root/out" && echo 0 || echo 1)"
+setup; sed -i 's/AMCL_REFRESH/AMCL_X/g' "$k1/start.sh"
+AMCL_REFRESH=1 run start t73c > "$root/out" 2>&1; rc=$?
+check "start.sh가 AMCL_REFRESH를 모르는 묶음이면 아무 로봇도 안 켠다(rc $rc)" "$([ $rc = 1 ] && none_started && grep -q 'start.sh는 AMCL_REFRESH를 쓰지 않는다' "$root/out" && echo 0 || echo 1)"
+run stop > /dev/null 2>&1
+printf 'AMCL_REFRESH=1\n' > "$root/refresh.prof"
+setup; AMCL_REFRESH=0 PROFILE="$root/refresh.prof" run start t73d > /dev/null 2>&1; rc=$?; run stop > /dev/null 2>&1
+check "명령행 AMCL_REFRESH=0이 프로필보다 앞선다(rc $rc, $(lean amclrefresh))" "$([ $rc = 0 ] && [ "$(lean amclrefresh)" = "unset|unset|unset|" ] && echo 0 || echo 1)"
 
 # 63. 관제 스위치가 사전 확인(make_params + 진짜 load_params)에서 거절되면 아무 로봇도 안 켠다(ssh도 안 부름)
 for sw in ETA_PROFILE=mppi ETA_PROFILE=x CLEAN_ROUTE_LEGS=1 CLEAN_SKIP_PARKED=yes CLEAN_WAIT_NEAR_M=-1 CLEAN_DOCK=true; do
@@ -853,6 +963,83 @@ check "demo_1214.conf 그대로 시작한다: 관제 스위치 · a3g · 통로 
      && grep -q 'clean_skip_parked=true' "$root/out" && grep -q 'clean_wait_near_m=0' "$root/out" && grep -q 'eta_profile=rpp' "$root/out" \
      && echo 0 || echo 1)"
 
+# 70. HOSTS의 폴더(계정@주소:폴더): 그 로봇의 모든 명령이 그 폴더의 묶음으로 가고, 홈의 묶음(다른 사람 것)은 그대로다
+used() { ls "$root/$1/logs" 2>/dev/null | grep -cE '^(started|start_ran|start_count|stop_called|bag_waiting|cpu_.*|last_tag.*)$'; }
+F="pode1=pinky@robot-a pode2=pinky@robot-b pode3=pinky@robot-c:ifp_x"
+setup; mkdir -p "$root/robot-c/ifp_x"; cp -a "$root/robot-c/nav2fleet_real" "$root/robot-c/ifp_x/"
+FAKE_HOSTS="$F" run start t70 > "$root/out" 2>&1; rc=$?
+check "폴더를 적은 로봇은 그 폴더의 묶음을 켠다(rc $rc)" \
+  "$([ $rc = 0 ] && [ -e "$root/robot-c/ifp_x/nav2fleet_real/logs/started" ] && [ "$(used robot-c/nav2fleet_real)" = 0 ] && [ -e "$k1/logs/started" ] && [ -e "$k2/logs/started" ] && echo 0 || echo 1)"
+FAKE_HOSTS="$F" run status > "$root/out" 2>&1
+check "status도 그 폴더를 본다" "$([ "$(used robot-c/nav2fleet_real)" = 0 ] && echo 0 || echo 1)"
+PROFILE=/no/such/profile FAKE_HOSTS="$F" run stop > "$root/out" 2>&1; rc=$?
+check "stop은 프로필이 없어도 그 폴더의 묶음을 멈추고 홈의 묶음은 건드리지 않는다(rc $rc)" \
+  "$([ $rc = 0 ] && [ -e "$root/robot-c/ifp_x/nav2fleet_real/logs/stop_called" ] && [ "$(used robot-c/nav2fleet_real)" = 0 ] && [ -e "$k1/logs/stop_called" ] && echo 0 || echo 1)"
+# 폴더가 로봇에 없으면 홈으로 가지 않고 실패한다
+setup; rm -rf "$root/robot-c/ifp_x"
+FAKE_HOSTS="$F" run start t70b > "$root/out" 2>&1; rc=$?
+check "폴더가 로봇에 없으면 아무 로봇도 켜지 않는다(rc $rc)" "$([ $rc = 1 ] && none_started && grep -q 'ifp_x/nav2fleet_real이 없다' "$root/out" && echo 0 || echo 1)"
+FAKE_HOSTS="$F" run stop > "$root/out" 2>&1; rc=$?
+check "폴더가 로봇에 없으면 stop은 실패를 알리고 홈의 묶음을 멈추지 않는다(rc $rc)" "$([ $rc = 1 ] && [ "$(used robot-c/nav2fleet_real)" = 0 ] && echo 0 || echo 1)"
+for bad in : :a/b :.. ":/home/pinky" ':$(id)' :a:b; do
+  FAKE_HOSTS="pode1=pinky@robot-a$bad pode2=pinky@robot-b" run stop > "$root/out" 2>&1; rc=$?
+  check "틀린 폴더('$bad')를 거절(rc $rc)" "$([ $rc = 2 ] && grep -q 'bad HOSTS entry' "$root/out" && echo 0 || echo 1)"
+done
+# 71. 한 대의 라이다를 다른 묶음이 쓰고 있으면 아무 로봇도 켜지 않는다(빈 로봇은 통과)
+setup; for k in "$k1" "$k2" "$root/robot-c/nav2fleet_real"; do cp "$here/../lidar_free.sh" "$k/"; done
+touch "$root/lidar"; export LIDAR_DEV=$root/lidar
+run start t71 > "$root/out" 2>&1; rc=$?
+check "라이다가 비어 있으면 켠다(rc $rc)" "$([ $rc = 0 ] && echo 0 || echo 1)"
+run stop > /dev/null 2>&1
+setup; printf '#!/usr/bin/env bash\necho "lidar is already in use on this robot"; exit 1\n' > "$k2/lidar_free.sh"; chmod +x "$k2/lidar_free.sh"
+run start t71b > "$root/out" 2>&1; rc=$?
+check "한 대라도 라이다를 쓰는 묶음이 있으면 아무 로봇도 켜지 않는다(rc $rc)" \
+  "$([ $rc = 1 ] && none_started && grep -q '\[pode2\] lidar is already in use' "$root/out" && echo 0 || echo 1)"
+setup; rm "$root/robot-c/nav2fleet_real/lidar_free.sh"
+run start t71c > "$root/out" 2>&1; rc=$?
+check "라이다 검사가 없는 옛 묶음이 있으면 아무 로봇도 켜지 않는다(rc $rc)" \
+  "$([ $rc = 1 ] && none_started && grep -q '\[pode3\] .*lidar_free.sh)가 없다' "$root/out" && echo 0 || echo 1)"
+unset LIDAR_DEV
+# 72. real_1217.conf(3대 실물 판): 청소 로봇까지 A3g · AMCL_ALPHA=0.05, Smac 2D는 운반 로봇만, EKF · 스캔 펴기는 끔
+setup; PROFILE="$here/real_1217.conf" run start t72 > "$root/out" 2>&1; rc=$?
+check "real_1217.conf: 세 대 모두 A3g와 AMCL_ALPHA=0.05, Smac 2D는 운반 로봇만(rc $rc, $(nav) $(lean loc))" \
+  "$([ $rc = 0 ] && [ "$(nav)" = "a3g smac2d unset|a3g unset unset|a3g smac2d unset|" ] && [ "$(lean loc)" = "0.05 unset|0.05 unset|0.05 unset|" ] \
+     && grep -q 'EKF=0 SCAN_DESKEW=0' "$root/out" && grep -q 'IMU_REC=1(모든 로봇' "$root/out" && echo 0 || echo 1)"
+check "real_1217.conf: 비전 연결은 세 대, 금지 구역 탈출은 운반 로봇만($(lean vision) $(lean escape))" \
+  "$([ "$(lean vision)" = "1|1|1|" ] && [ "$(lean escape)" = "1|unset|1|" ] && echo 0 || echo 1)"
+check "real_1217.conf: 서 있는 동안 AMCL 다시 맞추기는 청소 로봇까지 세 대($(lean amclrefresh))" \
+  "$([ "$(lean amclrefresh)" = "1|1|1|" ] && grep -q 'AMCL_REFRESH=1' "$root/out" && echo 0 || echo 1)"
+check "real_1217.conf: 닿기 전 양보는 세 대 모두(청소 로봇 포함)($(lean earlyyield))" \
+  "$([ "$(lean earlyyield)" = "1|1|1|" ] && grep -q '닿기 전 양보 1(모든 로봇)' "$root/out" && echo 0 || echo 1)"
+run stop > /dev/null 2>&1
+setup; BAG_COSTMAP=1 PROFILE="$here/real_1217.conf" run start t72b > "$root/out" 2>&1; rc=$?
+check "real_1217.conf가 부르는 시연 프로필의 값보다도 명령행이 앞선다(rc $rc)" "$([ $rc = 0 ] && [ "$(cat "$k1/logs/bag_costmap")" = 1 ] && echo 0 || echo 1)"
+run stop > /dev/null 2>&1
+check "real_1217.conf: 진행 검사 3 s는 운반 로봇에만 넘기고 MPPI 잡음은 넘기지 않는다($(lean mppistuck))" \
+  "$(setup; PROFILE="$here/real_1217.conf" run start t72c > "$root/out" 2>&1; r=$(lean mppistuck); run stop > /dev/null 2>&1
+     [ "$r" = "3.0 unset|unset unset|3.0 unset|" ] && grep -q '진행 검사 3.0 s · MPPI 잡음 매 주기 0(운반 로봇만)' "$root/out" && echo 0 || echo 1)"
+# 74. NAV_PROGRESS_S · MPPI_REGEN: 운반 로봇에만 붙는다(CLEANER_NAV=1이어도 청소 로봇에는 안 붙음). 틀린 값은 ssh도 안 부른다
+setup; run start t74 > "$root/out" 2>&1; rc=$?; run stop > /dev/null 2>&1; u="unset unset"
+check "NAV_PROGRESS_S · MPPI_REGEN이 없으면 넘기지 않는다(rc $rc, $(lean mppistuck))" \
+  "$([ $rc = 0 ] && [ "$(lean mppistuck)" = "$u|$u|$u|" ] && echo 0 || echo 1)"
+setup; NAV_PROGRESS_S=3 MPPI_REGEN=1 CLEANER_NAV=1 run start t74a > "$root/out" 2>&1; rc=$?; run stop > /dev/null 2>&1
+check "NAV_PROGRESS_S=3 · MPPI_REGEN=1은 운반 로봇에만 넘긴다(rc $rc, $(lean mppistuck))" \
+  "$([ $rc = 0 ] && [ "$(lean mppistuck)" = "3 1|unset unset|3 1|" ] && grep -q '진행 검사 3 s · MPPI 잡음 매 주기 1(운반 로봇만)' "$root/out" && echo 0 || echo 1)"
+setup; MPPI_REGEN=0 run start t74b > "$root/out" 2>&1; rc=$?; run stop > /dev/null 2>&1
+check "MPPI_REGEN=0은 넘기지 않는다(rc $rc, $(lean mppistuck))" \
+  "$([ $rc = 0 ] && [ "$(lean mppistuck)" = "unset unset|unset unset|unset unset|" ] && echo 0 || echo 1)"
+for bad in 1.9 10.5 0 x -3 '3;id' 3.0.0 $'3\n'; do  # $'3\n': 끝 줄바꿈이 원격 명령을 가르지 않게 ssh 전에 거절
+  setup; rm -f "$root"/ssh_log.*; NAV_PROGRESS_S=$bad FAKE_LOG="$root/ssh_log" run start t74c > "$root/out" 2>&1; rc=$?
+  check "틀린 NAV_PROGRESS_S($bad)는 아무 로봇도 안 켜고 ssh도 안 부른다(rc $rc)" \
+    "$([ $rc = 2 ] && none_started && ! ls "$root"/ssh_log.* > /dev/null 2>&1 && grep -q 'bad NAV_PROGRESS_S' "$root/out" && echo 0 || echo 1)"
+done
+setup; MPPI_REGEN=yes run start t74d > "$root/out" 2>&1; rc=$?
+check "틀린 MPPI_REGEN은 아무 로봇도 안 켠다(rc $rc)" "$([ $rc = 2 ] && none_started && grep -q 'bad MPPI_REGEN' "$root/out" && echo 0 || echo 1)"
+setup; sed -i 's/NAV_PROGRESS_S/NAV_PROGRESS_X/g' "$k1/start.sh"
+NAV_PROGRESS_S=3 run start t74e > "$root/out" 2>&1; rc=$?
+check "start.sh가 NAV_PROGRESS_S를 모르는 묶음이면 아무 로봇도 안 켠다(rc $rc)" \
+  "$([ $rc = 1 ] && none_started && grep -q 'start.sh는 NAV_PROGRESS_S를 쓰지 않는다' "$root/out" && echo 0 || echo 1)"
+
 # 18~19. md5_check.sh: 커밋과 같으면 통과, 일반 파일을 같은 내용의 바깥 파일 링크로 바꾸면 다름
 md5=$here/md5_check.sh
 repo=$(git -C "$here" rev-parse --show-toplevel)
@@ -867,12 +1054,16 @@ git -C "$repo" cat-file -e "$rev:pode/pode_turn_band" 2>/dev/null \
   && git -C "$repo" archive "$rev" pode/pode_turn_band | tar -x -C "$h/nav2fleet_ws/src"    # deploy.sh처럼(12-13 15:40)
 git -C "$repo" cat-file -e "$rev:pode/pode_aisle_first" 2>/dev/null \
   && git -C "$repo" archive "$rev" pode/pode_aisle_first | tar -x -C "$h/nav2fleet_ws/src"  # deploy.sh처럼(12-15 판)
-for p in pode/pode_pose_relay pode/pode_cmd_watchdog pode/pode_rpp_center; do  # deploy.sh처럼
+for p in pode/pode_pose_relay pode/pode_cmd_watchdog pode/pode_rpp_center pode/pode_gyro_fix pode/pode_scan_deskew; do  # deploy.sh처럼
   git -C "$repo" cat-file -e "$rev:$p" 2>/dev/null && git -C "$repo" archive "$rev" "$p" | tar -x -C "$h/nav2fleet_ws/src"
 done
 git -C "$repo" archive "$rev" tools/real_pode | tar -x -C "$root/x" && cp -a "$root/x/tools/real_pode/." "$h/nav2fleet_real/"
 PATH="$root/bin:$PATH" FAKE_ROOT="$root" bash "$md5" "$rev" pinky@robot-a > "$root/out" 2>&1; rc=$?
 check "md5_check 같음(rc $rc)" "$([ $rc = 0 ] && echo 0 || echo 1)"
+mkdir -p "$h/ifp_x" && cp -a "$h/nav2fleet_ws" "$h/nav2fleet_real" "$h/ifp_x/" && mv "$h/nav2fleet_ws" "$h/hold_ws"
+PATH="$root/bin:$PATH" FAKE_ROOT="$root" bash "$md5" "$rev" pinky@robot-a:ifp_x > "$root/out" 2>&1; rc=$?
+check "md5_check 주소:폴더는 그 폴더를 본다(rc $rc)" "$([ $rc = 0 ] && grep -q 'robot-a:ifp_x 같음' "$root/out" && echo 0 || echo 1)"
+mv "$h/hold_ws" "$h/nav2fleet_ws"
 f=$h/nav2fleet_ws/src/pode/pode_fsm/package.xml
 cp "$f" "$root/x/outside.xml" && rm "$f" && ln -s "$root/x/outside.xml" "$f"
 PATH="$root/bin:$PATH" FAKE_ROOT="$root" bash "$md5" "$rev" pinky@robot-a > "$root/out" 2>&1; rc=$?
@@ -912,6 +1103,30 @@ if git -C "$repo" cat-file -e "$rev:pode/pode_aisle_first" 2>/dev/null; then
 else
   echo "건너뜀: 커밋에 pode_aisle_first가 없다"
 fi
+
+# 77. EARLY_YIELD: POSE_HOLD와 같다. 1이면 세 대 모두(청소 로봇 포함)의 start.sh에 붙는다. 기본은 안 붙임
+setup; run start t70 > /dev/null 2>&1; rc=$?; run stop > /dev/null 2>&1
+check "EARLY_YIELD가 없으면 로봇에 넘기지 않는다(rc $rc, $(lean earlyyield))" "$([ $rc = 0 ] && [ "$(lean earlyyield)" = "unset|unset|unset|" ] && echo 0 || echo 1)"
+setup; EARLY_YIELD=1 run start t70a > "$root/out" 2>&1; rc=$?; run stop > /dev/null 2>&1
+check "EARLY_YIELD=1은 세 대 모두에 넘긴다(rc $rc, $(lean earlyyield))" \
+  "$([ $rc = 0 ] && [ "$(lean earlyyield)" = "1|1|1|" ] && grep -q '닿기 전 양보 1(모든 로봇)' "$root/out" && echo 0 || echo 1)"
+setup; EARLY_YIELD=yes run start t70b > "$root/out" 2>&1; rc=$?
+check "틀린 EARLY_YIELD는 아무 로봇도 안 켠다(rc $rc)" "$([ $rc = 2 ] && none_started && grep -q 'bad EARLY_YIELD' "$root/out" && echo 0 || echo 1)"
+setup; sed -i 's/EARLY_YIELD/EARLY_X/g' "$k1/start.sh"
+EARLY_YIELD=1 run start t70c > "$root/out" 2>&1; rc=$?
+check "start.sh가 EARLY_YIELD를 모르는 묶음이면 아무 로봇도 안 켠다(rc $rc)" "$([ $rc = 1 ] && none_started && grep -q 'start.sh는 EARLY_YIELD를 쓰지 않는다' "$root/out" && echo 0 || echo 1)"
+
+# 78. DISCOVERY_SERVER · NET_DOMAIN: 따로 띄운 서버를 쓰면 start가 로봇 셋 모두에 같은 값을 준다. 없으면 명령에 없다
+nets() { local h; for h in "${H[@]}"; do cat "$root/$h/nav2fleet_real/logs/net" 2>/dev/null || echo none; done | tr '\n' '|'; }
+net_setup() { setup; local h; for h in "${H[@]}"; do sed -i '2i echo "${DISCOVERY_SERVER-unset},${NET_DOMAIN-unset}" > "$(dirname "$0")/logs/net"' "$root/$h/nav2fleet_real/start.sh"; done; }
+net_setup; run start t71 > /dev/null 2>&1; rc=$?; run stop > /dev/null 2>&1; got=$(nets)
+check "서버 · 도메인을 안 주면 로봇에 넘기지 않는다(rc $rc, $got)" "$([ $rc = 0 ] && [ "$got" = "unset,unset|unset,unset|unset,unset|" ] && echo 0 || echo 1)"
+net_setup; DISCOVERY_SERVER=192.168.2.252:11812 NET_DOMAIN=16 run start t71a > /dev/null 2>&1; rc=$?; got=$(nets); w=192.168.2.252:11812,16
+check "서버 · 도메인을 세 대 모두에 넘긴다(rc $rc, $got)" "$([ $rc = 0 ] && [ "$got" = "$w|$w|$w|" ] && echo 0 || echo 1)"
+DISCOVERY_SERVER='x;y' NET_DOMAIN=z run stop > /dev/null 2>&1; rc=$?
+check "틀린 서버 · 도메인이어도 정지는 된다(rc $rc)" "$([ $rc = 0 ] && none_started && echo 0 || echo 1)"
+setup; DISCOVERY_SERVER='x;y' run start t71b > "$root/out" 2>&1; rc=$?
+check "틀린 서버면 아무 로봇도 안 켠다(rc $rc)" "$([ $rc = 2 ] && none_started && grep -q 'bad DISCOVERY_SERVER' "$root/out" && echo 0 || echo 1)"
 
 echo "실패 $fails"
 exit $((fails > 0))

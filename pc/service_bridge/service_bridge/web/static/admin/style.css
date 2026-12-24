@@ -13,12 +13,16 @@ body { background: var(--bg); color: var(--text); min-height: 100vh; }
 .brand { display: flex; align-items: center; gap: 10px; }
 .logo { width: 12px; height: 26px; border-radius: 6px; background: var(--green); }
 .brand-name { font-size: 18px; font-weight: 700; }
-.menu { display: flex; gap: 4px; padding: 4px; background: var(--bg); border-radius: 10px; }
-.menu span, .top button { white-space: nowrap; }
-.menu span { padding: 9px 14px; border-radius: 8px; font-size: 14px; }
-.m-on { background: var(--green); color: #07210f; font-weight: 700; }
+.menu { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px; background: var(--bg); border-radius: 10px; }
+.menu > *, .top button { white-space: nowrap; }
+.menu > * { padding: 9px 14px; border-radius: 8px; font-size: 14px; }
+.menu a { color: var(--text); text-decoration: none; }
+.menu a:hover { text-decoration: underline; }
+#alert-badge { border-radius: 12px; padding: 2px 6px; background: var(--yellow); color: var(--bg); }
+#alert-badge.bad { background: var(--stop); color: white; }
+.menu [aria-current] { background: var(--green); color: #07210f; font-weight: 700; }
 .m-off { color: var(--sub); opacity: .55; cursor: default; }
-.top-right { margin-left: auto; display: flex; align-items: center; gap: 14px; }
+.top-right { flex-wrap: wrap; margin-left: auto; display: flex; align-items: center; gap: 14px; }
 .conn, .mode { white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--sub); }
 .mode { font-weight: 700; font-size: 14px; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--yellow); }
@@ -33,7 +37,8 @@ body { background: var(--bg); color: var(--text); min-height: 100vh; }
 .top button:disabled { opacity: .45; cursor: not-allowed; }
 
 /* ---- 배치 ---- */
-.layout { display: grid; grid-template-columns: 300px 1fr; gap: 20px; padding: 22px 24px; }
+.layout { display: grid; grid-template-columns: 300px 1fr; gap: 20px; }
+main { padding: 22px 24px; }
 .sec { margin: 0 0 12px; font-size: 13px; font-weight: 400; color: var(--sub); }
 .none { margin: 0; padding: 18px 14px; background: var(--alert); border-radius: 10px; color: var(--sub); font-size: 14px; }
 .stock { margin-top: 28px; color: var(--sub); font-size: 13px; line-height: 1.6; }
@@ -72,7 +77,7 @@ body { background: var(--bg); color: var(--text); min-height: 100vh; }
 @media (max-width: 1100px) {
   .layout { grid-template-columns: 220px 1fr; }
   .cols { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .menu span { padding: 9px 9px; }
+  .menu > * { padding: 9px 9px; }
   .top { gap: 12px; padding: 0 14px; }
 }
 
@@ -172,8 +177,7 @@ body { background: var(--bg); color: var(--text); min-height: 100vh; }
 .sw-abort-text { color: var(--sub); font-size: 12px; margin-left: 8px; }
 
 /* ---- 시험 화면 (7회차 C-15 TM-13): 메뉴 · 로봇 여섯 줄 · 확인 창 ---- */
-.menu .m-tab { cursor: pointer; opacity: 1; }
-.menu #m-status { cursor: pointer; }
+
 .test-table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); border-radius: 10px; font-size: 13px; }
 .test-table th { text-align: left; font-weight: 400; color: var(--sub); padding: 8px 10px; border-bottom: 1px solid var(--line); }
 .test-table td { padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: middle; }
@@ -187,6 +191,9 @@ body { background: var(--bg); color: var(--text); min-height: 100vh; }
 
 /* ---- 비상조치 판 (ES-05): 마감 칸 꼴에 빨간 줄 ---- */
 .estop-panel { border-left: 4px solid var(--red); }
+#estop-box.kind-device .estop-panel { border-left-color: var(--yellow); }
+#estop-box.kind-device .estop-head { color: var(--yellow); }
+.estop-device { font-weight: 600; margin: 4px 0; }
 .estop-head { font-weight: 700; color: var(--red); }
 .estop-robots li { margin: 2px 0; }
 .estop-robots .bad { color: var(--red); }
@@ -195,6 +202,21 @@ body { background: var(--bg); color: var(--text); min-height: 100vh; }
 #estop-release { border-color: #ef4444; font-weight: 700; }
 #estop-notice { margin-bottom: 12px; }
 
-/* ---- 지도 자리 (TT-123 예약) ---- */
+/* ---- 지도 (TT-123) ---- */
 .map-box { min-height: 120px; margin-bottom: 28px; border: 1px dashed var(--line); border-radius: 10px; display: flex; align-items: center; justify-content: center; }
 .map-wait { margin: 0; color: var(--sub); font-size: 13px; }
+.map-box.map-on { min-height: 0; flex-direction: column; justify-content: flex-start; padding: 8px; gap: 4px; }
+/* 상한 240px. 낮은 화면(1366 x 768)에서 로봇 여섯 줄이어도 주문 진행 첫 줄이 첫 화면에 들도록 높이에 맞춰 줄임(최소 120px) */
+.map-svg { display: block; width: 100%; max-height: min(240px, max(180px, calc(100vh - 620px))); }
+.map-stale .map-svg { opacity: .45; }
+.map-pode.dim { opacity: .45; }
+.map-img-error .map-marks { display: none; }
+.map-status, .map-missing { margin: 0; font-size: 12px; color: var(--sub); }
+.map-name, .map-last { font-size: 7px; fill: #111418; stroke: #fff; stroke-width: 2px; paint-order: stroke; font-weight: 700; }
+.map-last { font-weight: 400; font-size: 6px; }
+.map-pode circle { stroke: #fff; stroke-width: 1.5px; }
+.map-pode polygon { stroke: #fff; stroke-width: 1px; }
+.map-tone-ok { fill: #16a34a; }
+.map-tone-busy { fill: #3b5bdb; }
+.map-tone-warn { fill: #d97706; }
+.map-tone-bad { fill: #dc2626; }

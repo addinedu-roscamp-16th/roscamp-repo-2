@@ -2,7 +2,7 @@
 # 로봇 안에서 원인 분석용 토픽을 rosbag으로 남긴다(SD 카드에 쓰므로 Wi-Fi가 끊겨도 남는다)
 #   bag_record.sh start pode1 1124_run1   # bags/<판 이름>에 쓴다
 #   bag_record.sh stop
-# 담는 토픽(모두 /<ns>/ 아래): scan, odom, cmd_vel, amcl_pose, particle_cloud, plan, plan_kept, tf, tf_static, state, center_correction(RPP_CENTER=1일 때만 나온다)
+# 담는 토픽(모두 /<ns>/ 아래): scan, odom, cmd_vel, amcl_pose, particle_cloud, plan, plan_kept, tf, tf_static, state, center_correction(RPP_CENTER=1일 때만 나온다), odom_wheel(EKF=1일 때만 나온다), scan_raw(SCAN_DESKEW=1일 때만 나온다)
 # BAG_IMU=1이면 imu_raw를 더한다(기본 끔)
 # BAG_MPPI_A3=f(A3f) 또는 e(A3e)면 MPPI 판 토픽을 더한다(기본 끔): <블록>/compute_ms, <블록>/delay_comp_pred,
 #   controller_selector, navigate_to_pose/_action/status(숨은 토픽이라 함께 켠다), plan_keep/decision(keeper 판단)
@@ -51,7 +51,7 @@ case $1 in
     [[ $name =~ ^[A-Za-z0-9_.-]+$ ]] || { echo "bad NAME: $name"; exit 2; }
     timeout_s=${BAG_START_TIMEOUT_S:-20}
     [[ $timeout_s =~ ^[1-9][0-9]*$ ]] || { echo "bad BAG_START_TIMEOUT_S: $timeout_s"; exit 2; }
-    topics='scan|odom|cmd_vel|amcl_pose|particle_cloud|plan|plan_kept|tf|tf_static|state|center_correction'
+    topics='scan|odom|cmd_vel|amcl_pose|particle_cloud|plan|plan_kept|tf|tf_static|state|center_correction|odom_wheel|scan_raw'
     hidden=
     case ${BAG_IMU:-0} in
       0) ;;

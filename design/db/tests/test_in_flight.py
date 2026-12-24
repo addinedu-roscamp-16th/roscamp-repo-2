@@ -49,3 +49,15 @@ def test_cancelled_sibling_does_not_start_order(conn):
     _, (t1, _t2) = make_order(conn, acc, [{pid: 4}, {pid: 1}])
     set_trip_status(conn, t1, "CANCELLED")
     assert _in_flight(conn) == set()
+
+
+def test_in_flight_skips_received_rl(conn):
+    """일반 출고 뒤 접수됨 RL 운반 건은 진행 중이 아니다(상자는 작업대에 있음). 일반 두 건 중 하나가 남은 경우는 그대로."""
+    acc, pid = _setup(conn)
+    rl = conn.execute("select product_id from product where kind = 'box_blue'").fetchone()[0]
+    _, (g, r) = make_order(conn, acc, [{pid: 1}, {rl: 1}])
+    set_trip_status(conn, g, "SHIPPED")
+    assert _in_flight(conn) == set()
+    _, (a, b) = make_order(conn, acc, [{pid: 4}, {pid: 1}])
+    set_trip_status(conn, a, "SHIPPED")
+    assert _in_flight(conn) == {b}

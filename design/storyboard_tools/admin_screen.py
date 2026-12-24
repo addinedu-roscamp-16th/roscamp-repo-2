@@ -141,11 +141,13 @@ def draw(t, x, y, kind, mode='실행 중', body=(), menu=None, mark=None, mode_o
         for it in body:
             if it[0] == 'switch':
                 cy += switch_box(t, x + 6, cy, lw, *it[1:]) + 6
-        if has_map and cy == top:
-            t.v('지도 · Pode 위치<br>(일정에 따라, SCR-06)', S_MAP, x + 6, cy, lw, 60)
-            cy += 66
+        no_switch = cy == top
+        # 위에서부터 로봇 상태 · 지도 · 주문 진행 차례. 지도는 전환 칸이 없을 때만(nomap이면 그리지 않음)
         for it in body:
             if it[0] in ('robots', 'progress'):
+                if it[0] == 'progress' and has_map and no_switch:
+                    t.v('지도 · Pode 위치 · 방향 (SCR-06)', S_MAP, x + 6, cy, lw, 60)
+                    cy += 66
                 h = 64 if it[0] == 'robots' else 56
                 if cy + h > y + H - 2:  # 전환 칸 등으로 자리가 모자라면 그리지 않음
                     continue

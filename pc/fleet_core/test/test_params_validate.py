@@ -42,12 +42,31 @@ def test_the_only_intended_omission_is_zone_clear_m():
                                   "clean_plan_off_m",
                                   "skip_cancel_before_move",
                                   "eta_from_plan", "queue_spot_wait", "queue_spot_soon_s",
+                                  # 선 동안의 예상 기다림(12-16): 없으면 끔
+                                  "eta_expected_wait", "person_wait_s",
+                                  # ETA 시간 계획(12-16): 없으면 끔
+                                  "clean_yield_eta_s", "merge_slowdown", "merge_min_speed_mps", "merge_zone_m",
+                                  "clean_hold_eta", "clean_hold_eta_s",
+                                  # 홀에서는 미리 서지 않기(12-17): 없으면 끔
+                                  "clean_no_prewait",
+                                  # 비킬 자리 찾기 시간 상한 · 새 자세로만 다가옴 판단(12-18): 없으면 끔
+                                  "clean_yield_fast", "clean_yield_budget_s", "clean_close_on_pose", "clean_close_margin_m", "clean_close_skip_dock", "clean_home_meet", "start_settle_s",
+                                  # 곁에 선 로봇 검사에서 다리 첫 점 빼기(12-18): 없으면 끔
+                                  "clean_conflict_skip_start",
+                                  # 비킬 자리 후보를 거르는 띠 줄이기 · 여유 0(12-18): 없으면 끔
+                                  "clean_yield_band_ahead", "clean_yield_margin_zero",
+                                  # 복귀점 앞 줄 검사(12-18): 없으면 끔
+                                  "clean_rejoin_check", "clean_rejoin_min_m",
                                   "queue_spot_wait_max_s", "swap_timeout_by_arm",
                                   "report_retry_max_s",
                                   "clean_edge_corner_radius_m", "dock_exit_replan",
+                                  # 금지 구역 안에서 막히면 되돌아 나오기(12-17): 없으면 끔
+                                  "keepout_backout",
                                   # clean_avoid(12-13): 실물 파일(fleet_params_real.yaml)에는 없어도 끔으로 읽힌다
                                   "clean_avoid", "clean_avoid_look_m", "clean_avoid_margin_m",
                                   "clean_avoid_map_age_s", "clean_avoid_costmap_topic",
+                                  # 지도에 있는 것 둘레에서 세지 않을 거리(12-16): 없으면 0.07
+                                  "clean_avoid_known_m",
                                   # 돌아가는 다리 띠 반폭(12-13 14:30): 없으면 0(다른 우회 띠와 같은 반폭)
                                   "clean_avoid_detour_half_m",
                                   # 집 다리를 노드 길로(12-14): 없으면 끔
@@ -60,10 +79,24 @@ def test_the_only_intended_omission_is_zone_clear_m():
                                   "clean_trim_parked",
                                   # 막힌 물체 구간 기억(12-16): 없으면 끔
                                   "clean_avoid_remember",
+                                  # 앞 막힘 검사의 빈틈 메우기 네 스위치(12-17): 없으면 끔
+                                  "clean_avoid_near_shelf", "clean_avoid_edge",
+                                  # 소리 없는 멈춤 두 스위치(12-17): 없으면 끔
+                                  "clean_private_leave", "clean_private_goal_m",
+                                  "clean_avoid_hold", "clean_avoid_sweep",
                                   # 청소 로봇 집 칸 마커 도킹(12-14, 팀 dee75d3b0): 없으면 끔
                                   "clean_home_dock",
+                                  # 넓은 곳 나눠 쓰기(12-13): 없으면 끔
+                                  "clean_share", "clean_share_width_m", "clean_share_band_m",
+                                  "clean_share_ahead_m",
                                   # ETA 프로필 이름(12-11): 없으면 rpp
-                                  "eta_profile"})
+                                  "eta_profile",
+                                  # 가장자리 틈(12-14): 없으면 0(coverage 기본 3 cm)
+                                  "clean_edge_gap_m",
+                                  # 가장자리 다리 끝점 안쪽으로(12-17): 없으면 0(끔)
+                                  "clean_edge_end_in_m",
+                                  # RL 상품 종류(12-22, PR #97 K-2): 없으면 box_blue
+                                  "stand_kinds"})
     assert set(FIELDS) - set(SHIPPED) == {"zone_clear_m", "swap_timeout_by_arm"}
 
 
@@ -122,6 +155,53 @@ def test_a_corner_radius_of_0_or_10_to_15_cm_loads(tmp_path, radius):
 def test_a_corner_radius_outside_10_to_15_cm_is_refused(tmp_path, radius):
     with pytest.raises(ValueError, match="clean_edge_corner_radius_m"):
         load_params(write(tmp_path, {**SHIPPED, "clean_edge_corner_radius_m": radius}))
+
+
+# ---- clean_edge_gap_m: 가장자리 선의 몸 옆-벽 틈(12-14 동쪽 끝 회전 고침)은 기본 0 = coverage 기본 3 cm ----
+def test_the_shipped_file_keeps_the_coverage_edge_gap():
+    assert SHIPPED["clean_edge_gap_m"] == 0
+    assert load_params().clean_edge_gap_m == 0
+    assert FIELDS["clean_edge_gap_m"].default == 0
+
+
+def test_an_old_file_without_the_edge_gap_reads_as_0(tmp_path):
+    assert load_params(write(tmp_path, without("clean_edge_gap_m"))).clean_edge_gap_m == 0
+
+
+@pytest.mark.parametrize("gap", [0, 0.0, 0.03, 0.045, 0.06])
+def test_an_edge_gap_of_0_or_3_to_6_cm_loads(tmp_path, gap):
+    params = load_params(write(tmp_path, {**SHIPPED, "clean_edge_gap_m": gap}))
+    assert params.clean_edge_gap_m == gap
+
+
+@pytest.mark.parametrize("gap", [0.01, 0.029, 0.061, 0.1, -0.045, True, float("nan"), float("inf")])
+def test_an_edge_gap_outside_3_to_6_cm_is_refused(tmp_path, gap):
+    with pytest.raises(ValueError, match="clean_edge_gap_m"):
+        load_params(write(tmp_path, {**SHIPPED, "clean_edge_gap_m": gap}))
+
+
+@pytest.mark.parametrize("gap", [0.02, 0.061, True, float("nan"), float("inf"), "0.045"])
+def test_replace_also_checks_the_edge_gap(gap):
+    with pytest.raises(ValueError, match="clean_edge_gap_m"):
+        replace(load_params(), clean_edge_gap_m=gap)
+
+
+# ---- clean_edge_end_in_m: 모서리 바로 뒤에서 끝나는 가장자리 다리의 끝점을 안쪽으로(12-17)는 기본 0 = 끔 ----
+def test_the_edge_end_shift_is_off_by_default(tmp_path):
+    assert SHIPPED["clean_edge_end_in_m"] == 0 and FIELDS["clean_edge_end_in_m"].default == 0
+    assert load_params(write(tmp_path, without("clean_edge_end_in_m"))).clean_edge_end_in_m == 0
+
+
+@pytest.mark.parametrize("end_in", [0, 0.025, 0.075, 0.1])
+def test_an_edge_end_shift_of_0_or_2_5_to_10_cm_loads(tmp_path, end_in):
+    params = load_params(write(tmp_path, {**SHIPPED, "clean_edge_end_in_m": end_in}))
+    assert params.clean_edge_end_in_m == end_in
+
+
+@pytest.mark.parametrize("end_in", [0.01, 0.11, -0.075, True, float("nan"), float("inf"), "0.075"])
+def test_a_wrong_edge_end_shift_is_refused(end_in):
+    with pytest.raises(ValueError, match="clean_edge_end_in_m"):
+        replace(load_params(), clean_edge_end_in_m=end_in)
 
 
 # ---- clean_max_laps: 기본 0(끝없이), 키 없는 옛 파일도 0 ----
@@ -207,7 +287,17 @@ def test_zero_means_off_keys_are_the_documented_ones():
                                         # 0이면 다른 우회 띠와 같은 반폭(12-13 14:30)
                                         "clean_avoid_detour_half_m",
                                         # 0이면 멀리 있는 주인도 줄 앞에서 기다린다(12-14)
-                                        "clean_wait_near_m"})
+                                        "clean_wait_near_m",
+                                        # 0이면 운반 로봇이 언제 오든 비킨다(12-16)
+                                        "clean_yield_eta_s",
+                                        # 0이면 설 자리를 옮기지 않는다(12-17)
+                                        "clean_private_goal_m",
+                                        # 0이면 coverage 기본 틈 3 cm(12-14)
+                                        "clean_edge_gap_m",
+                                        # 0이면 가장자리 다리 끝점 그대로(12-17)
+                                        "clean_edge_end_in_m",
+                                        # 0이면 다가옴 판단에 문턱 여유 없음(12-18)
+                                        "clean_close_margin_m", "start_settle_s"})
 
 
 @pytest.mark.parametrize("key", sorted(ZERO_MEANS_OFF - OPTIONAL))
@@ -230,9 +320,10 @@ RECORD_COMPAT = {"idle_watch_s", "silent_limit_s", "start_limit_s", "nav_pass_m"
 
 def test_code_defaults_match_the_shipped_file_except_record_compat_watches():
     """FleetParams(**fields)로 바로 만들 때(tools/replay.py의 옛 기록)의 기본값. 0이 '끔'인 감시는 그 키가 없는 옛 기록을 감시 없이 재생하려고 0이다."""
-    differ = {name: (f.default, SHIPPED[name]) for name, f in FIELDS.items()
-              if f.default is not dataclasses.MISSING and name in SHIPPED
-              and f.default != SHIPPED[name]}
+    shipped = {k: tuple(v) if isinstance(v, list) else v for k, v in SHIPPED.items()}
+    differ = {name: (f.default, shipped[name]) for name, f in FIELDS.items()
+              if f.default is not dataclasses.MISSING and name in shipped
+              and f.default != shipped[name]}
     assert set(differ) == RECORD_COMPAT
     assert all(FIELDS[name].default == 0.0 for name in RECORD_COMPAT)
     assert RECORD_COMPAT <= ZERO_MEANS_OFF
@@ -467,3 +558,36 @@ def test_report_retry_defaults_follow_ir40():
 def test_report_retry_max_is_not_below_the_first(tmp_path):
     with pytest.raises(ValueError, match="report_retry_max_s"):
         load_params(write(tmp_path, {**SHIPPED, "report_retry_s": 4.0, "report_retry_max_s": 2.0}))
+
+
+# ---- stand_kinds: RL 상품 종류(Pode에 배차하지 않음) ----
+def test_the_shipped_file_holds_back_box_blue():
+    assert load_params().stand_kinds == ("box_blue",)
+
+
+def test_an_old_file_without_stand_kinds_reads_as_box_blue(tmp_path):
+    assert load_params(write(tmp_path, without("stand_kinds"))).stand_kinds == ("box_blue",)
+
+
+def test_stand_kinds_reads_a_list_as_a_tuple(tmp_path):
+    params = load_params(write(tmp_path, {**SHIPPED, "stand_kinds": ["box_blue", "box_red"]}))
+    assert params.stand_kinds == ("box_blue", "box_red")
+
+
+def test_an_empty_stand_kinds_is_allowed(tmp_path):
+    assert load_params(write(tmp_path, {**SHIPPED, "stand_kinds": []})).stand_kinds == ()
+
+
+@pytest.mark.parametrize("bad", ["box_blue", [1], [""], [True], None])
+def test_stand_kinds_must_be_a_list_of_names(tmp_path, bad):
+    path = write(tmp_path, {**SHIPPED, "stand_kinds": bad})
+    with pytest.raises(ValueError, match="params.yaml: stand_kinds must be a list of product kinds"):
+        load_params(path)
+
+
+def test_direct_construction_turns_stand_kinds_into_a_tuple():
+    """tools/replay.py처럼 yaml을 거치지 않는 길."""
+    params = dataclasses.replace(load_params(), stand_kinds=["box_blue"])
+    assert params.stand_kinds == ("box_blue",)
+    with pytest.raises(ValueError, match="stand_kinds must be a list of product kinds"):
+        dataclasses.replace(load_params(), stand_kinds="box_blue")

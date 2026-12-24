@@ -50,7 +50,7 @@ def list_board_trips(pool: ConnectionPool, deadline: float) -> BoardTripsOut:
 
     def tx(conn: psycopg.Connection) -> BoardTripsOut:
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")  # 첫 문장이어야 함
-        return BoardTripsOut(True, _read(conn))
+        return BoardTripsOut(True, _read(conn, hide_held_rl=True))
 
     return run_tx_guarded(pool, tx, deadline, on_error)
 
@@ -84,9 +84,12 @@ def list_open_trips(pool: ConnectionPool, epoch: int, deadline: float) -> BoardT
     return out
 
 
-def _read(conn: psycopg.Connection) -> list[BoardTrip]:
+def _read(conn: psycopg.Connection, hide_held_rl: bool = False) -> list[BoardTrip]:
     # 운반 건 · 품목이 서로 다른 시점 것이 섞이지 않게 한 스냅샷으로 읽는다.
-    # 부르는 쪽이 트랜잭션 맨 앞에서 REPEATABLE READ를 정해 둔다
+    # 부르는 쪽이 트랜잭션 맨 앞에서 REPEATABLE READ를 정해 둔다.
+    # hide_held_rl: 같은 주문 일반 운반 건이 끝나기 전의 RL 운반 건을 뺀다(central 복원용.
+    # 주행 관제 복구 목록은 "목록에 없으면 끝난 건" 판단이 있어 빼지 않는다)
+    held = "AND t.trip_id NOT IN (SELECT trip_id FROM v_rl_trip_held) " if hide_held_rl else ""
     rows = conn.execute(
         "SELECT t.trip_id, t.order_id, t.seq, "
         "(SELECT count(*) FROM trip t2 WHERE t2.order_id = t.order_id), "
@@ -99,6 +102,7 @@ def _read(conn: psycopg.Connection) -> list[BoardTrip]:
         "FROM trip t JOIN trip_dispatch d USING (trip_id) "
         "WHERE t.status <> ALL(%s) "
         "AND NOT (d.central_acked_at IS NOT NULL AND d.last_result <> 'ACCEPTED') "
+        + held +
         "ORDER BY t.created_at, t.trip_id", (sorted(TERMINAL),)).fetchall()
     if not rows:
         return []

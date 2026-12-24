@@ -3,6 +3,9 @@ import { readParams, openSource, makeUuid } from "../common/source.js";
 import { modeText, OUTBOUND_TEXT, OUTBOUND_REASONS, productName, SWITCH_PANEL_TEXT, SWITCH_CANCEL_BUTTON_LABEL,
   ABORT_BUTTON_LABEL, ABORT_STAGES, ABORT_CHECK_TEXT, ABORT_INTRO_TEXT, ABORT_DIALOG_TEXT, ABORT_ERROR_TEXT,
   TEST_SCREEN_TEXT, TEST_ERROR_TEXT, LEDGER_TEXT, forceValueText, forceKeyText, ESTOP_TEXT, REINSTATE_HOLD_NOTE } from "../common/words.js";
+import { drawMap, mapView } from "./map.js";
+import { syncKeyedChildren, syncActionButtons } from "./render_list.js";
+import { currentCardAction, resolveAdminPage, adminAlertBadge, resetLedgerRead } from "./state.js";
 import { initialState, applyMessage, columns, robotCards, centralBadge,
   startCommand, applyCommandReply, applyCommandCheck, commandView, commandRetry, commandsToCheck, COMMAND_WAIT_MS, sendWithSlowMark, dialogSlowText,
   runModeButton, runModeBadge, runModeRequest, applyRunModeReply, alertItems,
@@ -12,7 +15,7 @@ import { initialState, applyMessage, columns, robotCards, centralBadge,
   applyRole, modeButtons, systemModeRequest, applySystemModeReply, cancelRequest, applyCancelReply, switchView, testBanner,
   abortRowsVisible, abortPayload, abortResultText, abortKey, abortPlaced,
   testMenuVisible, testRows, forceConfirm, forcePayload, chargeEndPayload, chargeEndConfirm, testResultText, testKey, testBusy,
-  estopPanel, startRelease, estopReleaseRequest, releaseResultText, startEstopPress, finishEstopPress, estopPressView, runModeNote, ESTOP_KEY } from "./state.js";
+  estopPanel, estopNoticeText, startRelease, estopReleaseRequest, releaseResultText, startEstopPress, finishEstopPress, estopPressView, runModeNote, ESTOP_KEY } from "./state.js";
 
 const $ = (id) => document.getElementById(id);
 function h(tag, cls, text) {
@@ -27,7 +30,20 @@ let s = initialState();
 let gotState = false;
 // 재고 이력: fresh = 지금 연결에서 첫 스냅샷을 받았는가(연결이 끊기면 false)
 let fresh = false;
-let connOpen = false;   // 연결이 열려 있는 동안만 스냅샷이 fresh를 켬(끊긴 중 reloadSnapshot 제외)
+let connectionId = null, modeEpoch = 0;
+let needLedger = true;
+const commandTimers = new Set();
+function commandTimeout(fn, delay) {
+  const timer = setTimeout(() => {
+    commandTimers.delete(timer);
+    fn();
+  }, delay);
+  commandTimers.add(timer);
+}
+const commandClock = { setTimeout: commandTimeout };
+function scheduleCheck(key, requestId) {
+  commandTimeout(() => checkCommand(key, requestId), COMMAND_WAIT_MS);
+}
 let lg = { productId: null, seq: 0, items: [], nextBefore: null, error: "", loading: false };
 let connText = "연결 중", connTone = "wait";
 let source = null;
@@ -46,31 +62,33 @@ const COLS = [
 ];
 
 // ---- 명령 버튼 · 결과 글 (카드 안에 붙임). 버튼은 state.js가 고름(한 키에 여럿이면 함께 꺼짐) ----
-function commandBox(key, target, status, head, card = null) {
+const changedAction = "상태가 바뀌었습니다. 화면에서 조치 가능 여부를 다시 확인해 주세요.";
+const hasAccess = () => fresh && accountId !== null && ["ADMIN", "DEV"].includes(s.role);
+function allowed(d) {
+  if (!hasAccess() || !currentCardAction(s, d.target, d.key, d.command, d.kind)) return false;
+  // 창에서 확인한 구역이나 고른 Pode가 달라지면 새 확인이 필요하다.
+  if (d.kind === "confirm_clear") return JSON.stringify(d.card.zones) === JSON.stringify(isolationZones(s, d.key));
+  if (d.kind === "manual_ship" && d.pode) return s.robots.some(r => r.robot_id === d.pode && r.kind === "POD");
+  return true;
+}
+
+function updateCommands(parent, key, target, status, head, card = null) {
   const v = commandView(s, key, target, status);
-  if (!v.show && v.text === null) return null;
-  const box = h("div", "cmd");
-  if (v.show) {
-    if (accountId === null) box.append(h("div", "cmd-note", "주소에 ?account=번호를 붙여 주세요"));
-    else {
-      const row = h("div", "cmd-btns");
-      for (const bt of v.buttons) {
-        const b = h("button", "cmd-btn", bt.label);
-        b.type = "button"; b.disabled = !v.enabled || !!bt.disabled;
-        b.onclick = () => openConfirm({ key, target, command: bt.command, kind: bt.kind, label: bt.label, head, card });
-        row.append(b);
-      }
-      box.append(row);
-      if (v.note) box.append(h("div", "cmd-note", v.note));
-      for (const n of v.buttonNotes) box.append(h("div", "cmd-note", n));   // 꺼진 버튼의 까닭
-    }
+  let box = parent.querySelector(".cmd");
+  if (!v.show && v.text === null) { box?.remove(); return; }
+  if (!box) {
+    box = h("div", "cmd");
+    box.append(h("div", "cmd-btns"), h("div"), h("div", "cmd-text"));
+    parent.append(box);
   }
-  if (v.text !== null) {
-    const t = h("div", "cmd-text", v.text);
-    t.dataset.cmd = key;
-    box.append(t);
-  }
-  return box;
+  const [row, notes, result] = box.children;
+  syncActionButtons(row, accountId === null ? [] : v.buttons, hasAccess() && v.enabled,
+    bt => openConfirm({ key, target, command: bt.command, kind: bt.kind, label: bt.label, head, card }));
+  const lines = accountId === null ? ["주소에 ?account=번호를 붙여 주세요"] : [v.note, ...v.buttonNotes];
+  notes.replaceChildren(...(v.show ? lines.filter(Boolean) : []).map(n => h("div", "cmd-note", n)));
+  result.dataset.cmd = key;
+  result.hidden = v.text === null;
+  result.textContent = v.text || "";
 }
 
 // 확인 창의 응답 늦음 줄(C-2): 글이 없으면(null) 숨김. 판단은 state.js dialogSlowText
@@ -81,6 +99,7 @@ function showSlow(id, text) {
 
 // ---- 확인 창: 열 때 키 하나, [보내기]를 다시 눌러도 같은 키, 닫았다 열면 새 키 ----
 function openConfirm(d) {
+  if (!allowed(d)) return;
   const confirm = confirmOf(d.kind, d.card, d.target === "robot" && reinstateBlockedByHold(s, d.key));
   dlg = { ...d, confirm, inputs: {}, locked: false, sending: false, requestId: makeUuid(globalThis.crypto) };
   $("dlg-title").textContent = d.label;
@@ -160,14 +179,19 @@ function refreshDialog() {
     $("dlg-lines").replaceChildren(...[...ms.lines, ...dlg.confirm.lines].map(t => h("li", null, t)));
     for (const r of $("dlg-podes").querySelectorAll("input")) { r.disabled = dlg.locked; r.checked = r.value === dlg.pode; }
   }
-  $("dlg-send").disabled = !canSend(form);
+  const blocked = !dlg.sent && !allowed(dlg);
+  $("dlg-send").disabled = blocked || !canSend(form);
+  if (!dlg.sent) showSlow("dlg-error", blocked ? changedAction : null);
   showSlow("dlg-slow", dialogSlowText(s, dlg.key, dlg.requestId));
 }
 
 async function checkCommand(key, requestId) {
   const c = s.commands[key];
   if (!c || c.phase !== "waiting" || c.requestId !== requestId) return;
+  const epoch = modeEpoch;
   const g = await source.getCommand(requestId);
+  const current = s.commands[key];
+  if (epoch !== modeEpoch || current?.phase !== "waiting" || current.requestId !== requestId) return;
   setState(applyCommandCheck(s, key, g.status === 200 ? g.body : null));
 }
 
@@ -175,6 +199,12 @@ async function checkCommand(key, requestId) {
 function setState(next) {
   const prev = s;
   s = next;
+  if (prev.close?.close_id !== s.close?.close_id || prev.close?.phase !== s.close?.phase) {
+    // WS가 확정 POST보다 앞서면 같은 요청의 성공 내역만 나중에 받을 수 있게 둔다.
+    const confirmed = prev.close?.phase === "COUNTING" && s.close?.phase === "CONFIRMED" &&
+      prev.close.close_id === s.close.close_id && cl.confirming?.request === cl.key && cl.busy;
+    invalidateClose(confirmed);
+  }
   // 마감 중이면 대기열을 먼저 비우고(closeOutbound가 다음 창을 열지 않게) 열린 창을 닫음
   if (!outboundAllowed(s)) { obQueue.length = 0; if (ob) closeOutbound(); }
   render();
@@ -185,6 +215,7 @@ function setState(next) {
 // [보충 불가]는 본문에 mark_missing([{product_id, qty}])을 싣고, 한 번 보낸 뒤에는 수량을 고정(같은 키 = 같은 본문)
 async function sendCommand() {
   if (!dlg || !source) return;
+  if (!dlg.sent && !allowed(dlg)) { refreshDialog(); return; }
   const form = dialogForm();
   if (!canSend(form)) return;
   const d = dlg;
@@ -204,8 +235,10 @@ async function sendCommand() {
   $("dlg-error").hidden = true;
   s = startCommand(s, key, command, requestId, kind === "mark_missing" ? "mark_missing" : d.sent.variant || null, d.sent.sentMissing);
   render();
-  const res = await sendWithSlowMark({ get: () => s, key, requestId, post: () => source.postCommand(command, body, requestId),
+  const epoch = modeEpoch;
+  const res = await sendWithSlowMark({ clock: commandClock, get: () => s, key, requestId, post: () => source.postCommand(command, body, requestId),
     onSlow: (n) => { s = n; render(); } });
+  if (epoch !== modeEpoch || s.commands[key]?.requestId !== requestId) return;
   d.sending = false;
   s = applyCommandReply(s, key, res.status, res.body);
   render();
@@ -217,7 +250,7 @@ async function sendCommand() {
     return;
   }
   if (dlg === d) closeConfirm();
-  if (res.status === 202) setTimeout(() => checkCommand(key, requestId), COMMAND_WAIT_MS);
+  if (res.status === 202) scheduleCheck(key, requestId);
 }
 
 // ---- 재고 반출 창 (C-03 설계 4-5 · R4, PR ②). 판단은 state.js(outboundForm · outboundResult · outboundKey) ----
@@ -327,6 +360,7 @@ function refreshOutbound() {
   $("ob-skip").textContent = ob.tripId && !anyDone ? OUTBOUND_TEXT.skipButton : OUTBOUND_TEXT.close;
   $("ob-send").textContent = OUTBOUND_TEXT.send;
   $("ob-send").disabled = !form.valid || ob.sending;
+  $("ob-skip").disabled = ob.sending;   // 보내는 중에 닫으면 일부 상품만 등록되므로 끝날 때까지 막음(Esc도)
   if (form.needRead.length && !ob.reading && !ob.readFailed) readAvailable(form.needRead);
 }
 
@@ -337,6 +371,7 @@ async function readAvailable(ids) {
   let failed = false;
   for (const id of ids) {
     const g = await source.getAvailable(id);
+    if (ob !== o) return;
     if (g.status === 200 && g.body && Number.isInteger(g.body.available_qty)) o.available[id] = g.body.available_qty;
     else failed = true;
   }
@@ -376,6 +411,7 @@ async function sendOutbound() {
     const k = outboundKey(o.keys[it.index], body, () => makeUuid(globalThis.crypto));
     o.keys[it.index] = k;
     const res = await source.postOutbound(body, k.key);
+    if (ob !== o) return;
     const r = outboundResult(res.status, res.body);
     o.results[it.index] = r;
     o.done[it.index] = r.done;
@@ -401,7 +437,9 @@ async function onRunModeClick() {
   if (!req) return;
   runModeSending = true;
   render();
+  const epoch = modeEpoch;
   const res = await source.postRunMode({ account_id: accountId, mode: req.mode }, makeUuid(globalThis.crypto));
+  if (epoch !== modeEpoch) return;
   runModeSending = false;
   s = applyRunModeReply(s, res.status, res.body);
   render();
@@ -416,7 +454,9 @@ async function onModeSwitchClick(to) {
   if (!req) return;
   switchSending = true;
   render();
+  const epoch = modeEpoch;
   const res = await source.postSystemMode({ account_id: accountId, mode: req.mode }, makeUuid(globalThis.crypto));
+  if (epoch !== modeEpoch) return;
   switchSending = false;
   s = applySystemModeReply(s, res.status, res.body);
   render();
@@ -431,24 +471,46 @@ async function onSwitchCancelClick() {
   if (!cancelRequest(s, (text) => window.confirm(text))) return;
   cancelSending = true;
   render();
+  const epoch = modeEpoch;
   const res = await source.cancelSystemMode({ account_id: accountId }, makeUuid(globalThis.crypto));
+  if (epoch !== modeEpoch) return;
   cancelSending = false;
   s = applyCancelReply(s, res.status, res.body);
   render();
   if (res.status === 202 || res.status === 409) source.reloadSnapshot();
 }
 
-// 역할 읽기: 열 때와 WS가 다시 붙을 때마다 한 번(관리자 WS는 계정을 보지 않아, 전환으로 DB가 바뀌어도
-// 지금 DB의 역할을 다시 읽음). 망 오류면 지난 역할 그대로(다음 연결 때 다시 읽음). 늦게 온 앞 읽기는 버림
-let roleSeq = 0;
-async function readRole() {
-  if (!source) return;
-  const seq = ++roleSeq;
-  if (accountId === null) { s = applyRole(s, null); render(); return; }
-  const r = await source.getSnapshot();
-  if (seq !== roleSeq) return;
-  if (r.status === 200 && r.body) s = applyRole(s, r.body.role);
-  else if (r.status === 404) s = applyRole(s, null);
+// 역할과 WS 스냅숏은 어느 쪽이 먼저 도착해도 같은 연결과 모드에서만 합친다.
+let roleSeq = 0, roleReply = null, rolePending = accountId !== null, roleRetry = null;
+const ROLE_RETRY_MS = [1000, 2000, 5000, 10000];   // 망 오류 · 503 · 시간 초과 뒤 같은 연결에서 다시 읽는 간격(끝 값 반복)
+function invalidateRole() {
+  roleSeq++;
+  clearTimeout(roleRetry);
+  roleReply = null;
+  rolePending = accountId !== null;
+  s = applyRole(s, null);
+  lg = resetLedgerRead(lg);
+  needLedger = true;
+}
+function withRole(next) {
+  if (!fresh || !roleReply) return applyRole(next, null);
+  rolePending = false;
+  return applyRole(next, roleReply.work_state?.system_mode === next.mode ? roleReply.role : null);
+}
+async function readRole(tries = 0) {
+  if (accountId === null) return;
+  const id = connectionId, seq = ++roleSeq;
+  const r = await source.getSnapshot({ timeoutMs: 10000 });
+  if (seq !== roleSeq || id !== connectionId) return;
+  // 브리지 재시작 중처럼 한때 못 읽은 것이면 권한 확인 중으로 두고 다시 읽는다(한 번 실패로 버튼이 계속 꺼지지 않게)
+  if (r.status === 0 || r.status >= 500) {
+    roleRetry = setTimeout(() => { if (seq === roleSeq && id === connectionId) readRole(tries + 1); },
+      ROLE_RETRY_MS[Math.min(tries, ROLE_RETRY_MS.length - 1)]);
+    return;
+  }
+  roleReply = r.status === 200 && r.body ? { role: r.body.role, work_state: r.body.work_state } : null;
+  if (!roleReply?.work_state?.system_mode) rolePending = false;
+  s = withRole(s);
   render();
 }
 
@@ -458,7 +520,19 @@ function abortBusy(tripId) {
   const c = s.commands[abortKey(tripId)];
   return !!(c && (c.phase === "sending" || c.phase === "waiting"));
 }
+function canAbort(tripId) {
+  return hasAccess() && abortRowsVisible(s) && !abortBusy(tripId) &&
+    s.switch.blocking?.some(b => b.trip_id === tripId);
+}
+function refreshAbort() {
+  if (!ab) return;
+  const blocked = !ab.sent && !canAbort(ab.tripId);
+  $("ab-send").disabled = ab.sending || blocked;
+  if (blocked || $("ab-error").textContent === changedAction) showSlow("ab-error", blocked ? changedAction : null);
+  showSlow("ab-slow", dialogSlowText(s, ab.key, ab.requestId));
+}
 function openAbort(tripId) {
+  if (!canAbort(tripId)) return;
   ab = { tripId, key: abortKey(tripId), requestId: makeUuid(globalThis.crypto), sending: false };
   $("ab-title").textContent = ABORT_DIALOG_TEXT.title;
   $("ab-head").textContent = SWITCH_PANEL_TEXT.trip(tripId);
@@ -467,6 +541,7 @@ function openAbort(tripId) {
   $("ab-stage").replaceChildren(h("option", null, ABORT_DIALOG_TEXT.stagePick), ...ABORT_STAGES.map(([v, text]) => {
     const o = h("option", null, text); o.value = v; return o;
   }));
+  for (const id of ["ab-stage", "ab-note", "ab-check"]) $(id).disabled = false;
   $("ab-stage").options[0].value = "";
   $("ab-note-text").textContent = ABORT_DIALOG_TEXT.note;
   $("ab-note").value = "";
@@ -482,17 +557,22 @@ function openAbort(tripId) {
 function closeAbort() { ab = null; $("ab").close(); }
 async function sendAbort() {
   if (!ab || !source || ab.sending) return;
-  const p = abortPayload({ accountId, tripId: ab.tripId, checked: $("ab-check").checked, stage: $("ab-stage").value,
+  if (!ab.sent && !canAbort(ab.tripId)) { refreshAbort(); return; }
+  const p = ab.sent || abortPayload({ accountId, tripId: ab.tripId, checked: $("ab-check").checked, stage: $("ab-stage").value,
     note: $("ab-note").value }, s);
   if (p.error) { $("ab-error").textContent = p.error; $("ab-error").hidden = false; return; }
   const d = ab;
+  d.sent = p;
+  for (const id of ["ab-stage", "ab-note", "ab-check"]) $(id).disabled = true;
   d.sending = true;
   $("ab-send").disabled = true;
   $("ab-error").hidden = true;
   s = startCommand(s, d.key, "abort_trip", d.requestId);
   render();
-  const res = await sendWithSlowMark({ get: () => s, key: d.key, requestId: d.requestId,
+  const epoch = modeEpoch;
+  const res = await sendWithSlowMark({ clock: commandClock, get: () => s, key: d.key, requestId: d.requestId,
     post: () => source.postCommand("abort_trip", p, d.requestId), onSlow: (n) => { s = n; render(); } });
+  if (epoch !== modeEpoch || s.commands[d.key]?.requestId !== d.requestId) return;
   d.sending = false;
   s = applyCommandReply(s, d.key, res.status, res.body);
   render();
@@ -504,68 +584,113 @@ async function sendAbort() {
     return;
   }
   if (ab === d) closeAbort();
-  if (res.status === 202) setTimeout(() => checkCommand(d.key, d.requestId), COMMAND_WAIT_MS);
+  if (res.status === 202) scheduleCheck(d.key, d.requestId);
 }
 $("ab-cancel").onclick = closeAbort;
 $("ab-send").onclick = sendAbort;
 
-function renderModeSwitch() {
+function renderModeHeader() {
   const tb = testBanner(s);
   $("test-banner").hidden = tb === null;
   $("test-banner").textContent = tb ? tb.text : "";
-  $("mode-switch").replaceChildren(...modeButtons(s).map(b => {
-    const e = h("button", "btn-switch", b.label);
+  syncKeyedChildren($("mode-switch"), modeButtons(s), b => b.to, () => h("button", "btn-switch"), (e, b) => {
     e.type = "button";
+    e.textContent = b.label;
     e.disabled = !gotState || accountId === null || switchSending;
     e.onclick = () => onModeSwitchClick(b.to);
-    return e;
-  }));
+  });
   $("mode-switch-error").hidden = !s.switchError;
   $("mode-switch-error").textContent = s.switchError;
+}
+
+function renderModeSwitch() {
   // 전환 중 칸: 단계 글 · 막는 운반 건 줄 · 빠진 것과 할 일(60초 뒤 · ④에서 멈춤)
   const v = switchView(s);
   $("switch-box").hidden = v === null;
   $("switch-title").textContent = SWITCH_PANEL_TEXT.title;
-  if (!v) { $("switch-panel").replaceChildren(); return; }
-  const rows = h("ul", "cl-list");
+  const panel = $("switch-panel");
+  if (!v) {
+    panel.replaceChildren();
+    delete panel.dataset.direction;
+    return;
+  }
+  const direction = JSON.stringify([s.switch.from, s.switch.to]);
+  if (panel.dataset.direction !== direction) {
+    panel.dataset.direction = direction;
+    const cancel = h("button", "btn-switch", SWITCH_CANCEL_BUTTON_LABEL);
+    cancel.type = "button";
+    cancel.onclick = onSwitchCancelClick;
+    panel.replaceChildren(h("div", "cl-status"), h("ul", "cl-list"), h("ul"), cancel);
+  }
+  const [status, rows, missing, cancel] = panel.children;
+  status.textContent = `${v.fromTo} · ${v.phaseText}`;
   const abortable = abortRowsVisible(s);
-  rows.append(...v.rows.map(r => {
-    const li = h("li", null, [SWITCH_PANEL_TEXT.trip(r.tripId), r.statusText, r.reasonText].filter(Boolean).join(" · "));
-    if (!abortable) return li;
+  syncKeyedChildren(rows, v.rows, r => String(r.tripId), () => {
+    const li = h("li");
     const btn = h("button", "btn-switch", ABORT_BUTTON_LABEL);
     btn.type = "button";
-    btn.disabled = !gotState || accountId === null || abortBusy(r.tripId);
-    btn.onclick = () => openAbort(r.tripId);
-    li.append(" ", btn);
-    const text = abortResultText(s, r.tripId);
-    if (text !== null) li.append(h("span", "sw-abort-text", text));
+    li.append(h("span"), " ", btn, h("span", "sw-abort-text"));
     return li;
-  }));
-  const missing = h("ul", v.stuck ? "cl-blockers sw-stuck" : "cl-blockers");
-  missing.append(...v.missingTexts.map(t => h("li", null, t)));
-  const cancel = h("button", "btn-switch", SWITCH_CANCEL_BUTTON_LABEL);
-  cancel.type = "button";
+  }, (li, r) => {
+    const [label, btn, result] = li.children;
+    label.textContent = [SWITCH_PANEL_TEXT.trip(r.tripId), r.statusText, r.reasonText].filter(Boolean).join(" · ");
+    btn.hidden = !abortable;
+    btn.disabled = !abortable || !hasAccess() || abortBusy(r.tripId);
+    btn.onclick = () => openAbort(r.tripId);
+    result.textContent = abortable ? abortResultText(s, r.tripId) || "" : "";
+  });
+  missing.className = v.stuck ? "cl-blockers sw-stuck" : "cl-blockers";
+  missing.replaceChildren(...v.missingTexts.map(t => h("li", null, t)));
   cancel.hidden = !cancelRequest(s, () => true);
   cancel.disabled = !gotState || accountId === null || cancelSending;
-  cancel.onclick = onSwitchCancelClick;
-  $("switch-panel").replaceChildren(h("div", "cl-status", `${v.fromTo} · ${v.phaseText}`), rows, missing, cancel);
 }
 
 // ---- 시험 화면 (7회차 C-15 TM-13, 설계 3-6). 판단은 state.js(testRows · forceConfirm · forcePayload · testResultText) ----
-// page: "status"(현황) · "test"(시험). 시험 메뉴가 사라지면(정상 운영 · 전환 · 역할) 현황으로 돌아감
 let page = "status";
 // 열린 확인 창: {robotId, kind(CONDITION · STATE · CLEAR · CHARGE_END), label, requestId(창을 열 때 만든 UUID),
 //   sending, sent(처음 보낸 {path, body}: 같은 창에서 다시 보낼 때 그대로 씀)}
 let tf = null;
-let testSig = "";   // 지금 그려 둔 로봇 줄의 값(같으면 다시 그리지 않음)
 const rowOf = (robotId) => testRows(s).find(r => r.robotId === robotId);
 
-function showPage(next) {
-  page = next === "test" && testMenuVisible(s) ? "test" : "status";
-  render();
+function renderNavigation() {
+  const visible = testMenuVisible(s);
+  const access = visible ? "allowed" : rolePending ? "pending" : "denied";
+  // 시험 화면에 있던 중 권한을 다시 읽는 동안(연결이 잠깐 끊김 등)은 화면 · 입력 창을 그대로 두고 버튼만 막는다(canTest)
+  const keep = access === "pending" && page === "test" && location.hash === "#test" && s.mode === "TEST" && !s.switch;
+  const { page: next, replaceHash } = keep ? { page: "test", replaceHash: null } : resolveAdminPage(location.hash, access);
+  if (replaceHash) history.replaceState(history.state, "", replaceHash);
+  const shown = visible || keep;
+  const focus = document.activeElement;
+  const lostFocus = !shown && ($("test-view").contains(focus) || focus === $("m-test") ||
+    (tf && !tf.sending && $("tf").contains(focus)));
+  if (!shown && tf && !tf.sending) closeTest();
+  $("m-test").hidden = !shown;
+  $("m-test").textContent = TEST_SCREEN_TEXT.menu;
+  for (const name of ["status", "orders", "robots", "stock", "test"]) {
+    $(name + "-view").hidden = name !== next;
+    const link = $("m-" + name);
+    if (name === next) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  const { count, hasError } = adminAlertBadge(s.alerts);
+  const badge = $("alert-badge");
+  badge.hidden = next === "status" || !count;
+  badge.textContent = count;
+  badge.classList.toggle("bad", hasError);
+  badge.setAttribute("aria-label", `열린 알림 ${count}건${hasError ? ", 장애 포함" : ""}`);
+  $("closing").hidden = outboundAllowed(s);
+  $("to-status").hidden = next === "status" || !(estopPanel(s) || switchView(s));
+  const moved = page !== next && !(page === "test" && replaceHash);
+  page = next;
+  if ((moved || lostFocus) && !document.querySelector("dialog[open]")) $(page + "-title").focus({ preventScroll: true });
 }
+window.addEventListener("hashchange", () => render());
 
+function canTest(robotId, kind) {
+  return hasAccess() && testMenuVisible(s) && !testBusy(s, robotId) && rowOf(robotId)?.buttons.some(b => b.kind === kind);
+}
 function openTest(robotId, kind, label) {
+  if (!canTest(robotId, kind)) return;
   const row = rowOf(robotId);
   tf = { robotId, kind, label, requestId: makeUuid(globalThis.crypto), sending: false, sent: null };
   $("tf-title").textContent = label;
@@ -614,7 +739,7 @@ function refreshTest() {
   pv.textContent = v.error ? v.error : `${v.target} · ${TEST_SCREEN_TEXT.now}: ${v.nowText} → ${TEST_SCREEN_TEXT.next}: ${v.nextText}`;
   pv.classList.toggle("dlg-error", !!v.error);
   for (const id of ["tf-key", "tf-value", "tf-value-pick"]) $(id).disabled = !!tf.sent;
-  $("tf-send").disabled = !!v.error || tf.sending || !source || accountId === null;
+  $("tf-send").disabled = (!tf.sent && !canTest(tf.robotId, tf.kind)) || !!v.error || tf.sending || !source || accountId === null;
   showSlow("tf-slow", dialogSlowText(s, testKey(tf.robotId), tf.requestId));
 }
 
@@ -622,6 +747,7 @@ async function sendTest() {
   if (!tf || !source || tf.sending || accountId === null) return;
   const d = tf;
   if (!d.sent) {
+    if (!canTest(d.robotId, d.kind)) return;
     const row = rowOf(d.robotId);
     if (d.kind === "CHARGE_END") d.sent = { path: "charge_end", command: "charge_end", body: chargeEndPayload(accountId, d.robotId) };
     else {
@@ -636,8 +762,17 @@ async function sendTest() {
   refreshTest();
   s = startCommand(s, key, d.sent.command, d.requestId);
   render();
-  const res = await sendWithSlowMark({ get: () => s, key, requestId: d.requestId,
+  const epoch = modeEpoch;
+  const res = await sendWithSlowMark({ clock: commandClock, get: () => s, key, requestId: d.requestId,
     post: () => source.postTest(d.sent.path, d.sent.body, d.requestId), onSlow: (n) => { s = n; render(); } });
+  if (epoch !== modeEpoch) {
+    if (tf === d) {
+      closeTest();
+      if (page === "status") $("status-title").focus({ preventScroll: true });
+    }
+    return;
+  }
+  if (s.commands[key]?.requestId !== d.requestId) return;
   d.sending = false;
   s = applyCommandReply(s, key, res.status, res.body);
   render();
@@ -649,7 +784,7 @@ async function sendTest() {
     return;
   }
   if (tf === d) closeTest();
-  if (res.status === 202) setTimeout(() => checkCommand(key, d.requestId), COMMAND_WAIT_MS);
+  if (res.status === 202) scheduleCheck(key, d.requestId);
 }
 $("tf-key").onchange = () => { if (tf) buildTestValue(); };
 $("tf-value").oninput = refreshTest;
@@ -657,45 +792,28 @@ $("tf-value-pick").onchange = refreshTest;
 $("tf-cancel").onclick = closeTest;
 $("tf-send").onclick = sendTest;
 $("tf").addEventListener("cancel", () => { tf = null; });   // Esc
-$("m-status").onclick = () => showPage("status");
-$("m-test").onclick = () => showPage("test");
 
 function renderTest() {
-  const visible = testMenuVisible(s);
-  if (!visible && page === "test") page = "status";
-  if (!visible && tf && !tf.sending) closeTest();   // 시험 모드가 끝나거나 전환이 시작되면 창을 닫음(서버도 막음)
-  $("m-test").hidden = !visible;
-  $("m-test").textContent = TEST_SCREEN_TEXT.menu;
-  $("m-status").className = page === "status" ? "m-on" : "m-off m-tab";
-  $("m-test").className = page === "test" ? "m-on" : "m-off m-tab";
-  $("status-view").hidden = page !== "status";
-  $("test-view").hidden = page !== "test";
-  if (page !== "test") return;
   $("test-title").textContent = TEST_SCREEN_TEXT.title;
   $("test-cols").replaceChildren(...TEST_SCREEN_TEXT.cols.map(c => h("th", null, c)));
-  // 로봇 줄은 초당 여러 번 오므로(배터리 · 위치), 보이는 값이 바뀔 때만 다시 그림(그리는 사이 누른 버튼이 사라지지 않게)
-  const rows = testRows(s).map(r => ({ ...r, busy: testBusy(s, r.robotId), text: testResultText(s, r.robotId) }));
-  const sig = JSON.stringify([rows, gotState, accountId]);
-  if (sig === testSig) return;
-  testSig = sig;
-  $("test-rows").replaceChildren(...rows.map(r => {
+  syncKeyedChildren($("test-rows"), testRows(s), r => r.robotId, r => {
     const tr = h("tr");
     tr.dataset.robot = r.robotId;
-    const btns = h("div", "test-btns");
-    for (const b of r.buttons) {
-      const e = h("button", "cmd-btn", b.label);
-      e.type = "button";
-      e.disabled = !gotState || accountId === null || r.busy;
-      e.onclick = () => openTest(r.robotId, b.kind, b.label);
-      btns.append(e);
-    }
-    const act = h("td");   // 계정이 없으면 역할을 몰라 시험 메뉴 자체가 숨음
-    act.append(btns);
-    if (r.text !== null) act.append(h("div", "test-result", r.text));
-    tr.append(h("td", "r-name", r.robotId), h("td", null, r.modeText), h("td", null, r.stateText),
-      h("td", "test-forced", r.forcedTexts.length ? r.forcedTexts.join(" · ") : TEST_SCREEN_TEXT.none), act);
+    const act = h("td");
+    act.append(h("div", "test-btns"), h("div", "test-result"));
+    tr.append(h("td", "r-name", r.robotId), h("td"), h("td"), h("td", "test-forced"), act);
     return tr;
-  }));
+  }, (tr, r) => {
+    const [, mode, state, forced, act] = tr.children;
+    mode.textContent = r.modeText;
+    state.textContent = r.stateText;
+    forced.textContent = r.forcedTexts.join(" · ") || TEST_SCREEN_TEXT.none;
+    const enabled = hasAccess() && !testBusy(s, r.robotId);
+    syncActionButtons(act.firstChild, r.buttons, enabled, b => openTest(r.robotId, b.kind, b.label));
+    const result = testResultText(s, r.robotId);
+    act.lastChild.hidden = result === null;
+    act.lastChild.textContent = result || "";
+  });
 }
 
 // ---- 재고 마감 패널 (C-13). 판단은 state.js(closeView · countPayload · recountWarning · confirmAlertRows) ----
@@ -704,7 +822,7 @@ function renderTest() {
 //   confirming(확정 절차가 도는 중: 실사를 다시 읽고 확인 창을 거쳐 보내는 동안. 이 사이 [확정] · [저장]을 막음),
 //   tableKey(입력 표를 만든 때의 열 구성 서명), tableClose(입력 표가 속한 마감 번호. 바뀌면 앞 마감 입력을 버림),
 //   refilledFor(저장된 수량을 입력 칸에 다시 채운 마감 번호. 같은 마감은 한 번만 채움)}
-const cl = { drafts: {}, error: "", result: null, alertRows: null, key: null, busy: false, confirming: false, tableKey: "", tableClose: null, refilledFor: null };
+const cl = { alertContext: null, drafts: {}, error: "", result: null, alertRows: null, key: null, busy: false, confirming: false, tableKey: "", tableClose: null, refilledFor: null };
 const clBtn = (id, text, onclick) => { const b = h("button", "cl-btn", text); b.id = id; b.type = "button"; b.onclick = onclick; return b; };
 
 // 상품 번호 → 화면 이름 (확정이 막힌 까닭에 상품 이름을 붙일 때)
@@ -733,11 +851,7 @@ function buildClosePanel() {
   const err = h("p", "cl-error"); err.id = "cl-error";
   box.append(btns, count, result, err);
   $("cl-alert-cancel").onclick = () => { $("cl-alerts").close(); };
-  $("cl-alert-send").onclick = () => {
-    const rows = cl.alertRows;
-    $("cl-alerts").close();
-    confirmFlow(rows.map(r => ({ alert_id: r.alert_id, resolution: r.resolution })));
-  };
+  $("cl-alert-send").onclick = sendAlertResolutions;
 }
 
 // 요청 키: 같은 요청(sig)이 망 오류 · 503으로 끝났으면 같은 키로 다시, 그 밖은 새 키
@@ -746,13 +860,44 @@ function closeKey(sig) {
   return cl.key;
 }
 
-// 마감 요청 하나를 보내고 결과를 돌려줌. 오류면 글을 남기고 null
-async function closeRequest(method, path, body, sig) {
+// 실사 확정과 알림 처리 입력은 시작한 모드와 마감에만 적용한다.
+function countingContext() {
+  return { epoch: modeEpoch, closeId: s.close?.close_id, phase: s.close?.phase };
+}
+function currentCount(ctx) {
+  return fresh && ctx && ctx.epoch === modeEpoch && ctx.closeId != null && ctx.closeId === s.close?.close_id &&
+    ctx.phase === "COUNTING" && s.close.phase === ctx.phase;
+}
+// cl.busy는 보낸 요청의 답이 올 때까지 둔다(closeRequest가 푼다): 단계가 바뀌어도 답을 받기 전에 다른 요청을 못 보내게
+function invalidateClose(confirmed = false) {
+  if (!confirmed) {
+    cl.confirming = false;
+    cl.key = null;
+  }
+  cl.alertRows = cl.alertContext = null;
+  cl.error = "";
+  if ($("cl-alerts").open) $("cl-alerts").close();
+}
+function sendAlertResolutions() {
+  const ctx = cl.alertContext;
+  $("cl-alerts").close();
+  if (!currentCount(ctx)) return;
+  confirmFlow(cl.alertRows.map(r => ({ alert_id: r.alert_id, resolution: r.resolution })), ctx);
+}
+
+async function closeRequest(method, path, body, sig, ctx = null) {
   if (!source || cl.busy) return null;
   cl.busy = true; cl.error = ""; renderClose();
-  const k = closeKey(sig);
+  const k = closeKey(JSON.stringify([method, path, sig]));
+  if (ctx) ctx.request = k;
   const res = await source.closeCall(method, path, { account_id: accountId, ...body }, k.key);
-  cl.busy = false;
+  cl.busy = false;   // 한 번에 하나만 보내므로(위 cl.busy 확인) 답이 온 이 요청이 보내던 것
+  if (k !== cl.key) { renderClose(); return null; }
+  if (ctx && !currentCount(ctx)) {
+    if (fresh && ctx.epoch === modeEpoch && ctx.closeId === s.close?.close_id &&
+        s.close.phase === "CONFIRMED" && res.status === 202) return { ok: res.body };
+    return null;
+  }
   k.retry = res.status === 0 || res.status === 503;
   if (res.status !== 202) { cl.error = closeErrorText(res.status, res.body, productNames()); renderClose(); return { fail: res }; }
   cl.error = "";
@@ -798,32 +943,42 @@ function mergeCounts(old, items) {
 }
 // [확정] 버튼(alerts = null)과 알림 처리 창의 [보내기]가 함께 쓰는 절차. 누른 때의 마감 번호를 잡고,
 // 실사를 다시 읽어 확인 창에 센 수량을 보여 준 뒤, 잡아 둔 번호로 보냄. 열린 알림에 막히면 처리 사유를 고르는 창을 열고 새 키로 다시 보냄
-async function confirmFlow(alerts) {
-  if (cl.busy || cl.confirming || !s.close) return;
-  const closeId = s.close.close_id;
-  cl.confirming = true;
+async function confirmFlow(alerts, ctx = countingContext()) {
+  if (cl.busy || cl.confirming || !currentCount(ctx)) return;
+  const { closeId } = ctx;
+  cl.confirming = ctx;
   try {
     renderClose();
     const r = source ? await source.getSnapshot() : null;
+    if (cl.confirming !== ctx || !currentCount(ctx)) return;
+    if (r?.body?.work_state?.system_mode && r.body.work_state.system_mode !== s.mode) return;
     const got = confirmCountsOf(r && r.status === 200 ? r.body : null, closeId);
     if (got.error) {
-      cl.error = got.error;   // 이 글은 다음 마감 요청 때 지워짐. 그 사이 다른 탭이 확정해도 남아 있음(이 PR 전부터 같은 동작, 두고 씀)
+      cl.error = got.error;
       if (source) source.reloadSnapshot();   // 번호 · 단계가 어긋났거나 읽기 실패: 화면을 새로 읽음(문구에 기대지 않음)
       return;
     }
     const unsaved = unsavedRows(cl.drafts);
     if (!window.confirm(closeConfirmText(got.counts, productNames(), unsaved))) return;
-    const res = await closeRequest("POST", `/${closeId}/confirm`, { alerts: alerts || [] }, `confirm:${JSON.stringify(alerts || [])}`);
-    if (!res) return;
-    if (res.ok) { cl.result = { close_id: closeId, ...res.ok }; return; }
+    if (cl.confirming !== ctx || !currentCount(ctx)) return;
+    const res = await closeRequest("POST", `/${closeId}/confirm`, { alerts: alerts || [] }, `confirm:${JSON.stringify(alerts || [])}`, ctx);
+    if (!res || cl.confirming !== ctx || ctx.request !== cl.key) return;
+    if (res.ok) {
+      if (res.ok.close_id == null || res.ok.close_id === closeId) cl.result = { ...res.ok, close_id: closeId };
+      return;
+    }
+    if (!currentCount(ctx)) return;
+    if (!res.fail) return;
     const rows = confirmAlertRows(res.fail.body);
-    if (res.fail.status === 409 && rows.length) { cl.error = closeErrorText(res.fail.status, res.fail.body, productNames()); openAlertDialog(rows); }
+    if (res.fail.status === 409 && rows.length) { cl.error = closeErrorText(res.fail.status, res.fail.body, productNames()); openAlertDialog(rows, ctx); }
   } finally {
-    cl.confirming = false;
+    if (cl.confirming === ctx) cl.confirming = false;
     renderClose();
   }
 }
-function openAlertDialog(rows) {
+function openAlertDialog(rows, ctx) {
+  if (!currentCount(ctx)) return;
+  cl.alertContext = ctx;
   cl.alertRows = rows;
   const refresh = () => { $("cl-alert-send").disabled = rows.some(r => !r.resolution); };
   $("cl-alert-rows").replaceChildren(...rows.map(r => {
@@ -903,8 +1058,8 @@ function renderClose() {
       tr.querySelector(".cl-row-state").textContent = countRowState(row);
     }
     $("cl-warn").hidden = !recountWarning(savedNow);
-    $("cl-save").disabled = !v.canConfirm || noAcct || cl.confirming;
-    $("cl-confirm").disabled = !v.canConfirm || noAcct || cl.confirming;
+    $("cl-save").disabled = !fresh || !v.canConfirm || noAcct || cl.confirming;
+    $("cl-confirm").disabled = !fresh || !v.canConfirm || noAcct || cl.confirming;
   }
   const res = $("cl-result");
   const r = cl.result;
@@ -921,9 +1076,9 @@ function renderClose() {
 
 // ---- 재고 이력 (AW-07) ----
 const LEDGER_HEADS = ["시각", "종류", "변화량", "남은 수량", "사유", "처리자", "운반 건", "마감 번호"];
-function ledgerShown() { return ledgerVisible(s) && accountId !== null; }
+function ledgerShown() { return fresh && ledgerVisible(s) && accountId !== null; }
 function ledgerRead(before) {
-  if (lg.productId === null || !source) return;
+  if (!ledgerShown() || page !== "stock" || lg.productId === null || !source) return;
   const seq = lg.seq;
   lg = { ...lg, loading: true };
   renderLedger();
@@ -933,9 +1088,9 @@ function ledgerRead(before) {
   });
 }
 function ledgerReload() {   // 첫 쪽부터 다시 읽기
-  lg = { ...lg, seq: lg.seq + 1, items: [], nextBefore: null, error: "", loading: false };
-  if (lg.productId === null) { renderLedger(); return; }
-  ledgerRead(null);
+  lg = resetLedgerRead(lg);
+  needLedger = true;
+  renderLedger();
 }
 function buildLedger() {
   const root = $("ledger-panel");
@@ -956,7 +1111,7 @@ function buildLedger() {
 }
 function renderLedger() {
   const shown = ledgerShown();
-  const wasHidden = $("ledger-box").hidden;
+  if (page !== "stock") return;
   $("ledger-box").hidden = !shown;
   if (!shown) return;
   const pick = $("ledger-pick");
@@ -977,34 +1132,42 @@ function renderLedger() {
   $("ledger-more").hidden = lg.nextBefore == null;
   $("ledger-more").disabled = lg.loading;
   $("ledger-reload").disabled = lg.loading;
-  // 칸이 숨김 → 보임으로 바뀐 순간(역할이 늦게 채워지거나 되찾음): 상품이 골라져 있으면 첫 쪽부터 다시 읽음
-  if (wasHidden && lg.productId !== null && !lg.loading) ledgerReload();
+  if (needLedger && lg.productId !== null && ids.includes(lg.productId)) {
+    needLedger = false;
+    ledgerRead(null);
+  }
 }
 
 // ---- 그리기 ----
 // 운반 건 카드 한 장: 주문 진행 칸과 비상조치 판이 같이 씀(버튼 · 확인 창도 같은 commandBox)
-function tripCardEl(c) {
-  const card = h("div", "tcard");
+function syncTrips(parent, trips) {
+  syncKeyedChildren(parent, trips, c => c.tripId ? `trip:${c.tripId}` : `order:${c.orderId}`, () => {
+    const card = h("div", "tcard");
+    card.append(h("div", "t-title"), h("div", "t-no"), h("div", "t-sub"));
+    return card;
+  }, updateTrip);
+}
+
+function updateTrip(card, c) {
+  const [title, number, detail] = card.children;
   card.dataset.status = c.statusText;
-  const title = h("div", "t-title", c.headText);
+  title.textContent = c.headText;
   // 상태 글이 이미 "보류"이므로 사유만 덧붙임 (holdText "보류 · 팔 장애" → "팔 장애")
   const holdWhy = c.holdText ? c.holdText.replace(/^보류( · )?/, "") : "";
   if (holdWhy) title.append(h("span", "t-hold", ` · ${holdWhy}`));
   // 오른쪽 글: 담기 일시 중지 사유(인식 오류 등) · 팔 상태 모름
   if (c.sideText) title.append(h("span", "t-side", c.sideText));
-  card.append(title);
-  card.append(h("div", "t-no", c.tripId || c.orderId));
+  number.textContent = c.tripId || c.orderId;
   // 담기 일시 중지는 로봇이 머리 글에 있으므로 빼고 "담음 n"을 붙임
   const paused = c.placedText !== null;
-  const sub = [paused ? null : c.robotId, c.itemsText, c.placedText].filter(Boolean).join(" · ");
-  if (sub) card.append(h("div", "t-sub", sub));
+  const sub = [paused ? null : c.robotId, c.itemsText, c.placedText, c.label].filter(Boolean).join(" · ");
+  detail.hidden = !sub;
+  detail.textContent = sub;
   if (c.tripId) {
     const where = paused ? "" : ` · ${c.robotId || "로봇 없음"}`;
     const why = c.sideText ? ` · ${c.sideText}` : "";
-    const cmd = commandBox(c.tripId, "trip", c.status, `운반 건 ${c.tripId}${where} · ${c.headText}${why}`, c);
-    if (cmd) card.append(cmd);
+    updateCommands(card, c.tripId, "trip", c.status, `운반 건 ${c.tripId}${where} · ${c.headText}${why}`, c);
   }
-  return card;
 }
 
 // ---- 비상정지 (ES-05): 판단은 state.js(estopPanel 등), 여기는 그리기 ----
@@ -1025,13 +1188,15 @@ async function onEstopReleaseClick() {
   const requestId = makeUuid(globalThis.crypto);
   s = startRelease(s, requestId);
   render();
-  const res = await sendWithSlowMark({ get: () => s, key: ESTOP_KEY, requestId,
+  const epoch = modeEpoch;
+  const res = await sendWithSlowMark({ clock: commandClock, get: () => s, key: ESTOP_KEY, requestId,
     post: () => source.postCommand("estop_release", { account_id: accountId }, requestId), onSlow: (n) => { s = n; render(); } });
+  if (epoch !== modeEpoch || s.commands[ESTOP_KEY]?.requestId !== requestId) return;
   s = applyCommandReply(s, ESTOP_KEY, res.status, res.body);
   render();
-  if (res.status === 202) setTimeout(() => checkCommand(ESTOP_KEY, requestId), COMMAND_WAIT_MS);
+  if (res.status === 202) scheduleCheck(ESTOP_KEY, requestId);
 }
-function renderEstop() {
+function renderEstopHeader() {
   const press = estopPressView(s);
   $("estop-msg").hidden = !press;
   $("estop-msg").textContent = press ? press.text : "";
@@ -1039,20 +1204,27 @@ function renderEstop() {
   const rel = releaseResultText(s);
   $("estop-release-msg").hidden = rel === null;
   $("estop-release-msg").textContent = rel || "";
-  $("estop-notice").hidden = !s.estopNotice;
-  $("estop-notice").textContent = s.estopNotice ? ESTOP_TEXT.released : "";
+  const notice = estopNoticeText(s);
+  $("estop-notice").hidden = !notice;
+  $("estop-notice").textContent = notice || "";
+}
+
+function renderEstop() {
   const p = estopPanel(s);
   $("estop-box").hidden = p === null;
   if (!p) return;
+  $("estop-box").className = "kind-" + p.kind;
   $("estop-head").textContent = p.head;
+  $("estop-device").hidden = !p.device;
+  $("estop-device").textContent = p.device || "";
   $("estop-robots").replaceChildren(...p.robots.map(r => {
     const li = h("li", r.tone, [r.robotId, r.text, r.lock].filter(Boolean).join(" · "));
     if (r.note) li.append(h("div", "r-sub", r.note));
     return li;
   }));
   $("estop-robots-note").textContent = p.robotsNote;
-  $("estop-trips").replaceChildren(...p.trips.map(tripCardEl));
-  $("estop-release").textContent = ESTOP_TEXT.releaseLabel;
+  syncTrips($("estop-trips"), p.trips);
+  $("estop-release").textContent = p.release.label || ESTOP_TEXT.releaseLabel;
   $("estop-release").disabled = !p.release.enabled || accountId === null;
   $("estop-release-note").textContent = p.release.note || "";
 }
@@ -1084,34 +1256,68 @@ function render() {
   $("run-mode-error").hidden = !rmNote;
   $("run-mode-error").textContent = rmNote;
 
-  const rb = $("robots");
-  rb.replaceChildren();
-  for (const r of robotCards(s)) {
-    const c = h("div", "robot " + r.tone);
-    c.append(h("div", "r-bar"), h("div", "r-name", r.robotId), h("div", "r-state", r.text), h("div", "r-sub", r.sub));
-    if (r.note) c.append(h("div", "r-sub", r.note));   // 출고 팔 고장 안내(state.js robotCards)
-    const fsm = (s.robots.find(x => x.robot_id === r.robotId) || {}).fsm_state;
-    const cb2 = commandBox(r.robotId, "robot", fsm, `${r.kind === "POD" ? "Pode" : "팔"} ${r.robotId} · ${r.text}`,
-      r.kind === "POD" ? { pode: r.robotId, zones: isolationZones(s, r.robotId) } : null);
-    if (cb2) c.append(cb2);
-    rb.append(c);
-  }
+  renderModeHeader();
+  renderModeSwitch();
+  renderEstopHeader();
+  renderNavigation();
+  ({ status: renderStatus, orders: renderOrders, robots: renderRobots, stock: renderStock, test: renderTest })[page]();
+  refreshAbort();
+  refreshTest();
+  refreshDialog();
+  refreshOutbound();
+}
 
+function renderRobots() {
+  syncKeyedChildren($("robots"), robotCards(s), r => r.robotId, r => {
+    const card = h("div");
+    card.append(h("div", "r-bar"), h("div", "r-name", r.robotId), h("div", "r-state"), h("div", "r-sub"), h("div", "r-sub"));
+    return card;
+  }, (card, r) => {
+    card.className = "robot " + r.tone;
+    const [, , state, sub, note] = card.children;
+    state.textContent = r.text;
+    sub.textContent = r.sub;
+    note.hidden = !r.note;
+    note.textContent = r.note || "";
+    const fsm = s.robots.find(x => x.robot_id === r.robotId)?.fsm_state;
+    updateCommands(card, r.robotId, "robot", fsm, `${r.kind === "POD" ? "Pode" : "팔"} ${r.robotId} · ${r.text}`,
+      r.kind === "POD" ? { pode: r.robotId, zones: isolationZones(s, r.robotId) } : null);
+  });
+}
+
+function renderOrders() {
   const cols = columns(s);
-  const box = $("cols");
-  box.replaceChildren();
-  for (const [key, title, cls] of COLS) {
+  syncKeyedChildren($("cols"), COLS, ([key]) => key, ([, title, cls]) => {
     const col = h("div", "col " + cls);
     const head = h("div", "c-head");
-    head.append(h("span", null, title), h("span", "c-n", ` ${cols[key].length}`));
-    col.append(head);
-    for (const c of cols[key]) {
-      const card = tripCardEl(c);
-      col.append(card);
-    }
-    box.append(col);
-  }
+    head.append(h("span", null, title), h("span", "c-n"));
+    col.append(head, h("div"));
+    return col;
+  }, (col, [key]) => {
+    col.querySelector(".c-n").textContent = ` ${cols[key].length}`;
+    syncTrips(col.lastChild, cols[key]);
+  });
+}
 
+function renderStatus() {
+  renderEstop();
+  $("robot-summary").replaceChildren(...robotCards(s).map(r => {
+    const card = h("div", "robot " + r.tone);
+    card.append(h("div", "r-bar"), h("div", "r-name", r.robotId), h("div", "r-state", r.text),
+      h("div", "r-sub", r.sub));
+    if (r.note) card.append(h("div", "r-sub", r.note));
+    return card;
+  }));
+  if (gotState) drawMap($("map-box"), mapView(s.robots), { conn: connTone === "ok", fresh });
+  const groups = columns(s);
+  $("order-summary").replaceChildren(...COLS.map(([key, title, cls]) => {
+    const col = h("div", "col " + cls);
+    col.append(h("div", "c-head", `${title} ${groups[key].length}`));
+    for (const card of groups[key].slice(0, 3)) {
+      col.append(h("div", "tcard", `${card.tripId || card.orderId} · ${card.headText}`));
+    }
+    return col;
+  }));
   const rawLine = (raw) => { const d = h("div", "a-raw", raw); d.title = raw; return d; };
   const al = $("alerts");
   al.replaceChildren();
@@ -1122,36 +1328,65 @@ function render() {
     e.append(h("div", "a-title", a.title), h("div", "a-text", a.text), rawLine(a.raw), h("div", "a-at", a.at));
     al.append(e);
   }
+}
 
-  renderEstop();
-  if (ab) showSlow("ab-slow", dialogSlowText(s, ab.key, ab.requestId));   // [중단] 창은 갱신 함수가 없어 여기서
-  renderModeSwitch();
-  renderTest();
-  refreshTest();     // 확인 창이 열려 있으면 새 로봇 줄로 지금 값을 다시 셈
-
+function renderStock() {
   $("stock").textContent = stockText(s);
   $("stock-out").hidden = !gotState || !s.products.length || accountId === null || !outboundAllowed(s);
   renderClose();
   renderLedger();
-  refreshDialog();   // 창이 열려 있으면 새 상태로 켜짐 · "보낸 뒤" 글을 다시 셈
-  refreshOutbound(); // 반출 창: trip_changed로 뺀 수가 반영되면 가용을 다시 읽고 등록을 켬(R4)
 }
 
 // ---- 메시지 · 연결 상태 ----
-function onMessage(msg) {
-  const firstSnap = msg.type === "snapshot" && connOpen && !fresh;
-  if (msg.type === "snapshot") { gotState = true; if (connOpen) fresh = true; }
-  setState(applyMessage(s, msg));
-  if (firstSnap && ledgerShown() && lg.productId !== null) ledgerReload();
-  // 재연결 스냅샷 뒤: 타이머 없이 기다리던 항목은 바로 GET으로 확인
-  if (msg.type === "snapshot") for (const c of commandsToCheck(s)) checkCommand(c.key, c.requestId);
+function expireMode() {
+  modeEpoch++;
+  for (const timer of commandTimers) clearTimeout(timer);
+  commandTimers.clear();
+  obQueue.length = 0;
+  if (ob) closeOutbound();
+  if (dlg) closeConfirm();
+  if (ab) closeAbort();
+
+  runModeSending = switchSending = cancelSending = false;
+  invalidateClose();
+  cl.drafts = {};
+  cl.tableKey = "";
+  cl.tableClose = cl.refilledFor = cl.result = null;
 }
-function onState(st) {
-  connOpen = st === "open";
-  if (st !== "open") { fresh = false; lg = { ...lg, seq: lg.seq + 1, loading: false }; }   // 진행 중 읽기 무효
+
+function onMessage(msg, meta) {
+  if (connectionId !== meta.connectionId) return;
+  const snapshot = msg.type === "snapshot" && meta.channel === "ws";
+  const first = snapshot && !fresh;
+  if (!fresh && !snapshot) return;
+  let next = applyMessage(s, msg, { keepRobots: msg.type === "snapshot" && meta.channel !== "ws" });
+  if (s.mode && next.mode !== s.mode) {
+    expireMode();
+    next = { ...next, commands: {}, role: null };
+    if (!first) {
+      invalidateRole();
+      fresh = false;
+      readRole();
+    }
+  }
+  if (snapshot) gotState = fresh = true;
+  // 계정 없는 스냅숏으로 권한을 올리지 않는다. 명시적으로 권한이 줄면 즉시 반영한다.
+  if (snapshot && msg.data.role != null && roleReply && roleReply.role !== msg.data.role) {
+    roleReply.role = roleReply.role === "DEV" && msg.data.role === "ADMIN" ? "ADMIN" : null;
+    lg = resetLedgerRead(lg);
+    needLedger = true;
+  }
+  setState(withRole(next));
+  if (snapshot) for (const c of commandsToCheck(s)) checkCommand(c.key, c.requestId);
+}
+function onState(st, meta) {
+  connectionId = st === "open" ? meta.connectionId : null;
+  fresh = false;
+  invalidateRole();
   if (st === "open") { connText = "연결됨"; connTone = "ok"; readRole(); }
   else if (st === "reconnecting") { connText = "다시 연결 중"; connTone = "wait"; }
   else { connText = "연결 중"; connTone = "wait"; }
+  if (cl.confirming || $("cl-alerts").open) invalidateClose();
   render();
 }
 
@@ -1178,7 +1413,7 @@ $("ob-note").oninput = () => { if (ob) { ob.note = $("ob-note").value; refreshOu
 $("ob-send").onclick = sendOutbound;
 $("ob-skip").onclick = closeOutbound;
 $("ob-reread").onclick = onOutboundReread;
-$("ob").addEventListener("cancel", (e) => { e.preventDefault(); closeOutbound(); });   // Esc
+$("ob").addEventListener("cancel", (e) => { e.preventDefault(); if (!ob?.sending) closeOutbound(); });   // Esc
 // accountId: 관리자 WS 주소에는 쓰지 않고, 스냅샷 읽기(역할 role)에 붙임
 source = await openSource({ view: "admin", accountId, demo: params.demo });
 source.onMessage(onMessage);

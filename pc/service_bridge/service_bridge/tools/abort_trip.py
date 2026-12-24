@@ -204,7 +204,8 @@ def wait_result(base, request_id, limit_s=45.0, step_s=1.0, sleep=time.sleep, cl
                 accepted = True
                 last_ts = ts or last_ts
             if final == "REJECTED":
-                return 1, f"거절: {body.get('reason') or '-'}"
+                detail = body.get("detail") or ""
+                return 1, f"거절: {body.get('reason') or '-'}" + (f" · {detail}" if detail else "")
             if final in ("UNCONFIRMED", "TIMEOUT"):
                 return 3, f"결과 모름({final}). request_id {request_id}. {_hint(request_id)}"
         if status == 404:

@@ -519,7 +519,8 @@ def test_confirm_blocked_reasons(conn, pool, admin, seeded, fleet_session):
     cid = _counting(conn, admin)
     p = seeded["products"]
     # NOT_COUNTED: 하나는 줄 없음, 하나는 빈칸
-    items = [_ci(pid, 20) for kind, pid in p.items() if kind not in ("mentos", "choco_bar")]
+    # box_blue(RL 상품)는 재고 0이라 장부 수량(0)대로 센다
+    items = [_ci(pid, 0 if kind == "box_blue" else 20) for kind, pid in p.items() if kind not in ("mentos", "choco_bar")]
     save_counts(conn, cid, admin, _key(), items + [_ci(p["choco_bar"], None)])
     got = _reasons(confirm_close(conn, cid, admin, _key(), {}))
     assert got == {"NOT_COUNTED": {"code": "NOT_COUNTED", "product_ids": sorted([p["mentos"], p["choco_bar"]])}}
@@ -710,19 +711,22 @@ def test_ship_during_confirm_retries_after(conn, conn_factory, pool, admin, seed
 
 
 def test_confirm_fits_timeouts(conn, admin, seeded):
-    # 상품 20개(시험 상품 5 + 15) · 차이 10개 · 알림 3개 → statement_timeout 1.5초 안 (C-7, IR-50)
+    # 상품 20개(시험 상품 5 + RL 상품 box_blue 1 + 14) · 차이 10개 · 알림 3개 → statement_timeout 1.5초 안 (C-7, IR-50)
     with conn.transaction():
-        for i in range(15):
+        for i in range(14):
             pid = conn.execute("INSERT INTO product (kind, name) VALUES (%s, %s) RETURNING product_id",
                                (f"extra_{i}", f"시험 상품 {i}")).fetchone()[0]
             conn.execute("INSERT INTO stock_ledger (product_id, entry_type, change_qty, reason) "
                          "VALUES (%s, 'INBOUND', 20, 'REGULAR')", (pid,))
         for _ in range(5):
             insert_trip(conn, seeded["account_id"], {"mentos": 2, "mygummy": 1})
-    pids = [r[0] for r in conn.execute("SELECT product_id FROM product ORDER BY product_id").fetchall()]
+    # box_blue(재고 0)는 차이 없는 쪽(뒤)에 두고, 모든 상품은 장부 수량(book_qty)을 읽어 센다
+    rows = conn.execute("SELECT product_id, stock_qty FROM product ORDER BY (kind = 'box_blue'), product_id").fetchall()
+    pids = [r[0] for r in rows]
+    books = dict(rows)
     assert len(pids) == 20
     cid = _counting(conn, admin)
-    items = [_ci(pid, 20 - (i % 3) - 1 if i < 10 else 20, "COUNT_DIFF" if i < 10 else _ABSENT)
+    items = [_ci(pid, books[pid] - (i % 3) - 1 if i < 10 else books[pid], "COUNT_DIFF" if i < 10 else _ABSENT)
              for i, pid in enumerate(pids)]
     assert isinstance(save_counts(conn, cid, admin, _key(), items), CountsOk)
     alerts = {_alert(conn, "NEGATIVE_STOCK"): "COUNTED_ALREADY", _alert(conn, "STOCK_SHIP_FAILED"): "NO_STOCK_IMPACT",

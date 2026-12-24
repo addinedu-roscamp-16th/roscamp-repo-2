@@ -3,8 +3,9 @@ from __future__ import annotations
 
 import math
 
-from fleet_core.fleet_map import NAV_GOAL, RETREAT, SHARED
+from fleet_core.fleet_map import FOLLOW_PATH, NAV_GOAL, RETREAT, SHARED
 from fleet_core.fleet_map.geometry import point_segment_distance
+from fleet_core.fleet_map.keepout import in_keepout
 from fleet_core.traffic.mission import (
     BLOCKED,
     DOCK,
@@ -116,12 +117,25 @@ class Blocked:
         gaps = m.watch.blocked.count
         return f", after {gaps} short gaps" if gaps else ""
 
+    # ---- 막힌 자리에서 온 길로 되돌아 나와야 하는지 ----
+    def _backs_out(self, m, edge) -> bool:
+        site = self.site
+        zone = site.zone_at(m.x, m.y)
+        if not edge.a or zone is None:
+            return False
+        if site.zones[zone].kind != SHARED:
+            return True
+        # 홀에서 도크로 들어가는 정해진 길의 끝: 관제 구역은 홀이지만 Nav2 금지 구역 안이다(D44)
+        start = site.nodes[edge.a].zone
+        return (self.params.keepout_backout and edge.mode == FOLLOW_PATH
+                and start is not None and site.zones[start].kind == SHARED
+                and in_keepout(site, m.x, m.y))
+
     # ---- 되돌아갈 길 뒤에 있는 로봇 확인 ----
     def _behind_on_the_way_back(self, m) -> str:
         site = self.site
         edge = m.route.edges[m.route.done]
-        zone = site.zone_at(m.x, m.y)
-        if not edge.a or zone is None or site.zones[zone].kind == SHARED:
+        if not self._backs_out(m, edge):
             return ""
         target, via = yard_retreat(site, edge)
         if via:
@@ -150,7 +164,7 @@ class Blocked:
         elif self.site.edge(edge.a, edge.b) is None:
             keys.append((edge.a, edge.b))  # 나눈 goal의 첫 조각: 지도에 없는 이음이라 근처 이음에 안 잡힌다
         zone = self.site.zone_at(m.x, m.y)
-        if zone is not None and self.site.zones[zone].kind == SHARED:
+        if zone is not None and not self._backs_out(m, edge) and self.site.zones[zone].kind == SHARED:
             reach = self.params.footprint_radius_m + self.params.release_margin_m
             here = (m.x, m.y)
             for node in self._reach(zone):
@@ -215,7 +229,7 @@ class Blocked:
             self._detours.remember(m)
         self._cancel_goal(m)
         m.watch.blocked.since = None
-        if edge.a and zone is not None and site.zones[zone].kind != SHARED:
+        if self._backs_out(m, edge):
             self._set_retreat(m, edge, now)
             self._event("INFO", "REROUTE", f"backs out to {m.avoid.retreat_to}, then another way",
                         m.name)

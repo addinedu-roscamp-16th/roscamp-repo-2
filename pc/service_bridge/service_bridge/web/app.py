@@ -24,6 +24,7 @@ from psycopg_pool import PoolTimeout, TooManyRequests
 from pydantic import BaseModel, ConfigDict, Field
 
 from service_bridge.core import snapshot
+from service_bridge.core.customer import rl_wait_of
 from service_bridge.core.events import Outgoing, envelope, read_event, route
 from service_bridge.core.admin_commands import (ADMIN_ROLES, COMMANDS, MISSING_QTY_MAX,
                                                 AdminCommandIn, check_key,
@@ -418,11 +419,17 @@ def create_app(db: DbHolder,
     def _read(seq: int):
         # 리스너가 붙은 DB = 지금 묶음의 DB(전환은 리스너를 멈춘 뒤 묶음을 바꾼다)
         with _web_pool().connection() as conn:
-            return read_event(conn, seq)
+            row = read_event(conn, seq)
+            # RL 상품 준비 중인 주문은 고객 말이 달라진다. 주문 상태 사건이거나 끝난 운반 건 사건일 때만 본다
+            rl = None
+            if row is not None and (row[0] == "order_changed" or (
+                    row[0] == "trip_changed" and row[1].get("status") in snapshot.TERMINAL)):
+                rl = rl_wait_of(conn, row[1]["order_id"])
+            return row, rl
 
     async def on_seq(seq: int) -> None:
         try:
-            row = await asyncio.to_thread(_read, seq)
+            row, rl_wait = await asyncio.to_thread(_read, seq)
         except psycopg.OperationalError:
             # 일시 DB 오류(풀 대기 초과 등): 커밋된 사건을 놓쳤으니 다시 붙을 때처럼 스냅샷으로 맞춘다.
             # 데이터 오류(줄 없음 · 잘못된 data)는 아래처럼 로그만 남기고 다음 사건으로
@@ -443,7 +450,7 @@ def create_app(db: DbHolder,
         if event_type in ("trip_changed", "alert_raised", "alert_resolved"):
             # 마감을 막는 운반 건 · 알림이 바뀌었을 수 있다 (막는 목록 다시 계산)
             request_close()
-        outgoings = route(event_type, seq, data, _now())
+        outgoings = route(event_type, seq, data, _now(), rl_wait)
         if not outgoings:
             log.debug("보내지 않는 사건 %s seq %d", event_type, seq)
             return

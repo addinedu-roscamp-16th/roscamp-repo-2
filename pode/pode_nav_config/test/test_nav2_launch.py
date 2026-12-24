@@ -1085,6 +1085,32 @@ def test_the_aisle_first_node_gets_the_robot_namespace_and_use_sim_time(sim_time
     assert params == {"use_sim_time": sim_time}
 
 
+# ---- 금지 구역 탈출(keepout_escape): 기본 끔. 켜면 keepout 필터에 키 하나만 더한다 ----
+def _costmap_with_escape(found):
+    server = [n for n, _ in found][NAMES.index("planner_server")]
+    return _param_files(server)["pode1"]["global_costmap"]["global_costmap"]["ros__parameters"]
+
+
+def test_keepout_escape_adds_one_key_to_the_filter_and_is_off_by_default():
+    plain = _costmap_with_escape(_expand("false", keepout_mask=MASK)[1])
+    assert "override_lethal_cost" not in plain["keepout_filter"]
+    assert _costmap_with_escape(_expand("false", keepout_mask=MASK, keepout_escape="false")[1]) == plain
+    found = _costmap_with_escape(_expand("false", keepout_mask=MASK, keepout_escape="true")[1])
+    assert found["keepout_filter"].pop("override_lethal_cost") is True
+    assert found == plain
+
+
+def test_keepout_escape_without_a_mask_changes_nothing():
+    assert "keepout_filter" not in _costmap_with_escape(_expand("false", keepout_escape="true")[1])
+
+
+@pytest.mark.parametrize("mask", [None, MASK])
+def test_a_keepout_escape_switch_that_is_not_true_or_false_stops_the_launch(mask):
+    from launch.substitutions.substitution_failure import SubstitutionFailure
+    with pytest.raises((ValueError, SubstitutionFailure), match="keepout_escape must be true or false"):
+        _expand("false", keepout_mask=mask, keepout_escape="yes")
+
+
 # ---- 통로 가운데 맞추기(rpp_center): 기본 끔. 켜면 앞으로 가는 고정 경로 RPP 둘만 감싼다 ----
 RPP = "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
 

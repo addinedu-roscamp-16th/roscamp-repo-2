@@ -81,6 +81,21 @@ def test_the_cpu_switches_are_off_by_default_and_reach_the_node():
         in text
 
 
+def test_amcl_refresh_is_off_by_default_and_reaches_the_node():
+    assert defaults()["amcl_refresh"] == "false"
+    assert '"amcl_refresh": ParameterValue(' in LAUNCH.read_text(encoding="utf-8")
+
+
 def test_hold_last_pose_is_off_by_default_and_reaches_the_node():
     assert defaults()["hold_last_pose"] == "false"
     assert '"hold_last_pose": ParameterValue(' in LAUNCH.read_text(encoding="utf-8")
+
+
+def test_early_yield_is_off_by_default_and_reaches_the_node():
+    assert defaults()["early_yield"] == "false"
+    assert '"early_yield": ParameterValue(' in LAUNCH.read_text(encoding="utf-8")
+
+
+def test_vision_link_is_off_by_default_and_reaches_the_node():
+    assert defaults()["vision_link"] == "false"
+    assert '"vision_link": ParameterValue(' in LAUNCH.read_text(encoding="utf-8")

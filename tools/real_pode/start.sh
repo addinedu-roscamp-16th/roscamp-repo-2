@@ -32,8 +32,26 @@
 #   WATCHDOG_CPP=1(cmd_vel 감시 C++ 판, pode_cmd_watchdog), NAV_LEAN=1(Nav2 bond 배달 줄이기). 청소 로봇도 받는다. NO_MOTION=1과는 함께 받지 않는다
 # 길 만들기 실패 재시도는 PLAN_FAIL_RETRY=1 start.sh ...  (기본 끔, 운반 로봇만. Nav2가 길을 못 만들면 선 칸이 막혔을 때
 #   0.10 m 물러나고, 아니면 3 s 기다렸다 다시 짠다(최대 3번). CLEANER=1 · NO_MOTION=1과는 함께 받지 않는다)
+# IMU 녹화는 IMU_REC=1 start.sh ...  (기본 끔. IMU 노드 pinky_imu_bno055를 띄워 imu_raw를 낸다. 녹화만 하고 주행은 쓰지 않는다.
+#   노드가 안 깔려 있거나 imu_check.sh가 "안 나옴"으로 적은 로봇은 까닭만 찍고 IMU 없이 띄운다. bag에 담으려면 BAG_IMU=1 bag_record.sh.
+#   청소 로봇도 받는다. NO_MOTION=1과는 함께 받지 않는다)
+# 금지 구역 탈출은 KEEPOUT_ESCAPE=1 start.sh ...  (keepout_escape:=true, 기본 끔, 운반 로봇만. 로봇이 금지 구역 안에 선 동안만
+#   그 칸들을 막힘 대신 가장 비싼 칸으로 보고 길을 만든다. CLEANER=1 · NO_MOTION=1과는 함께 받지 않는다)
 # 마지막 자세 보내기는 POSE_HOLD=1 start.sh ...  (hold_last_pose:=true, 기본 끔. 자세가 낡으면 빈 자세 대신 마지막 자세를
 #   그때 시각으로 알린다. 청소 로봇도 받는다. NO_MOTION=1과는 함께 받지 않는다)
+# 닿기 전 양보는 EARLY_YIELD=1 start.sh ...  (early_yield:=true, 기본 끔. 다른 로봇이 앞길 가까이에서 다가오면 낮은 쪽(청소 로봇은
+#   늘 낮음)이 닿기 전에 선다. 청소 로봇도 받는다. NO_MOTION=1과는 함께 받지 않는다)
+# AMCL 바퀴 믿음 값은 AMCL_ALPHA=0.05 start.sh ...  (alpha1 ~ 4를 그 값으로, 0.05 ~ 0.4. 비우면 파일 값. 청소 로봇도 받는다)
+# 서 있는 동안 AMCL 다시 맞추기는 AMCL_REFRESH=1 start.sh ...  (amcl_refresh:=true, 기본 끔. 1 s 서 있으면 pode_fsm이
+#   request_nomotion_update를 2 s마다 불러 AMCL이 지금 스캔으로 다시 맞춘다. 청소 로봇도 받는다. NO_MOTION=1과는 함께 받지 않는다)
+# Nav2 진행 검사 줄이기는 NAV_PROGRESS_S=3 start.sh ...  (2 ~ 10 s, 비우면 파일 값 10 s. 제자리 회전도 진행으로 친다(PoseProgressChecker).
+#   운반 로봇만. CLEANER=1 · NO_MOTION=1과는 함께 받지 않는다. results/2026-12-18/mppi_stuck)
+# MPPI 잡음 매 주기 새로 뽑기는 MPPI_REGEN=1 start.sh ...  (regenerate_noises: true, 기본 끔. 운반 로봇만. CLEANER=1 · NO_MOTION=1과는 함께 받지 않는다)
+# 바퀴 + 자이로 EKF는 NO_JSP=1 EKF=1 start.sh ...  (기본 끔. odom과 odom → base_footprint를 EKF가 내고, 바퀴 것은 odom_wheel로 비킨다.
+#   robot_localization · pode_gyro_fix · 고친 pinky_imu_bno055가 깔려 있어야. results/2026-12-17/loc_ekf_amcl/README.md)
+# 스캔 번짐 펴기는 SCAN_DESKEW=1 start.sh ...  (기본 끔. 라이다는 scan_raw로 비키고, 바퀴 TF로 편 스캔이 scan으로 나온다. 청소 로봇도 받는다)
+# 비전 연결은 VISION_LINK=1 start.sh ...  (vision_link:=true, 기본 끔. PC의 검출 노드(pode_vision detector)가 같은 이름 공간에 내는 vision/detections를 받아
+#   길 위 사람 앞에서 3 s까지 서서 기다린다. 검출 노드는 로봇에서 띄우지 않는다(키트 fleet.sh가 PC에 띄운다). 청소 로봇도 받는다. NO_MOTION=1과는 함께 받지 않는다)
 # stop.sh로 내린 지 40 s가 안 됐으면 남은 만큼 기다렸다 띄운다(내린 직후 다시 띄우면 Nav2가 안 실리는 일). START_REST_S=0이면 안 기다린다
 # 동작 없음(설계 4.5)은 NO_MOTION=1 start.sh pode2 [X Y YAW]: pode_fsm만 띄우고 주행하지 않는다.
 #   자세를 안 주면 로봇별 주차 자리(v7 P-1~P-3)를 쓴다. stop.sh로 내린다.
@@ -50,10 +68,11 @@ if [ -n "$nomo" ]; then
   [ $# -eq 1 ] || [ $# -eq 4 ] || { echo "usage: NO_MOTION=1 start.sh NAMESPACE [X Y YAW]"; exit 2; }
   # 실주행 선택은 함께 받지 않는다(PEER_ROBOTS는 비어야, 나머지는 비었거나 0이어야 한다)
   [ -z "${PEER_ROBOTS:-}" ] || { echo "NO_MOTION=1 does not take PEER_ROBOTS (no Nav2, no wheels)"; exit 2; }
-  [ -z "${NAV_CTL:-}${MPPI_A3:-}${NAV_PLANNER:-}${LOCAL_INFLATION:-}" ] ||
-    { echo "NO_MOTION=1 does not take NAV_CTL/MPPI_A3/NAV_PLANNER/LOCAL_INFLATION (no Nav2, no wheels)"; exit 2; }
+  [ -z "${NAV_CTL:-}${MPPI_A3:-}${NAV_PLANNER:-}${LOCAL_INFLATION:-}${AMCL_ALPHA:-}${NAV_PROGRESS_S:-}" ] ||
+    { echo "NO_MOTION=1 does not take NAV_CTL/MPPI_A3/NAV_PLANNER/LOCAL_INFLATION/AMCL_ALPHA/NAV_PROGRESS_S (no Nav2, no wheels)"; exit 2; }
   for v in DOCK_STUB FIXED_LINE_CHECK PLAN_KEEP KEEP_TIMED CLEANER MPPI AISLE_FIRST RPP_CENTER NO_JSP NO_JOINT_STATES \
-      POSE_RELAY FSM_LEAN WATCHDOG_CPP NAV_LEAN PLAN_FAIL_RETRY POSE_HOLD; do
+      POSE_RELAY FSM_LEAN WATCHDOG_CPP NAV_LEAN PLAN_FAIL_RETRY IMU_REC KEEPOUT_ESCAPE POSE_HOLD EARLY_YIELD EKF SCAN_DESKEW VISION_LINK \
+      AMCL_REFRESH MPPI_REGEN; do
     case ${!v:-} in ''|0) ;; *) echo "NO_MOTION=1 does not take $v (no Nav2, no wheels)"; exit 2 ;; esac
   done
   if [ $# -eq 1 ]; then
@@ -168,6 +187,13 @@ esac
 if [ -n "$nojs" ] && [ -z "$nojsp" ]; then
   echo "NO_JOINT_STATES=1 needs NO_JSP=1 (the maker launch cannot be remapped alone)"; exit 2
 fi
+# IMU_REC는 1이면 IMU 노드를 함께 띄우고(imu_rec:=true), 비었거나 0이면 그대로. 그 밖의 값은 거절한다
+imu=${IMU_REC:-0}
+case $imu in
+  0) imu= ;;
+  1) imu=true ;;
+  *) echo "bad IMU_REC: use 1 (or unset/0)"; exit 2 ;;
+esac
 # CPU 줄이기 스위치: 1이면 launch 인자를 더하고, 비었거나 0이면 그대로. 그 밖의 값은 거절한다
 lean= leanpkg=
 lean_on() {  # NAME VALUE ARG [PACKAGE/실행 파일]
@@ -181,14 +207,35 @@ lean_on POSE_RELAY "${POSE_RELAY:-0}" pose_relay:=true pode_pose_relay/pose_rela
 lean_on FSM_LEAN "${FSM_LEAN:-0}" lean_timers:=true
 lean_on WATCHDOG_CPP "${WATCHDOG_CPP:-0}" watchdog_cpp:=true pode_cmd_watchdog/cmd_watchdog
 lean_on NAV_LEAN "${NAV_LEAN:-0}" nav_lean:=true
+lean_on SCAN_DESKEW "${SCAN_DESKEW:-0}" scan_deskew:=true pode_scan_deskew/scan_deskew
 [ -z "$ktimed" ] || lean+=" plan_keep_timed:=true"
+# EKF도 launch 인자 하나만 더한다. 바퀴 odom을 비키려면 bringup을 우리가 펼쳐야 해서 NO_JSP=1이 있어야 한다
+ekf=${EKF:-0}
+case $ekf in
+  0) ekf= ;;
+  1) [ -n "$nojsp" ] || { echo "EKF=1 needs NO_JSP=1 (the maker launch cannot be remapped alone)"; exit 2; }
+     [ -z "$imu" ] || { echo "EKF=1 already runs the IMU node; not with IMU_REC=1"; exit 2; }
+     lean+=" ekf:=true"; leanpkg+=" EKF:pode_gyro_fix/gyro_fix" ;;
+  *) echo "bad EKF: use 1 (or unset/0)"; exit 2 ;;
+esac
 # 길 만들기 실패 재시도도 launch 인자 하나만 더한다
 lean_on PLAN_FAIL_RETRY "${PLAN_FAIL_RETRY:-0}" plan_fail_retry:=true
 if [ "${PLAN_FAIL_RETRY:-}" = 1 ] && [ -n "$wall" ]; then
   echo "PLAN_FAIL_RETRY=1 does not take CLEANER=1 (transport robots only)"; exit 2
 fi
+# 금지 구역 탈출도 launch 인자 하나만 더한다
+lean_on KEEPOUT_ESCAPE "${KEEPOUT_ESCAPE:-0}" keepout_escape:=true
+if [ "${KEEPOUT_ESCAPE:-}" = 1 ] && [ -n "$wall" ]; then
+  echo "KEEPOUT_ESCAPE=1 does not take CLEANER=1 (transport robots only)"; exit 2
+fi
 # 마지막 자세 보내기도 launch 인자 하나만 더한다(청소 로봇도 받는다)
 lean_on POSE_HOLD "${POSE_HOLD:-0}" hold_last_pose:=true
+# 닿기 전 양보도 launch 인자 하나만 더한다(청소 로봇도 받는다)
+lean_on EARLY_YIELD "${EARLY_YIELD:-0}" early_yield:=true
+# 비전 연결도 launch 인자 하나만 더한다(청소 로봇도 받는다)
+lean_on VISION_LINK "${VISION_LINK:-0}" vision_link:=true
+# 서 있는 동안 AMCL 다시 맞추기도 launch 인자 하나만 더한다(청소 로봇도 받는다)
+lean_on AMCL_REFRESH "${AMCL_REFRESH:-0}" amcl_refresh:=true
 # 통로 먼저는 운반 로봇만(청소 로봇은 건드리지 않는다)
 if [ -n "$aisle" ] && [ -n "$wall" ]; then
   echo "AISLE_FIRST=1 does not take CLEANER=1 (transport robots only)"; exit 2
@@ -247,6 +294,19 @@ if [ -n "$infl" ]; then
     { echo "bad LOCAL_INFLATION: use <cost_scaling_factor>,<inflation_radius> like 100,0.0875 (or unset)"; exit 2; }
   nav+=(--local-inflation "$infl")
 fi
+# AMCL_ALPHA는 AMCL alpha1 ~ 4다. 비면 파일 값 그대로. 범위는 make_params.py가 본다
+[ -z "${AMCL_ALPHA:-}" ] || nav+=(--amcl-alpha "$AMCL_ALPHA")
+# NAV_PROGRESS_S(진행 검사 초) · MPPI_REGEN=1(MPPI 잡음 매 주기)은 운반 로봇만 받는다. 범위는 make_params.py가 본다
+if [ -n "${NAV_PROGRESS_S:-}" ]; then
+  [ -z "$wall" ] || { echo "NAV_PROGRESS_S does not take CLEANER=1 (transport robots only)"; exit 2; }
+  nav+=(--progress-s "$NAV_PROGRESS_S")
+fi
+case ${MPPI_REGEN:-} in
+  ''|0) ;;
+  1) [ -z "$wall" ] || { echo "MPPI_REGEN=1 does not take CLEANER=1 (transport robots only)"; exit 2; }
+     nav+=(--mppi-regen) ;;
+  *) echo "bad MPPI_REGEN: use 1 or 0 (or unset)"; exit 2 ;;
+esac
 mkdir -p logs || exit 1
 # 동시에 두 번 시작하지 않게 잠근다(pid 파일이 써질 때까지 쥔다)
 exec 9> logs/start.lock || exit 1
@@ -254,6 +314,9 @@ flock -n 9 || { echo "another start.sh is running; try again"; exit 1; }
 if [ -s logs/launch.pid ] && pgrep -g "$(cat logs/launch.pid)" > /dev/null; then
   echo "already running (group $(cat logs/launch.pid)); run stop.sh first"; exit 1
 fi
+# 다른 폴더의 묶음이 라이다를 쓰고 있으면 띄우지 않는다(둘 다 라이다 오류로 내려간다). 동작 없음은 라이다를 안 쓴다
+lidar_free() { [ -n "$nomo" ] || ./lidar_free.sh || { echo "not started"; return 1; }; }
+lidar_free || exit 1
 # 속도 사본을 먼저 만든다(틀린 속도면 아무것도 띄우지 않는다). 동작 없음은 Nav2가 없어 건너뛴다
 # make_params.py가 값을 거절하면(2) 그대로 2로 끝낸다(LOCAL_INFLATION 범위 등). 그 밖의 실패는 1
 if [ -z "$nomo" ]; then
@@ -294,6 +357,32 @@ for need in $leanpkg; do
   [ -n "$found" ] || { echo "${need%%:*}=1 needs $pkg built on this robot (cd ~/nav2fleet_ws &&" \
     "colcon build --packages-select $pkg); not started"; exit 1; }
 done
+# IMU는 녹화만 하므로 없어도 판을 막지 않는다: 까닭을 찍고 IMU 없이 띄운다
+if [ -n "$imu" ]; then
+  why="pinky_imu_bno055 is not installed on this robot"
+  for p in "${prefixes[@]}"; do [ -x "$p/lib/pinky_imu_bno055/main_node" ] && why=; done
+  if [ -z "$why" ] && read -r word rest_of < logs/imu_check.txt 2>/dev/null && [ "$word" = no ]; then
+    why="imu_check.sh said: $rest_of"
+  fi
+  [ -z "$why" ] || { echo "imu rec off on this robot: $why"; imu=; }
+fi
+# EKF는 robot_localization과 고친 IMU 노드가 있어야 한다. 제조사 원본 노드는 각속도를 도/s로 내므로 받지 않는다
+if [ -n "$ekf" ]; then
+  rl= imu_bin=
+  for p in "${prefixes[@]}"; do
+    [ -x "$p/lib/robot_localization/ekf_node" ] && rl=1
+    [ -z "$imu_bin" ] && [ -x "$p/lib/pinky_imu_bno055/main_node" ] && imu_bin=$p/lib/pinky_imu_bno055/main_node
+  done
+  [ -n "$rl" ] || { echo "EKF=1 needs robot_localization on this robot (sudo apt install ros-jazzy-robot-localization); not started"; exit 1; }
+  grep -qa "without software reset" "$imu_bin" 2>/dev/null ||
+    { echo "EKF=1 needs the patched pinky_imu_bno055 (rad/s); found: ${imu_bin:-none}; not started"; exit 1; }
+fi
+# 비전 연결은 검출 메시지 형식이 깔려 있어야 한다(없으면 pode_fsm이 뜨다 죽는다)
+if [ "${VISION_LINK:-}" = 1 ]; then
+  found=
+  for p in "${prefixes[@]}"; do [ -d "$p/share/vision_msgs" ] && found=1; done
+  [ -n "$found" ] || { echo "VISION_LINK=1 needs ros-jazzy-vision-msgs on this robot; not started"; exit 1; }
+fi
 # 내린 바로 뒤에 다시 띄우면 launch가 Nav2 컨테이너를 못 찾아 노드가 하나도 안 실리는 일이 있다
 # (12-15 pode2: 쉼 0 s 8번 중 4번, 40 s 쉼 6번 모두 뜸. results/2026-12-15/perf_step3/raw/ds_start_rest.csv).
 # stop.sh가 실제로 내렸을 때 남긴 시각(logs/stopped_at)에서 START_REST_S(기본 40 s, 0이면 안 기다림)가 지나지 않았으면 남은 만큼 기다린다.
@@ -313,13 +402,14 @@ if [ "$rest" -gt 0 ] && [[ $st =~ ^[0-9]+$ ]]; then
     done
   fi
 fi
+lidar_free || exit 1  # 기다리는 사이에 다른 묶음이 떴을 수 있다
 log=logs/launch_$(date +%H%M%S).log
 rm -f logs/launch.pid
 # launch에는 잠금 fd를 넘기지 않는다
 setsid bash -c 'echo $$ > logs/launch.pid
   if [ -n "$7" ]; then
     exec ros2 launch pode_fsm pode_fsm.launch.py namespace:="$1" no_motion:=true \
-      initial_x:="$2" initial_y:="$3" initial_yaw:="$4" estop_required:="${18:-false}"
+      initial_x:="$2" initial_y:="$3" initial_yaw:="$4" estop_required:="${19:-false}"
   fi
   extra=(); [ -z "$5" ] || extra=(peer_obstacles:=true peer_robots:="$5")
   [ -z "$6" ] || extra+=(dock_aside:=true)
@@ -333,10 +423,11 @@ setsid bash -c 'echo $$ > logs/launch.pid
   [ -z "${15}" ] || extra+=(bringup_joint_states:="${15}")
   extra+=(${16})
   [ -z "${17}" ] || extra+=(rpp_center:=true)
-  [ -z "${18}" ] || extra+=(estop_required:="${18}")
+  [ -z "${18}" ] || extra+=(imu_rec:=true)
+  [ -z "${19}" ] || extra+=(estop_required:="${19}")
   exec ros2 launch ./real_pode.launch.py \
   namespace:="$1" initial_x:="$2" initial_y:="$3" initial_yaw:="$4" "${extra[@]}"' \
-  _ "$1" "$2" "$3" "$4" "$peers" "$dock" "$nomo" "$keep" "$wall" "$mppi" "$loc" "$goal" "$aisle" "$nojsp" "$nojs" "$lean" "$center" "$estop" \
+  _ "$1" "$2" "$3" "$4" "$peers" "$dock" "$nomo" "$keep" "$wall" "$mppi" "$loc" "$goal" "$aisle" "$nojsp" "$nojs" "$lean" "$center" "$imu" "$estop" \
   > "$log" 2>&1 < /dev/null 9>&- &
 child=$!
 for _ in $(seq 50); do [ -s logs/launch.pid ] && break; sleep 0.1; done
@@ -360,8 +451,14 @@ else
   [ -z "$goal" ] || echo "nav ctl $navctl: Nav2 goals start with $goal (FollowPathGoal stays selectable)"
   [ -z "$aisle" ] || echo "aisle first on: global obstacle layer off until the robot is stuck (pode_aisle_first)"
   [ -z "$center" ] || echo "rpp center on: fixed paths keep to the middle of narrow corridors (pode_rpp_center)"
+  [ -z "$imu" ] || echo "imu rec on: pinky_imu_bno055 publishes imu_raw (recording only)"
   [ -z "$nojsp" ] || echo "no joint_state_publisher: bringup without it (wheel and caster frames are not published)"
   [ -z "$nojs" ] || echo "bringup joint_states moved to an unused name (no empty tf)"
   [ -z "$lean" ] || echo "cpu lean on:$lean"
+  [ -z "${AMCL_ALPHA:-}" ] || echo "amcl alpha1 ~ 4: $AMCL_ALPHA"
+  [ "${AMCL_REFRESH:-}" != 1 ] || echo "amcl refresh on: pode_fsm calls request_nomotion_update every 2 s while standing"
+  [ -z "${NAV_PROGRESS_S:-}" ] || echo "nav progress check: $NAV_PROGRESS_S s, turning in place counts as progress"
+  [ "${MPPI_REGEN:-}" != 1 ] || echo "mppi regenerate_noises on: new noise every control cycle"
+  [ -z "$ekf" ] || echo "ekf on: odom comes from the wheels + gyro EKF (wheel odometry is on odom_wheel)"
   [ "$navctl" != tb ] || echo "nav ctl tb: FollowPathMPPI_G_settle_A3_e_f_g is loaded too; switch back with the controller selector topic"
 fi

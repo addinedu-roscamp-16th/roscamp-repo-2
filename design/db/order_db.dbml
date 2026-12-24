@@ -5,7 +5,7 @@
 Project ifp_order_db {
   database_type: 'PostgreSQL'
   Note: '''
-  주문 관리 DB v1.4 · 2026-12-17 (v1.1 · 2026-11-20: 통신 규칙 검토 3장 #18 · #20 · #21 · #22 · #25 · #34 · #37 반영. v1.2: 이력 사유 OPERATOR_ABORT · 원장 SHIP (운반 건, 상품) 고유 제약(로드맵 #4 · #6), 알림 COMMAND_UNCONFIRMED · request_id 설명(로드맵 #5), 표 run_state(로드맵 #9). v1.3 · 2026-12-15: 표 stock_count_history 추가(실사 저장 이력, 7회차 C-13), 마감 실사의 book_qty를 저장 때 트리거가 찍음, 마감 전이는 앱이 7001 배타를 먼저 잡고 트리거는 보유 확인, 뷰 v_reassign_wait, admin_action CLOSE_COUNTING · ALERT_RESOLVE. v1.4 · 2026-12-17: 이력 사유 ESTOP, admin_action.account_id NULL 허용(비상정지 기록 줄만, 7회차 ES-04))
+  주문 관리 DB v1.5 · 2026-12-21 (v1.1 · 2026-11-20: 통신 규칙 검토 3장 #18 · #20 · #21 · #22 · #25 · #34 · #37 반영. v1.2: 이력 사유 OPERATOR_ABORT · 원장 SHIP (운반 건, 상품) 고유 제약(로드맵 #4 · #6), 알림 COMMAND_UNCONFIRMED · request_id 설명(로드맵 #5), 표 run_state(로드맵 #9). v1.3 · 2026-12-15: 표 stock_count_history 추가(실사 저장 이력, 7회차 C-13), 마감 실사의 book_qty를 저장 때 트리거가 찍음, 마감 전이는 앱이 7001 배타를 먼저 잡고 트리거는 보유 확인, 뷰 v_reassign_wait, admin_action CLOSE_COUNTING · ALERT_RESOLVE. v1.4 · 2026-12-17: 이력 사유 ESTOP, admin_action.account_id NULL 허용(비상정지 기록 줄만, 7회차 ES-04). v1.5 · 2026-12-21: product.handling 추가(PICK · STAND_LOAD, RL 상품), 뷰 v_rl_trip · v_rl_trip_held · v_order_rl_wait, v_in_flight · 재확인 함수에 RL 반영)
   원본 설계: docs/superpowers/specs/2026-11-18-order-db-design.md
   적용 순서: order_db.sql → order_db_extra.sql
   '''
@@ -27,6 +27,7 @@ Table product {
   name text [not null, note: '화면 표시 이름 (검색 대상)']
   stock_qty integer [not null, default: 0, note: '지금 재고, 창고 기준. CHECK >= 0. stock_ledger 트리거로만 바뀜']
   low_stock_threshold integer [not null, default: 0, note: '재고 부족 알림 기준 (OMS-09). CHECK >= 0']
+  handling text [not null, default: 'PICK', note: 'PICK = Phody 담기 · STAND_LOAD = 출고 팔이 세워 RL 바구니에 실음(RL 상품). CHECK']
   updated_at timestamptz [not null]
   Note: '상품 · 현재 재고 (OMS-02 · 03 · 06 · 08 · 09, SCR-02 · 18)'
 }

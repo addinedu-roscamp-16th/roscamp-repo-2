@@ -33,20 +33,42 @@ export function createLive({ view, accountId }) {
   const filter = makeSeqFilter();
   let ws = null, attempt = 0, timer = null, closed = false;
 
-  const emitState = (s) => stateHandlers.forEach(h => h(s));
-  const emitMsg = (m) => { if (filter.accept(m)) msgHandlers.forEach(h => h(m)); };
+  const admin = view === "admin";
+  let connectionId = 0, revision = 0, mode = null;
+  const emitState = (s) => stateHandlers.forEach(h => admin ? h(s, { connectionId }) : h(s));
+  function emitMsg(m, channel = "ws") {
+    if (admin && channel === "rest") {
+      msgHandlers.forEach(h => h(m, { channel, connectionId }));
+      return;
+    }
+    if (!filter.accept(m)) return;
+    if (admin && m.type === "snapshot") {
+      revision++;
+      mode = m.data.work_state?.system_mode;
+    } else if (admin && m.type === "work_state") {
+      revision++;
+      // 마감·전환·비상정지를 포함한 작업 상태가 먼저 갱신되면 이전 REST 답은 낡았다.
+      mode = m.data.system_mode || mode;
+    }
+    msgHandlers.forEach(h => admin ? h(m, { channel, connectionId }) : h(m));
+  }
 
   function connect() {
     if (closed) return;
-    ws = new WebSocket(wsUrl(location, view, accountId));
-    ws.onopen = () => { attempt = 0; emitState("open"); };
+    connectionId++;
+    mode = null;
+    const socket = ws = new WebSocket(wsUrl(location, view, accountId));
+    const active = () => !closed && socket === ws;
+    ws.onopen = () => { if (!active()) return; attempt = 0; emitState("open"); };
     ws.onmessage = (ev) => {
+      if (!active()) return;
       let m;
       try { m = JSON.parse(ev.data); } catch { return; }
       emitMsg(m);
     };
     ws.onclose = (ev) => {
-      if (closed) return;
+      if (!active()) return;
+      ws = null;
       if (ev.code === 4404) { emitState("unknown-account"); return; }
       emitState("reconnecting");
       timer = setTimeout(connect, backoffMs(attempt++));
@@ -154,9 +176,10 @@ export function createLive({ view, accountId }) {
       }
     },
     // 스냅샷 한 번 읽기(메시지로 내지 않음). 관리자 화면의 역할 읽기가 씀: 답의 role
-    async getSnapshot() {
+    async getSnapshot({ timeoutMs } = {}) {
       try {
-        const res = await fetch(apiUrl(snapshotPath(view, accountId)));
+        const url = apiUrl(snapshotPath(view, accountId));
+        const res = await (timeoutMs == null ? fetch(url) : fetchLimited(url, timeoutMs));
         return { status: res.status, body: await readJson(res) };
       } catch {
         return { status: 0, body: null };
@@ -215,10 +238,14 @@ export function createLive({ view, accountId }) {
       }
     },
     async reloadSnapshot() {
+      const id = connectionId, start = revision, systemMode = mode;
+      if (admin && (!ws || !mode || closed)) return;
       try {
         const res = await fetch(apiUrl(reloadPath(view, accountId)));
         const data = await readJson(res);
-        if (res.ok && data) emitMsg({ type: "snapshot", ts: new Date().toISOString(), data });  // GET 본문은 봉투 없이 data 그대로
+        if (admin && (closed || !ws || id !== connectionId || start !== revision ||
+            systemMode !== mode || data?.work_state?.system_mode !== mode)) return;
+        if (res.ok && data) emitMsg({ type: "snapshot", ts: new Date().toISOString(), data }, "rest");  // GET 본문은 봉투 없이 data 그대로
       } catch { /* 망 오류면 다음 WS 재연결의 스냅샷에 맡김 */ }
     },
     close() {

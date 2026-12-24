@@ -71,6 +71,15 @@ class CheckClearCmd:
     radius_m: float
 
 
+# ---- 합류 감속: 지금 이동 주문의 속도 상한. 0이면 푼다. 주문이 끝나면 저절로 풀린다 ----
+# 로봇 인터페이스에는 아직 없다. 머리 없는 세계만 따른다
+@dataclass(frozen=True)
+class PaceCmd:
+    robot: str
+    goal_id: int
+    speed_mps: float
+
+
 # ---- 막힘 지점 확인 답, 장애물 종류, 로봇단 교착 처리 단계 상수 ----
 CLEAR = "clear"
 BLOCKED_AT = "blocked"

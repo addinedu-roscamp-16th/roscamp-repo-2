@@ -302,3 +302,42 @@ def test_test_orders_use_t_prefix_and_never_collide(conn, seeded):
     assert t2.order_id == f"T-{today}-0002"
     nxt = place_order(conn, _req(seeded, [("mentos", 1)]), "key-o2")
     assert nxt.order_id == f"O-{today}-0002"
+
+
+# ---- RL 상품: 1개씩 일반 운반 건 뒤에 ----
+def test_split_rl_after_general():
+    plans = split_trips([OrderLine(9, 3), OrderLine(1, 2)], 4, frozenset({9}))
+    assert [(p.seq, p.items) for p in plans] == [
+        (1, (OrderLine(1, 2),)), (2, (OrderLine(9, 1),)),
+        (3, (OrderLine(9, 1),)), (4, (OrderLine(9, 1),))]
+
+
+def test_split_rl_only():
+    assert [p.items for p in split_trips([OrderLine(9, 2)], 4, frozenset({9}))] == [
+        (OrderLine(9, 1),), (OrderLine(9, 1),)]
+
+
+def _stock_box_blue(conn, seeded, qty):
+    pid = seeded["products"]["box_blue"]
+    conn.execute("INSERT INTO stock_ledger (product_id, entry_type, change_qty, reason) "
+                 "VALUES (%s, 'INBOUND', %s, 'REGULAR')", (pid, qty))
+    return pid
+
+
+def test_place_rl_order_makes_trips(conn, seeded):
+    pid = _stock_box_blue(conn, seeded, 3)
+    res = place_order(conn, _req(seeded, [("mentos", 2), ("box_blue", 3)]), "rl-1")
+    assert isinstance(res, PlaceOk)
+    oid = res.order_id
+    assert res.trip_ids == tuple(f"{oid}-{n}" for n in (1, 2, 3, 4))
+    assert conn.execute("SELECT trip_id, product_id, qty_ordered FROM trip_item "
+                        "ORDER BY trip_id").fetchall() == [
+        (f"{oid}-1", seeded["products"]["mentos"], 2),
+        (f"{oid}-2", pid, 1), (f"{oid}-3", pid, 1), (f"{oid}-4", pid, 1)]
+
+
+def test_place_mixed_rl_over_max_items_still_rejected(conn, seeded):
+    _stock_box_blue(conn, seeded, 3)
+    res = place_order(conn, _req(seeded, [("mentos", 6), ("box_blue", 3)]), "rl-2")
+    assert (res.status, res.code) == (422, "OVER_MAX_ITEMS")
+    assert _count(conn, "orders") == 0

@@ -198,7 +198,7 @@ def test_corner_radius_is_off_by_default_and_keeps_todays_legs(v7_gap4):
 
 # ---- 원호를 끈 기본 계획은 원호를 넣기 전(a3b81e005) 계획과 정확히 같다 ----
 # 기준 파일은 a3b81e005 트리의 make_plan(load_fleet_map(layout))을 아래 _plan_json으로 적은 것.
-# 경로 좌표, 계획 파라미터(새 키 edge_corner_radius_m만 뺌), 격자(배열은 sha256), 칸 나눔까지 담는다
+# 경로 좌표, 계획 파라미터(새 키 edge_corner_radius_m · edge_end_in_m만 뺌), 격자(배열은 sha256), 칸 나눔까지 담는다
 # 팀 dev 동기화 뒤 v7 P-1은 마커 값 (0.12, 0.103)이라 v7 home만 그 값으로 고쳤다(release/demo-1214b). 나머지는 a3b81e005 그대로다
 BEFORE_ARC = Path(__file__).resolve().parent / "data" / "coverage_plan_before_corner_arc.json"
 
@@ -224,7 +224,7 @@ def _plain(v):
 
 
 def _plan_json(plan):
-    params = {k: v for k, v in asdict(plan.params).items() if k != "edge_corner_radius_m"}
+    params = {k: v for k, v in asdict(plan.params).items() if k not in ("edge_corner_radius_m", "edge_end_in_m")}
     out = {"home": plan.home, "start": plan.start, "lines": plan.lines, "transits": plan.transits,
            "edges": plan.edges, "edge_transits": plan.edge_transits, "edge_dropped": plan.edge_dropped,
            "params": params, "grid": dict(sorted(vars(plan.grid).items())), "cells": plan.cells,

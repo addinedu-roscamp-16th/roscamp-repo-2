@@ -10,6 +10,7 @@ from dataclasses import replace
 import pytest
 
 from fleet_core.common.params import load_params
+from fleet_core.traffic.zone.clean_avoid import LethalMap
 from fleet_core.traffic.zone.clean_remember import Kept
 from fleet_core.traffic.zone.cleaning import DETOUR, LINE, LINES, Detour, Leg
 from test_zone_clean_avoid import _box, _feed, _retry_ready
@@ -20,6 +21,10 @@ CODE = "CLEAN_AVOID_REMEMBER"
 
 def _world(on=True, starts=None, **over):
     return World(starts, params=replace(load_params(), clean_avoid=True, clean_avoid_remember=on, **over))
+
+
+def _reach(w):
+    return w.params.footprint_radius_m + w.params.clean_avoid_margin_m
 
 
 def _details(w, code=CODE):
@@ -174,7 +179,8 @@ def test_the_remembered_ends_are_clear_of_the_object():
 # ---- 자르기 ----
 def _split(w, k, kept, seg=None):
     w.job.avoid_kept = {k: [Kept(*g, ((0.0, 0.0),)) for g in kept]}
-    return w.t._kept_split(w.job, seg or w.t._clean_plan.lines[k])
+    _feed(w, [], walls=False)  # 빈 비용 지도: 구간 끝을 더 물리지 않는다
+    return w.t._kept_split(w.t._robots[CLEANER_NAME], w.job, seg or w.t._clean_plan.lines[k])
 
 
 def test_a_line_is_split_around_the_remembered_parts():
@@ -239,7 +245,7 @@ def test_the_next_lap_stops_short_of_the_part_and_goes_on_beyond_it():
 def test_the_part_is_crossed_by_a_goal_even_without_a_costmap():
     w = _world(clean_nav2_avoid=True)
     k, a, b, _ = w.to_line()
-    kept = Kept(0.1, 0.45, (w.at(a, b, 0.30),))
+    kept = Kept(0.2, 0.40, (w.at(a, b, 0.30),))
     w.job.avoid_kept = {k: [kept]}
     w.now += w.params.clean_avoid_map_age_s + 1.0  # 비용 지도가 낡았다
     _next_lap(w, None, k)
@@ -249,7 +255,9 @@ def test_the_part_is_crossed_by_a_goal_even_without_a_costmap():
     w.finish(first.goal_id)
     w.step()
     nav = w.moves("nav_goal")[-1]
-    assert w.job.leg.kind == DETOUR and math.dist(a, (nav.x, nav.y)) == pytest.approx(kept.s1)
+    # 지도가 없으면 구간 끝에서 몸 반지름 + 여유만큼 더 물러난다
+    assert math.dist(a, (first.x, first.y)) == pytest.approx(kept.s0 - _reach(w), abs=1e-6)
+    assert w.job.leg.kind == DETOUR and math.dist(a, (nav.x, nav.y)) == pytest.approx(kept.s1 + _reach(w))
 
 
 def test_a_line_wholly_inside_is_left_out():
@@ -257,7 +265,7 @@ def test_a_line_wholly_inside_is_left_out():
     k, a, b, rect = _blocked_again(w)
     w.job.avoid_kept = {k: [Kept(0.0, math.dist(a, b), (w.at(a, b, 0.30),))]}
     other = next(i for i in range(14) if i != k)
-    _next_lap(w, [rect], k, other)
+    _next_lap(w, [], k, other)
     assert w.job.leg.line == other and k not in w.job.queue
 
 
@@ -304,6 +312,157 @@ def test_a_skipped_rest_of_a_gap_line_keeps_its_own_interval():
     job.done, job.skipped, job.gaps = [front], [rest], []
     w.t._clean_carry_lap(m, job, w.now)
     assert job.segs[14:] == [back]
+
+
+# ---- 잘린 줄의 끝 · 시작은 물체에서 몸 반지름 + 여유 밖이다 ----
+# 12-16 실물 na6 줄 8: 관제가 받은 비용 지도에서 물체 둘레 칸만 뽑은 것(첫 칸 번호, 칸 수).
+# SEEN 1바퀴째 멈춘 때, EAST 다시 시도가 막힌 때(동쪽 면만), LATER 2바퀴째 goal을 보낸 때(바닥 칸에는 동쪽 면만)
+SEEN = [(13554, 1), (13557, 1), (13561, 1), (13782, 1), (13784, 1), (13788, 1), (14010, 1), (14012, 1), (14014, 1),
+        (14016, 2), (14238, 1), (14240, 1), (14242, 1), (14244, 1), (14466, 1), (14468, 1), (14470, 1), (14472, 1),
+        (14694, 1), (14696, 2), (14699, 2), (14921, 2), (14924, 1), (14926, 3), (15150, 1), (15152, 1), (15154, 3),
+        (15377, 1), (15380, 1), (15382, 3), (15605, 1), (15608, 1), (15610, 3), (15838, 2), (16066, 1)]
+EAST = [(14016, 2), (14244, 2), (14472, 2), (14700, 1), (14928, 1), (15156, 1), (15384, 1), (15612, 1), (15840, 1),
+        (16069, 1)]
+LATER = [(13783, 3), (13787, 4), (14011, 3), (14015, 3), (14238, 4), (14243, 3), (14466, 4), (14471, 3), (14696, 2),
+         (14699, 3), (14927, 3), (15156, 2), (15384, 2), (15612, 1), (15840, 1), (16068, 1)]
+
+
+def _real(runs, at=0.0):
+    return LethalMap.from_runs(0.01, -0.15, -0.15, 228, 128, runs, at)
+
+
+def _clear(w, q, cells):
+    return min(math.dist(q, c) for c in cells) > _reach(w)
+
+
+def _cells(*maps):
+    return [lm.centre(i) for lm in maps for i in lm.cells]
+
+
+def test_na6_line_8_goes_on_clear_of_the_face_seen_only_in_the_first_lap():
+    w = _world(clean_nav2_avoid=True)
+    w.to_line(8)
+    m, job = w.t._robots[CLEANER_NAME], w.job
+    w.t.on_costmap(CLEANER_NAME, _real(SEEN, w.now))
+    w.step()
+    nav = w.moves("nav_goal")[-1]
+    assert nav.x == pytest.approx(0.735, abs=0.01)  # 1바퀴 돌아가기가 고른 자리
+    # 바퀴 끝 다시 시도: 물체 동쪽에서 막혔고 지도에는 동쪽 면만 있다
+    _idle(w)
+    idx, gap = len(job.segs), ((1.025, 0.5375), (0.80, 0.5375))
+    job.segs.append(gap)
+    job.avoid_retry[idx] = (8, *gap)
+    w.pos[CLEANER_NAME] = (1.0641, 0.5479)
+    w.report()
+    w.t.on_costmap(CLEANER_NAME, _real(EAST, w.now))
+    w.t._avoid_give_up(m, job, idx, "lethal ahead", (0.945, 0.555))
+    assert job.avoid_kept[8]
+    w.t.on_costmap(CLEANER_NAME, _real(LATER, w.now))
+    _next_lap(w, None, 8)
+    first = w.moves("follow_path")[-1]
+    w.pos[CLEANER_NAME] = (first.x, first.y)
+    w.t.on_costmap(CLEANER_NAME, _real(LATER, w.now))
+    w.step()
+    w.finish(first.goal_id)
+    w.t.on_costmap(CLEANER_NAME, _real(LATER, w.now))
+    w.step()
+    nav = w.moves("nav_goal")[-1]
+    assert w.job.leg.kind == DETOUR
+    cells = _cells(_real(SEEN), _real(EAST), _real(LATER))
+    assert _clear(w, (first.x, first.y), cells) and _clear(w, (nav.x, nav.y), cells)
+    assert 0.6625 < nav.x < 0.80 < 1.0 < first.x
+
+
+def test_na6_section_ends_are_clear_of_an_object_on_the_current_map():
+    w = _world()
+    a, b = w.t._clean_plan.lines[8]
+    w.job.avoid_kept = {8: [Kept(a[0] - 1.08, a[0] - 0.80, ((0.89, 0.58),))]}
+    box = _box((0.89, 0.58))
+    _feed(w, [box])
+    (front, rest), (gone,) = w.t._kept_split(w.t._robots[CLEANER_NAME], w.job, (a, b))
+    lm = w.t._avoid_maps[CLEANER_NAME]
+    cells = [c for c in _cells(lm) if box[0] <= c[0] <= box[2] and box[1] <= c[1] <= box[3]]
+    assert _clear(w, front[1], cells) and _clear(w, rest[0], cells) and rest[0][0] < 0.78
+    assert gone == (front[1], rest[0])
+
+
+def test_the_goal_steps_back_when_the_costmap_went_stale_after_the_cut():
+    w = _world(clean_nav2_avoid=True)
+    k, a, b, _ = w.to_line()
+    kept = Kept(0.2, 0.40, (w.at(a, b, 0.30),))
+    w.job.avoid_kept = {k: [kept]}
+    _next_lap(w, [], k)
+    first = w.moves("follow_path")[-1]
+    assert math.dist(a, (first.x, first.y)) == pytest.approx(kept.s0, abs=0.026)
+    w.now += w.params.clean_avoid_map_age_s + 1.0
+    w.pos[CLEANER_NAME] = (first.x, first.y)
+    w.step()
+    w.finish(first.goal_id)
+    w.step()
+    nav = w.moves("nav_goal")[-1]
+    assert math.dist(a, (nav.x, nav.y)) == pytest.approx(kept.s1 + _reach(w))
+
+
+def test_the_goal_without_a_costmap_is_clear_of_the_cells_seen_before():
+    w = _world(clean_nav2_avoid=True)
+    k, a, b, _ = w.to_line()
+    kept = Kept(0.1, 0.25, (w.at(a, b, 0.18),))
+    w.job.avoid_kept = {k: [kept]}
+    _next_lap(w, [], k)
+    first = w.moves("follow_path")[-1]
+    seen = w.at(a, b, kept.s1 + _reach(w) + 0.02)  # 줄을 자른 뒤 본 칸
+    w.job.avoid_seen = {k: {(seen, 0.005)}}
+    w.now += w.params.clean_avoid_map_age_s + 1.0
+    w.pos[CLEANER_NAME] = (first.x, first.y)
+    w.step()
+    w.finish(first.goal_id)
+    w.step()
+    nav = w.moves("nav_goal")[-1]
+    assert math.dist((nav.x, nav.y), seen) > _reach(w)
+    assert math.dist(a, (nav.x, nav.y)) > math.dist(a, seen)
+
+
+@pytest.mark.parametrize("s0, s1", [(0.01, 0.40), (0.40, None)])
+def test_a_section_blocked_up_to_the_end_of_the_line_leaves_no_piece_there(s0, s1):
+    w = _world()
+    k, a, b, _ = w.to_line()
+    span = math.dist(a, b)
+    s1 = s1 or span - 0.01
+    w.job.avoid_kept = {k: [Kept(s0, s1, (w.at(a, b, 0.2),))]}
+    _feed(w, [_box(a), _box(b)], walls=False)
+    parts, _ = w.t._kept_split(w.t._robots[CLEANER_NAME], w.job, (a, b))
+    assert len(parts) == 1 and (parts[0][0] != a if s0 < 0.1 else parts[0][1] != b)
+
+
+def test_a_transport_beside_the_section_does_not_widen_the_cut():
+    w = _world(starts={CLEANER_NAME: "P-1", "pode1": "P-3"})
+    k, a, b, _ = w.to_line()
+    w.job.avoid_kept = {k: [Kept(0.2, 0.30, (w.at(a, b, 0.25),))]}
+    w.pos["pode1"] = w.at(a, b, 0.38)
+    w.report("pode1")
+    _feed(w, [_box(w.at(a, b, 0.38))], walls=False)
+    parts, _ = w.t._kept_split(w.t._robots[CLEANER_NAME], w.job, (a, b))
+    assert math.dist(a, parts[1][0]) == pytest.approx(0.30)
+
+
+def test_no_clear_spot_beyond_the_section_leaves_the_rest_without_a_goal():
+    w = _world(clean_nav2_avoid=True)
+    k, a, b, _ = w.to_line()
+    span = math.dist(a, b)
+    w.job.avoid_kept = {k: [Kept(0.2, 0.40, (w.at(a, b, 0.30),))]}
+    _next_lap(w, [], k)
+    first = w.moves("follow_path")[-1]
+    w.pos[CLEANER_NAME] = (first.x, first.y)
+    walls = [_box(w.at(a, b, s / 100)) for s in range(45, int(span * 100) + 8, 4)]
+    _feed(w, walls)
+    w.step()
+    n = len(w.out)
+    w.finish(first.goal_id)
+    _feed(w, walls)
+    w.step()
+    out = w.out[n:]
+    assert "CLEAN_AVOID_GAP" in _codes(out) and any("no free spot beyond" in d for d in _details(w, "CLEAN_AVOID_GAP"))
+    assert not [o for o in out if getattr(o, "target_id", "").startswith("clean_detour")]
 
 
 # ---- 잊기 ----

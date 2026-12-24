@@ -459,14 +459,14 @@ def test_a_start_beside_the_lone_cell_still_counts_from_the_cells_it_reaches():
     assert not shut.any()
 
 
-def test_o_in_shuts_in_nothing_since_the_middle_aisle_leaves_by_a_diagonal_past_it():
-    """가운데 통로 서쪽 출구는 O_IN에서 0.25 m 넘게 떨어져 있다(12-14 O_IN을 (0.41, 0.64)로 옮긴 뒤, 전 0.184 m)."""
+def test_o_in_shuts_in_the_aisles_only_past_a_body_and_margin():
+    """가운데 통로 서쪽 출구는 O_IN (0.46, 0.62)에서 0.20 m 넘게 떨어져 있다."""
     site = load_fleet_map("v7")
     plan = cov.make_plan(site)
     o_in = site.node_pose("O_IN")
-    assert not cov.pocket(plan.grid, plan.grid.free, plan.start, o_in, 0.25).any()
+    assert not cov.pocket(plan.grid, plan.grid.free, plan.start, o_in, 0.20).any()
     # 둘레가 그 출구를 덮으면 두 통로가 다 막다른 쪽이다
-    shut = cov.pocket(plan.grid, plan.grid.free, plan.start, o_in, 0.255)
+    shut = cov.pocket(plan.grid, plan.grid.free, plan.start, o_in, 0.21)
     for p in ((1.1375, 0.5375), (1.4125, 0.2375)):
         i, j = plan.grid.cell(p)
         assert shut[j, i]

@@ -47,6 +47,14 @@ from fleet_core.common.commands import (
 from fleet_manager.goal_tracker import _factor
 
 HELLO, TRIP, ORDER, COMMAND, EVENT = "hello", "trip", "order", "command", "event"
+# 통신 기록(comm_log)에 남기는 서비스 이름. 종류마다 하나 (TT-103)
+COMM_NAMES = {
+    HELLO: "hello",
+    TRIP: "report_trip",
+    ORDER: "report_order",
+    COMMAND: "report_command",
+    EVENT: "report_event",
+}
 MAX_EVENTS = 200  # 보내지 못하고 쌓아 두는 사건 수 상한 (C-09a ⑤)
 _CANCELLED = "CANCELLED"  # 브리지 ReportTrip 철자 (주문판은 CANCELED)
 # 하나도 못 담아 취소된 건의 사유. adapters.trip_status와 같은 규칙(설계 5장).
@@ -104,6 +112,18 @@ class Send:
     kind: str  # HELLO | TRIP | ORDER | COMMAND | EVENT
     payload: object  # HELLO: boot_id(str), TRIP: TripReport, ORDER: ReportOrderCmd,
     #                  COMMAND: CommandReport, EVENT: EventReport
+
+
+def comm_ref(kind: str, payload: object) -> str:
+    """통신 기록 줄의 ref 글. 알 수 없는 종류는 KeyError(빈 글을 조용히 쓰지 않음)."""
+    return {
+        HELLO: lambda p: str(p),
+        # 운반 건의 보고마다 다른 번호(ReportTrip report_epoch · report_n): 다른 보고가 같은 요청의 다시 보냄으로 세어지지 않게
+        TRIP: lambda p: f"{p.trip_id}#{p.epoch}.{p.n}",
+        ORDER: lambda p: p.order_id,
+        COMMAND: lambda p: p.request_id,
+        EVENT: lambda p: p.event_id,
+    }[kind](payload)
 
 
 @dataclass

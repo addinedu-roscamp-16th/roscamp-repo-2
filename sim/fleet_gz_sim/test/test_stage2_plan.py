@@ -99,9 +99,9 @@ def test_corridor_plan_goes_o_in_to_m_e_and_back_by_nav_goal_on_v7():
     assert sp.start_node("corridor") == "O_IN"
     steps = sp.build(V7, "corridor", laps=3)
     assert [s.label for s in steps] == ["nav_goal O_IN>M_E", "nav_goal M_E>O_IN"] * 3
-    # M_E는 yaw도 이어지는 고정 경로도 없어 시작→끝 방향, O_IN은 지점 yaw 92.37도(12-14 O_IN (0.41, 0.64))
-    assert steps[0].target == pytest.approx((1.645, 0.55, math.atan2(-0.09, 1.235)))
-    assert steps[1].target == pytest.approx((0.41, 0.64, math.radians(92.37)))
+    # M_E는 yaw도 이어지는 고정 경로도 없어 시작→끝 방향, O_IN은 지점 yaw 135도
+    assert steps[0].target == pytest.approx((1.645, 0.55, math.atan2(-0.07, 1.185)))
+    assert steps[1].target == pytest.approx((0.46, 0.62, math.radians(135)))
 
 
 def test_corridor_plan_is_refused_on_another_layout():

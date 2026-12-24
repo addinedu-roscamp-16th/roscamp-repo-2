@@ -38,8 +38,8 @@ NODE_CLEAR_M = 0.20
 # 도크 자리는 도킹 마커 표(dock_markers)에서 나온 도킹 끝 자리다(S7-3). 고정 경로 줄은 그대로 둔다
 W_LINE_X = 1.86        # W에서 급행으로 나가는 고정 경로의 남북 줄
 W_IN_X = 1.84          # W로 드는 원호 끝 남북 줄(12-14 1.86에서 서쪽으로 2 cm, 원호 중 동쪽 벽 닿음)
-DOCK_W = (1.887, 0.495)
-DOCK_O = (0.213, 0.887)  # 서쪽 벽 정면 도킹(ID 3)이 끝나는 자리: 벽에서 0.18 + 0.033, 급행 줄(LANE_Y)보다 5 mm 북쪽
+DOCK_W = (1.887, 0.505)
+DOCK_O = (0.22, 0.887)  # 북쪽 벽 측면 도킹(ID 1)이 끝나는 자리: 벽에서 0.093, 마커보다 0.03 서쪽, 급행 줄(LANE_Y)보다 5 mm 북쪽
 PARK_Y = 0.103
 
 
@@ -99,7 +99,7 @@ def test_v7_divider_3_is_gone_and_p3_opens_to_the_east(site):
 
 
 def test_v7_docks_and_parking(site):
-    # W는 측면 도킹이 끝나는 자리(벽에서 0.093 = 카메라~벽 0.06 + 카메라 0.033), O는 정면 도킹이 끝나는 자리다
+    # W는 측면 도킹이 끝나는 자리(벽에서 0.093 = 카메라~벽 0.06 + 카메라 0.033), O도 북쪽 벽 측면 도킹이 끝나는 자리다
     assert site.node_pose("W") == DOCK_W
     assert site.node_pose("O") == DOCK_O
     assert math.degrees(site.nodes["W"].yaw) == pytest.approx(90.0)  # 남쪽에서 들어간다
@@ -166,7 +166,7 @@ def test_v7_standing_nodes_keep_clear_of_other_zones(site):
     for name in ("O_IN", "O_OUT"):
         node = site.nodes[name]
         gap = site.distance_to_zone(node.x, node.y, "OUT_DOCK")
-        assert RELEASE_GAP_M + 0.005 <= gap <= RELEASE_GAP_M + 0.02, (name, gap)
+        assert RELEASE_GAP_M + 0.005 <= gap <= RELEASE_GAP_M + 0.03, (name, gap)
     # 충전 칸과 그 입구, 도크와 그 앞 자리는 짝이다
     pairs = {tuple(sorted((spot, _bay_door(spot)))) for spot in site.parking}
     pairs |= {tuple(sorted((dock, front.node))) for dock, front in site.fronts.items()}
@@ -176,7 +176,10 @@ def test_v7_standing_nodes_keep_clear_of_other_zones(site):
             if tuple(sorted((a, b))) in pairs:
                 continue
             gap = math.dist(site.node_pose(a), site.node_pose(b))
-            assert gap >= NODE_CLEAR_M - 1e-9, (a, b, gap)
+            # 도크 앞 자리와 그 옆 갈림점은 0.189 · 0.190 떨어진다. 선 두 몸(반경 0.085)은 겹치지 않는다
+            near = {a, b} in ({"O_F", "O_OUT"}, {"W_F", "M_E"})
+            least = 2 * 0.085 + 0.015 if near else NODE_CLEAR_M
+            assert gap >= least - 1e-9, (a, b, gap)
 
 
 def _bay_door(spot: str) -> str:
@@ -298,11 +301,12 @@ def test_v7_routes(site):
     o, o_in, o_out = (site.node_pose(n) for n in ("O", "O_IN", "O_OUT"))
     assert o_out[0] < o[0] < o_in[0]
     # O_IN은 OUT_DOCK 놓기 여유 안에서 가장 위, 동쪽 끝 안쪽이다
-    assert o_in[:2] == pytest.approx((0.41, 0.64))  # 12-14 OUT_DOCK을 줄여 옮김(전 (0.49, 0.625))
-    first = into.points[1]
+    assert o_in[:2] == pytest.approx((0.46, 0.62))
+    # 서는 방향은 앞 자리 O_F로 가는 방향이다
+    first = site.edge("O_IN", "O_F").points[1]
     heading = math.degrees(math.atan2(first[1] - o_in[1], first[0] - o_in[0]))
     assert math.degrees(site.nodes["O_IN"].yaw) == pytest.approx(heading, abs=2.0)
-    # O가 벽 쪽이라 서쪽으로는 1.3 cm만 가고 남쪽으로 꺾는다
+    # O가 벽 쪽이라 서쪽으로는 2 cm만 가고 남쪽으로 꺾는다
     assert out.points[1] == pytest.approx((0.20, 0.854)) and out.points[1][0] < o[0], "never back east"
     assert all(b[1] <= a[1] + 1e-9 for a, b in pairwise(out.points[1:])), "then south"
     assert min(x for x, _ in out.points) - BODY_CIRCLE_M >= 0.05, "clear of the west wall"
@@ -512,7 +516,7 @@ def test_v7_outbound_waits_at_the_west_end_of_the_express_too(site):
     gaps = {name: min(point_segment_distance(site.node_pose("O_X"), a, b)
                       for a, b in pairwise(site.edge(*pair).points))
             for name, pair in (("out_in", ("O_IN", "O")), ("out_out", ("O", "O_OUT")))}
-    assert gaps["out_in"] == pytest.approx(0.260, abs=1e-3), gaps  # 12-14 O_X를 0.66으로(전 0.293)
+    assert gaps["out_in"] == pytest.approx(0.2534, abs=1e-3), gaps
     assert gaps["out_out"] > gaps["out_in"] >= 2 * BODY_CIRCLE_M + 0.01, gaps
 
 

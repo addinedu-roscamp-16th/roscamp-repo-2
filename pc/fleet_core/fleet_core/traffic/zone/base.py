@@ -51,7 +51,10 @@ class ZoneBase:
         # 역할: 청소 로봇은 실행부(cleaning.py)가 맡고 운반 흐름에서 빠진다
         self._cleaners, self._clean_plan = clean_jobs(site, robots, cleaners,
                                                       getattr(params, "clean_edge_corner_radius_m",
-                                                              0.0))
+                                                              0.0),
+                                                      getattr(params, "clean_private_goal_m", 0.0),
+                                                      getattr(params, "clean_edge_gap_m", 0.0),
+                                                      getattr(params, "clean_edge_end_in_m", 0.0))
         self.roles = {name: CLEANER if name in self._cleaners else TRANSPORT for name in robots}
         self._homes = frozenset(job.home for job in self._cleaners.values())
         self._work = next(s.id for s in site.stations.values() if s.action == FILL)
@@ -70,6 +73,7 @@ class ZoneBase:
         self._blocked: dict = {}
         self._marks: dict = {}
         self._near: dict = {}
+        self._dock_uses: dict = {}  # 도크 노드 -> 점유 시간 기록(merge_pace.py)
         self.order_fault = ""
         self.clear_reason = ""
         self.clear_moving = False  # 마지막 거절이 base 끝까지 가는 중이라서인지
@@ -175,9 +179,9 @@ class ZoneBase:
     def _plannable(self, m) -> bool:
         return (self._on_node(m) and not self.site.nodes[m.node].via) or self._in_yard(m)
 
-    # ---- 새 goal을 내지 않고 기다리는 로봇: 모드 대기 · 수동 출고 대기 · 비상정지 막음 · 정지 뒤 확인 대기 ----
+    # ---- 새 goal을 내지 않고 기다리는 로봇: 모드 대기 · 켠 뒤 자세 기다림 · 수동 출고 대기 · 비상정지 막음 · 정지 뒤 확인 대기 ----
     def _held(self, m) -> bool:
-        return (m.mode_wait or m.manual_hold or self._estop_hold
+        return (m.waits_start or m.manual_hold or self._estop_hold
                 or (m.estop_stopped and m.basket_check))
 
     # ---- 현재 주행 방식과 우선순위 ----

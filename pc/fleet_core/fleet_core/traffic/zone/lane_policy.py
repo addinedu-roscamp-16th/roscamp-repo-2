@@ -13,6 +13,8 @@ class Want:
     lanes: dict
     since: float
     eta: dict = field(default_factory=dict)
+    share: tuple = ()  # 길을 막은 넓은 곳 줄 앞 띠의 청소 로봇들(clean_share)
+    fixed: tuple = ()  # 청소 로봇이 지나는 중이라 받지 못한 구간들(clean_no_prewait)
 
 
 # ---- 대기 시간과 도착 예상 시간으로 차선 방향 거절 사유 판단 ----

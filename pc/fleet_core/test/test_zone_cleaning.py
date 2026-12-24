@@ -195,8 +195,7 @@ def test_a_goal_not_sent_lets_go_of_its_nodes():
     reach, here, plan = w.params.clean_reach_m, (m.x, m.y), w.t._clean_plan
     assert all(w.t._gap(m, node) <= reach or plan.shut_in(here, w.t.site.node_pose(node), reach)
                for node in left)
-    # 12-14 O_IN을 서쪽으로 옮긴 뒤 첫 줄 둘레에 O_IN이 들지 않는다(전에는 {"O_IN", "E-2"})
-    assert "O_IN" not in held and {"E-2"} <= held - left
+    assert {"O_IN", "E-2"} <= held - left
 
 
 def test_the_cleaner_is_not_placed_in_a_dock_or_lane_zone():

@@ -26,6 +26,12 @@ def _count(conn, close_id, pid, acc, counted, book=None, reason=None):
 
 
 def _confirm(conn, close_id, acc):
+    # 처음 설정 값 상품 box_blue(재고 0)도 실사 대상이다. 이 시험들이 보려는 것이 아니라 차이 없이 세어 둔다
+    conn.execute(
+        "insert into stock_count (close_id, product_id, counted_qty, book_qty, account_id) "
+        "select %s, product_id, stock_qty, stock_qty, %s from product p where kind = 'box_blue' "
+        "and not exists (select 1 from stock_count c where c.close_id = %s and c.product_id = p.product_id)",
+        (close_id, acc, close_id))
     with conn.transaction():
         lock_7001(conn)
         conn.execute("update stock_close set status = 'CONFIRMED', finished_at = now(), finished_by = %s "
@@ -118,7 +124,7 @@ def test_confirm_flow_adjusts_stock(conn, acc):
         conn.execute("select pg_advisory_xact_lock(7001)")
         ledger(conn, p1, "CLOSE_ADJUST", -1, count_id=count_id)
         _confirm(conn, cid, acc)
-    assert conn.execute("select stock_qty from product").fetchone()[0] == 9
+    assert conn.execute("select stock_qty from product where kind = 'cider'").fetchone()[0] == 9
 
 
 def test_test_run_reason_only_for_ops_resume(conn, acc):
@@ -377,3 +383,15 @@ def test_es04_migration_applies_twice_on_old_schema(conn, acc):
         conn.execute("insert into admin_action (account_id, action, result) values (%s, %s, 'LOCAL')", (acc, action))
     assert conn.execute("select is_nullable from information_schema.columns where table_name='admin_action' "
                         "and column_name='account_id'").fetchone()[0] == "YES"
+
+
+def test_recheck_sees_rl_waiting_order(conn, acc):
+    """일반 출고 뒤 RL 운반 건만 접수됨인 주문도 재확인에 든다(7회차 RL 흐름)."""
+    cider = make_product(conn, "cider", 5)
+    rl = conn.execute("select product_id from product where kind = 'box_blue'").fetchone()[0]
+    ledger(conn, rl, "INBOUND", 1, "REGULAR")
+    _, (g, _r) = make_order(conn, acc, [{cider: 1}, {rl: 1}], order_id="R", created_at=_t(1))
+    set_trip_status(conn, g, "SHIPPED")
+    assert _rejects(conn) == []
+    ledger(conn, rl, "OUTBOUND", -1, "LOST")
+    assert _rejects(conn) == ["R"]

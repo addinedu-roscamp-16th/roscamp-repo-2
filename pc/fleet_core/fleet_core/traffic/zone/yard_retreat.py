@@ -93,8 +93,7 @@ class YardRetreat:
                         "nothing marked", m.name)
             return True
         edge = m.route.edges[m.route.done]
-        zone = self.site.zone_at(m.x, m.y)
-        in_lane = edge.a and zone is not None and self.site.zones[zone].kind != SHARED
+        in_lane = self._backs_out(m, edge)
         sent_off = (not in_lane and other.available and other.goal is None
                     and self._in_yard(other)
                     and self._to_parking(other, "INFO", "HALL_YIELD",
