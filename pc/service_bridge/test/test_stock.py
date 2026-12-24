@@ -9,7 +9,15 @@ from service_bridge.core import stock as stock_mod
 from service_bridge.core.intake import place_order
 from service_bridge.core.reports import apply_report
 from service_bridge.core.types import (
-    OrderLine, OrderRequest, OutboundOk, OutboundRequest, PlaceError, PlaceOk, ReportOut)
+    InboundRequest,
+    OrderLine,
+    OrderRequest,
+    OutboundOk,
+    OutboundRequest,
+    PlaceError,
+    PlaceOk,
+    ReportOut,
+)
 from test_reports import D, E, count, rep_for, trip_of
 
 APPLIED = ReportOut(True, "APPLIED")
@@ -712,3 +720,163 @@ def test_read_available(conn, seeded):
     assert stock_mod.read_available(conn, p["mentos"]) == {
         "product_id": p["mentos"], "stock_qty": 20, "available_qty": 18}
     assert stock_mod.read_available(conn, 99999) is None
+
+
+# ---- 재고 입고 inbound (TT-126) ----
+def in_req(seeded, kind="mentos", qty=5, reason="REGULAR", note=None, account="admin"):
+    return InboundRequest(seeded["accounts"][account], seeded["products"][kind], qty, reason, note)
+
+
+def start_close(conn, seeded):
+    with conn.transaction():
+        conn.execute("select pg_advisory_xact_lock(7001)")  # 마감 시작은 7001 배타를 먼저 잡는다 (C-13)
+        conn.execute("insert into stock_close (started_by, close_kind) values (%s, 'MANUAL')",
+                     (seeded["account_id"],))
+
+
+@pytest.mark.parametrize("change", [
+    {"qty": 0}, {"qty": -1}, {"reason": "LOST"}, {"reason": "INPUT_ERROR"},
+    {"reason": "OTHER", "note": None}, {"reason": "OTHER", "note": " "},
+])
+def test_check_inbound_rejects(conn, seeded, change):
+    req = in_req(seeded, **change)
+    error = stock_mod.check_inbound(req)
+    assert (error.status, error.code) == (400, "BAD_REQUEST")
+    res = stock_mod.inbound(conn, req, KEY)
+    assert (res.status, res.code) == (400, "BAD_REQUEST")
+    assert ledger_rows(conn) == []
+
+
+def test_check_inbound_accepts(seeded):
+    assert stock_mod.check_inbound(in_req(seeded, qty=1)) is None
+    assert stock_mod.check_inbound(in_req(seeded, reason="ADDITIONAL")) is None
+    assert stock_mod.check_inbound(in_req(seeded, reason="OTHER", note="반품")) is None
+
+
+def test_inbound_writes_one_ledger_row(conn, seeded):
+    # 재고 20, 끝나지 않은 운반 건 2 → 가용 18. 5개 입고 → 재고 25, 가용 23
+    p = seeded["products"]
+    trip_of(seeded, conn, {"mentos": 2})
+    res = stock_mod.inbound(conn, in_req(seeded, note="  "), KEY)
+    assert isinstance(res, OutboundOk) and res.replayed is False
+    assert (res.stock_qty, res.available_qty) == (25, 23)
+    assert ledger_rows(conn) == [(p["mentos"], 5, 25, "REGULAR", seeded["accounts"]["admin"],
+                                  None, KEY)]
+    row = conn.execute("select ledger_id, entry_type, trip_id from stock_ledger "
+                       "where request_id = %s", (KEY,)).fetchone()
+    assert row == (res.ledger_id, "INBOUND", None)
+    assert stock(conn, p["mentos"]) == 25
+
+
+def test_inbound_strips_note(conn, seeded):
+    res = stock_mod.inbound(conn, in_req(seeded, reason="OTHER", note="  반품 "), KEY)
+    assert isinstance(res, OutboundOk)
+    assert ledger_rows(conn)[0][5] == "반품"
+
+
+def test_inbound_same_key_same_body_replays(conn, seeded):
+    first = stock_mod.inbound(conn, in_req(seeded), KEY)
+    again = stock_mod.inbound(conn, in_req(seeded), KEY)
+    assert isinstance(again, OutboundOk) and again.replayed is True
+    assert (again.ledger_id, again.stock_qty, again.available_qty) == (
+        first.ledger_id, first.stock_qty, first.available_qty)
+    assert len(ledger_rows(conn)) == 1
+    assert stock(conn, seeded["products"]["mentos"]) == 25
+
+
+@pytest.mark.parametrize("change", [
+    {"qty": 6}, {"reason": "ADDITIONAL"}, {"note": "다른 말"}, {"kind": "mygummy"},
+    {"account": "tester"},
+])
+def test_inbound_same_key_other_body_is_409(conn, seeded, change):
+    assert isinstance(stock_mod.inbound(conn, in_req(seeded), KEY), OutboundOk)
+    res = stock_mod.inbound(conn, in_req(seeded, **change), KEY)
+    assert (res.status, res.code) == (409, "IDEMPOTENCY_CONFLICT")
+    assert len(ledger_rows(conn)) == 1
+
+
+def test_inbound_key_of_outbound_is_409(conn, seeded):
+    assert isinstance(stock_mod.outbound(conn, out_req(seeded), KEY), OutboundOk)
+    res = stock_mod.inbound(conn, in_req(seeded), KEY)
+    assert (res.status, res.code) == (409, "IDEMPOTENCY_CONFLICT")
+    assert len(ledger_rows(conn)) == 1
+
+
+def test_inbound_during_close_is_409(conn, seeded):
+    start_close(conn, seeded)
+    res = stock_mod.inbound(conn, in_req(seeded), KEY)
+    assert (res.status, res.code) == (409, "CLOSING")
+    assert ledger_rows(conn) == [] and stock(conn, seeded["products"]["mentos"]) == 20
+
+
+def test_inbound_replays_during_close(conn, seeded):
+    # 이미 된 입고의 다시 보냄은 마감이 열려 있어도 처음 결과
+    first = stock_mod.inbound(conn, in_req(seeded), KEY)
+    start_close(conn, seeded)
+    again = stock_mod.inbound(conn, in_req(seeded), KEY)
+    assert isinstance(again, OutboundOk) and again.replayed is True
+    assert again.ledger_id == first.ledger_id
+
+
+def test_inbound_waits_for_close_start_then_409(pool, seeded, test_db):
+    # 마감 시작이 7001 배타를 쥔 채 커밋 전이면 입고는 기다렸다가 CLOSING
+    from conftest import _dsn
+    side = psycopg.connect(_dsn(test_db), autocommit=False)
+    try:
+        side.execute("SELECT pg_advisory_xact_lock(7001)")
+        side.execute("insert into stock_close (started_by, close_kind) values (%s, 'MANUAL')",
+                     (seeded["account_id"],))
+        out = []
+
+        def go():
+            with pool.connection() as c:
+                out.append(stock_mod.inbound(c, in_req(seeded), KEY))
+        t = threading.Thread(target=go)
+        t.start()
+        time.sleep(0.3)  # lock_timeout(0.5초) 안에 커밋
+        assert t.is_alive()  # 7001에서 기다리는 중
+        side.commit()
+        t.join(5)
+        assert not t.is_alive()
+    finally:
+        side.close()
+    assert len(out) == 1
+    assert (out[0].status, out[0].code) == (409, "CLOSING")
+    with pool.connection() as c:
+        assert ledger_rows(c) == []
+
+
+def test_inbound_same_key_other_product_race_is_409(pool, seeded, test_db):
+    # 다른 상품이라 7003에서는 겹치지 않는다. 같은 키 줄 넣기가 옆 연결 커밋을 기다렸다가 충돌 → 409
+    from conftest import _dsn
+    req = in_req(seeded)
+    side = psycopg.connect(_dsn(test_db), autocommit=False)
+    try:
+        side.execute(
+            "insert into stock_ledger (product_id, entry_type, change_qty, reason, account_id, "
+            "request_id) values (%s, 'INBOUND', 5, 'REGULAR', %s, %s)",
+            (seeded["products"]["mygummy"], req.account_id, KEY))
+        out = []
+
+        def go():
+            with pool.connection() as c:
+                out.append(stock_mod.inbound(c, req, KEY))
+        t = threading.Thread(target=go)
+        t.start()
+        time.sleep(0.3)
+        assert t.is_alive()
+        side.commit()
+        t.join(5)
+        assert not t.is_alive()
+    finally:
+        side.close()
+    assert len(out) == 1
+    assert (out[0].status, out[0].code) == (409, "IDEMPOTENCY_CONFLICT")
+    with pool.connection() as c:
+        assert stock(c, req.product_id) == 20
+
+
+def test_inbound_unknown_product_is_422(conn, seeded):
+    req = InboundRequest(seeded["accounts"]["admin"], 99999, 1, "REGULAR")
+    res = stock_mod.inbound(conn, req, KEY)
+    assert (res.status, res.code) == (422, "UNKNOWN_PRODUCT")

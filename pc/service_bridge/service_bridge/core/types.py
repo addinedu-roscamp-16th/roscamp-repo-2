@@ -122,6 +122,17 @@ class OutboundRequest:
     trip_id: str | None = None    # [보충 불가]에서 온 반출이면 그 운반 건. note 앞에 붙임
 
 
+# ---- 재고 입고 (POST /api/admin/stock/inbound, TT-126) ----
+@dataclass(frozen=True)
+class InboundRequest:
+    account_id: int
+    product_id: int
+    qty: int                      # 넣을 수(1 이상). 원장에는 +qty
+    reason: str                   # REGULAR · ADDITIONAL · OTHER
+    note: str | None = None       # OTHER면 반드시
+
+
+# 입고 답도 같은 꼴을 쓴다
 @dataclass(frozen=True)
 class OutboundOk:
     ledger_id: int
