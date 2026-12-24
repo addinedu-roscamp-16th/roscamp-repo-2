@@ -14,6 +14,58 @@
 </header>
 
 <main>
+  <article class="card wide" id="card-pode">
+    <div class="card-head">
+      <h2>Pode 연결 준비</h2>
+      <span class="muted" id="pode-session"></span>
+    </div>
+    <div class="scroll">
+      <table class="pode-table">
+        <thead><tr><th>Pode</th><th>주소</th><th>Pode HOME(비우면 정규판)</th><th>자리</th><th>bag</th><th>카메라</th></tr></thead>
+        <tbody>
+          <tr data-pode="pode1">
+            <td><label><input type="checkbox" class="pode-use"> Pode1</label></td>
+            <td><input type="text" class="pode-host" placeholder="pinky@192.168.0.0" spellcheck="false" autocomplete="off" aria-label="Pode1 주소"></td>
+            <td><input type="text" class="pode-home" placeholder="정규판" spellcheck="false" autocomplete="off" aria-label="Pode1 HOME"></td>
+            <td><select class="pode-spot" aria-label="Pode1 자리"><option>P-1</option><option selected>P-2</option><option>P-3</option></select></td>
+            <td><input type="checkbox" class="pode-bag" checked aria-label="Pode1 bag 녹화"></td>
+            <td><label><input type="checkbox" class="pode-camera" checked aria-label="Pode1 카메라 송출"> <span class="port muted"></span></label></td>
+          </tr>
+          <tr data-pode="pode2">
+            <td><label><input type="checkbox" class="pode-use"> Pode2</label></td>
+            <td><input type="text" class="pode-host" placeholder="pinky@192.168.0.0" spellcheck="false" autocomplete="off" aria-label="Pode2 주소"></td>
+            <td><input type="text" class="pode-home" placeholder="정규판" spellcheck="false" autocomplete="off" aria-label="Pode2 HOME"></td>
+            <td><select class="pode-spot" aria-label="Pode2 자리"><option selected>P-1</option><option>P-2</option><option>P-3</option></select></td>
+            <td><input type="checkbox" class="pode-bag" checked aria-label="Pode2 bag 녹화"></td>
+            <td><label><input type="checkbox" class="pode-camera" checked aria-label="Pode2 카메라 송출"> <span class="port muted"></span></label></td>
+          </tr>
+          <tr data-pode="pode3">
+            <td><label><input type="checkbox" class="pode-use"> Pode3</label></td>
+            <td><input type="text" class="pode-host" placeholder="pinky@192.168.0.0" spellcheck="false" autocomplete="off" aria-label="Pode3 주소"></td>
+            <td><input type="text" class="pode-home" placeholder="정규판" spellcheck="false" autocomplete="off" aria-label="Pode3 HOME"></td>
+            <td><select class="pode-spot" aria-label="Pode3 자리"><option>P-1</option><option>P-2</option><option selected>P-3</option></select></td>
+            <td><input type="checkbox" class="pode-bag" checked aria-label="Pode3 bag 녹화"></td>
+            <td><label><input type="checkbox" class="pode-camera" checked aria-label="Pode3 카메라 송출"> <span class="port muted"></span></label></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="shared">
+      <label>영상 받을 PC <input id="pode-pc-ip" type="text" size="16" spellcheck="false" autocomplete="off"></label>
+      <label>메모 <input id="pode-memo" type="text" size="12" maxlength="20" spellcheck="false" autocomplete="off"></label>
+      <span class="muted">고정: DOCK_STUB=1 ESTOP_REQUIRED=1 CLEANER=0 MPPI=0</span>
+    </div>
+    <div class="buttons">
+      <button data-action="pode:check">확인</button>
+      <button data-action="pode:start">연결</button>
+      <button data-action="pode:stop">정지</button>
+      <button class="log" data-log="pode">로그</button>
+    </div>
+    <p class="warn stale" id="pode-stale" hidden>연결 스크립트가 멈췄습니다. 상태가 낡았을 수 있습니다. <button data-action="pode:stop">정지</button></p>
+    <ul class="pode-status" id="pode-status"></ul>
+    <p class="note" id="pode-hint" hidden></p>
+  </article>
+
   <section class="cards">
     <article class="card" id="card-db">
       <h2>주문 DB</h2>
@@ -90,6 +142,10 @@
         <button class="log" data-log="fleet">로그</button>
       </div>
       <p class="running" id="fleet-running" hidden></p>
+      <div class="buttons">
+        <button id="video-check" disabled>영상 확인</button>
+        <span id="video-result" class="muted"></span>
+      </div>
     </article>
 
     <article class="card" id="card-ds">
@@ -117,6 +173,17 @@
     </table>
   </section>
 </main>
+<dialog id="consent">
+  <h2>주행 관제 켜기: 확인이 필요합니다</h2>
+  <p id="consent-text"></p>
+  <p class="warn" id="consent-stale" hidden>연결 스크립트가 멈췄습니다. 상태가 낡았을 수 있습니다.</p>
+  <p>아래 문구를 직접 입력하세요: <strong id="consent-phrase"></strong></p>
+  <input id="consent-input" type="text" autocomplete="off" spellcheck="false" aria-label="확인 문구">
+  <div class="buttons">
+    <button id="consent-ok" disabled>켜기</button>
+    <button id="consent-cancel">취소</button>
+  </div>
+</dialog>
 <script src="/static/ops.js"></script>
 </body>
 </html>

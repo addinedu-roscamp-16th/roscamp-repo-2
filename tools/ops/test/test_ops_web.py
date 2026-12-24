@@ -10,6 +10,7 @@ import time
 import ops_web
 import pytest
 from fastapi.testclient import TestClient
+from fleet_launcher_core import Choice
 from ops_core import (
     CENTRAL_NOT_RUNNING,
     REAL_WARNING,
@@ -20,6 +21,8 @@ from ops_core import (
     FleetState,
     Health,
     OpsState,
+    PodeInput,
+    PodeState,
 )
 from ops_web import create_app
 
@@ -46,6 +49,40 @@ class FakeProbe:
         self.net_wait = None        # 설정될 때까지 network_blockers가 기다림
         self.server_up = True
         self.server_calls = []
+        self.pode = PodeState(None, None, False, None, ())
+        self.pode_after = None      # run_action 뒤의 read_pode 값
+        self.rows_before = []
+        self.rows_after = []
+        self.folder = None
+        self.run_ok = True
+        self.video_calls = []
+        self.ip_calls = []
+        self.saved = {"pc_ip": "", "podes": {
+            k: {"host": "", "home": "", "spot": "P-1", "bag": True, "camera": True}
+            for k in ("pode1", "pode2", "pode3")}}
+
+    def read_pode(self):
+        return self.pode
+
+    def current_folder(self):
+        return self.folder
+
+    def pode_rows(self, folder):
+        return [dict(r) for r in (self.rows_after if self.actions else self.rows_before)]
+
+    def pode_saved(self):
+        return self.saved
+
+    def camera_ports(self):
+        return {"pode1": 4000}
+
+    def default_pc_ip(self, ip):
+        self.ip_calls.append(ip)
+        return "192.168.2.20"
+
+    def video_seen(self, robots):
+        self.video_calls.append(robots)
+        return {k: True for k in robots}
 
     def read_state(self, env):
         return self.s
@@ -70,7 +107,9 @@ class FakeProbe:
         self.actions.append(a)
         if self.wait:
             self.wait.wait(5)
-        return True, self.detail
+        if self.pode_after is not None:
+            self.pode = self.pode_after
+        return self.run_ok, self.detail
 
 
 @pytest.fixture
@@ -370,7 +409,7 @@ def test_page_words_no_internal_names(hist):
     html = client(FakeProbe(), hist).get("/").text
     visible = re.sub(r"<[^>]*>", " ", html)      # 화면에 보이는 글만(id · 속성 값은 뺌)
     assert "fleet_launcher.py" in visible        # 실행 명령은 그대로 보임
-    plain = visible.replace("fleet_launcher.py", "")
+    plain = visible.replace("fleet_launcher.py", "").replace("ESTOP_REQUIRED=1", "")   # 환경변수 이름은 그대로
     assert "fleet" not in plain.lower() and "estop" not in plain.lower()
 
 
@@ -384,6 +423,150 @@ def test_page_has_central_and_fleet_controls(hist):
     for log in ("central", "fleet"):
         assert f'data-log="{log}"' in html
     assert 'id="ds-addr"' in html
+
+
+# ---- Pode 연결 준비 ----
+
+PODE_BODY = {"target": "pode", "verb": "start", "server": DS, "pc_ip": "192.168.2.20", "memo": "it",
+             "podes": {"pode1": {"host": "pinky@192.168.2.11", "home": "/home/pinky/ifp_it1218",
+                                 "spot": "P-2", "bag": True, "camera": True},
+                       "pode2": {"host": "pinky@192.168.2.12", "home": "", "spot": "P-1",
+                                 "bag": True, "camera": False}}}
+SESSION = "s20261224-153012_it"
+
+
+def pode_state(**robots):
+    return PodeState(SESSION, "connecting", True, "pode1", tuple(robots.items()))
+
+
+def test_pode_start_accepted_writes_history(hist):
+    p = FakeProbe()
+    p.detail = "시작함"
+    p.pode_after = pode_state(pode1={}, pode2={})
+    c = client(p, hist)
+    r = post(c, PODE_BODY)
+    assert r.status_code == 200 and r.json()["confirm"].startswith("실물 로봇을 띄웁니다: Pode1(시험판")
+    assert p.actions == [] and p.server_calls == [DS]
+    r = post(c, {**PODE_BODY, "confirmed": True})
+    assert r.status_code == 202
+    row = wait_history(hist)[-1]
+    assert (row["target"], row["verb"], row["result"]) == ("pode", "start", "시작함")
+    assert row["session"] == SESSION and row["server"] == DS
+    assert row["podes"]["pode1"]["home"] == "/home/pinky/ifp_it1218"
+    assert row["podes"]["pode2"]["home"] == "정규판"
+    assert p.actions[0].podes[0] == ("pode1", PodeInput("pinky@192.168.2.11", "/home/pinky/ifp_it1218",
+                                                        "P-2", True, True))
+
+
+@pytest.mark.parametrize("verb", ["start", "check"])
+def test_pode_start_server_down_blocked(hist, verb):
+    p = FakeProbe()
+    p.server_up = False
+    r = post(client(p, hist), {**PODE_BODY, "verb": verb, "confirmed": True})
+    assert r.json() == {"blocked": [f"디스커버리 서버 PC({DS})가 응답하지 않습니다"]}
+    assert p.server_calls == [DS] and p.actions == []
+
+
+def test_pode_check_runs_without_question(hist):
+    p = FakeProbe()
+    assert post(client(p, hist), {**PODE_BODY, "verb": "check"}).status_code == 202
+    row = wait_history(hist)[-1]
+    assert row["result"] == "확인됨" and row["session"] is None and p.server_calls == [DS]
+
+
+def test_pode_restart_history_names_robot(hist):
+    p = FakeProbe(state())
+    p.s = OpsState(p.s.db, p.s.bridge, p.s.fleet, DS, True, 1.0, central=p.s.central,
+                   estop_port_busy=False, pode=pode_state(pode2={"STEP": "ssh", "RESULT": "fail"}))
+    p.pode = p.s.pode
+    assert post(client(p, hist), {"target": "pode", "verb": "restart", "robot": "pode2"}).status_code == 202
+    row = wait_history(hist)[-1]
+    assert (row["verb"], row["robot"], row["session"]) == ("restart", "pode2", SESSION)
+    assert p.server_calls == []
+
+
+def test_pode_stop_history_has_bag(hist, tmp_path):
+    p = FakeProbe()
+    p.pode = pode_state(pode1={})
+    p.pode_after = PodeState(None, None, False, None, ())   # 정지에 성공하면 current가 없어짐
+    p.s = OpsState(p.s.db, p.s.bridge, p.s.fleet, DS, True, 1.0, central=p.s.central,
+                   estop_port_busy=False, pode=p.pode)
+    p.folder = tmp_path
+    p.rows_before = [{"pode": "pode1", "STEP": "camera", "RESULT": "ok"}]
+    p.rows_after = [{"pode": "pode1", "STEP": "stop", "RESULT": "ok", "BAG_PATH": "/home/pinky/bags/s",
+                     "BAG_SIZE": "85M"}]
+    c = client(p, hist)
+    r = post(c, {"target": "pode", "verb": "stop", "confirmed": True})
+    assert r.status_code == 202
+    row = wait_history(hist)[-1]
+    assert (row["verb"], row["result"], row["session"]) == ("stop", "정지됨", SESSION)
+    assert row["podes"]["pode1"] == {"step": "준비됨", "bag_path": "/home/pinky/bags/s", "bag_size": "85M"}
+
+
+def test_logs_pode(hist):
+    r = client(FakeProbe(), hist).get("/api/logs/pode")
+    assert r.status_code == 200 and r.json() == {"text": "pode 로그"}
+
+
+def test_state_has_pode(hist):
+    p = FakeProbe()
+    body = client(p, hist).get("/api/state").json()
+    assert body["pode"] == {"session": None, "phase": None, "runner_alive": False, "waiting": None,
+                            "robots": {}}
+    assert body["pode_saved"] == p.saved and body["camera_ports"] == {"pode1": 4000}
+    assert body["pc_ip_default"] is None and p.ip_calls == []
+
+
+def test_state_pc_ip_default_from_saved_or_typed_host(hist):
+    p = FakeProbe()
+    c = client(p, hist)
+    assert c.get("/api/state?host=pinky@192.168.2.13").json()["pc_ip_default"] == "192.168.2.20"
+    p.saved["podes"]["pode2"]["host"] = "pinky@192.168.2.12"
+    assert c.get("/api/state").json()["pc_ip_default"] == "192.168.2.20"
+    assert p.ip_calls == ["192.168.2.13", "192.168.2.12"]
+
+
+def test_api_video(hist):
+    p = FakeProbe()
+    c = client(p, hist)
+    assert c.get("/api/video").json() == {}
+    running = Choice(pode1_mock=False, pode2_mock=True, pode3_mock=False, phody_mock=False,
+                     phony_mock=True, server=DS)
+    p.s = OpsState(p.s.db, p.s.bridge, FleetState("켜짐", (), None, "real", DS, running), DS, True, 1.0,
+                   central=p.s.central, estop_port_busy=False)
+    assert c.get("/api/video").json() == {"pode1": True, "pode3": True}
+    assert p.video_calls == [[], ["pode1", "pode3"]]
+
+
+def test_fleet_start_consent_flow(hist):
+    p = FakeProbe()
+    p.s = OpsState(p.s.db, p.s.bridge, p.s.fleet, DS, True, 1.0, central=p.s.central, estop_port_busy=False,
+                   pode=pode_state(pode1={"STEP": "camera", "RESULT": "ok"},
+                                   pode2={"STEP": "ready", "RESULT": "run"}))
+    body = {**REAL_FLEET, "devices": {**REAL_FLEET["devices"], "pode2": "real"}}
+    c = client(p, hist)
+    r = post(c, body)
+    assert r.status_code == 200 and set(r.json()) == {"consent", "notes"}
+    consent = r.json()["consent"]
+    assert consent["phrase"] == "준비 안 된 Pode 확인" and "Pode2 READY 기다리는 중" in consent["text"]
+    assert post(c, {**body, "consent": "다른 말"}).json()["consent"]["phrase"] == consent["phrase"]
+    assert p.actions == []
+    assert post(c, {**body, "consent": consent["phrase"]}).status_code == 202
+    wait_history(hist)
+    assert p.actions[0].confirmed is True
+
+
+def test_page_has_pode_card(hist):
+    html = client(FakeProbe(), hist).get("/").text
+    visible = " ".join(re.sub(r"<[^>]*>", " ", html).split())
+    assert visible.index("Pode 연결 준비") < visible.index("주행 관제")
+    for word in ("확인", "연결", "정지", "영상 받을 PC", "메모", "DOCK_STUB=1", "ESTOP_REQUIRED=1",
+                 "CLEANER=0", "MPPI=0", "영상 확인"):
+        assert word in visible, word
+    for aid in ("pode:check", "pode:start", "pode:stop"):
+        assert f'data-action="{aid}"' in html
+    assert 'data-log="pode"' in html
+    assert re.search(r'<input[^>]*id="consent-input"[^>]*autocomplete="off"', html)
 
 
 # ---- main ----
