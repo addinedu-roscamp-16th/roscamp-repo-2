@@ -27,6 +27,12 @@ const DEVICE_NAME = Object.fromEntries(DEVICES);
 const VERB = { start: "켜기", stop: "끄기" };
 const PODE_VERB = { start: "연결", check: "확인", restart: "다시 시작", stop: "정지" };
 const PODES = ["pode1", "pode2", "pode3"];
+// 시작 자리 [x, y](m). ops_core.SPOTS와 같은 값. 로봇 앞쪽은 지도 위(+y)
+const SPOTS = {
+  "P-1": [0.12, 0.10], "P-2": [0.38, 0.10], "P-3": [0.64, 0.10],
+};
+// 경기장 지도. 값과 좌표 변환은 관리자 지도(service_bridge web/static/admin/map.js)와 같음
+const MAP = { w: 228, h: 128, res: 0.01, ox: -0.15, oy: -0.15 };
 // 단계 칩(설계 5-3). pode_connect.sh의 STEP 순서
 const STEPS = [
   ["ssh", "SSH"], ["deploy", "배포판"], ["overlap", "겹침"], ["bag", "bag"],
@@ -93,6 +99,38 @@ function podeRow(k) {
   return { use: q("use"), host: q("host"), home: q("home"), spot: q("spot"), bag: q("bag"), camera: q("camera") };
 }
 
+function svg(tag, attrs, text) {
+  const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+// 시작 자리 지도: 자리마다 화살표와 이름, 그 위에 그 자리를 고른 Pode.
+// 체크하지 않은 Pode는 흐리게 보이고 겹침을 따지지 않음(모두 안 했으면 모두 따짐). 서버의 겹침 검사와 같은 대상
+function drawSpotMap() {
+  const rows = PODES.map((k) => [k, podeRow(k)]);
+  const anyUsed = rows.some(([, row]) => row.use.checked);
+  const marks = [];
+  for (const [spot, [x, y]] of Object.entries(SPOTS)) {
+    const px = (x - MAP.ox) / MAP.res;
+    const py = MAP.h - (y - MAP.oy) / MAP.res;
+    const here = rows.filter(([, row]) => row.spot.value === spot);
+    const clash = here.filter(([, row]) => !anyUsed || row.use.checked).length > 1;
+    const g = svg("g", { class: clash ? "spot clash" : "spot" });
+    g.append(svg("path", { d: `M ${px} ${py - 6} L ${px + 5} ${py + 5} L ${px - 5} ${py + 5} Z` }));
+    // 아래는 벽이라 글은 화살표 위로 쌓음
+    let ty = py - 9;
+    for (const [k, row] of [...here].reverse()) {
+      g.append(svg("text", { x: px, y: ty, class: anyUsed && !row.use.checked ? "pode unused" : "pode" }, podeName(k)));
+      ty -= 7.5;
+    }
+    g.append(svg("text", { x: px, y: ty, class: "name" }, spot));
+    marks.push(g);
+  }
+  $("#spot-marks").replaceChildren(...marks);
+}
+
 // 입력 칸: 세션이 있으면 그 세션 값으로 잠그고, 아니면 마지막 저장 값을 처음 값으로
 function syncPodeInputs(s) {
   const p = s.pode;
@@ -127,6 +165,7 @@ function syncPodeInputs(s) {
   if (locked) memo.value = p.session.includes("_") ? p.session.slice(p.session.indexOf("_") + 1) : "";
   ip.disabled = locked;
   memo.disabled = locked;
+  drawSpotMap();
 }
 
 function elapsed(sec) {
@@ -580,6 +619,11 @@ $("#pode-pc-ip").addEventListener("input", (ev) => { ev.target.dataset.touched =
 // 확인 문구는 손으로 치게 함(붙여넣기 · 끌어 놓기 막음)
 for (const type of ["paste", "drop"]) $("#consent-input").addEventListener(type, (ev) => ev.preventDefault());
 
+$("#card-pode").addEventListener("change", (ev) => {
+  if (ev.target.matches(".pode-spot, .pode-use")) drawSpotMap();
+});
+
+drawSpotMap();
 refresh();
 setInterval(refresh, POLL_MS);
 setInterval(renderBusy, 1000);

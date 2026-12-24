@@ -61,6 +61,14 @@ td .sub { font-size: 0.8rem; color: var(--off); }
 .pode-table input[type=text] { font: inherit; padding: 0.2rem 0.3rem; width: 100%; min-width: 11rem; }
 .pode-table input:disabled, .shared input:disabled { background: #f3f4f6; color: var(--off); }
 .pode-table label { white-space: nowrap; }
+.spot-map { margin: 0.6rem 0 0; max-width: 400px; }
+.spot-map svg { display: block; width: 100%; height: auto; }
+.spot-map image { image-rendering: pixelated; }
+.spot path { fill: var(--ext); }
+.spot text { font-size: 7px; text-anchor: middle; fill: #111827; }
+.spot text.name { font-weight: 700; }
+.spot text.unused { fill: var(--off); opacity: 0.6; }
+.spot.clash path, .spot.clash text { fill: var(--bad); }
 .shared { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; align-items: center; margin-top: 0.5rem; font-size: 0.9rem; }
 .shared input { font: inherit; padding: 0.2rem 0.3rem; }
 .stale button { margin-left: 0.5rem; color: #111827; }

@@ -6,6 +6,7 @@ import json
 import re
 import threading
 import time
+from pathlib import Path
 
 import ops_web
 import pytest
@@ -14,6 +15,7 @@ from fleet_launcher_core import Choice
 from ops_core import (
     CENTRAL_NOT_RUNNING,
     REAL_WARNING,
+    SPOTS,
     Action,
     BridgeState,
     CentralState,
@@ -630,3 +632,22 @@ def test_imports_without_pythonpath():
     r = subprocess.run([_sys.executable, "-c", code], env=env, cwd="/",
                        capture_output=True, text=True, timeout=60)
     assert r.returncode == 0, r.stderr
+
+
+# ---- 시작 자리 지도 ----
+
+OPS_STATIC = Path(ops_web.__file__).resolve().parent / "static"
+
+
+def test_spot_map_coordinates_match_core():
+    js = (OPS_STATIC / "ops.js").read_text(encoding="utf-8")
+    block = re.search(r"const SPOTS = \{(.*?)\};", js, re.S).group(1)
+    spots = {name: (float(x), float(y))
+             for name, x, y in re.findall(r'"(P-\d)": \[([\d.]+), ([\d.]+)\]', block)}
+    assert spots == SPOTS
+
+
+def test_arena_image_is_served(hist):
+    original = OPS_STATIC.parents[2] / "pc/service_bridge/service_bridge/web/static/img/arena_v7_a1.png"
+    r = client(FakeProbe(), hist).get("/static/img/arena_v7_a1.png")
+    assert r.status_code == 200 and r.content == original.read_bytes()
