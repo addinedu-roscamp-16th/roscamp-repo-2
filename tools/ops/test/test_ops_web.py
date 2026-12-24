@@ -564,7 +564,7 @@ def test_fleet_start_consent_flow(hist):
     r = post(c, body)
     assert r.status_code == 200 and set(r.json()) == {"consent", "notes"}
     consent = r.json()["consent"]
-    assert consent["phrase"] == "준비 안 된 Pode 확인" and "Pode2 READY 기다리는 중" in consent["text"]
+    assert consent["phrase"] == "준비 안 된 Pode 확인" and "Pode2 준비 신호 기다리는 중" in consent["text"]
     assert post(c, {**body, "consent": "다른 말"}).json()["consent"]["phrase"] == consent["phrase"]
     assert p.actions == []
     assert post(c, {**body, "consent": consent["phrase"]}).status_code == 202

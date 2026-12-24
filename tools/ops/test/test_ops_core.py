@@ -724,7 +724,7 @@ def pact(verb="start", podes=None, confirmed=False, robot=None, server=DS):
 READY = {"STEP": "status", "RESULT": "ok"}
 WAIT = {"STEP": "ready", "RESULT": "run"}
 ESTOP_FAIL = {"STEP": "status", "RESULT": "fail",
-              "MSG": "pode_fsm의 estop_required가 꺼져 있습니다(비상정지를 따르지 않음)"}
+              "MSG": "비상정지를 따르지 않게 설정되어 있습니다"}
 
 
 def pst(robots=(), phase="connecting", session="s20261224-153012", **kw):
@@ -971,7 +971,7 @@ def test_fleet_start_mock_choice_clears_consent():
     s = pst((("pode1", READY), ("pode2", WAIT)))
     assert blockers(fstart("real", real=("pode1",), server=DS), s, ENV, True) == ([], ASK1)
     q = blockers(fstart("real", real=REAL12, server=DS), s, ENV, True)[1]
-    assert q["phrase"] == CONSENT_PHRASE and "Pode2 READY 기다리는 중" in q["text"]
+    assert q["phrase"] == CONSENT_PHRASE and "Pode2 준비 신호 기다리는 중" in q["text"]
 
 
 def test_fleet_start_consent_lists_only_real_podes():
@@ -987,7 +987,7 @@ GUIDE = ("준비 안 된 Pode는 주행 관제가 위치를 받지 못해 바구
 
 
 @pytest.mark.parametrize("state, line", [
-    (WAIT, "Pode2 READY 기다리는 중"),
+    (WAIT, "Pode2 준비 신호 기다리는 중"),
     (ESTOP_FAIL, "Pode2 비상정지 설정 확인에서 멈춤"),
     ({}, "Pode2 아직 시작하지 않음"),
     ({"STEP": "stop", "RESULT": "run"}, "Pode2 정지 중"),
@@ -1073,7 +1073,7 @@ def test_pode_history_rows():
     rec = pode_history_record("stop", "s1", robots, False, "남은 프로세스", "ane", 0.0)
     assert rec["result"] == "정지 실패" and rec["detail"] == "남은 프로세스"
     assert rec["podes"]["pode1"] == {"step": "준비됨", "bag_path": "/h/bags/s1", "bag_size": "85MB"}
-    assert rec["podes"]["pode2"] == {"step": "READY 기다리는 중", "bag_path": "", "bag_size": ""}
+    assert rec["podes"]["pode2"] == {"step": "준비 신호 기다리는 중", "bag_path": "", "bag_size": ""}
     json.loads(json.dumps(rec))
 
 
