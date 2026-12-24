@@ -595,15 +595,18 @@ function alertTargets(a, withProduct) {
 // 제목: 대상 이름(로봇 → 운반 건 → 상품 가운데 처음 것) · 알림 말. 상품 버튼이 없어도 상품 이름은 붙임
 function alertTitle(s, a, products) {
   let name = "";
+  let code = alertCodeText(a.code);
   if (hasValue(a.robot_id)) {
     const r = s.robots.find(x => x.robot_id === a.robot_id);
     name = robotName(a.robot_id, r && r.kind);
+    const kindWord = name.slice(0, name.indexOf(" ") + 1);   // "Pode " · "팔 ": 코드 말 앞머리와 겹치면 뗌
+    if (code.startsWith(kindWord)) code = code.slice(kindWord.length);
   } else if (hasValue(a.trip_id)) {
     name = a.trip_id;
   } else if (hasValue(a.product_id)) {
     name = productName(products.find(x => x.product_id === a.product_id) || { product_id: a.product_id });
   }
-  return name ? `${name} · ${alertCodeText(a.code)}` : alertCodeText(a.code);
+  return name ? `${name} · ${code}` : code;
 }
 
 export function alertItems(s, now = new Date(), products = s.products || [], { withProduct = false } = {}) {
@@ -997,12 +1000,12 @@ export function columns(s) {
   return out;
 }
 
-// 로봇이 맡은 열린 운반 건. 여럿이면 주문 시각이 가장 늦은 것, 같거나 없으면 번호가 큰 것. 없으면 null
+// 로봇이 맡은 열린 운반 건. 여럿이면 주문 시각이 가장 늦은 것, 같거나 한쪽이라도 없으면 번호가 큰 것. 없으면 null
 function openTripOf(s, robotId) {
-  const rank = (t) => [(s.orders[t.order_id] || {}).created_at || "", t.trip_id];
+  const orderedAt = (t) => (s.orders[t.order_id] || {}).created_at;
   const later = (a, b) => {
-    const [at, id] = rank(a), [bt, bid] = rank(b);
-    return at !== bt ? at > bt : id > bid;
+    const at = orderedAt(a), bt = orderedAt(b);
+    return at && bt && at !== bt ? at > bt : a.trip_id > b.trip_id;
   };
   return Object.values(s.trips)
     .filter(t => t.robot_id === robotId && !TERMINAL_TRIP.includes(t.status))

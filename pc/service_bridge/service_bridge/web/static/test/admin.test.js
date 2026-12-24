@@ -2485,6 +2485,14 @@ test("alertItems: 제목 앞 이름은 로봇 → 운반 건 → 상품, 팔은 
   eq(title({ robot_id: null, trip_id: null }, { products: P }), "과즙팡 · 늦은 보고");
   eq(title({ robot_id: null, trip_id: null, product_id: null }), "늦은 보고");
 });
+test("alertItems: 로봇 이름과 겹치는 코드 말 앞머리는 뗌", () => {
+  const item = (patch) => alertItems({ ...initialState(), alerts: [{ ...fa, ...patch }] })[0];
+  eq(item({}).title, "Pode pode1 · 통신 끊김");
+  eq(item({ code: "ROBOT_ISOLATED" }).title, "Pode pode1 · 격리");
+  eq(item({ code: "ARM_ERROR", robot_id: "arm_left" }).title, "팔 arm_left · 고장");
+  eq(item({ code: "ARM_ERROR" }).title, "Pode pode1 · 팔 고장");              // 앞머리가 다르면 그대로
+  eq(item({ code: "COMM_LOST", robot_id: null }).title, "T-1-1 · Pode 통신 끊김"); // 로봇 이름이 없으면 그대로
+});
 test("robotCards: 열린 운반 건만 이어 붙임, 여럿이면 최근, 보고 번호만 있으면 버튼 없음", () => {
   const robot = { robot_id: "pode1", kind: "POD", fsm_state: "IDLE", battery: 80, trip_id: "" };
   const trip = (id, status) => ({ trip_id: id, order_id: "O" + id, robot_id: "pode1", status, items: [] });
@@ -2499,6 +2507,9 @@ test("robotCards: 열린 운반 건만 이어 붙임, 여럿이면 최근, 보�
   eq(at("2026-12-23T12:00:00", "2026-12-23T11:00:00"), "T-2-1");
   eq(at("2026-12-23T12:00:00", "2026-12-23T12:00:00"), "T-3-1");
   eq(robotCards({ ...s, orders: {} })[0].openTripId, "T-3-1");
+  // 한쪽만 시각이 없으면(order_changed로 온 새 주문) 번호로 비교
+  eq(at("2026-12-23T12:00:00", undefined), "T-3-1");
+  eq(at(undefined, "2026-12-23T12:00:00"), "T-3-1");
   const reportedOnly = robotCards({ ...initialState(), robots: [{ ...robot, trip_id: "T-9-1" }] })[0];
   eq([reportedOnly.openTripId, reportedOnly.sub], [null, "T-9-1"]);
   eq(robotCards({ ...initialState(), robots: [robot], trips: { "T-1-1": trip("T-1-1", "PARTIAL") } })[0].openTripId, null);
