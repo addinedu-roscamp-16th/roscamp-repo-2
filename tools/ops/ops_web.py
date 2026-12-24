@@ -130,7 +130,11 @@ def create_app(probe: OpsProbe, history: Path, env: Mapping[str, str],
         why = request_refusal(request.method, request.headers.get("host"), request.headers.get("origin"))
         if why:
             return JSONResponse({"error": why}, status_code=403)
-        return await call_next(request)
+        response = await call_next(request)
+        # 갱신 뒤 브라우저가 옛 화면 파일을 섞어 쓰지 않게, 쓸 때마다 서버에 다시 묻게 한다
+        if request.url.path == "/" or request.url.path.startswith("/static/"):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
 
     @app.get("/")
     def index():

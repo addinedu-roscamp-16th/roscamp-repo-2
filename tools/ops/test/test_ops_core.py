@@ -4,6 +4,7 @@
 계획: docs/superpowers/plans/2026-12-22-ops-screen.md Task 4
 """
 import json
+from dataclasses import replace
 from datetime import datetime
 
 import pytest
@@ -947,6 +948,75 @@ def test_fleet_start_blocked_no_ready_pode():
             (["준비된 Pode가 없습니다. Pode 연결이 끝난 뒤 켜세요"], None)
 
 
+STALE_CONSENT = ("Pode 연결이 멈춰 표시된 준비 상태는 마지막으로 확인한 것이며, 더는 지켜보지 않습니다. "
+                 "실패한 Pode는 [다시 시작]하거나 주행 관제에서 목업으로 고르세요.")
+
+
+def dead(robots, phase):
+    """연결 스크립트가 죽은 세션."""
+    s = pst(robots, phase=phase)
+    return replace(s, pode=replace(s.pode, runner_alive=False))
+
+
+@pytest.mark.parametrize("phase", ["failed", "ready", "connecting", "checking"])
+def test_fleet_start_stale_with_one_ready_asks_consent(phase):
+    s = dead((("pode1", READY), ("pode2", WAIT)), phase)
+    text = (f"Pode2 READY 기다리는 중\n\n{STALE_CONSENT}\n\n{GUIDE}\n\n"
+            "실물 장치를 움직입니다: Pode1, Pode2")
+    a = fstart("real", real=REAL12, server=DS)
+    assert blockers(a, s, ENV, True) == ([], {"text": text, "phrase": CONSENT_PHRASE})
+    ok = Action(a.target, a.verb, a.net, True, a.server, a.devices, consent=CONSENT_PHRASE)
+    assert blockers(ok, s, ENV, True) == ([], None)
+    assert state_json(s)["pode"]["stale"] is True
+    # 목업으로만 고르면 Pode 규칙이 없다
+    assert blockers(fstart("real", server=DS), s, ENV, True) == ([], None)
+
+
+@pytest.mark.parametrize("phase", ["failed", "ready"])
+def test_fleet_start_stale_all_ready_asks_consent(phase):
+    s = dead((("pode1", READY),), phase)
+    text = f"{STALE_CONSENT}\n\n실물 장치를 움직입니다: Pode1"
+    assert blockers(fstart("real", real=("pode1",), server=DS), s, ENV, True) == \
+        ([], {"text": text, "phrase": CONSENT_PHRASE})
+
+
+def test_fleet_start_stale_all_ready_confirmed_without_phrase_still_asks():
+    s = dead((("pode1", READY),), "ready")
+    a = fstart("real", real=("pode1",), server=DS)
+    confirmed = Action(a.target, a.verb, a.net, True, a.server, a.devices)
+    assert blockers(confirmed, s, ENV, True) == blockers(a, s, ENV, True)
+    assert blockers(confirmed, s, ENV, True)[1]["phrase"] == CONSENT_PHRASE
+
+
+def test_fleet_start_stale_without_phase_asks_consent():
+    # 첫 phase를 쓰기 전에 죽은 스크립트(만든 지 60초 넘음)
+    s = dead((("pode1", READY),), None)
+    s = replace(s, read_at=1000.0, pode=replace(s.pode, created=939.0))
+    q = blockers(fstart("real", real=("pode1",), server=DS), s, ENV, True)[1]
+    assert q["text"] == f"{STALE_CONSENT}\n\n실물 장치를 움직입니다: Pode1"
+    young = replace(s, pode=replace(s.pode, created=940.0))
+    assert blockers(fstart("real", real=("pode1",), server=DS), young, ENV, True) == ([], ASK1)
+
+
+def test_fleet_start_stale_with_none_ready_blocked():
+    s = dead((("pode1", WAIT), ("pode2", ESTOP_FAIL)), "failed")
+    assert blockers(fstart("real", real=REAL12, server=DS), s, ENV, True) == \
+        (["준비된 Pode가 없습니다. Pode 연결이 끝난 뒤 켜세요"], None)
+
+
+def test_fleet_start_no_stale_line_while_runner_alive():
+    s = pst((("pode1", READY), ("pode2", WAIT)), phase="failed")
+    assert state_json(s)["pode"]["stale"] is False
+    q = blockers(fstart("real", real=REAL12, server=DS), s, ENV, True)[1]
+    assert q["phrase"] == CONSENT_PHRASE and STALE_CONSENT not in q["text"]
+
+
+def test_fleet_start_stopped_session_never_stale():
+    s = dead((("pode1", READY),), "stopped")
+    assert state_json(s)["pode"]["stale"] is False
+    assert blockers(fstart("real", real=("pode1",), server=DS), s, ENV, True) == ([], ASK1)
+
+
 def test_fleet_start_no_pode_block_after_stopped_session():
     s = pst((("pode1", {"STEP": "stop", "RESULT": "ok"}),), phase="stopped")
     a = fstart("real", real=("pode1",), server=DS)
@@ -983,7 +1053,7 @@ def test_fleet_start_consent_lists_only_real_podes():
 
 GUIDE = ("준비 안 된 Pode는 주행 관제가 위치를 받지 못해 바구니 확인 대기에 걸리거나, "
          "비상정지를 따르지 않을 수 있습니다. 도킹 실패가 발생할 수 있습니다. "
-         "준비된 Pode로만 운영하려면 나머지를 [정지]하거나 주행 관제에서 목업으로 고르세요.")
+         "준비된 Pode로만 운영하려면 나머지를 주행 관제에서 목업으로 고르세요.")
 
 
 @pytest.mark.parametrize("state, line", [

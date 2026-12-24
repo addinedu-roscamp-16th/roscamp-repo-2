@@ -195,7 +195,6 @@ function renderPode(s) {
   $("#pode-session").textContent = session
     ? `세션 ${p.session} · ${p.phase ? PHASE[p.phase] || p.phase : stale ? "상태 모름" : "시작하는 중"}` : "세션 없음";
   $("#pode-stale").hidden = !stale;
-  $("#consent-stale").hidden = !stale;
   $("#pode-status").replaceChildren(...(session ? names.map((k) => podeLine(s, k, p.robots[k])) : []));
   const hint = $("#pode-hint");
   hint.textContent = `${COUNT[names.length] || ""} 준비되면 주행 관제를 켜세요`;

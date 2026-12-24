@@ -103,9 +103,11 @@ SAME_SPOT = "{names}의 시작 자리가 같습니다({spot}). 자리를 다르�
 PODE_QUESTION = "실물 로봇을 띄웁니다: {names}. 계속할까요?"
 FLEET_LOSES_PODE = "주행 관제가 켜져 있습니다. 로봇을 내리면 주행 관제가 로봇을 잃습니다. 그래도 내릴까요?"
 NO_READY_PODE = "준비된 Pode가 없습니다. Pode 연결이 끝난 뒤 켜세요"
+STALE_CONSENT = ("Pode 연결이 멈춰 표시된 준비 상태는 마지막으로 확인한 것이며, 더는 지켜보지 않습니다. "
+                 "실패한 Pode는 [다시 시작]하거나 주행 관제에서 목업으로 고르세요.")
 CONSENT_GUIDE = ("준비 안 된 Pode는 주행 관제가 위치를 받지 못해 바구니 확인 대기에 걸리거나, "
                  "비상정지를 따르지 않을 수 있습니다. 도킹 실패가 발생할 수 있습니다. "
-                 "준비된 Pode로만 운영하려면 나머지를 [정지]하거나 주행 관제에서 목업으로 고르세요.")
+                 "준비된 Pode로만 운영하려면 나머지를 주행 관제에서 목업으로 고르세요.")
 UNCONNECTED_NOTE = "{label}{josa} 이 화면에서 연결하지 않았습니다. 따로 띄웠다면 무시하세요"
 _STEP_NAMES = {"ssh": "SSH 확인", "deploy": "배포판 확인", "overlap": "겹침 확인", "bag": "bag 녹화",
                "start": "주행 프로그램 시작", "ready": "READY", "status": "상태 확인",
@@ -631,8 +633,10 @@ def fleet_pode_reasons(a: Action, s: OpsState) -> list[str]:
 
 
 def fleet_pode_consent(a: Action, s: OpsState) -> dict | None:
-    """실물로 고른 Pode가 준비 안 됐고 문구가 정확히 같지 않으면 {"text": 안내, "phrase": 입력할 문구}.
+    """실물로 고른 Pode가 준비 안 됐거나 상태가 낡았고 문구가 정확히 같지 않으면
+    {"text": 안내, "phrase": 입력할 문구}.
 
+    상태가 낡았으면(지켜보는 스크립트가 없음) 모두 준비됨이어도 동의를 받는다.
     이 동의는 실물 장치 확인 질문을 대신하므로 움직이는 실물 장치 이름도 적는다.
     """
     p = s.pode
@@ -640,9 +644,15 @@ def fleet_pode_consent(a: Action, s: OpsState) -> dict | None:
         return None
     lines = [f"{DEVICE_LABELS[k]} {'정지 중' if p.phase == 'stopping' else _pode_text(d)}"
              for k, d in _real_in_session(a, p) if not _robot_ready(p, d)]
-    if not lines:
+    stale = bool(_real_in_session(a, p)) and _pode_stale(p, s.read_at)
+    if not lines and not stale:
         return None
-    text = "\n\n".join(("\n".join(lines), CONSENT_GUIDE, _real_devices_line(choice_of(a).real_devices())))
+    parts = ["\n".join(lines)] if lines else []
+    if stale:
+        parts.append(STALE_CONSENT)
+    if lines:   # 준비 안 된 Pode 안내는 그런 Pode가 있을 때만
+        parts.append(CONSENT_GUIDE)
+    text = "\n\n".join((*parts, _real_devices_line(choice_of(a).real_devices())))
     return {"text": text, "phrase": CONSENT_PHRASE}
 
 
@@ -734,7 +744,8 @@ def _pode_stale(p: PodeState, now: float) -> bool:
         return False
     if p.phase is None:
         return p.created is not None and now - p.created > STARTING_LIMIT_S
-    return p.phase in ("checking", "connecting", "ready")
+    # failed: 연결 스크립트가 실패로 끝나면 앞서 준비된 Pode도 더는 지켜보지 않는다(다시 시작 중이면 살아 있음)
+    return p.phase in ("checking", "connecting", "ready", "failed")
 
 
 def state_json(s: OpsState) -> dict:

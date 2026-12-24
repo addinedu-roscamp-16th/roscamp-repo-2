@@ -405,6 +405,16 @@ def test_real_static_files_served(hist):
     assert c.get("/static/ops.css").status_code == 200
 
 
+@pytest.mark.parametrize("path", ["/", "/static/ops.js", "/static/ops.css", "/static/index.html"])
+def test_static_files_revalidated(hist, path):
+    c = client(FakeProbe(), hist)
+    first = c.get(path)
+    assert first.status_code == 200 and first.headers["cache-control"] == "no-cache"
+    if "etag" in first.headers and path != "/":
+        again = c.get(path, headers={"if-none-match": first.headers["etag"]})
+        assert again.status_code == 304 and again.headers["cache-control"] == "no-cache"
+
+
 def test_page_words_no_internal_names(hist):
     html = client(FakeProbe(), hist).get("/").text
     visible = re.sub(r"<[^>]*>", " ", html)      # 화면에 보이는 글만(id · 속성 값은 뺌)
@@ -532,7 +542,9 @@ def test_state_pc_ip_default_from_saved_or_typed_host(hist):
     (None, True, 600, False),
     ("connecting", False, 1, True),
     ("ready", False, 1, True),
-    ("failed", False, 600, False),
+    ("failed", False, 600, True),
+    ("failed", True, 600, False),
+    ("stopped", False, 600, False),
     ("connecting", True, 600, False)])
 def test_state_pode_stale(hist, phase, alive, age, stale):
     p = FakeProbe()
