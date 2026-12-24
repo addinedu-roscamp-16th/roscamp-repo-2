@@ -117,6 +117,23 @@ t_session_env_rejects_shell_chars() {
   done
 }
 
+t_session_env_host_home_shape() {
+  t_case t_session_env_host_home_shape
+  local bad good
+  for bad in 'PODE1_HOST=localhost' 'PODE1_HOST=pinky@host' 'PODE1_HOST=root@evil.example.com' \
+      'PODE1_HOME=/' 'PODE1_HOME=/a:b' 'PODE1_HOME=/a:b,c@d'; do
+    reset; session 1; printf '%s\n' "$bad" >> "$S/session.env"
+    run_check
+    t_rc 2 "$bad → 종료 2"
+    t_eq "" "$(sshlog)" "$bad → ssh 없음"
+  done
+  for good in 'PODE1_HOME=/home/pinky/ifp_it1218' 'PODE1_HOME='; do
+    reset; session 1; printf '%s\n' "$good" >> "$S/session.env"
+    OUT=$(bash -c 'source "$SCRIPT" && load_session "$1"' _ "$S" 2>&1); RC=$?
+    t_rc 0 "$good → load_session 0"
+  done
+}
+
 t_usage() {
   t_case t_usage
   OUT=$(bash "$SCRIPT" 2>&1); RC=$?
@@ -283,6 +300,7 @@ t_remote_cmd_syntax() {
 make_fakes
 t_session_env_rejects_unknown_key
 t_session_env_rejects_shell_chars
+t_session_env_host_home_shape
 t_usage
 t_remote_cmd_home_after_login
 t_remote_cmd_empty_home

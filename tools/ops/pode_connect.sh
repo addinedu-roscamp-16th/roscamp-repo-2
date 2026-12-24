@@ -38,9 +38,11 @@ load_session() {
   for pode in "${PODE_LIST[@]}"; do
     [[ $pode =~ ^pode[123]$ ]] || { echo "session.env: PODES에 모르는 이름 $pode" >&2; return 2; }
     p=${pode^^}
-    # '-'로 시작하는 주소는 ssh가 옵션으로 읽는다
-    [[ ${SESS[${p}_HOST]:-} =~ ^[^-] ]] || { echo "session.env: ${p}_HOST가 비었거나 잘못됨" >&2; return 2; }
-    [[ ${SESS[${p}_HOME]:-} =~ ^(/.*)?$ ]] || { echo "session.env: ${p}_HOME은 /로 시작해야 함" >&2; return 2; }
+    # 설계 4-3의 모양만 받는다('-'로 시작하는 주소는 ssh가 옵션으로 읽는다)
+    [[ ${SESS[${p}_HOST]:-} =~ ^[a-z_][a-z0-9_-]*@[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] ||
+      { echo "session.env: ${p}_HOST는 사용자@IPv4 꼴이어야 함" >&2; return 2; }
+    [[ ${SESS[${p}_HOME]:-} =~ ^(/[A-Za-z0-9._/-]+)?$ ]] ||
+      { echo "session.env: ${p}_HOME은 비우거나 /로 시작하는 경로(영문 · 숫자 · ._/-)" >&2; return 2; }
   done
   SESSION_DIR=$1
 }
