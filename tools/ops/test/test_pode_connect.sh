@@ -218,7 +218,8 @@ t_check_missing_deploy() {
   t_rc 1 "종료 1"
   t_eq deploy "$(state pode1 STEP)" "STEP=deploy"
   t_eq fail "$(state pode1 RESULT)" "RESULT=fail"
-  t_has 'nav2fleet_ws/install/local_setup.bash' "$(state pode1 MSG)" "없는 파일 이름"
+  t_has '배포판에 없는 것: 주행 프로그램 빌드' "$(state pode1 MSG)" "없는 것을 화면 말로"
+  t_has 'nav2fleet_ws/install/local_setup.bash' "$OUT" "파일 이름은 로그에"
   t_eq /home/pinky "$(state pode1 HOME)" "풀린 HOME"
   t_lacks 'pgrep' "$(sshlog)" "겹침을 묻지 않음"
 }
@@ -229,7 +230,7 @@ t_check_missing_deploy_folder() {
   rule 'local_setup' 1 'bash: line 1: cd: /home/pinky/nav2fleet_real: No such file or directory'
   run_check
   t_eq fail "$(state pode1 RESULT)" "RESULT=fail"
-  t_has 'nav2fleet_real 폴더' "$(state pode1 MSG)" "폴더가 없다고 알림"
+  t_has '배포 폴더' "$(state pode1 MSG)" "폴더가 없다고 알림"
 }
 
 # 가짜 ssh는 원격 명령을 실행하지 않으므로, 배포판 확인 명령은 가짜 로봇 HOME에서 직접 돌려 본다
@@ -466,7 +467,7 @@ t_status_estop_required_false_fails() {
   t_rc 1 "종료 1"
   t_eq status "$(state pode1 STEP)" "STEP=status"
   t_eq fail "$(state pode1 RESULT)" "RESULT=fail"
-  t_has 'estop_required' "$(state pode1 MSG)" "까닭"
+  t_has '비상정지를 따르지 않게' "$(state pode1 MSG)" "까닭"
   t_lacks '10.0.0.2' "$(sshlog)" "다음 Pode로 가지 않음"
 }
 
@@ -700,7 +701,7 @@ t_watch_marks_dead() {
   run_start
   t_eq watch "$(state pode1 STEP)" "STEP=watch"
   t_eq fail "$(state pode1 RESULT)" "RESULT=fail"
-  t_has '주행 스택이 내려감' "$(state pode1 MSG)" "안내"
+  t_has '주행 프로그램이 내려감' "$(state pode1 MSG)" "안내"
   t_eq /home/pinky "$(state pode1 HOME)" "HOME은 남음"
   # 카메라가 시작 때는 살아 있고 지켜볼 때 죽음
   reset; session 1

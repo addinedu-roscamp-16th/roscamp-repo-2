@@ -156,6 +156,25 @@ check_ssh() {
   pode_state "$pode" ssh ok
 }
 
+# 없는 파일 이름들을 화면에 보일 말로(파일 이름은 run.log에 남는다)
+missing_words() {
+  local f out=
+  for f in $1; do
+    case $f in
+      */start.sh) f='주행 프로그램 시작' ;;
+      */stop.sh) f='주행 프로그램 내리기' ;;
+      */bag_record.sh) f='녹화 도구' ;;
+      */env.sh) f='환경 설정' ;;
+      */camera_tx.sh) f='카메라 송출 도구' ;;
+      nav2fleet_ws/*) f='주행 프로그램 빌드' ;;
+      pinky_pro/*) f='로봇 기본 프로그램 빌드' ;;
+      *) f='알 수 없는 항목' ;;
+    esac
+    out+=${out:+, }$f
+  done
+  printf '%s' "$out"
+}
+
 # 2단계: 배포판 파일
 check_deploy() {
   local pode=$1 out rc missing msg
@@ -170,9 +189,10 @@ check_deploy() {
   if [ "$rc" -ne 0 ]; then
     missing=$(printf '%s\n' "$out" | sed -n 's/^없음 //p' | paste -sd ' ' -)
     if [ -n "$missing" ]; then
-      msg="배포판에 없는 것: $missing"
+      echo "$pode 없는 파일: $missing"
+      msg="배포판에 없는 것: $(missing_words "$missing")"
     elif [[ $out == *cd:*nav2fleet_real* ]]; then
-      msg="배포판에 없는 것: nav2fleet_real 폴더"
+      msg="배포판에 없는 것: 배포 폴더"
     else
       msg="배포판을 확인 못함: $(last_line "$out")"
     fi
@@ -204,7 +224,7 @@ check_overlap() {
     return 1
   fi
   if [ "$rc" -ne 0 ]; then
-    pode_state "$pode" overlap fail "주행 스택 겹침을 확인 못함: $line"
+    pode_state "$pode" overlap fail "주행 프로그램 겹침을 확인 못함: $line"
     return 1
   fi
   if [ -n "$line" ]; then
@@ -334,7 +354,7 @@ start_stack() {
   step_ssh "$pode" start "$cmd" || { printf '%s\n' "$OUT"; return 1; }
   printf '%s\n' "$OUT"
   if [ "$RC" -ne 0 ]; then
-    pode_state "$pode" start fail "start.sh 실패: $(last_line "$OUT")"
+    pode_state "$pode" start fail "주행 프로그램 시작 실패: $(last_line "$OUT")"
     return 1
   fi
   pode_state "$pode" start ok
@@ -392,19 +412,19 @@ check_status() {
       return 1
     fi
     if [ "$required" != True ]; then
-      pode_state "$pode" status fail "pode_fsm의 estop_required가 꺼져 있습니다(비상정지를 따르지 않음)"
+      pode_state "$pode" status fail "비상정지를 따르지 않게 설정되어 있습니다"
       return 1
     fi
     case $state in
       ESTOP | IDLE) break ;;
       LOCALIZING) ;;
       *)
-        pode_state "$pode" status fail "로봇 상태가 $state입니다"
+        pode_state "$pode" status fail "로봇이 준비 상태가 아닙니다: $state"
         return 1
         ;;
     esac
     if [ $((SECONDS - began)) -ge "$limit" ]; then
-      pode_state "$pode" status fail "LOCALIZING이 ${limit}초를 넘었습니다. 이 Pode만 다시 시작하세요"
+      pode_state "$pode" status fail "위치 잡기가 ${limit}초를 넘었습니다. 이 Pode만 다시 시작하세요"
       return 1
     fi
     sleep "${PC_POLL_S:-5}" 9>&-
@@ -489,7 +509,7 @@ watch_one() {
       unset "WATCH_BAD[$pode]"
       return 0
       ;;
-    1) msg='주행 스택이 내려감' ;;
+    1) msg='주행 프로그램이 내려감' ;;
     3) msg='카메라 송출이 내려감' ;;
     *) msg=$UNKNOWN_MSG ;;
   esac
@@ -704,14 +724,14 @@ stop_pode() {
   stack_is_ours "$pode" || stack=
   pode_state "$pode" stop run
 
-  [ -z "$stack" ] || wait_start_gone "$pode" || unknowns+=("start.sh $UNKNOWN_MSG")
+  [ -z "$stack" ] || wait_start_gone "$pode" || unknowns+=("시작 중인 주행 프로그램 $UNKNOWN_MSG")
 
   if [ "$(pode_val "$pode" CAMERA)" = 1 ]; then
     camera_owner "$pode"
     case $? in
       0)
         if stop_ssh "$pode" "카메라 끄기" "$(camera_kill_cmd "$CAM_PID")" && [ "$RC" -ne 0 ]; then
-          bad+=("카메라 송출(PID $CAM_PID)이 꺼지지 않음")
+          bad+=("카메라 송출이 꺼지지 않음")
         fi
         ;;
       1) notes+=("카메라 송출은 이 세션이 띄운 것이 아니라 끄지 않았습니다") ;;
@@ -765,9 +785,9 @@ check_left() {
 # stop_pode의 주행 스택 부분: stop.sh → 대기 → 정리 → 남은 것 확인
 stop_stack() {
   local pode=$1
-  if stop_ssh "$pode" stop.sh './stop.sh'; then
+  if stop_ssh "$pode" "주행 프로그램 내리기" './stop.sh'; then
     printf '%s\n' "$OUT"
-    [ "$RC" -eq 0 ] || bad+=("stop.sh 실패: $(last_line "$OUT")")
+    [ "$RC" -eq 0 ] || bad+=("주행 프로그램 내리기 실패: $(last_line "$OUT")")
   fi
   sleep "${PC_STOP_WAIT_S:-25}" 9>&-
   if stop_ssh "$pode" "남은 것 정리" "$CLEANUP_CMD" && [ "$RC" -ne 0 ]; then
@@ -811,7 +831,7 @@ restart_down() {
   started_something "$pode" && stack_is_ours "$pode" || return 0
   pode_state "$pode" stop run
   if ! wait_start_gone "$pode"; then
-    pode_state "$pode" stop unknown "start.sh $UNKNOWN_MSG"
+    pode_state "$pode" stop unknown "시작 중인 주행 프로그램 $UNKNOWN_MSG"
     return 1
   fi
   run_ssh "$pode" './stop.sh'
@@ -819,11 +839,11 @@ restart_down() {
   case $RC in
     0 | 127) ;; # 127: stop.sh가 없음. 아래의 남은 것 확인이 판단한다
     124 | 255)
-      pode_state "$pode" stop unknown "stop.sh $UNKNOWN_MSG"
+      pode_state "$pode" stop unknown "주행 프로그램 내리기 $UNKNOWN_MSG"
       return 1
       ;;
     *)
-      pode_state "$pode" stop fail "stop.sh 실패: $(last_line "$OUT")"
+      pode_state "$pode" stop fail "주행 프로그램 내리기 실패: $(last_line "$OUT")"
       return 1
       ;;
   esac
