@@ -282,10 +282,19 @@ export const ZONE_TEXT = { HALL: "복도", WORK_DOCK: "작업대 도크", OUT_DO
 export function zoneText(zones) {
   return zones.map(z => Object.hasOwn(ZONE_TEXT, z) ? `${ZONE_TEXT[z]}(${z})` : z).join(" · ");
 }
+// 통신이 끊긴 Pode의 확인 창 덧줄 (설계 5-5)
+export const CONFIRM_CLEAR_COMM_LOST = "통신이 끊긴 Pode입니다. Pode가 이 구역 밖에 있는지 현장에서 눈으로 확인한 뒤 누르세요. Pode는 운행에서 빠지고, 고친 뒤 [다시 투입]으로 되돌립니다.";
 // 격리 알림 글 끝의 "holds [ ... ]"에서 구역 코드 목록을 읽음. 끝이 이 모양이 아니거나 코드가 아니면 null
 export function parseHolds(message) {
+  return parseZoneList(message, /holds \[([^\]]*)\]$/);
+}
+// 통신 끊김 알림 글 끝의 "keeps [ ... ]"(뒤에 ", drives on to <자리> (about N s)"가 붙을 수 있음)에서 읽음
+export function parseKeeps(message) {
+  return parseZoneList(message, /keeps \[([^\]]*)\](?:, drives on to \S+ \(about \d+ s\))?$/);
+}
+function parseZoneList(message, pattern) {
   if (typeof message !== "string") return null;
-  const m = /holds \[([^\]]*)\]$/.exec(message);
+  const m = pattern.exec(message);
   if (!m) return null;
   if (m[1].trim() === "") return [];
   const zones = m[1].split(",").map(x => x.trim().replace(/^(['"])(.*)\1$/, "$2"));

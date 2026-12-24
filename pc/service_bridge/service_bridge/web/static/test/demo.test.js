@@ -161,7 +161,7 @@ test("demo: 모르는 장면은 normal", async () => {
   eq(a.msgs[0].data, b.msgs[0].data);
 });
 test("demo: SCENES 이름과 화면", () => {
-  eq(Object.keys(SCENES).sort(), ["busy", "estop_device_boot", "estop_device_none", "estop_off_first", "estop_reject_first", "held", "maintenance", "many", "normal", "race", "reconnect", "recovery", "stock", "switching", "testing"]);
+  eq(Object.keys(SCENES).sort(), ["busy", "comm_lost", "estop_device_boot", "estop_device_none", "estop_off_first", "estop_reject_first", "held", "maintenance", "many", "normal", "race", "reconnect", "recovery", "stock", "switching", "testing"]);
   eq(SCENES.stock.views, ["customer"]);
   eq(SCENES.many.views, ["customer", "admin"]);
 });

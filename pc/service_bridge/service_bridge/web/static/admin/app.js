@@ -10,7 +10,7 @@ import { currentCardAction, resolveAdminPage, adminAlertBadge, resetLedgerRead }
 import { initialState, applyMessage, columns, robotCards, centralBadge,
   startCommand, applyCommandReply, applyCommandCheck, commandView, commandRetry, commandsToCheck, COMMAND_WAIT_MS, sendWithSlowMark, dialogSlowText,
   runModeButton, runModeBadge, runModeRequest, applyRunModeReply, alertItems,
-  confirmOf, reinstateBlockedByHold, reinstateSendBlocked, isolationZones, markMissingForm, manualShipForm, canSend, sendPayload,
+  confirmOf, reinstateBlockedByHold, reinstateSendBlocked, clearZones, markMissingForm, manualShipForm, canSend, sendPayload,
   outboundToOpen, outboundForm, outboundResult, outboundKey, OUTBOUND_WAIT_MS,
   closeView, outboundAllowed, closeStartSig, closeRequestKey, countPayload, keepDrafts, savedCountsFor, needsRefill, refillDraft, sentFields, settleSaved, unsavedRows, leaveWarning, stockText, recountWarning, confirmAlertRows, closeAlertRowView, closeErrorText, countRowState, RECOUNT_WARN_TEXT, COUNT_GUIDE_TEXT, closeConfirmText, confirmCountsOf, ledgerHidden, ledgerNote, ledgerCells, ledgerReply, ledgerVisible, CLOSE_REASONS, ALERT_RESOLUTIONS, CLOSE_START_CONFIRM,
   applyRole, modeButtons, systemModeRequest, applySystemModeReply, cancelRequest, applyCancelReply, switchView, testBanner,
@@ -69,7 +69,7 @@ const hasAccess = () => fresh && accountId !== null && ["ADMIN", "DEV"].includes
 function allowed(d) {
   if (!hasAccess() || !currentCardAction(s, d.target, d.key, d.command, d.kind)) return false;
   // 창에서 확인한 구역이나 고른 Pode가 달라지면 새 확인이 필요하다.
-  if (d.kind === "confirm_clear") return JSON.stringify(d.card.zones) === JSON.stringify(isolationZones(s, d.key));
+  if (d.kind === "confirm_clear") return JSON.stringify(d.card.zones) === JSON.stringify(clearZones(s, d.key));
   if (d.kind === "manual_ship" && d.pode) return s.robots.some(r => r.robot_id === d.pode && r.kind === "POD");
   return true;
 }
@@ -1309,9 +1309,9 @@ function renderRobots() {
     sub.textContent = r.sub;
     note.hidden = !r.note;
     note.textContent = r.note || "";
-    const fsm = s.robots.find(x => x.robot_id === r.robotId)?.fsm_state;
+    const { fsm_state: fsm, fault } = s.robots.find(x => x.robot_id === r.robotId) || {};
     updateCommands(card, r.robotId, "robot", fsm, `${r.kind === "POD" ? "Pode" : "팔"} ${r.robotId} · ${r.text}`,
-      r.kind === "POD" ? { pode: r.robotId, zones: isolationZones(s, r.robotId) } : null);
+      r.kind === "POD" ? { pode: r.robotId, zones: clearZones(s, r.robotId), fault } : null);
   });
 }
 

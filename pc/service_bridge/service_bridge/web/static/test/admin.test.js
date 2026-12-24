@@ -12,10 +12,10 @@ import { resolveAdminPage, adminAlertBadge, resetLedgerRead, initialState, apply
   estopValueChanged, startEstopPress, finishEstopPress, estopPressView, estopKind, estopNoticeText,
   isolationZones, testMenuVisible, testRows, forceConfirm, forcePayload, chargeEndPayload, chargeEndConfirm, testResultText, testKey, testBusy, reinstateSendBlocked,
   COMMAND_WAIT_MS, COMMAND_SLOW_MS, markCommandSlow, dialogSlowText, sendWithSlowMark,
-  focusTarget, findFocus, FOCUS_PAGE } from "../admin/state.js";
+  focusTarget, findFocus, FOCUS_PAGE, clearZones } from "../admin/state.js";
 import { alertTimeText, LEDGER_TYPE_TEXT, LEDGER_REASON_TEXT, LEDGER_TEXT, pauseReasonText, adminStatusText, CONFIRM_TEXT, OUTBOUND_REASONS, OUTBOUND_TEXT,
   SWITCH_CONFIRM_TEXT, SWITCH_CANCEL_CONFIRM_TEXT, SWITCH_CANCEL_ERROR_TEXT, SWITCH_MISSING_TEXT, SWITCH_PHASE_TEXT, SWITCHING_TEXT, SWITCH_ERROR_TEXT, TEST_BANNER_TEXT,
-  CONFIRM_CLEAR_UNKNOWN, FOCUS_TEXT, ABORT_STATEMENT, ABORT_STAGES, ABORT_REJECT_TEXT, ABORT_ERROR_TEXT, FORCE_KEYS, TEST_ERROR_TEXT, REINSTATE_HOLD_NOTE, ESTOP_TEXT, COMMAND_TEXT } from "../common/words.js";
+  CONFIRM_CLEAR_UNKNOWN, CONFIRM_CLEAR_COMM_LOST, parseKeeps, FOCUS_TEXT, ABORT_STATEMENT, ABORT_STAGES, ABORT_REJECT_TEXT, ABORT_ERROR_TEXT, FORCE_KEYS, TEST_ERROR_TEXT, REINSTATE_HOLD_NOTE, ESTOP_TEXT, COMMAND_TEXT } from "../common/words.js";
 import { SCENES } from "../common/demo_scenes.js";
 
 const P = [
@@ -1660,6 +1660,45 @@ test("admin: [운행 복귀 확인] 창 글과 본문", () => {
   const clearBody = sendPayload(initialState(), { command: "confirm_clear", target: "robot", key: "pode1", kind: "confirm_clear", card: { zones: ["HALL"] } }, null, 7).body;
   eq(clearBody, { account_id: 7, robot_id: "pode1", zone_ids: ["HALL"], via: "button" });
   eq(Object.keys(clearBody).sort(), ["account_id", "robot_id", "via", "zone_ids"]);   // 서버는 confirm 칸을 받지 않음
+});
+
+// ---- 통신이 끊긴 Pode의 [운행 복귀 확인] (TT-124, 설계 5-5) ----
+const lostAlert = (message, at = "2026-12-24T10:00:00", id = 11, robot = "pode1") =>
+  ({ alert_id: id, level: "WARN", code: "COMM_LOST", message, robot_id: robot, created_at: at });
+test("parseKeeps: 끝 drives on to 있음 · 없음 · 빈 목록 · 잘못된 코드", () => {
+  eq(parseKeeps("no state for 3.0 s, keeps ['HALL', 'WORK_DOCK']"), ["HALL", "WORK_DOCK"]);
+  eq(parseKeeps("no state for 3.0 s, keeps ['HALL'], drives on to W (about 12 s)"), ["HALL"]);
+  eq(parseKeeps("no state for 3.0 s, keeps []"), []);
+  eq(parseKeeps("no state for 3.0 s, keeps ['hall']"), null);
+  eq(parseKeeps("no state for 3.0 s, keeps ['HALL'] trailing"), null);
+  eq(parseKeeps(null), null);
+});
+test("clearZones: fault에 맞는 알림만, 가장 늦은 것", () => {
+  const robots = (fault) => [{ robot_id: "pode1", kind: "POD", fault }];
+  const iso = { alert_id: 1, level: "ERROR", code: "ROBOT_ISOLATED", message: "x; holds ['J_E']", robot_id: "pode1", created_at: "2026-12-24T09:00:00" };
+  const lost = [lostAlert("no state for 3.0 s, keeps ['HALL']", "2026-12-24T09:30:00", 10),
+                lostAlert("no state for 3.0 s, keeps ['HALL', 'WORK_DOCK']", "2026-12-24T10:00:00", 11),
+                lostAlert("no state for 3.0 s, keeps ['OUT_DOCK']", "2026-12-24T10:30:00", 12, "pode2")];
+  const s = (fault) => ({ ...initialState(), robots: robots(fault), alerts: [iso, ...lost] });
+  eq(clearZones(s("COMM_LOST"), "pode1"), ["HALL", "WORK_DOCK"]);
+  eq(clearZones(s("ERROR"), "pode1"), ["J_E"]);
+  eq(clearZones({ ...s("COMM_LOST"), alerts: [iso] }, "pode1"), null);   // 격리 알림만 있으면 못 읽음
+  eq(clearZones(s("NONE"), "pode1"), null);
+});
+test("commandView: COMM_LOST Pode에 [운행 복귀 확인], 팔 · 고장 없는 Pode에는 없음", () => {
+  const robots = [{ robot_id: "pode1", kind: "POD", fault: "COMM_LOST" }, { robot_id: "pode3", kind: "POD", fault: "NONE" },
+                  { robot_id: "arm_left", kind: "ARM", fault: "COMM_LOST" }];
+  const s = { ...initialState(), robots, alerts: [lostAlert("no state for 3.0 s, keeps ['HALL', 'WORK_DOCK']")] };
+  const v = commandView(s, "pode1", "robot", "COMM_LOST");
+  eq([v.buttons[0].kind, v.buttons[0].disabled, v.note], ["confirm_clear", false, null]);
+  eq(commandView({ ...s, alerts: [] }, "pode1", "robot", "COMM_LOST").note, CONFIRM_CLEAR_UNKNOWN);
+  ok(!commandView(s, "pode3", "robot", "IDLE").buttons.some(b => b.kind === "confirm_clear"));
+  ok(!commandView(s, "arm_left", "robot", "").buttons.some(b => b.kind === "confirm_clear"));
+});
+test("confirmOf: 통신이 끊긴 Pode면 덧줄", () => {
+  const lines = (fault) => confirmOf("confirm_clear", { pode: "pode1", zones: ["HALL"], fault }).lines;
+  eq(lines("COMM_LOST")[1], CONFIRM_CLEAR_COMM_LOST);
+  eq(lines("ERROR").length, 1);
 });
 
 test("admin: 팔 카드는 운반 건이 없으면 보조 줄이 비고, Pode는 배터리", () => {

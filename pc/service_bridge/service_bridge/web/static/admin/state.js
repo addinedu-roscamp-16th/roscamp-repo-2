@@ -6,7 +6,7 @@ import { adminStatusText, adminColumn, manualShipText, robotWord, productName, c
   SWITCH_PHASE_OTHER_TEXT, SWITCH_CANCEL_ERROR_TEXT, SWITCH_CANCEL_CONFIRM_TEXT, SWITCHING_TEXT, SWITCH_ERROR_TEXT, SWITCH_UNAVAILABLE_TEXT,
   ABORT_STATEMENT, ABORT_ERROR_TEXT, ABORT_REJECT_TEXT,
   FORCE_KEYS, forceValueText, TEST_BUTTON_LABEL, TEST_REJECT_TEXT, TEST_ROBOT_REASON_TEXT, TEST_ERROR_TEXT, TEST_FORM_ERROR,
-  TEST_SCREEN_TEXT, forceKeyText, commandRejectText, CONFIRM_CLEAR_UNKNOWN, zoneText, parseHolds, ESTOP_TEXT, FSM_TEXT, RL_PLACE_LABEL, FOCUS_TEXT, robotName } from "../common/words.js";
+  TEST_SCREEN_TEXT, forceKeyText, commandRejectText, CONFIRM_CLEAR_UNKNOWN, zoneText, parseHolds, parseKeeps, CONFIRM_CLEAR_COMM_LOST, ESTOP_TEXT, FSM_TEXT, RL_PLACE_LABEL, FOCUS_TEXT, robotName } from "../common/words.js";
 
 // ---- 처음 상태 ----
 export const COMMAND_WAIT_MS = 30000;               // 이 시간 뒤에도 waiting이면 GET으로 한 번 확인
@@ -234,7 +234,7 @@ export function applyCommandCheck(s, key, view) {
 // 버튼이 여럿이어도 명령 칸은 키 하나(commands[key])라 하나가 보내는 중이면 모두 꺼짐.
 // command · label은 첫 버튼(버튼 하나인 카드의 옛 모양)
 export function commandView(s, key, kind, status) {
-  const zones = kind === "robot" && confirmClearable(s, key) ? isolationZones(s, key) : undefined;
+  const zones = kind === "robot" && confirmClearable(s, key) ? clearZones(s, key) : undefined;
   const buttons = kind === "trip" ? tripButtons(s, { tripId: key, status })
     : reinstatable(s, key) ? reinstateButtons(s, key)
     : confirmClearable(s, key) ? [{ ...button("confirm_clear"), disabled: zones === null }]
@@ -258,18 +258,29 @@ function reinstateButtons(s, key) {
   return ["reinstate_empty", "reinstate_none"].map(k => blocked ? { ...button(k), disabled: true, note: REINSTATE_HOLD_NOTE } : button(k));
 }
 
-// [운행 복귀 확인] 대상: 오류(ERROR)로 격리된 Pode (서비스 제외 · 바구니 확인 대기는 위 reinstatable이 먼저)
+// [운행 복귀 확인] 대상: 오류(ERROR)로 격리됐거나 통신이 끊긴(COMM_LOST) Pode (서비스 제외 · 바구니 확인 대기는 위 reinstatable이 먼저)
 function confirmClearable(s, key) {
   const r = s.robots.find(x => x.robot_id === key);
-  return !!r && r.kind === "POD" && r.fault === "ERROR";
+  return !!r && r.kind === "POD" && (r.fault === "ERROR" || r.fault === "COMM_LOST");
 }
 
 // 그 Pode의 가장 늦은 열린 격리 알림(ROBOT_ISOLATED)이 쥔 구역 목록. 알림이 없거나 글을 못 읽으면 null
 export function isolationZones(s, robotId) {
-  const list = s.alerts.filter(a => a.code === "ROBOT_ISOLATED" && a.robot_id === robotId);
+  const last = lastAlert(s, "ROBOT_ISOLATED", robotId);
+  return last ? parseHolds(last.message) : null;
+}
+// [운행 복귀 확인]으로 풀 구역: 그 Pode의 fault에 맞는 알림에서 읽음 (설계 5-5). 대상이 아니거나 못 읽으면 null
+export function clearZones(s, robotId) {
+  const fault = s.robots.find(x => x.robot_id === robotId)?.fault;
+  if (fault === "ERROR") return isolationZones(s, robotId);
+  if (fault !== "COMM_LOST") return null;
+  const last = lastAlert(s, "COMM_LOST", robotId);
+  return last ? parseKeeps(last.message) : null;
+}
+function lastAlert(s, code, robotId) {
+  const list = s.alerts.filter(a => a.code === code && a.robot_id === robotId);
   if (!list.length) return null;
-  const last = list.reduce((a, b) => (b.created_at > a.created_at || (b.created_at === a.created_at && b.alert_id > a.alert_id)) ? b : a);
-  return parseHolds(last.message);
+  return list.reduce((a, b) => (b.created_at > a.created_at || (b.created_at === a.created_at && b.alert_id > a.alert_id)) ? b : a);
 }
 
 // [다시 투입] 대상: 서비스 제외 Pode, 또는 고장이 없는데 바구니 확인을 기다리는 Pode (R5: 다른 고장이 있으면 그 고장이 먼저)
@@ -397,10 +408,12 @@ export function confirmOf(kind, card, holdBlocked = false) {
     return { lines, check: null };
   }
   if (kind === "mark_missing") return { lines: [...MARK_MISSING_TEXT.lines], check: null };
-  if (kind === "confirm_clear") {   // card = {pode, zones}
-    const { pode, zones } = card;
-    return { lines: [zones.length ? `${pode} · 쥔 구역: ${zoneText(zones)}. 현장에서 이 구역이 비었는지 확인하세요. 확인하면 다른 Pode가 이 구역을 지나갑니다.`
-      : `${pode} · 쥔 구역 없음. 운행에서 빼고 [다시 투입]을 기다립니다.`], check: null };
+  if (kind === "confirm_clear") {   // card = {pode, zones, fault}
+    const { pode, zones, fault } = card;
+    const lines = [zones.length ? `${pode} · 쥔 구역: ${zoneText(zones)}. 현장에서 이 구역이 비었는지 확인하세요. 확인하면 다른 Pode가 이 구역을 지나갑니다.`
+      : `${pode} · 쥔 구역 없음. 운행에서 빼고 [다시 투입]을 기다립니다.`];
+    if (fault === "COMM_LOST") lines.push(CONFIRM_CLEAR_COMM_LOST);
+    return { lines, check: null };
   }
   const c = CONFIRM_TEXT[kind];
   if (c && (kind === "force_ship" || kind === "requeue_trip") && card && card.holdReason === "ESTOP" && card.placed === 0) {
