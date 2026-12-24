@@ -60,6 +60,7 @@
   - D-2 가: 마감 뒤 재확인은 **접수 순으로 수량을 쌓아** 비교한다. 넘는 주문은 건너뛰고 뒤의 작은 주문은 계속 본다.
   - D-3 가: 상품을 담은 채 운반 중 Pode가 고장 나면 **보류(Pode 장애)**. 보류를 끝내는 길에 **"선반에 되돌림"(보류 → 접수됨)**을 더한다 (R-16).
   - **마감 중 입고는 실사를 열기 전까지 받는다.** 반출 · 수시 조정은 마감 시작부터 막는다. 마감을 기다리는 동안 남은 운반 건에 DB 재고 부족 결품이 나면 추가 입고로 채울 수 있게 하려는 것이다. 장부 수량은 확정 때 기록하므로 실사 전 입고는 데이터를 틀어지게 하지 않는다 (합의 3을 고침).
+    - 위는 DB 트리거의 규칙이다. 관리자 입고 API(TT-126)는 열린 마감 전체에서 409 `CLOSING`으로 더 엄하게 막는다.
   - D-4 가: **결품 중 수시 조정은 막는다.** 담기 일시 중지 때 담은 수를 알려 주는 인터페이스가 생기면 연다.
   - **이미 시작된 나뉜 주문은 마감 중에도 남은 운반 건까지 끝낸다.** 실사는 그 뒤에 연다. 마감 뒤 재확인은 아직 시작하지 않은 주문만, 주문 단위로 한다 (R-17).
 - **서비스 전체를 시험 모드와 정상 운영으로 나눈다** (SCR-17 지원, 5절 "시험 모드"). 실제 장비의 장애는 언제 날지 모르므로, 기능 개발을 위해 상태를 일부러 만들어야 한다.
@@ -150,12 +151,14 @@ CHECK (reason IS DISTINCT FROM 'OTHER' OR note IS NOT NULL)
 
 **반출 API (C-03 ②, 2026-12-09, 설계 `2026-12-09-sprint6-c03-stock-mismatch-design.md` 4-3).** 관리자 화면의 재고 반출 창이 쓴다. 자세한 오류 · 화면 흐름은 [서비스 브리지 기술 조사](../../설계/서비스_브리지_기술_조사.md) 7.2 표 아래 메모.
 
-- `POST /api/admin/stock/outbound`, 헤더 `Idempotency-Key`(UUID, 필수), 본문 `{account_id, product_id, qty, reason, note?, trip_id?}`(다른 칸은 거절). 관리자 계정(`ADMIN_ROLES`)만. 한 요청 = 한 상품. fleet을 거치지 않고 동기로 끝난다.
-- 사유는 `LOST` · `DAMAGED` · `EXPIRED` · `OTHER`(메모 필수)만 받는다. `INPUT_ERROR`는 고칠 원래 기록(`corrects_ledger_id`)을 골라야 해서 이 API로 받지 않는다. `qty ≥ 1`.
+- `POST /api/admin/stock/outbound`, 헤더 `Idempotency-Key`(UUID, 필수), 본문 `{account_id, product_id, qty, reason, note?, trip_id?, corrects_ledger_id?}`(다른 칸은 거절). 관리자 계정(`ADMIN_ROLES`)만. 한 요청 = 한 상품. fleet을 거치지 않고 동기로 끝난다.
+- 사유는 `LOST` · `DAMAGED` · `EXPIRED` · `OTHER`(메모 필수)를 받는다. `INPUT_ERROR`는 입고 기록 정정만, `corrects_ledger_id` 필수(TT-126). `qty ≥ 1`.
 - 원장 `OUTBOUND` 한 줄: `change_qty = −qty`, `reason`, `account_id`, `note`, `request_id = Idempotency-Key`. `stock_qty`는 원장 트리거가 고친다. `trip_id` 칸은 `SHIP` 전용 CHECK가 있어 비우고, [보충 불가]에서 온 반출이면 운반 건 번호를 `note` 앞에 붙인다(`"T-1027-1 보충 불가: …"`).
 - 처리 순서(한 트랜잭션): 7001 공유 → 같은 키 찾기 → 상품 자문 잠금 `(7003, product_id)` → 같은 키 다시 찾기(잠금을 기다리는 사이 같은 키가 커밋됐을 수 있음) → 가용 계산 → 뺄 수 ≤ 가용이면 원장 한 줄. 가용 = `stock_qty − Σ(끝나지 않은 운반 건의 qty_ordered − qty_missing)`(접수 검사와 같은 함수). 진행 중인 건이 잡은 수는 출고 때 빠지므로 남겨 둔다.
+- `INPUT_ERROR` 반출의 순서(TT-126): 7001 공유 → 같은 키 찾기 → 열린 마감이면 409 `CLOSING` → 상품 확인 → 상품 자문 잠금 → 같은 키 다시 찾기 → 대상 기록 검사 → 가용 계산 → 원장 한 줄(`corrects_ledger_id` 포함). 동시에 들어온 두 정정은 `corrects_ledger_id` UNIQUE가 막고 뒤의 것은 409 `NOT_CORRECTABLE`.
+- 관리자 입고 API `POST /api/admin/stock/inbound`(TT-126)는 열린 마감 전체에서 409 `CLOSING`으로, 위 DB 트리거(실사를 연 뒤부터)보다 엄하게 막는다. 본문 · 거절은 [인터페이스 명세](../../설계/인터페이스_명세.md) 3.1.
 - 같은 요청 두 번: 같은 키 · 같은 본문이면 처음 `ledger_id`를 돌려주고 새 줄을 쓰지 않는다(재고 · 가용은 지금 값). 다른 본문이면 `409 IDEMPOTENCY_CONFLICT`. 같은 키가 동시에 오면 `request_id` UNIQUE 충돌 뒤 새 트랜잭션에서 먼저 커밋된 줄을 읽어 답한다.
-- 답: `200 {ledger_id, stock_qty, available_qty}`. 새로 쓴 경우에만 관리자 · 고객 화면에 `stock`을 다시 보낸다. 거절: `400`(사유 · 수량 · `OTHER` 메모 · 키), `404` 모르는 계정, `403` 관리자 아님, `422 UNKNOWN_PRODUCT`, `422 OVER_AVAILABLE`(`detail.available_qty`에 지금 가용), `422 STOCK_SHORT`(재고가 0 아래로 감), `409 CLOSING`(마감 중, 원장 트리거), `503 BUSY`(잠금 대기 초과, 같은 키로 다시).
+- 답: `200 {ledger_id, stock_qty, available_qty}`. 새로 쓴 경우에만 관리자 · 고객 화면에 `stock`을 다시 보낸다. 거절: `400`(사유 · 수량 · `OTHER` 메모 · 키), `404` 모르는 계정, `403` 관리자 아님, `422 UNKNOWN_PRODUCT`, `422 OVER_AVAILABLE`(`detail.available_qty`에 지금 가용), `422 STOCK_SHORT`(재고가 0 아래로 감), `409 CLOSING`(마감 중, 원장 트리거. 입력 오류 반출은 API가 먼저 냄), `409 NOT_CORRECTABLE`(입력 오류의 대상 기록을 바로잡을 수 없음, `detail.why`), `503 BUSY`(잠금 대기 초과, 같은 키로 다시).
 - 가용 읽기: `GET /api/admin/stock/available?product_id=` → `{product_id, stock_qty, available_qty}`, 모르는 상품은 `404 UNKNOWN_PRODUCT`. 화면 표시용이라 잠그지 않는다(반출 때 같은 트랜잭션에서 다시 검사).
 
 ### 4.4 orders — 주문 (OMS-04 · 05 · 10, SCR-04 · 07)
