@@ -119,9 +119,12 @@ session_state() {
 # pode_state PODE STEP RESULT [MSG]: 상태 파일을 쓰고 run.log(표준 출력)에도 한 줄
 pode_state() {
   echo "$1 STEP=$2 RESULT=$3${4:+ $4}"
+  # 4단계부터는 로봇에 무언가를 띄운다. 다시 시작이 앞 단계에서 멈춰도 남도록 따로 적어 둔다
+  [[ ! $2 =~ ^(bag|start|ready|status|camera|watch)$ ]] || POD_INFO[$1.STARTED]=1
   write_state "$SESSION_DIR/$1.state" "STEP=$2" "RESULT=$3" "AT=$(date +%s)" "MSG=${4:-}" \
     "HOME=${POD_INFO[$1.HOME]:-}" "BAG_PATH=${POD_INFO[$1.BAG_PATH]:-}" \
-    "BAG_SIZE=${POD_INFO[$1.BAG_SIZE]:-}" "ROBOT_STATE=${POD_INFO[$1.ROBOT_STATE]:-}"
+    "BAG_SIZE=${POD_INFO[$1.BAG_SIZE]:-}" "ROBOT_STATE=${POD_INFO[$1.ROBOT_STATE]:-}" \
+    "STARTED=${POD_INFO[$1.STARTED]:-}"
 }
 
 last_line() { printf '%s\n' "$1" | sed '/^[[:space:]]*$/d' | tail -n 1; }
@@ -588,17 +591,20 @@ cmd_start() {
 # 좀비가 아닌 살아 있는 프로세스
 alive() { [[ $(ps -o stat= -p "$1" 2> /dev/null) == [^Z]* ]]; }
 
+# runner.pid의 번호가 다른 프로그램에 다시 쓰였을 수 있다
+is_runner() { [[ $(tr '\0' ' ' 2> /dev/null < "/proc/$1/cmdline") == *pode_connect.sh* ]]; }
+
 # 뒤에서 도는 연결 스크립트를 끝냄(TERM, 10초 뒤 KILL). 0 · 1은 프로세스 그룹 · init이라 받지 않는다
 end_runner() {
   local pid i
   pid=$(cat "$SESSION_DIR/runner.pid" 2> /dev/null)
-  if [[ $pid =~ ^[1-9][0-9]*$ ]] && [ "$pid" != 1 ] && [ "$pid" != "$$" ] && alive "$pid"; then
+  if [[ $pid =~ ^[1-9][0-9]*$ ]] && [ "$pid" != 1 ] && [ "$pid" != "$$" ] && alive "$pid" && is_runner "$pid"; then
     kill -TERM "$pid" 2> /dev/null
     for ((i = 0; i < 100; i++)); do
       alive "$pid" || break
       sleep 0.1
     done
-    ! alive "$pid" || kill -KILL "$pid" 2> /dev/null
+    ! { alive "$pid" && is_runner "$pid"; } || kill -KILL "$pid" 2> /dev/null
   fi
   rm -f -- "$SESSION_DIR/runner.pid"
 }
@@ -613,8 +619,22 @@ take_over() {
 # 앞서 쓴 상태 값을 이어 씀
 load_info() {
   local key
-  for key in HOME BAG_PATH; do POD_INFO[$1.$key]=$(state_val "$1" "$key"); done
+  for key in HOME BAG_PATH STARTED; do POD_INFO[$1.$key]=$(state_val "$1" "$key"); done
+  # STEP만 남은 상태에서 이어 쓸 때도 띄운 적이 있음을 잃지 않게
+  ! started_something "$1" || POD_INFO[$1.STARTED]=1
 }
+
+# 이 세션이 그 Pode에 무언가를 띄웠는가(정지가 실패해 STEP=stop으로 남은 것도)
+started_something() {
+  case $(state_val "$1" STEP) in
+    bag | start | ready | status | camera | watch) return 0 ;;
+    stop) [ "$(state_val "$1" RESULT)" != skip ] ;;
+    *) [ "$(state_val "$1" STARTED)" = 1 ] ;;
+  esac
+}
+
+# 마지막 단계가 1 ~ 3이면 그 Pode의 주행 스택은 이 세션 것이 아니다(띄우기 전이거나 다시 시작이 이미 내림)
+stack_is_ours() { [[ ! $(state_val "$1" STEP) =~ ^(ssh|deploy|overlap)$ ]]; }
 
 # 원격 본문: 카메라 PID와 그 명령줄
 camera_probe() {
@@ -671,12 +691,18 @@ stop_ssh() {
 
 # stop_pode PODE: 4-5의 순서. 하나가 안 돼도 끝까지 하고, 남은 것 · 확인 못 한 것이 있으면 1
 stop_pode() {
-  local pode=$1 OUT RC line rc msg result=ok
+  local pode=$1 OUT RC line rc msg result=ok stack=1
   local -a bad=() unknowns=() notes=()
   load_info "$pode"
+  if ! started_something "$pode"; then
+    pode_state "$pode" stop skip "내릴 것 없음"
+    return 0
+  fi
+  # 다시 시작이 1 ~ 3단계에서 멈췄으면 남겨 둔 bag · 송출만 끈다
+  stack_is_ours "$pode" || stack=
   pode_state "$pode" stop run
 
-  wait_start_gone "$pode" || unknowns+=("start.sh $UNKNOWN_MSG")
+  [ -z "$stack" ] || wait_start_gone "$pode" || unknowns+=("start.sh $UNKNOWN_MSG")
 
   if [ "$(pode_val "$pode" CAMERA)" = 1 ]; then
     camera_owner "$pode"
@@ -700,6 +726,24 @@ stop_pode() {
     fi
   fi
 
+  if [ -n "$stack" ]; then stop_stack "$pode"; fi
+
+  if [ "$(pode_val "$pode" BAG)" = 1 ] &&
+    stop_ssh "$pode" "bag 크기" "du -sh bags/$(q "${SESS[SESSION]}") 2>/dev/null | cut -f1"; then
+    POD_INFO[$pode.BAG_SIZE]=$(last_line "$OUT")
+  fi
+
+  [ "${#unknowns[@]}" -eq 0 ] || result=unknown
+  [ "${#bad[@]}" -eq 0 ] || result=fail
+  msg=$(printf '%s; ' "${bad[@]}" "${unknowns[@]}" "${notes[@]}")
+  msg=${msg%; }
+  pode_state "$pode" stop "$result" "$msg"
+  [ "$result" = ok ]
+}
+
+# stop_pode의 주행 스택 부분: stop.sh → 대기 → 정리 → 남은 것 확인
+stop_stack() {
+  local pode=$1 line rc
   if stop_ssh "$pode" stop.sh './stop.sh'; then
     printf '%s\n' "$OUT"
     [ "$RC" -eq 0 ] || bad+=("stop.sh 실패: $(last_line "$OUT")")
@@ -718,18 +762,6 @@ stop_pode() {
   elif [ -n "$line" ]; then
     bad+=("남은 프로세스 ${line:0:80}")
   fi
-
-  if [ "$(pode_val "$pode" BAG)" = 1 ] &&
-    stop_ssh "$pode" "bag 크기" "du -sh bags/$(q "${SESS[SESSION]}") 2>/dev/null | cut -f1"; then
-    POD_INFO[$pode.BAG_SIZE]=$(last_line "$OUT")
-  fi
-
-  [ "${#unknowns[@]}" -eq 0 ] || result=unknown
-  [ "${#bad[@]}" -eq 0 ] || result=fail
-  msg=$(printf '%s; ' "${bad[@]}" "${unknowns[@]}" "${notes[@]}")
-  msg=${msg%; }
-  pode_state "$pode" stop "$result" "$msg"
-  [ "$result" = ok ]
 }
 
 cmd_stop() {
@@ -739,7 +771,7 @@ cmd_stop() {
   take_over || return $?
   session_state stopping ''
   for pode in "${PODE_LIST[@]}"; do
-    # 1단계를 시작한 Pode만
+    # 1단계를 시작한 Pode만 본다(띄운 것이 없으면 명령 없이 skip)
     [ -n "$(state_val "$pode" STEP)" ] || continue
     stop_pode "$pode" &
     pids+=($!)
@@ -754,13 +786,13 @@ cmd_stop() {
 }
 
 # 다시 시작의 앞부분: stop.sh → 대기 → 정리. bag · 카메라는 건드리지 않는다.
-# 접속이 안 되면(255) 1단계가 까닭을 알리도록 넘어간다
+# 이 세션이 띄운 주행 스택이 없으면 명령 없이 1단계로. 있는데 확인을 못 하면 STEP=stop으로 남긴다
 restart_down() {
   local pode=$1
   load_info "$pode"
+  started_something "$pode" && stack_is_ours "$pode" || return 0
   pode_state "$pode" stop run
   if ! wait_start_gone "$pode"; then
-    [ "$RC" -eq 255 ] && return 0
     pode_state "$pode" stop unknown "start.sh $UNKNOWN_MSG"
     return 1
   fi
@@ -768,8 +800,7 @@ restart_down() {
   printf '%s\n' "$OUT"
   case $RC in
     0 | 127) ;; # 127: 배포판이 없어 띄운 것도 없다(2단계가 알림)
-    255) return 0 ;;
-    124)
+    124 | 255)
       pode_state "$pode" stop unknown "stop.sh $UNKNOWN_MSG"
       return 1
       ;;

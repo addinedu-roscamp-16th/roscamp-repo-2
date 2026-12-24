@@ -809,7 +809,8 @@ t_stop_order() {
 t_stop_kills_runner_first() {
   t_case t_stop_kills_runner_first
   session 1; started pode1; stoppable
-  sleep 30 & local pid=$!
+  bash -c 'exec -a "bash pode_connect.sh" sleep 30' & local pid=$!
+  sleep 0.2
   echo "$pid" > "$S/runner.pid"
   SECONDS=0
   run_stop
@@ -819,6 +820,70 @@ t_stop_kills_runner_first() {
   t_rc 1 "runner가 없음"
   wait "$pid" 2>/dev/null
   t_eq "" "$(cat "$S/runner.pid" 2>/dev/null)" "낡은 runner.pid를 지움"
+}
+
+t_stop_leaves_foreign_pid() {
+  t_case t_stop_leaves_foreign_pid
+  session 1; started pode1; stoppable
+  sleep 30 & local pid=$!
+  echo "$pid" > "$S/runner.pid"
+  run_stop
+  t_rc 0 "종료 0"
+  [[ $(ps -o stat= -p "$pid") == [^Z]* ]]; RC=$?
+  t_rc 0 "연결 스크립트가 아닌 프로세스는 그대로"
+  kill "$pid"; wait "$pid" 2>/dev/null
+}
+
+# 1 ~ 3단계에서 멈춘 Pode에는 아무것도 보내지 않는다(겹침은 남의 스택, 접속 실패는 띄운 것 없음)
+t_stop_nothing_started_skips() {
+  t_case t_stop_nothing_started_skips
+  local step
+  for step in ssh deploy overlap; do
+    reset; session 2; started pode1; started pode2 "$step" fail; rule '10\.0\.0\.2 ' 255; stoppable
+    run_stop
+    t_rc 0 "$step: 종료 0"
+    t_lacks '10.0.0.2' "$(sshlog)" "$step: ssh 없음"
+    t_eq "stop skip 내릴 것 없음" "$(state pode2 STEP) $(state pode2 RESULT) $(state pode2 MSG)" "$step: skip"
+    t_eq stopped "$(state session PHASE)" "$step: PHASE=stopped"
+    : > "$T/ssh.log"
+    run_stop
+    t_lacks '10.0.0.2' "$(sshlog)" "$step: 다시 눌러도 ssh 없음"
+  done
+  # 정지가 실패했던 Pode는 다시 누르면 다시 내린다
+  reset; session 1; started pode1 stop unknown; stoppable
+  run_stop
+  t_has './stop.sh' "$(sshlog)" "STEP=stop unknown은 다시 내림"
+}
+
+# 다시 시작이 1 ~ 3단계에서 멈춰도, 남겨 둔 bag · 송출은 정지가 끈다(주행 스택은 건드리지 않음)
+t_stop_after_failed_restart() {
+  t_case t_stop_after_failed_restart
+  session 1; started pode1 watch fail; phase ready ''
+  rule 'ode_fsm\|' 0 '4321 /opt/pode_fsm'; stoppable; happy
+  run_restart pode1
+  t_eq overlap "$(state pode1 STEP)" "겹침에서 멈춤"
+  t_eq 1 "$(state pode1 STARTED)" "띄운 적이 있음"
+  : > "$T/ssh.log"
+  run_stop
+  t_rc 0 "종료 0"
+  t_has 'kill 555' "$(sshlog)" "송출을 끔"
+  t_has 'bag_record.sh stop' "$(sshlog)" "녹화를 끔"
+  t_lacks './stop.sh' "$(sshlog)" "남의 스택은 내리지 않음"
+  t_lacks 'pkill' "$(sshlog)" "pkill 없음"
+}
+
+# 띄운 것이 없는 Pode의 다시 시작은 stop.sh 없이 1단계부터
+t_restart_unstarted_no_stop() {
+  t_case t_restart_unstarted_no_stop
+  session 1; started pode1 overlap fail; phase failed pode1; stoppable; happy
+  run_restart pode1
+  t_rc 0 "종료 0"
+  t_lacks './stop.sh' "$(sshlog)" "stop.sh 없음"
+  t_lacks 'pkill' "$(sshlog)" "pkill 없음"
+  reset; session 1; started pode1 watch fail; phase ready ''
+  rule '10\.0\.0\.1 ' 255
+  run_restart pode1
+  t_eq "stop unknown" "$(state pode1 STEP) $(state pode1 RESULT)" "띄운 Pode에 접속이 안 되면 STEP=stop으로 남음"
 }
 
 # 지켜보느라 잠금을 쥔 진짜 연결 스크립트를 끝내고 잠금을 잡는다
@@ -1168,6 +1233,10 @@ t_remote_bodies_run
 t_stop_order
 t_stop_kills_runner_first
 t_stop_takes_over_running_start
+t_stop_leaves_foreign_pid
+t_stop_nothing_started_skips
+t_stop_after_failed_restart
+t_restart_unstarted_no_stop
 t_stop_lock_busy
 t_stop_waits_remote_start
 t_stop_skips_unstarted
