@@ -1,6 +1,6 @@
 # 운영 화면 Pode 연결 준비 설계
 
-- 버전 v0.6 (2026-12-24, 사용자 승인)
+- 버전 v0.7 (2026-12-25, 박정욱 님 PR #118 회신 반영)
 - 브랜치 `feat/sprint8-pode-connect`. `feat/sprint8-fleet-docker`(PR #108)에서 따서 그 위에 쌓습니다(사용자 12-24).
 - 바탕 문서
   - 주행 관제 · central 컨테이너 설계 v0.5 `docs/superpowers/specs/2026-12-23-fleet-container-ops-design.md`. 실물 Pode의 PC 도킹 노드 · 영상 받기는 주행 관제 컨테이너가 띄우고(5-2, v0.4), 실물 Pode의 도킹이 이미 망에 보이면 주행 관제 켜기를 막습니다(6-4).
@@ -24,7 +24,7 @@
 **목표**
 - [연결] 한 번으로 고른 Pode를 한 대씩 띄움: 확인 → (bag) → 주행 스택 → READY → (카메라 송출) → 다음 Pode.
 - Pode마다 지금 어느 단계인지, 막혔으면 왜인지 화면에 보임. 화면을 닫았다 열어도 그대로.
-- 정지도 한 번에: 카메라 → bag → 주행 스택 → 남은 프로세스 확인(1205 안내 4항 순서).
+- 정지도 한 번에: 카메라 → 주행 스택 → 남은 프로세스 확인 → bag(박정욱 님 회신 12-25: bag을 닫는 최대 20초 동안 주행이 살아 있지 않게 1205 안내 4항 순서에서 bag을 뒤로).
 - 세션마다 bag 폴더가 다르고, 이력에서 Pode별 HOME · bag 경로를 찾을 수 있음.
 - 운영 화면 없이 터미널에서도 같은 스크립트로 같은 일을 할 수 있음(화면이 고장 나도 손으로 대신).
 
@@ -88,11 +88,11 @@ A를 고릅니다(사용자 12-24 "`run_all.sh`와 같은 스크립트를 웹에
 |---|---|---|
 | 1. SSH | `ssh -o BatchMode=yes -o ConnectTimeout=5 <주소> true` | "비밀번호 없는 SSH가 안 됩니다. 관제 PC에서 `ssh-copy-id <주소>`를 한 번 하세요" |
 | 2. 배포판 | `$HOME/nav2fleet_real/{start.sh,stop.sh,bag_record.sh,env.sh}`(카메라를 켜면 `camera_tx.sh`도), `$HOME/nav2fleet_ws/install/local_setup.bash`, `$HOME/pinky_pro/install/local_setup.bash`가 있는지 | "배포판에 없는 것: …"으로 없는 것을 쉬운 말(주행 프로그램 빌드, 카메라 송출 도구 등)로 보이고 멈춤. 파일 이름은 `run.log`에. `env.sh`가 뒤의 둘을 읽으므로 시험판 HOME 아래에도 있어야 합니다 |
-| 3. 겹침 | 로봇에 주행 스택이 이미 도는지(HOME과 상관없이 `pode_fsm` · `controller_server` 프로세스), 카메라 송출이 도는지(`camera_tx` · `cam_tx` · `gst-launch`), 카메라를 켤 때만 | "이미 떠 있습니다: <프로세스 줄>", "카메라 송출이 이미 돌고 있습니다: <프로세스 줄>". 끄지 않고 멈춤 |
+| 3. 겹침 | 로봇에 주행 스택이 이미 도는지(HOME과 상관없이 명령줄에 `lib/pode_fsm/`이나 `component_container_isolated`가 든 프로세스. Nav2는 한 프로세스로 떠서 `controller_server`로는 안 잡히고, 인자에만 `pode_fsm`이 든 도구는 빼려고. 박정욱 님 회신 12-25), 카메라 송출이 도는지(`camera_tx` · `cam_tx` · `gst-launch`), 카메라를 켤 때만 | "이미 떠 있습니다: <프로세스 줄>", "카메라 송출이 이미 돌고 있습니다: <프로세스 줄>". 끄지 않고 멈춤 |
 | 4. bag (고르면) | `DISCOVERY_SERVER=<서버> SUPER=1 bag_record.sh start <podeN> <세션 이름>`. 서버를 넘기지 않으면 `net.sh` 기본값(`192.168.0.252:11811`)에 붙어 빈 bag이 남습니다 | "bag 녹화를 시작하지 못했습니다: <로그 끝 줄>"을 보이고 멈춤 |
 | 5. 주행 스택 | `DISCOVERY_SERVER=<서버> CLEANER=0 MPPI=0 DOCK_STUB=1 ESTOP_REQUIRED=1 PEER_ROBOTS=<고른 Pode> ./start.sh <podeN> <x> <y> <yaw>` | "주행 프로그램 시작 실패: <출력 끝 줄>"을 보이고 멈춤 |
-| 6. READY | 이 단계 시작 뒤 새로 생긴 가장 새 `logs/launch_*.log`에 `Nav2 is active`와 `start pose trusted`가 함께 있을 때까지 5초마다 확인. 600초 제한(`run_all.sh`와 같음) | "600초 안에 준비되지 않았습니다" + 로그 끝 줄, [다시 시작] |
-| 7. 상태 · 비상정지 | 로봇에서 `DISCOVERY_SERVER=<서버> SUPER=1`로 `env.sh`를 읽고 `/<podeN>/state`와 `pode_fsm`의 `estop_required`를 한 번 읽음. 상태가 `ESTOP`(비상정지 값을 아직 못 받음)이나 `IDLE`이면 준비됨 | `estop_required`가 거짓이면 멈춤. `LOCALIZING`이 90초를 넘으면 "이 Pode만 다시 시작하세요"(1205 안내 3항)와 [다시 시작]. 상태를 못 읽으면 멈춤 |
+| 6. READY | 이 단계 시작 뒤 새로 생긴 가장 새 `logs/launch_*.log`에 `Nav2 is active`와 `start pose trusted`가 함께 있을 때까지 5초마다 확인. 600초 제한(`run_all.sh`와 같음) | "600초 안에 준비되지 않았습니다" + 로그 끝 줄, [다시 시작]. `logs/launch.pid`의 프로세스 묶음이 없으면 기다리지 않고 "주행 프로그램이 준비 전에 내려갔습니다" + 로그 끝 줄(회신 12-25) |
+| 7. 상태 · 비상정지 | 로봇에서 `DISCOVERY_SERVER=<서버> SUPER=1`로 `env.sh`를 읽고 `/<podeN>/state`(메시지 한 번에서 `state` · `detail`)와 `pode_fsm`의 `estop_required`를 읽음. 상태가 `ESTOP`(비상정지 값을 아직 못 받음)이나 `IDLE`이고 `detail`이 `LOCALIZING`이 아니면 준비됨 | `estop_required`가 거짓이면 멈춤. `LOCALIZING`이 90초를 넘으면 "이 Pode만 다시 시작하세요"(1205 안내 3항)와 [다시 시작]. 상태를 못 읽으면 90초 안에서 다시 읽고, 넘으면 멈춤(회신 12-25: 로봇이 바쁘면 한 번에 10초를 넘길 수 있음) |
 | 8. 카메라 (고르면) | `setsid nohup ./camera_tx.sh <PC 주소> <포트> > logs/camera_tx.log 2>&1 &`, PID를 `logs/camera_tx.pid`에. 3초 뒤 살아 있는지 | 죽었으면 `logs/camera_tx.log` 끝 줄을, 띄우지 못했으면 "카메라 송출을 시작하지 못했습니다: …"를 보이고 다음 Pode로 넘어감. 송출 실패는 준비됨. 답이 없어 "결과 확인 못함"이면 준비됨이 아니지만 다음 Pode는 시작함([영상 확인]으로 확인) |
 
 - 한 Pode가 1 ~ 7단계에서 멈추면 다음 Pode로 넘어가지 않습니다. 앞 Pode를 [다시 시작]하거나 [정지]합니다. 순서대로 붙이는 것이 목적이기 때문입니다(사용자 12-24 "순차적으로 연결").
@@ -141,11 +141,11 @@ A를 고릅니다(사용자 12-24 "`run_all.sh`와 같은 스크립트를 웹에
 
 정지는 **세션 전체** 조작입니다(Pode 하나만 정지하는 조작은 없음). 제한 240초를 넘으면 정지를 확인하지 못한 것으로 보고 세션 · 로그를 확인해 다시 누릅니다. 다시 누르면 정지에 성공한 Pode는 건너뜁니다.
 
-이 세션이 bag · 시작 단계에 들어간 Pode(상태 파일 `STARTED=1`, 시작에 성공했다는 뜻은 아님)만 함께(동시에) 내립니다. SSH · 배포판 · 겹침에서 끝났거나 아직 시작하지 않은 Pode에는 명령을 보내지 않고 "내릴 것 없음"으로 두며 실패로 세지 않습니다. 이미 정지에 성공한 Pode에도 다시 보내지 않습니다(그 사이 남이 띄운 것을 내리지 않게). Pode마다 **시작 때 쓴 HOME으로** 아래를 합니다. 1205 안내 4항 순서에 카메라를 앞에 더한 것입니다.
+이 세션이 bag · 시작 단계에 들어간 Pode(상태 파일 `STARTED=1`, 시작에 성공했다는 뜻은 아님)만 함께(동시에) 내립니다. SSH · 배포판 · 겹침에서 끝났거나 아직 시작하지 않은 Pode에는 명령을 보내지 않고 "내릴 것 없음"으로 두며 실패로 세지 않습니다. 이미 정지에 성공한 Pode에도 다시 보내지 않습니다(그 사이 남이 띄운 것을 내리지 않게). Pode마다 **시작 때 쓴 HOME으로** 아래를 합니다. 1205 안내 4항 순서에 카메라를 앞에 더하고, bag은 주행 스택을 내린 뒤로 옮긴 것입니다(회신 12-25).
 
 1. 카메라: `camera_tx.sh`는 마지막에 `exec gst-launch-1.0`으로 바뀌므로 PID 파일의 프로세스는 `gst-launch-1.0` 자신입니다. 그 프로세스의 명령줄이 `gst-launch-1.0`이고 `udpsink`에 이 세션의 PC 주소 · 포트가 들어 있을 때만 끔. PID 파일이 없거나 다른 프로그램이면 건드리지 않고 "카메라 송출은 이 세션이 띄운 것이 아니라 끄지 않았습니다".
-2. bag(켰으면): `logs/bag.pid`의 판 이름이 이 세션 이름일 때만 `bag_record.sh stop`. 다른 이름이면 끄지 않고 "이 세션의 녹화가 아니라 끄지 않았습니다".
-3. `stop.sh` → 25초 → 남은 `joint_state_publisher` · `plan_keep` 정리 → 2초 → `pode_fsm` · `controller_server` · `joint_state_publisher` · `plan_keep`이 남았는지 확인.
+2. `stop.sh` → 25초 → 남은 `joint_state_publisher` · `plan_keep` 정리 → 2초 → 주행 스택(`lib/pode_fsm/` · `component_container_isolated`) · `joint_state_publisher` · `plan_keep`이 남았는지 확인.
+3. bag(켰으면): `logs/bag.pid`의 판 이름이 이 세션 이름일 때만 `bag_record.sh stop`. 다른 이름이면 끄지 않고 "이 세션의 녹화가 아니라 끄지 않았습니다". 주행 스택을 내린 뒤에 닫음(회신 12-25).
 4. bag 크기(`du -sh`)를 읽어 이력에 남김.
 
 남은 프로세스가 있으면 그 Pode를 "정지 실패(남은 프로세스 …)"로 두고 다른 Pode는 계속 내립니다. `stop.sh`가 제조사 bringup을 남기고 1로 끝나는 경우도 정지 실패로 보입니다. 로봇 전원은 정지가 끝난 뒤 사람이 끕니다.
@@ -285,13 +285,13 @@ A를 고릅니다(사용자 12-24 "`run_all.sh`와 같은 스크립트를 웹에
 
 | 상황 | 제안 |
 |---|---|
-| 1205 명령의 고정 값 `CLEANER=0 MPPI=0`에 `DOCK_STUB=1 ESTOP_REQUIRED=1`을 더해 씀 | 지금 시연에도 이 값이 맞는지 확인. 더 넣을 값(`NAV_CTL` 등 12-14 시연 묶음)이 있으면 고정 값에 더함 |
+| 1205 명령의 고정 값 `CLEANER=0 MPPI=0`에 `DOCK_STUB=1 ESTOP_REQUIRED=1`을 더해 씀 | 회신 12-25: 고정 값은 12-05 방식이라 지금 시연 구성(운반 2 + 청소 1, MPPI)과 다름. 병합은 괜찮고 시연은 담당자 키트로 켬, 청소 로봇 · 시연 설정 칸은 다음 PR에서 |
 | 시험판 HOME 아래에 `nav2fleet_ws/install` · `pinky_pro/install`이 있어야 `env.sh`가 읽힘 | 시험판 배포가 이 구성인지(`pinky_pro`는 링크인지) 확인. 없으면 2단계에서 이름으로 알리고 멈춤 |
 | 카메라 송출은 `<HOME>/nav2fleet_real/camera_tx.sh <PC> <포트>`(사용자 12-24 확인). 그런데 `dev`의 `tools/real_pode/deploy.sh`는 `camera_tx.sh`를 `nav2fleet_real/`에 복사하지 않음(`deploy.sh`의 `packages`에 `pode_vision`이 없음) | `deploy.sh`가 `camera_tx.sh`를 `nav2fleet_real/`에 함께 복사. 다른 방법으로 넣고 있으면 그 방법을 확인. 그 전까지는 로봇 담당과 손으로 놓고, 카메라를 켠 Pode만 2단계에서 이 파일을 확인 |
 | 카메라 송출 시점 | READY 뒤 송출을 시작해도 도킹 · 영상 처리에 문제가 없는지, 기존 `~/cam_tx.sh` 자동 실행이 남은 로봇이 있는지 |
 | PC 도킹 노드(`pode_dock`)는 `cmd_vel`을 직접 내는데 비상정지를 따로 보지 않음(codex 검토 12-24) | 비상정지 중 도킹 목표를 거절하거나 속도를 막는지 확인. 이번 기능 범위 밖이라 필요하면 도킹 쪽 일감으로 |
-| 겹침 · 남은 것 확인을 프로세스 이름(`pode_fsm` · `controller_server` · `joint_state_publisher` · `plan_keep` · `gst-launch` · `camera_tx` · `cam_tx`)으로 함. 시작 도중에 정지하면 명령줄에 `start.sh`가 든 프로세스를 60초 기다렸다가 끝냄 | 이 목록으로 둠. `stop.sh` 뒤에 남는 다른 프로세스가 있거나 로봇에 `start.sh`라는 다른 프로그램이 돌면 알려 주기 |
-| READY 판정은 로그의 `Nav2 is active` + `start pose trusted`(`run_all.sh`와 같음) | 지금 배포판에서도 이 두 줄이 나오는지 |
+| 겹침 · 남은 것 확인을 프로세스 이름(`pode_fsm` · `controller_server` · `joint_state_publisher` · `plan_keep` · `gst-launch` · `camera_tx` · `cam_tx`)으로 함. 시작 도중에 정지하면 명령줄에 `start.sh`가 든 프로세스를 60초 기다렸다가 끝냄 | 회신 12-25: Nav2는 `component_container_isolated` 한 프로세스, `pode_fsm`은 `lib/pode_fsm/`로 찾도록 바꿈(v0.7). 나머지 이름은 그대로 |
+| READY 판정은 로그의 `Nav2 is active` + `start pose trusted`(`run_all.sh`와 같음) | 회신 12-25: 두 줄이 맞음. launch가 죽으면 바로 실패하도록 더함(v0.7) |
 | 로봇 주소 | Pode2 · Pode3의 지금 망 주소(Pode1 `pinky@192.168.2.11`) |
 | 관리자 화면 [비상정지]는 브리지에 `estop_url`이 있어야 동작함. 지금은 운영 화면을 띄운 셸의 `IPONIC_BRIDGE_ARGS`로 넘김 | 운영 화면이 저절로 넘기는 것을 후속 일감으로 둠(주문·운영 관제 몫, 알림) |
 
@@ -311,6 +311,7 @@ A를 고릅니다(사용자 12-24 "`run_all.sh`와 같은 스크립트를 웹에
 
 | 버전 | 날짜 | 내용 |
 |---|---|---|
+| v0.7 | 2026-12-25 | 박정욱 님 PR #118 회신 반영(사용자 12-25 수정 요청): 주행 스택은 `lib/pode_fsm/` · `component_container_isolated`로 찾음(겹침 · 지켜보기 · 남은 것), 정지는 카메라 → 주행 스택 → bag, 상태는 90초 안에서 다시 읽고 `detail` `LOCALIZING`이면 기다림, READY 중 `launch.pid` 묶음이 없으면 바로 실패. 시연은 담당자 키트로(고정 값은 12-05 방식, 청소 로봇 · 시연 설정 칸은 다음 PR), 메시지만 멈춘 경우는 담당자 감시 기능으로 |
 | v0.6 | 2026-12-24 | 사용자 승인. 구현에 맞춤: 동의 · 0대 막음 · 알림은 실물로 고른 Pode만(알림은 세션에 없는 Pode), 동의 글에 실물 장치 줄 · 실물 확인 질문 대체, [확인] 제한 240초와 시간 초과 출력 보존, 정지는 끝날 때까지 기다림(240초) · 연결 · 다시 시작만 뒤에서, 정지는 이 세션이 띄운 Pode만 · 정지 성공 Pode에 재전송 없음, 다시 시작은 스크립트를 끝내고 내려간 것을 확인한 뒤 1단계, 판 표시는 넣은 HOME, 60초 넘게 phase 없이 스크립트가 없으면 "상태 모름". 검토 반영: 주행 관제 켜기는 [비상정지] 먼저 → 표시 · 실제 정지 확인 → 해제, `estop_url` 넘기기, 멈춤을 포함한 낡은 세션은 준비된 Pode가 있으면 모두 준비됨이어도 문구 동의(막지 않음, 사용자 12-24), 모두 연결한 뒤 켜는 것이 기본, PC 도킹 비상정지 한계, 끄는 순서, 단계 실패 글을 구현 글에 맞춤 |
 | v0.5 | 2026-12-24 | codex 검토 반영(사용자 12-24 표대로): 주행 관제가 켜지면 남은 Pode 연결을 멈춤, 세션 `flock` 잠금 · SSH 무응답은 "결과 확인 못함", 정지 실패 때 현재 세션 유지 · 이 세션 bag만 끔 · 시작 안 한 Pode 제외, 지켜보기는 Pode마다 준비된 순간부터, 다시 시작은 1단계부터(bag · 카메라는 살아 있으면 건너뜀), 비상정지 저장값 운영 안내, PC 도킹 비상정지는 협의 표로. 넣지 않음: READY의 boot_id · 시각 확인, 카메라 PID 시작 시각 확인 |
 | v0.4 | 2026-12-24 | 준비 안 된 Pode가 있을 때 주행 관제 켜기(사용자 12-24): 준비된 Pode가 0대면 막음, 1대 이상이면 경고창 + 문구 입력(붙여넣기 막음) 동의 뒤 허용. 커밋 전 검토 반영: 메모 글자 맞춤, `camera_tx.sh`는 카메라를 켠 Pode만 확인 · 배포 경로 협의 |

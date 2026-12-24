@@ -28,6 +28,9 @@ UNKNOWN_LIMIT=3
 WATCH_AT=0
 # 원격 명령이 답 없이 끊겼을 때의 설명
 UNKNOWN_MSG='결과 확인 못함'
+# 주행 스택 프로세스(겹침 · 지켜보기 · 남은 것 확인). Nav2는 component_container_isolated 한 프로세스로 뜨고,
+# pode_fsm은 실행 파일 경로로 찾는다(인자에 pode_fsm만 있는 cpu_log.py 같은 도구는 빼려고). [x]는 pgrep 자신을 빼려고
+STACK_PAT='[l]ib/pode_fsm/|[c]omponent_container_isolated'
 # 다시 시작 중인 Pode(이 세션의 bag · 송출이 살아 있으면 4 · 8단계를 건너뜀)
 KEEP_POD=
 # camera_owner가 채운다
@@ -217,7 +220,7 @@ find_running() {
 check_overlap() {
   local pode=$1 line rc keep= OUT RC
   pode_state "$pode" overlap run
-  line=$(exec 9>&-; find_running "$pode" '[p]ode_fsm|[c]ontroller_server')
+  line=$(exec 9>&-; find_running "$pode" "$STACK_PAT")
   rc=$?
   if [ "$rc" -eq 124 ]; then
     pode_state "$pode" overlap unknown "$UNKNOWN_MSG"
@@ -360,9 +363,10 @@ start_stack() {
   pode_state "$pode" start ok
 }
 
-# 6단계 원격 본문: 가장 새 로그의 이름 · 두 줄이 있는지 · 끝 줄
+# 6단계 원격 본문: 가장 새 로그의 이름 · 두 줄이 있는지 · 끝 줄, start.sh가 적은 launch 묶음이 살아 있으면 ALIVE
 ready_probe() {
   printf '%s\n' "l=\$($NEWEST_LOG); echo \"LOG=\$l\"" \
+    "[ -s logs/launch.pid ] && pgrep -g \"\$(cat logs/launch.pid)\" > /dev/null && echo ALIVE" \
     "[ -z \"\$l\" ] || { grep -q 'Nav2 is active' \"\$l\" && echo NAV2; grep -q 'start pose trusted' \"\$l\" && echo POSE; echo \"TAIL=\$(tail -n 1 \"\$l\")\"; }; true"
 }
 
@@ -381,6 +385,10 @@ wait_ready() {
       fi
       tail=$(printf '%s\n' "$OUT" | sed -n 's/^TAIL=//p' | tail -n 1)
     fi
+    if ! printf '%s\n' "$OUT" | grep -qx ALIVE; then
+      pode_state "$pode" ready fail "주행 프로그램이 준비 전에 내려갔습니다${tail:+: $tail}"
+      return 1
+    fi
     if [ $((SECONDS - began)) -ge "$limit" ]; then
       pode_state "$pode" ready fail "${limit}초 안에 준비되지 않았습니다${tail:+: $tail}"
       return 1
@@ -393,38 +401,45 @@ wait_ready() {
 # 7단계 원격 본문. 원격 timeout의 124가 ssh의 124로 보이지 않게 true로 끝낸다
 status_probe() {
   printf '%s\n' "DISCOVERY_SERVER=$(q "${SESS[SERVER]}") SUPER=1; source env.sh || exit 1" \
-    "echo \"STATE=\$(timeout 10 ros2 topic echo --once --field state /$1/state | grep -Ex '[A-Z_]+' | head -n 1)\"" \
+    "m=\$(timeout 10 ros2 topic echo --once /$1/state 2> /dev/null)" \
+    "echo \"STATE=\$(printf '%s\n' \"\$m\" | sed -n 's/^state: *//p' | grep -Eo '[A-Z_]+' | head -n 1)\"" \
+    "echo \"DETAIL=\$(printf '%s\n' \"\$m\" | sed -n 's/^detail: *//p' | grep -Eo '[A-Z_]+' | head -n 1)\"" \
     "timeout 10 ros2 param get /$1/pode_fsm estop_required; true"
 }
 
 # 7단계: 상태 · 비상정지. 주행 관제가 꺼져 있어 ESTOP이 보이는 것이 정상
 check_status() {
-  local pode=$1 limit=${PC_LOCALIZE_S:-90} began=$SECONDS state required
+  local pode=$1 limit=${PC_LOCALIZE_S:-90} began=$SECONDS state detail required why
   pode_state "$pode" status run
   while :; do
     watch_due
     poll_ssh "$pode" status "$(status_probe "$pode")" || return 1
     state=$(printf '%s\n' "$OUT" | sed -n 's/^STATE=//p' | tail -n 1)
+    detail=$(printf '%s\n' "$OUT" | sed -n 's/^DETAIL=//p' | tail -n 1)
     required=$(printf '%s\n' "$OUT" | sed -n 's/^Boolean value is: //p' | tail -n 1)
     POD_INFO[$pode.ROBOT_STATE]=$state
     if [ "$RC" -ne 0 ] || [ -z "$state" ] || [ -z "$required" ]; then
-      pode_state "$pode" status fail "상태를 읽지 못했습니다: $(last_line "$OUT")"
-      return 1
-    fi
-    if [ "$required" != True ]; then
+      # 로봇이 바쁘면 한 번에 못 읽을 수 있어 제한 안에서는 다시 읽는다
+      why="상태를 읽지 못했습니다: $(last_line "$OUT")"
+    elif [ "$required" != True ]; then
       pode_state "$pode" status fail "비상정지를 따르지 않게 설정되어 있습니다"
       return 1
+    else
+      case $state in
+        ESTOP | IDLE)
+          # ESTOP이어도 detail이 LOCALIZING이면 아직 위치를 믿지 못하는 상태
+          [ "$detail" = LOCALIZING ] || break
+          ;;
+        LOCALIZING) ;;
+        *)
+          pode_state "$pode" status fail "로봇이 준비 상태가 아닙니다: $state"
+          return 1
+          ;;
+      esac
+      why="위치 잡기가 ${limit}초를 넘었습니다. 이 Pode만 다시 시작하세요"
     fi
-    case $state in
-      ESTOP | IDLE) break ;;
-      LOCALIZING) ;;
-      *)
-        pode_state "$pode" status fail "로봇이 준비 상태가 아닙니다: $state"
-        return 1
-        ;;
-    esac
     if [ $((SECONDS - began)) -ge "$limit" ]; then
-      pode_state "$pode" status fail "위치 잡기가 ${limit}초를 넘었습니다. 이 Pode만 다시 시작하세요"
+      pode_state "$pode" status fail "$why"
       return 1
     fi
     sleep "${PC_POLL_S:-5}" 9>&-
@@ -491,7 +506,7 @@ start_one() {
 # 지켜보기: 주행 스택이 없으면 1, 카메라 송출이 없으면 3. 정상이면 상태 파일을 그대로 둔다
 watch_one() {
   local pode=$1 cmd rc msg
-  cmd="pgrep -f '[p]ode_fsm|[c]ontroller_server' > /dev/null || exit 1"
+  cmd="pgrep -f '$STACK_PAT' > /dev/null || exit 1"
   [ -z "${POD_INFO[$pode.CAMERA_ON]:-}" ] ||
     cmd+=$'\n''kill -0 "$(cat logs/camera_tx.pid)" 2>/dev/null || exit 3'
   rssh "$pode" "$cmd" > /dev/null 2>&1
@@ -710,7 +725,7 @@ stop_ssh() {
   run_ssh "$1" "$3" || { unknowns+=("$2 $UNKNOWN_MSG"); return 1; }
 }
 
-# stop_pode PODE: 4-5의 순서. 하나가 안 돼도 끝까지 하고, 남은 것 · 확인 못 한 것이 있으면 1
+# stop_pode PODE: 4-5의 순서(카메라 → 주행 프로그램 → bag). 하나가 안 돼도 끝까지 하고, 남은 것 · 확인 못 한 것이 있으면 1
 stop_pode() {
   local pode=$1 OUT RC line rc msg result=ok stack=1
   local -a bad=() unknowns=() notes=()
@@ -739,6 +754,9 @@ stop_pode() {
     esac
   fi
 
+  # 주행 프로그램을 먼저 내리고 bag은 그 뒤에 닫는다(bag을 닫는 최대 20초 동안 주행이 살아 있지 않게)
+  if [ -n "$stack" ]; then stop_stack "$pode"; fi
+
   if [ "$(pode_val "$pode" BAG)" = 1 ] && stop_ssh "$pode" "bag 확인" "$(bag_probe)"; then
     if [ "$(printf '%s\n' "$OUT" | sed -n 's/^BAG=//p')" != "${SESS[SESSION]}" ]; then
       notes+=("이 세션의 녹화가 아니라 끄지 않았습니다")
@@ -747,8 +765,6 @@ stop_pode() {
       [ "$RC" -eq 0 ] || bad+=("bag 정지 실패: $(last_line "$OUT")")
     fi
   fi
-
-  if [ -n "$stack" ]; then stop_stack "$pode"; fi
 
   if [ "$(pode_val "$pode" BAG)" = 1 ] &&
     stop_ssh "$pode" "bag 크기" "du -sh bags/$(q "${SESS[SESSION]}") 2>/dev/null | cut -f1"; then
@@ -768,7 +784,7 @@ stop_pode() {
 check_left() {
   local line rc
   LEFT_MSG=
-  line=$(exec 9>&-; find_running "$1" '[p]ode_fsm|[c]ontroller_server|[j]oint_state_publisher|[p]lan_keep')
+  line=$(exec 9>&-; find_running "$1" "$STACK_PAT|[j]oint_state_publisher|[p]lan_keep")
   rc=$?
   if [ "$rc" -eq 124 ] || [ "$rc" -eq 255 ]; then
     LEFT_MSG="남은 것 $UNKNOWN_MSG"

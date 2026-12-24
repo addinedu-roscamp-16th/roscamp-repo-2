@@ -417,12 +417,12 @@ t_ready_waits_new_log() {
   t_eq ready "$(state session PHASE)" "새 로그의 두 줄이면 준비됨"
   t_has 'STEP=ready RESULT=ok' "$OUT" "STEP=ready ok"
   reset; session 1
-  rule 'start pose trusted' 0 'LOG=logs/launch_a.log\nNAV2\nPOSE'; happy
+  rule 'start pose trusted' 0 'LOG=logs/launch_a.log\nNAV2\nPOSE\nALIVE'; happy
   PC_READY_TIMEOUT=0 run_start
   t_eq ready "$(state pode1 STEP)" "옛 로그는 STEP=ready에 머묾"
   t_eq fail "$(state pode1 RESULT)" "옛 로그의 두 줄은 READY가 아님"
   reset; session 1
-  rule 'start pose trusted' 0 'LOG=logs/launch_b.log\nNAV2'; happy
+  rule 'start pose trusted' 0 'LOG=logs/launch_b.log\nNAV2\nALIVE'; happy
   PC_READY_TIMEOUT=0 run_start
   t_eq fail "$(state pode1 RESULT)" "한 줄만 있으면 READY가 아님"
 }
@@ -430,7 +430,7 @@ t_ready_waits_new_log() {
 t_ready_timeout() {
   t_case t_ready_timeout
   session 2
-  rule 'start pose trusted' 0 'LOG=logs/launch_b.log\nTAIL=waiting for amcl'; happy
+  rule 'start pose trusted' 0 'LOG=logs/launch_b.log\nALIVE\nTAIL=waiting for amcl'; happy
   PC_READY_TIMEOUT=0 run_start
   t_rc 1 "종료 1"
   t_eq ready "$(state pode1 STEP)" "STEP=ready"
@@ -455,7 +455,7 @@ t_status_estop_is_ready() {
     t_eq skip "$(state pode1 RESULT)" "$st RESULT=skip"
     t_eq "$st" "$(state pode1 ROBOT_STATE)" "$st ROBOT_STATE"
   done
-  t_has 'timeout 10 ros2 topic echo --once --field state /pode1/state' "$(sshlog)" "상태 명령"
+  t_has 'timeout 10 ros2 topic echo --once /pode1/state' "$(sshlog)" "상태 명령"
   t_has 'timeout 10 ros2 param get /pode1/pode_fsm estop_required' "$(sshlog)" "param 명령"
 }
 
@@ -625,7 +625,7 @@ t_poll_tolerates_unknown() {
   # 답을 읽으면 다시 센다: 답 없음 2 → 아직 준비 안 됨 → 답 없음 2 → 준비됨
   reset; session 1
   rule 'start pose trusted' 124x2
-  rule 'start pose trusted' 0x1 'LOG=logs/launch_b.log'
+  rule 'start pose trusted' 0x1 'LOG=logs/launch_b.log\nALIVE'
   rule 'start pose trusted' 124x2
   happy
   run_start
@@ -722,6 +722,79 @@ t_watch_starts_per_pode() {
   t_eq 1 "$(( ${w:-999} < ${r:-0} ))" "pode2가 기다리는 중에 pode1을 지켜봄"
 }
 
+# 주행 스택을 찾는 패턴: Nav2는 component_container_isolated 한 프로세스, pode_fsm은 실행 파일 경로로 찾는다
+t_stack_pattern() {
+  t_case t_stack_pattern
+  local pat line
+  pat=$(bash -c 'source "$SCRIPT" && printf "%s" "$STACK_PAT"')
+  t_eq '[l]ib/pode_fsm/|[c]omponent_container_isolated' "$pat" "STACK_PAT"
+  for line in "/home/pinky/nav2fleet_ws/install/pode_fsm/lib/pode_fsm/pode_fsm --ros-args" \
+      "/opt/ros/jazzy/lib/rclcpp_components/component_container_isolated --ros-args -r __node:=nav2_container"; do
+    t_eq 0 "$(printf '%s\n' "$line" | grep -qE "$pat"; echo $?)" "찾음: ${line:0:50}"
+  done
+  for line in "python3 /home/pinky/kit/cpu_log.py --watch pode_fsm" "/opt/ros/jazzy/lib/nav2_controller/controller_server"; do
+    t_eq 1 "$(printf '%s\n' "$line" | grep -qE "$pat"; echo $?)" "찾지 않음: ${line:0:50}"
+  done
+  session 1
+  run_check
+  t_has "pgrep -af " "$(grep -F '[l]ib/pode_fsm/|[c]omponent_container_isolated' "$T/ssh.log")" "겹침 확인"
+  reset; session 1; started pode1; stoppable
+  run_stop
+  t_has '[l]ib/pode_fsm/|[c]omponent_container_isolated|[j]oint_state_publisher|[p]lan_keep' "$(sshlog)" "남은 것 확인"
+  OUT=$(bash -c 'source "$SCRIPT"; declare -gA POD_INFO WATCH_MISS WATCH_BAD
+    rssh() { printf "%s\n" "$2" > "$T/watch.cmd"; return 0; }; pode_state() { :; }; watch_one pode1' 2>&1)
+  t_has "pgrep -f '[l]ib/pode_fsm/|[c]omponent_container_isolated'" "$(cat "$T/watch.cmd" 2>/dev/null)" "지켜보기"
+  t_lacks 'controller_server' "$(sshlog)$OUT" "controller_server로 찾지 않음"
+}
+
+# READY를 기다리는 중에 launch 묶음이 내려가면 600초를 기다리지 않고 바로 실패
+t_ready_launch_gone_fails() {
+  t_case t_ready_launch_gone_fails
+  session 1
+  rule 'start pose trusted' 0 'LOG=logs/launch_b.log\nNAV2\nTAIL=Traceback'; happy
+  PC_READY_TIMEOUT=600 run_start
+  t_rc 1 "종료 1"
+  t_eq "ready fail" "$(state pode1 STEP) $(state pode1 RESULT)" "STEP=ready fail"
+  t_has '주행 프로그램이 준비 전에 내려갔습니다' "$(state pode1 MSG)" "까닭"
+  t_has 'Traceback' "$(state pode1 MSG)" "로그 끝 줄"
+  t_eq 1 "$(grep -c 'start pose trusted' "$T/ssh.log")" "한 번 보고 끝냄"
+  reset; session 1
+  rule 'start pose trusted' 0x2 'LOG=logs/launch_b.log\nNAV2\nALIVE'; happy
+  run_start
+  t_eq ready "$(state session PHASE)" "살아 있으면 계속 기다려 준비됨"
+}
+
+# 상태를 한 번 못 읽어도 제한 시간 안에서는 다시 읽는다
+t_status_retries_unreadable() {
+  t_case t_status_retries_unreadable
+  session 1 0
+  rule 'estop_required' 0x2 'STATE='; happy
+  run_start
+  t_rc 0 "종료 0"
+  t_has 'pode1 STEP=status RESULT=ok' "$OUT" "세 번째에 읽음"
+  t_eq 3 "$(grep -c 'estop_required' "$T/ssh.log")" "세 번 읽음"
+  reset; session 1 0
+  rule 'estop_required' 1 'Error: timeout'; happy
+  PC_LOCALIZE_S=0 run_start
+  t_eq "status fail" "$(state pode1 STEP) $(state pode1 RESULT)" "제한을 넘으면 실패"
+  t_has '상태를 읽지 못했습니다' "$(state pode1 MSG)" "까닭"
+}
+
+# ESTOP이어도 detail이 LOCALIZING이면 아직 위치를 못 믿는 상태
+t_status_estop_localizing_detail() {
+  t_case t_status_estop_localizing_detail
+  session 1 0
+  rule 'estop_required' 0 'STATE=ESTOP\nDETAIL=LOCALIZING\nBoolean value is: True'; happy
+  PC_LOCALIZE_S=0 run_start
+  t_eq "status fail" "$(state pode1 STEP) $(state pode1 RESULT)" "STEP=status fail"
+  t_has '이 Pode만 다시 시작' "$(state pode1 MSG)" "위치 잡기 안내"
+  reset; session 1 0
+  rule 'estop_required' 0x1 'STATE=ESTOP\nDETAIL=LOCALIZING\nBoolean value is: True'; happy
+  run_start
+  t_rc 0 "위치를 잡으면 종료 0"
+  t_has 'pode1 STEP=status RESULT=ok' "$OUT" "STEP=status ok"
+}
+
 # 원격에서 도는 본문을 가짜 로봇 HOME에서 직접 돌려 본다
 t_remote_bodies_run() {
   t_case t_remote_bodies_run
@@ -730,7 +803,13 @@ t_remote_bodies_run() {
   printf 'x Nav2 is active\ny start pose trusted\nlast line\n' > "$r/logs/launch_1.log"
   OUT=$(bash -c 'source "$SCRIPT" && bash -c "$(remote_cmd "$1" "$(ready_probe)")"' _ "$T/robot3" 2>&1); RC=$?
   t_rc 0 "READY 확인 종료 0"
-  t_eq "LOG=logs/launch_1.log"$'\n'"NAV2"$'\n'"POSE"$'\n'"TAIL=last line" "$OUT" "READY 확인 출력"
+  t_eq "LOG=logs/launch_1.log"$'\n'"NAV2"$'\n'"POSE"$'\n'"TAIL=last line" "$OUT" "READY 확인 출력(launch.pid 없음)"
+  echo 4242 > "$r/logs/launch.pid"; : > "$T/fleet.pgrep"
+  OUT=$(bash -c 'source "$SCRIPT" && bash -c "$(remote_cmd "$1" "$(ready_probe)")"' _ "$T/robot3" 2>&1)
+  t_has ALIVE "$OUT" "launch.pid 묶음이 살아 있으면 ALIVE"
+  rm -f "$T/fleet.pgrep"
+  OUT=$(bash -c 'source "$SCRIPT" && bash -c "$(remote_cmd "$1" "$(ready_probe)")"' _ "$T/robot3" 2>&1)
+  t_lacks ALIVE "$OUT" "묶음이 없으면 ALIVE 없음"
   printf '#!/bin/bash\necho "args $*"\nexec sleep 3\n' > "$r/camera_tx.sh"; chmod +x "$r/camera_tx.sh"
   OUT=$(bash -c 'source "$SCRIPT" && bash -c "$(remote_cmd "$1" "$(camera_start_cmd 1.2.3.4 4000)")" && bash -c "$(remote_cmd "$1" "$(camera_alive_cmd)")"' _ "$T/robot3" 2>&1); RC=$?
   t_rc 0 "송출 시작 · 살아 있음 확인"
@@ -796,8 +875,8 @@ t_stop_order() {
   session 1; started pode1; stoppable
   run_stop
   t_rc 0 "종료 0"
-  in_order '\[s\]tart\.sh' 'cmdline' 'kill 555' 'logs/bag\.pid' 'bag_record\.sh stop' '\./stop\.sh' \
-    'pkill -f .*\[j\]oint_state_publisher\|\[p\]lan_keep' "$LEFT" "du -sh bags/$SNAME"
+  in_order '\[s\]tart\.sh' 'cmdline' 'kill 555' '\./stop\.sh' \
+    'pkill -f .*\[j\]oint_state_publisher\|\[p\]lan_keep' "$LEFT" 'logs/bag\.pid' 'bag_record\.sh stop' "du -sh bags/$SNAME"
   t_eq stopped "$(state session PHASE)" "PHASE=stopped"
   t_eq "WAITING=" "$(grep '^WAITING=' "$S/session.state")" "빈 WAITING"
   t_eq stop "$(state pode1 STEP)" "STEP=stop"
@@ -862,7 +941,7 @@ t_stop_after_failed_restart() {
   t_case t_stop_after_failed_restart
   session 1; started pode1 watch fail; phase ready ''
   rule "$LEFT" 0
-  rule 'ode_fsm\|' 0 '4321 /opt/pode_fsm'; stoppable; happy
+  rule 'pode_fsm/\|' 0 '4321 /opt/pode_fsm'; stoppable; happy
   run_restart pode1
   t_eq overlap "$(state pode1 STEP)" "겹침에서 멈춤"
   t_eq 1 "$(state pode1 STARTED)" "띄운 적이 있음"
@@ -1295,6 +1374,10 @@ t_restart_takes_over_watching_runner
 t_restart_interrupts_connecting
 t_restart_refused
 t_remote_cmd_syntax
+t_stack_pattern
+t_ready_launch_gone_fails
+t_status_retries_unreadable
+t_status_estop_localizing_detail
 
 _pass=$(grep -c '^PASS ' "$T/results")
 _fail=$(grep -c '^FAIL ' "$T/results")
