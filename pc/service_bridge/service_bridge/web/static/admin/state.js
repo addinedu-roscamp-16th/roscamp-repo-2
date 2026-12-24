@@ -6,7 +6,7 @@ import { adminStatusText, adminColumn, manualShipText, robotWord, productName, c
   SWITCH_PHASE_OTHER_TEXT, SWITCH_CANCEL_ERROR_TEXT, SWITCH_CANCEL_CONFIRM_TEXT, SWITCHING_TEXT, SWITCH_ERROR_TEXT, SWITCH_UNAVAILABLE_TEXT,
   ABORT_STATEMENT, ABORT_ERROR_TEXT, ABORT_REJECT_TEXT,
   FORCE_KEYS, forceValueText, TEST_BUTTON_LABEL, TEST_REJECT_TEXT, TEST_ROBOT_REASON_TEXT, TEST_ERROR_TEXT, TEST_FORM_ERROR,
-  TEST_SCREEN_TEXT, forceKeyText, commandRejectText, CONFIRM_CLEAR_UNKNOWN, zoneText, parseHolds, ESTOP_TEXT, FSM_TEXT, RL_PLACE_LABEL } from "../common/words.js";
+  TEST_SCREEN_TEXT, forceKeyText, commandRejectText, CONFIRM_CLEAR_UNKNOWN, zoneText, parseHolds, ESTOP_TEXT, FSM_TEXT, RL_PLACE_LABEL, FOCUS_TEXT, robotName } from "../common/words.js";
 
 // ---- 처음 상태 ----
 export const COMMAND_WAIT_MS = 30000;               // 이 시간 뒤에도 waiting이면 GET으로 한 번 확인
@@ -582,11 +582,52 @@ export function closeRequestKey(prev, sig, newKey) {
 
 // ---- 열린 알림 (보기만): 최근 순, 같은 시각이면 번호 큰 것이 위 ----
 const ALERT_TONE = { ERROR: "bad", WARN: "warn", INFO: "ok" };
-export function alertItems(s, now = new Date(), products = s.products || []) {
+const hasValue = (v) => v !== null && v !== undefined && v !== "";
+
+// 알림이 가리키는 대상 버튼(로봇 → 운반 건 → 상품, 빈 값은 뺌). 상품 버튼은 withProduct일 때만
+function alertTargets(a, withProduct) {
+  return [["robot", a.robot_id, FOCUS_TEXT.toRobot], ["trip", a.trip_id, FOCUS_TEXT.toOrder],
+    ["product", withProduct ? a.product_id : null, FOCUS_TEXT.toStock]]
+    .filter(([, id]) => hasValue(id))
+    .map(([kind, id, label]) => ({ kind, id, label }));
+}
+
+// 제목: 대상 이름(로봇 → 운반 건 → 상품 가운데 처음 것) · 알림 말. 상품 버튼이 없어도 상품 이름은 붙임
+function alertTitle(s, a, products) {
+  let name = "";
+  if (hasValue(a.robot_id)) {
+    const r = s.robots.find(x => x.robot_id === a.robot_id);
+    name = robotName(a.robot_id, r && r.kind);
+  } else if (hasValue(a.trip_id)) {
+    name = a.trip_id;
+  } else if (hasValue(a.product_id)) {
+    name = productName(products.find(x => x.product_id === a.product_id) || { product_id: a.product_id });
+  }
+  return name ? `${name} · ${alertCodeText(a.code)}` : alertCodeText(a.code);
+}
+
+export function alertItems(s, now = new Date(), products = s.products || [], { withProduct = false } = {}) {
   return [...s.alerts]
     .sort((a, b) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : b.alert_id - a.alert_id))
-    .map(a => ({ alertId: a.alert_id, title: alertCodeText(a.code), text: alertBodyText(a, products), raw: a.message,
+    .map(a => ({ alertId: a.alert_id, title: alertTitle(s, a, products), targets: alertTargets(a, withProduct), text: alertBodyText(a, products), raw: a.message,
       tone: Object.hasOwn(ALERT_TONE, a.level) ? ALERT_TONE[a.level] : "warn", at: alertTimeText(a.created_at, now) }));
+}
+
+// ---- 옮겨 갈 대상 (TT-124): 알림 · 카드의 버튼이 가는 메뉴와 카드 ----
+export const FOCUS_PAGE = { robot: "robots", trip: "orders", product: "stock" };
+
+export function focusTarget(kind, id) {
+  return Object.hasOwn(FOCUS_PAGE, kind) ? { page: FOCUS_PAGE[kind], kind, id } : null;
+}
+
+// 대상이 지금 목록에 있으면 카드 키(문자열), 없으면 found: false
+export function findFocus(s, target) {
+  if (!target || !hasValue(target.id)) return { found: false };
+  const key = String(target.id);
+  const found = target.kind === "robot" ? s.robots.some(r => r.robot_id === key)
+    : target.kind === "trip" ? Object.hasOwn(s.trips, key)
+    : target.kind === "product" && s.products.some(p => String(p.product_id) === key);
+  return found ? { found: true, key } : { found: false };
 }
 
 // ---- central 표시 (모드 표시 옆). 값이 없으면 null = 숨김 ----
@@ -956,11 +997,26 @@ export function columns(s) {
   return out;
 }
 
-// ---- 로봇 카드: 받은 로봇을 모두 그림. 보조 줄은 운반 건 번호, 없으면 배터리 ----
+// 로봇이 맡은 열린 운반 건. 여럿이면 주문 시각이 가장 늦은 것, 같거나 없으면 번호가 큰 것. 없으면 null
+function openTripOf(s, robotId) {
+  const rank = (t) => [(s.orders[t.order_id] || {}).created_at || "", t.trip_id];
+  const later = (a, b) => {
+    const [at, id] = rank(a), [bt, bid] = rank(b);
+    return at !== bt ? at > bt : id > bid;
+  };
+  return Object.values(s.trips)
+    .filter(t => t.robot_id === robotId && !TERMINAL_TRIP.includes(t.status))
+    .reduce((best, t) => (!best || later(t, best) ? t : best), null);
+}
+
+// ---- 로봇 카드: 받은 로봇을 모두 그림. 보조 줄은 열린 운반 건(상태 · 번호), 없으면 보고한 번호, 그다음 배터리 ----
 export function robotCards(s) {
   return s.robots.map(r => {
     const w = robotWord(r);
-    const card = { robotId: r.robot_id, kind: r.kind, text: w.text, tone: w.tone, sub: r.trip_id ? r.trip_id : r.kind === "ARM" ? "" : `배터리 ${Number.isFinite(r.battery) ? Math.round(r.battery) + "%" : "—"}` };
+    const open = openTripOf(s, r.robot_id);
+    const idle = r.kind === "ARM" ? "" : `배터리 ${Number.isFinite(r.battery) ? Math.round(r.battery) + "%" : "—"}`;
+    const sub = open ? `${adminStatusText(open.status)} · ${open.trip_id}` : r.trip_id || idle;
+    const card = { robotId: r.robot_id, kind: r.kind, text: w.text, tone: w.tone, sub, openTripId: open ? open.trip_id : null };
     // 출고 팔 고장은 평소에도 같은 글(설계 6장)
     const broken = r.fsm_state === "ERROR" || (!!r.fault && r.fault !== "NONE");
     return r.robot_id === MANUAL_SHIP_ARM && broken ? { ...card, note: ESTOP_TEXT.armShipError } : card;

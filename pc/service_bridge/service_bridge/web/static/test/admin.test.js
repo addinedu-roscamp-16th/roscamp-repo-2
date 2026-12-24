@@ -11,10 +11,11 @@ import { resolveAdminPage, adminAlertBadge, resetLedgerRead, initialState, apply
   estopPanel, sameStamp, ESTOP_KEY, startRelease, estopReleaseRequest, releaseResultText, estopPressText, runModeNote,
   estopValueChanged, startEstopPress, finishEstopPress, estopPressView, estopKind, estopNoticeText,
   isolationZones, testMenuVisible, testRows, forceConfirm, forcePayload, chargeEndPayload, chargeEndConfirm, testResultText, testKey, testBusy, reinstateSendBlocked,
-  COMMAND_WAIT_MS, COMMAND_SLOW_MS, markCommandSlow, dialogSlowText, sendWithSlowMark } from "../admin/state.js";
+  COMMAND_WAIT_MS, COMMAND_SLOW_MS, markCommandSlow, dialogSlowText, sendWithSlowMark,
+  focusTarget, findFocus, FOCUS_PAGE } from "../admin/state.js";
 import { alertTimeText, LEDGER_TYPE_TEXT, LEDGER_REASON_TEXT, LEDGER_TEXT, pauseReasonText, adminStatusText, CONFIRM_TEXT, OUTBOUND_REASONS, OUTBOUND_TEXT,
   SWITCH_CONFIRM_TEXT, SWITCH_CANCEL_CONFIRM_TEXT, SWITCH_CANCEL_ERROR_TEXT, SWITCH_MISSING_TEXT, SWITCH_PHASE_TEXT, SWITCHING_TEXT, SWITCH_ERROR_TEXT, TEST_BANNER_TEXT,
-  CONFIRM_CLEAR_UNKNOWN, ABORT_STATEMENT, ABORT_STAGES, ABORT_REJECT_TEXT, ABORT_ERROR_TEXT, FORCE_KEYS, TEST_ERROR_TEXT, REINSTATE_HOLD_NOTE, ESTOP_TEXT, COMMAND_TEXT } from "../common/words.js";
+  CONFIRM_CLEAR_UNKNOWN, FOCUS_TEXT, ABORT_STATEMENT, ABORT_STAGES, ABORT_REJECT_TEXT, ABORT_ERROR_TEXT, FORCE_KEYS, TEST_ERROR_TEXT, REINSTATE_HOLD_NOTE, ESTOP_TEXT, COMMAND_TEXT } from "../common/words.js";
 import { SCENES } from "../common/demo_scenes.js";
 
 const P = [
@@ -83,7 +84,7 @@ test("admin: 오류 로봇 카드", () => {
     { robot_id: "pode2", fsm_state: "MOVING", fault: "ERROR", battery: 30, trip_id: "O-1-1" },
   ] }));
   const r = robotCards(s);
-  eq(r[0], { robotId: "pode1", text: "대기", tone: "ok", sub: "배터리 82%" });
+  eq(r[0], { robotId: "pode1", text: "대기", tone: "ok", sub: "배터리 82%", openTripId: null });
   eq(r[1].tone, "bad"); eq(r[1].sub, "O-1-1"); eq(r[1].text, "오류");
   s = applyMessage(s, { type: "robots", data: { robots: [] } });
   eq(robotCards(s), []);
@@ -402,7 +403,7 @@ test("admin: 결과 모름은 카드와 알림 목록 둘 다, 거절은 카드�
 
 test("demo: 장면 held 스냅샷에 알림 하나, many의 HELD에 hold_reason", () => {
   const h = applyMessage(initialState(), { type: "snapshot", data: SCENES.held.init("admin").data });
-  eq(alertItems(h).map(x => x.title), ["재고 부족 출고"]);
+  eq(alertItems(h).map(x => x.title), ["Pode pode1 · 재고 부족 출고"]);
   const m = SCENES.many.init("admin").data.trips.find(t => t.status === "HELD");
   eq(m.hold_reason, "ARM_FAULT");
 });
@@ -2444,4 +2445,61 @@ test("admin: 운반 건 줄 label — 모두 RL 상품인 운반 건만 RL 적�
   eq(all.find(c => c.tripId === "O-1-1").label, "");
   eq(all.find(c => c.tripId === "O-1-2").label, "RL 적재대");
   eq(columns(applyMessage(initialState(), snap({ orders: [{ order_id: "O-2", status: "RECEIVED", created_at: "2" }] }))).received[0].label, "");
+});
+
+// ---- TT-124: 옮겨 갈 대상 · 알림 버튼 · 로봇 카드 운반 건 ----
+test("focusTarget: 종류별 메뉴, 모르는 종류는 null", () => {
+  eq(FOCUS_PAGE, { robot: "robots", trip: "orders", product: "stock" });
+  eq(focusTarget("robot", "pode1"), { page: "robots", kind: "robot", id: "pode1" });
+  eq(focusTarget("trip", "T-1-1").page, "orders");
+  eq(focusTarget("product", 3).page, "stock");
+  eq(focusTarget("x", "a"), null);
+  eq(focusTarget("toString", "a"), null);
+});
+test("findFocus: 있으면 문자열 키, 빈 값 · 없는 값은 못 찾음", () => {
+  const s = { ...initialState(), robots: [{ robot_id: "pode1" }], trips: { "T-1-1": { trip_id: "T-1-1" } }, products: [{ product_id: 3 }] };
+  eq(findFocus(s, focusTarget("robot", "pode1")), { found: true, key: "pode1" });
+  eq(findFocus(s, focusTarget("trip", "T-1-1")), { found: true, key: "T-1-1" });
+  eq(findFocus(s, focusTarget("product", 3)), { found: true, key: "3" });
+  eq(findFocus(s, focusTarget("robot", "pode9")), { found: false });
+  eq(findFocus(s, focusTarget("robot", "")), { found: false });
+  eq(findFocus(s, focusTarget("trip", "toString")), { found: false });
+  eq(findFocus(s, null), { found: false });
+});
+const fa = { alert_id: 1, level: "ERROR", code: "COMM_LOST", robot_id: "pode1", trip_id: "T-1-1", product_id: 2, message: "pode1 통신 끊김", created_at: "2026-12-23T10:00:00" };
+test("alertItems: targets 순서, 상품은 withProduct일 때만, 제목 앞 대상 이름", () => {
+  const s = { ...initialState(), alerts: [fa] };
+  const it = alertItems(s)[0];
+  eq(it.targets, [{ kind: "robot", id: "pode1", label: FOCUS_TEXT.toRobot }, { kind: "trip", id: "T-1-1", label: FOCUS_TEXT.toOrder }]);
+  ok(it.title.startsWith("Pode pode1 · "));            // 본문에 이름이 있어도 제목에 붙임
+  const p = alertItems(s, undefined, undefined, { withProduct: true })[0].targets;
+  eq(p.map(t => t.kind), ["robot", "trip", "product"]);
+  eq(p[2], { kind: "product", id: 2, label: FOCUS_TEXT.toStock });
+  eq(alertItems({ ...s, alerts: [{ ...fa, robot_id: null, trip_id: "", product_id: null }] })[0].targets, []);
+});
+test("alertItems: 제목 앞 이름은 로봇 → 운반 건 → 상품, 팔은 '팔'", () => {
+  const title = (patch, extra = {}) => alertItems({ ...initialState(), ...extra, alerts: [{ ...fa, code: "LATE_REPORT", ...patch }] })[0].title;
+  eq(title({ robot_id: "arm_left" }), "팔 arm_left · 늦은 보고");
+  eq(title({ robot_id: "r7" }, { robots: [{ robot_id: "r7", kind: "ARM" }] }), "팔 r7 · 늦은 보고");
+  eq(title({ robot_id: null }), "T-1-1 · 늦은 보고");
+  eq(title({ robot_id: null, trip_id: null }, { products: P }), "과즙팡 · 늦은 보고");
+  eq(title({ robot_id: null, trip_id: null, product_id: null }), "늦은 보고");
+});
+test("robotCards: 열린 운반 건만 이어 붙임, 여럿이면 최근, 보고 번호만 있으면 버튼 없음", () => {
+  const robot = { robot_id: "pode1", kind: "POD", fsm_state: "IDLE", battery: 80, trip_id: "" };
+  const trip = (id, status) => ({ trip_id: id, order_id: "O" + id, robot_id: "pode1", status, items: [] });
+  const s = { ...initialState(), robots: [robot],
+    trips: { "T-1-1": trip("T-1-1", "SHIPPED"), "T-2-1": trip("T-2-1", "FILLING"), "T-3-1": trip("T-3-1", "ASSIGNED") },
+    orders: { "OT-2-1": { created_at: "2026-12-23T10:00:00" }, "OT-3-1": { created_at: "2026-12-23T11:00:00" } } };
+  const c = robotCards(s)[0];
+  eq(c.openTripId, "T-3-1");
+  eq(c.sub, `${adminStatusText("ASSIGNED")} · T-3-1`);
+  // 주문 시각이 늦은 것이 번호보다 먼저, 시각이 같거나 없으면 번호 큰 것
+  const at = (a, b) => robotCards({ ...s, orders: { "OT-2-1": { created_at: a }, "OT-3-1": { created_at: b } } })[0].openTripId;
+  eq(at("2026-12-23T12:00:00", "2026-12-23T11:00:00"), "T-2-1");
+  eq(at("2026-12-23T12:00:00", "2026-12-23T12:00:00"), "T-3-1");
+  eq(robotCards({ ...s, orders: {} })[0].openTripId, "T-3-1");
+  const reportedOnly = robotCards({ ...initialState(), robots: [{ ...robot, trip_id: "T-9-1" }] })[0];
+  eq([reportedOnly.openTripId, reportedOnly.sub], [null, "T-9-1"]);
+  eq(robotCards({ ...initialState(), robots: [robot], trips: { "T-1-1": trip("T-1-1", "PARTIAL") } })[0].openTripId, null);
 });

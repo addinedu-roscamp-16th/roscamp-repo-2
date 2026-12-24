@@ -86,6 +86,16 @@ export function robotWord(robot) {
   return { text: robot.fsm_state, tone: "busy" };
 }
 
+// 알림 제목에 쓰는 로봇 이름. 종류를 모르면(목록에 없는 로봇) 번호 머리로 가림
+export function robotName(id, kind) {
+  const arm = kind ? kind === "ARM" : String(id).startsWith("arm");
+  return `${arm ? "팔" : "Pode"} ${id}`;
+}
+
+// ---- 옮겨 가기 버튼 · 안내 (TT-124) ----
+export const FOCUS_TEXT = { toRobot: "로봇으로", toOrder: "주문 관리로", toStock: "재고로",
+  notFound: "대상을 찾을 수 없습니다(이미 처리되었거나 목록에서 빠졌습니다)" };
+
 // ---- 상품 이름 ----
 export function productName(p) {
   return p.name ? p.name : `상품 ${p.product_id}`;
