@@ -21,6 +21,7 @@
 | 실물 망 통신 설정 · 디스커버리 서버 · 도메인 | `docs/설계/디스커버리_서버_안내.md` (설정은 `tools/net/net_ds.sh` 한 곳) |
 | 빌드 · 실행 · ROS 도메인 | `docs/개발_규칙.md` |
 | 시험 모드 실행 · 시험 DB 준비 | `docs/시험_모드_실행_안내.md` |
+| 고래밥(RL 상품) 운영 켜기 · 끄기 · 막혔을 때 | `docs/RL_운영_실행_안내.md` |
 | 서비스 브리지 코드 · 시험 도구 (실행 · 시험 명령) | `pc/service_bridge/README.md`, 컨테이너로 띄우기는 `docker/bridge/README.md` |
 | 운영 화면(관제 PC에서 DB · 브리지 컨테이너 켜고 끄기 · 상태 · 이력) 띄우기 · 원격 접속 | `tools/ops/README.md` |
 | 화면 · 다이어그램 · 스토리보드 | `design/README.md` |

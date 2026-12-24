@@ -2,6 +2,10 @@
 
 새 항목은 위에 추가합니다. 형식: `## 날짜` 아래에 `- 문서 버전: 바뀐 내용`.
 
+## 2026-12-24
+
+- 인터페이스 명세 v0.31 본문 정정(판 · contract 그대로): 2.1 RL 운반 건의 실패 대응을 관제 판정(`judge_stand`)에 맞춤. 집기 · 세우기 실패(`PICK_FAILED` · `STAND_FAILED`)는 상자 자리가 모름 · 바구니여도 `FILLING_PAUSE(PICK_FAILED)`이고, 쥔 채 멈춤 · `ARM_FAULT` · 상자가 받침 위가 아닌 `MODE_MISMATCH` · 도중 `LOCK_RELEASED` · `UNKNOWN_TARGET` · 상자가 받침 위가 아니거나 `home_pending`인 `NOT_READY` · 같은 건의 세 번째 `NOT_READY`(`move_retry_limit` 2) · 그 밖의 사유 · 결과 모름 · 시간 한도는 `HELD(ARM_FAULT)`
+
 ## 2026-12-23
 
 - 주문 DB v1.6: `admin_action.action` 로봇 조치 값에 `RL_BASKET_READY`([RL 바구니 준비], 관리 명령 `rl_basket_ready` → `/fleet/rl_basket_ready`). 마이그레이션 `migrate/2026-12-23-admin-action-rl-basket-ready.sql`(`rl-product` 뒤, 두 번 돌려도 됨, 배포 순서 DB → 브리지 → fleet). RL 계획 2
