@@ -12,6 +12,7 @@ Nav2 goal을 어느 블록으로 모는지는 launch 인자 goal_controller다(s
 a3h1 칸은 controller 선택 토픽으로 A3h1로, tb 칸은 같은 토픽으로 A3g로 되돌린다).
 --planner smac2d는 전역 계획기 GridBased를 Smac 2D로 바꾼다(navfn은 지금 그대로).
 --local-inflation F,R은 local costmap inflation_layer의 cost_scaling_factor · inflation_radius만 덮는다.
+--amcl-alpha V는 AMCL의 바퀴 믿음 값 alpha1 ~ 4를 V로 바꾼다(alpha5는 그대로).
 """
 import argparse
 import copy
@@ -142,13 +143,14 @@ TB = "FollowPathMPPI_G_settle_A3_e_f_g_tb"  # 감속 회전 20° 2제곱(사용�
 NAV_CTLS = {"rpp": (), "a3g": (A3G,), "a3h1": (A3G, A3H1), "tb": (A3G, TB)}
 PLANNERS = ("navfn", "smac2d")
 PLANNER_ID = "GridBased"  # 행동 트리와 길 유지 노드가 부르는 이름은 그대로 둔다
-# Smac 2D: exp/smac2d-2026-12-10 pode/pode_nav_config/launch/pode_nav_params.py의 SMAC2D 그대로.
+# Smac 2D: exp/smac2d-2026-12-10 pode/pode_nav_config/launch/pode_nav_params.py의 SMAC2D에서 벌점(cost_travel_multiplier)만
+# 2.0 → 4.0으로 바꿨다(NavFn과 같은 세기, 12-17 주문 판 합격 값: results/2026-12-17/planner, exp/planner-order-2026-12-17).
 # 막힌 goal 대체점 범위(tolerance)와 모르는 칸(allow_unknown)은 NavFn 값을 이어 받는다(그 브랜치와 같다)
 SMAC2D_PLUGIN = "nav2_smac_planner::SmacPlanner2D"
 SMAC2D = {
     "downsample_costmap": False,
     "downsampling_factor": 1,
-    "cost_travel_multiplier": 2.0,
+    "cost_travel_multiplier": 4.0,
     "use_final_approach_orientation": False,
     "max_iterations": 1000000,
     "max_on_approach_iterations": 1000,
@@ -161,6 +163,32 @@ SMAC2D_KEEP = ("tolerance", "allow_unknown")
 LOCAL = ("local_costmap", "local_costmap", "ros__parameters")
 LOCAL_INFLATION_TARGETS = (LOCAL + ("inflation_layer", "cost_scaling_factor"),
                            LOCAL + ("inflation_layer", "inflation_radius"))
+
+
+# 재생으로 재 본 범위(results/2026-12-17/loc_ekf_amcl)만 받는다
+AMCL_ALPHA_RANGE = (0.05, 0.4)
+AMCL_ALPHA_TARGETS = tuple(("amcl", "ros__parameters", f"alpha{i}") for i in (1, 2, 3, 4))
+
+
+def checked_amcl_alpha(text):
+    """비었으면 None(파일 값), 아니면 AMCL_ALPHA_RANGE 안의 수여야 한다."""
+    if text is None or text == "":
+        return None
+    lo, hi = AMCL_ALPHA_RANGE
+    if not MASK_NUMBER.match(str(text)) or not lo <= float(text) <= hi:
+        raise ValueError(f"amcl alpha must be a number within {lo} ~ {hi}, got {text!r}")
+    return float(text)
+
+
+def with_amcl_alpha(text: str, value: float) -> str:
+    """AMCL alpha1 ~ 4만 바꾼다."""
+    out = replace_values(text, AMCL_ALPHA_TARGETS, _number_text(value), "make_params.py --amcl-alpha")
+    want = copy.deepcopy(yaml.safe_load(text))
+    for target in AMCL_ALPHA_TARGETS:
+        _set(want, target, value)
+    if yaml.safe_load(out) != want:
+        raise RuntimeError("the amcl alpha copy differs beyond alpha1 ~ 4")
+    return out
 
 
 def checked_nav_ctl(name):
@@ -324,7 +352,7 @@ def with_smac2d(text: str) -> str:
     end = _block_end(lines, head[0], 4)
     body = yaml.safe_dump(new, sort_keys=False, default_flow_style=False).splitlines()
     block = (f"    {PLANNER_ID}:  # make_params.py --planner smac2d"
-             f"(exp/smac2d-2026-12-10 값, tolerance · allow_unknown은 NavFn 값)\n"
+             f"(exp/smac2d-2026-12-10 값에서 벌점만 4.0, tolerance · allow_unknown은 NavFn 값)\n"
              + "".join(f"      {line}\n" for line in body))
     out = "".join(lines[:head[0]]) + block + "".join(lines[end:])
     want = copy.deepcopy(base)
@@ -348,12 +376,97 @@ def with_local_inflation(text: str, factor: float, radius: float) -> str:
     return out
 
 
+# 진행 검사: 운반 로봇이 상자 옆 좁은 틈 앞에서 MPPI가 거의 0인 명령에 8 s 머문 것을 일찍 풀려는 스위치
+# (results/2026-12-18/mppi_stuck). 시간을 줄이면서 제자리 회전도 진행으로 친다(PoseProgressChecker):
+# 자리만 보는 지금 검사를 3 s로 줄이면 W 앞 끝 방향 회전처럼 정상인 제자리 회전에서도 걸린다(같은 폴더 predict.txt)
+PROGRESS = ("controller_server", "ros__parameters", "progress_checker")
+PROGRESS_RANGE = (2.0, 10.0)
+PROGRESS_FROM = "nav2_controller::SimpleProgressChecker"
+PROGRESS_PLUGIN = "nav2_controller::PoseProgressChecker"
+PROGRESS_TURN_RAD = 0.5  # Jazzy PoseProgressChecker 기본값
+
+
+def checked_progress_s(text):
+    """비었으면 None(파일 값 10 s), 아니면 PROGRESS_RANGE 안의 초여야 한다."""
+    if text is None or text == "":
+        return None
+    lo, hi = PROGRESS_RANGE
+    # fullmatch: match의 $는 끝 줄바꿈 앞에서도 맞아 "3\n"을 받는다(robots.sh가 원격 명령에 그대로 넣는다)
+    if not MASK_NUMBER.fullmatch(str(text)) or not lo <= float(text) <= hi:
+        raise ValueError(f"progress time must be seconds within {lo} ~ {hi}, got {text!r}")
+    return float(text)
+
+
+def _key_lines(text: str):
+    """replace_values와 같은 읽기로 (줄 번호, 들여쓰기, 키 경로)를 차례로 낸다."""
+    stack = []
+    for i, line in enumerate(text.splitlines(keepends=True)):
+        body = line.split("#", 1)[0].rstrip()
+        stripped = body.lstrip()
+        if not stripped or stripped.startswith("-") or ":" not in stripped:
+            continue
+        indent = len(body) - len(stripped)
+        key = stripped.split(":", 1)[0].strip().strip("\"'")
+        while stack and stack[-1][0] >= indent:
+            stack.pop()
+        stack.append((indent, key))
+        yield i, indent, tuple(k for _, k in stack)
+
+
+def with_progress(text: str, seconds: float) -> str:
+    """진행 검사를 seconds로 줄이고, 플러그인을 PoseProgressChecker로 바꿔 제자리 회전(0.5 rad)도 진행으로 친다.
+    반경 0.05 m는 그대로 둔다. 원본이 SimpleProgressChecker가 아니거나 각이 이미 있으면 멈춘다."""
+    data = yaml.safe_load(text)
+    block = data["controller_server"]["ros__parameters"]["progress_checker"]
+    if block.get("plugin") != PROGRESS_FROM or "required_movement_angle" in block:
+        raise RuntimeError(f"progress_checker is not the plain {PROGRESS_FROM}: {block}")
+    note = "make_params.py --progress-s"
+    out = replace_values(text, (PROGRESS + ("movement_time_allowance",),), _number_text(seconds), note)
+    lines = out.splitlines(keepends=True)
+    found = {path: (i, indent) for i, indent, path in _key_lines(out)}
+    i, indent = found[PROGRESS + ("plugin",)]
+    end = "\n" if lines[i].endswith("\n") else ""
+    lines[i] = " " * indent + f'plugin: "{PROGRESS_PLUGIN}"  # {note}{end}'
+    i, indent = found[PROGRESS + ("movement_time_allowance",)]
+    lines.insert(i + 1, " " * indent + f"required_movement_angle: {_number_text(PROGRESS_TURN_RAD)}  # {note}\n")
+    out = "".join(lines)
+    want = copy.deepcopy(data)
+    want_block = want["controller_server"]["ros__parameters"]["progress_checker"]
+    want_block.update(plugin=PROGRESS_PLUGIN, movement_time_allowance=seconds,
+                      required_movement_angle=PROGRESS_TURN_RAD)
+    if yaml.safe_load(out) != want:
+        raise RuntimeError("the progress copy differs beyond the progress checker")
+    return out
+
+
+def with_mppi_regen(text: str) -> str:
+    """controller_server의 MPPI 블록마다 regenerate_noises를 true로 한다(매 주기 잡음을 새로 뽑는다).
+    MPPI 블록이 하나도 없으면 멈춘다(켠 줄 알았는데 아무것도 안 바뀌는 일이 없게)."""
+    data = yaml.safe_load(text)
+    ctl = data["controller_server"]["ros__parameters"]
+    names = [name for name, block in ctl.items()
+             if isinstance(block, dict) and "regenerate_noises" in block]
+    if not names:
+        raise ValueError("--mppi-regen needs an MPPI controller block (none has regenerate_noises)")
+    targets = tuple(("controller_server", "ros__parameters", name, "regenerate_noises") for name in names)
+    out = replace_values(text, targets, True, "make_params.py --mppi-regen")
+    want = copy.deepcopy(data)
+    for target in targets:
+        _set(want, target, True)
+    if yaml.safe_load(out) != want:
+        raise RuntimeError("the mppi regen copy differs beyond regenerate_noises")
+    return out
+
+
 def write_params(speed, out_dir, nav2_src=None, avoid_src=None, fixed_line_check=False,
-                 nav_ctl=None, planner=None, local_inflation=None, blocks_src=None) -> tuple:
+                 nav_ctl=None, planner=None, local_inflation=None, blocks_src=None,
+                 amcl_alpha=None, progress_s=None, mppi_regen=False) -> tuple:
     """두 사본을 out_dir에 쓴다. 확인을 모두 통과해야 쓴다."""
     value = checked_speed(speed)
     nav_ctl = checked_nav_ctl(nav_ctl)
     planner = checked_planner(planner)
+    alpha = checked_amcl_alpha(amcl_alpha)
+    progress = checked_progress_s(progress_s)
     inflation = None
     if local_inflation is not None and local_inflation != "":
         inflation = checked_local_inflation(
@@ -366,6 +479,12 @@ def write_params(speed, out_dir, nav2_src=None, avoid_src=None, fixed_line_check
         nav2 = with_smac2d(nav2)
     if inflation is not None:
         nav2 = with_local_inflation(nav2, *inflation)
+    if alpha is not None:
+        nav2 = with_amcl_alpha(nav2, alpha)
+    if progress is not None:
+        nav2 = with_progress(nav2, progress)
+    if mppi_regen:
+        nav2 = with_mppi_regen(nav2)
     avoid = _converted(find_source(AVOID_REL, avoid_src), AVOID_TARGETS, value)
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -419,11 +538,19 @@ def main(argv=None) -> int:
     parser.add_argument("--local-inflation", metavar="F,R",
                         help="local costmap inflation_layer의 cost_scaling_factor,inflation_radius"
                              "(반지름은 몸 외접 반지름 이상). 기본: 파일 값")
+    parser.add_argument("--amcl-alpha", metavar="V",
+                        help="AMCL alpha1 ~ 4({} ~ {}). 기본: 파일 값".format(*AMCL_ALPHA_RANGE))
+    parser.add_argument("--progress-s", metavar="S",
+                        help="Nav2 진행 검사 시간({} ~ {} s). 제자리 회전도 진행으로 친다"
+                             "(PoseProgressChecker). 기본: 파일 값(10 s, 자리만 봄)".format(*PROGRESS_RANGE))
+    parser.add_argument("--mppi-regen", action="store_true",
+                        help="MPPI 블록마다 regenerate_noises를 켠다(매 주기 잡음을 새로 뽑음). 기본: 끔")
     args = parser.parse_args(argv)
     try:
         nav2, avoid = write_params(args.speed, args.out, args.nav2_src, args.avoidance_src,
                                   args.fixed_line_check, nav_ctl=args.nav_ctl, planner=args.planner,
-                                  local_inflation=args.local_inflation)
+                                  local_inflation=args.local_inflation, amcl_alpha=args.amcl_alpha,
+                                  progress_s=args.progress_s, mppi_regen=args.mppi_regen)
     except (ValueError, FileNotFoundError, RuntimeError) as problem:
         print(f"make_params: {problem}", file=sys.stderr)
         return 2
@@ -436,6 +563,13 @@ def main(argv=None) -> int:
         print(f"make_params: planner {args.planner}")
     if args.local_inflation:
         print(f"make_params: local inflation {args.local_inflation}")
+    if args.amcl_alpha:
+        print(f"make_params: amcl alpha1 ~ 4 = {args.amcl_alpha}")
+    if args.progress_s:
+        print(f"make_params: progress check {args.progress_s} s, turning in place counts "
+              f"({PROGRESS_PLUGIN}, {PROGRESS_TURN_RAD} rad)")
+    if args.mppi_regen:
+        print("make_params: mppi regenerate_noises on")
     return 0
 
 

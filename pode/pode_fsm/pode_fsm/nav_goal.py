@@ -85,6 +85,13 @@ class NavGoals:
         self._uncancelled.clear()
         return [CancelNavGoal()]
 
+    # 주행만 멈춘다: goal은 열어 두고, 늦게 오는 옛 결과는 새 seq와 달라 흘려보낸다
+    def pause(self, g: NavGoal) -> list:
+        cmds = self.stop()
+        self._seq += 1
+        g.seq = self._seq
+        return cmds
+
     def forget(self, seq: int) -> None:
         self._live.pop(seq, None)
         self._uncancelled.discard(seq)

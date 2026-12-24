@@ -1,6 +1,6 @@
 # CI 안내
 
-- 버전 v1.1 (2026-12-09). PR을 처음 여는 팀원도 읽을 수 있게 썼습니다.
+- 버전 v1.3 (2026-12-23). PR을 처음 여는 팀원도 읽을 수 있게 썼습니다.
 - CI 담당: (팀이 정해 이름을 적습니다). 이 문서에서 "CI 담당"은 이 사람을 말합니다.
 - 설정 파일
   - `.github/workflows/ci.yml`: CI 본체
@@ -128,6 +128,8 @@ ruff check .                                                     # 린트
 python -m pytest tests/service_bridge/unit -q                    # 서비스 브리지 단위(DB 없음)
 PYTHONPATH=pode/pode_fsm python -m pytest pode/pode_fsm/test -q  # pode_fsm 순수 시험
 PYTHONPATH=pc/estop python -m pytest pc/estop/test -q          # estop 순수 시험
+PYTHONPATH=tools/run python -m pytest tools/run/test -q        # 주행 관제 실행 창 판단
+PYTHONPATH=tools/ops:tools/run python -m pytest tools/ops/test -q  # 운영 화면 판단
 PYTHONPATH=pc/fleet_core python -m pytest pc/fleet_core/test -q  # fleet_core (2분 남짓)
 git fetch origin                                                 # 비교 기준(origin/dev)을 최신으로
 python tools/ci/check_contract.py --base origin/dev              # contract 준수 (1~2초)
@@ -190,7 +192,7 @@ GitHub 오른쪽 위 내 사진 → **Settings** → **Notifications** → **Sys
 | 검사 작업(job) | 무엇을 | 언제 | 걸리는 시간(어림) |
 |---|---|---|---|
 | `lint` | ruff 린트(지금은 표시만), contract 준수 검사, gitleaks 비밀 검사(새 커밋만) | `dev` · `main`으로 여는 PR, `dev` 푸시 | 1~2분 |
-| `pytest` | ROS 없이 도는 시험 7묶음: 서비스 브리지 단위(DB 없음), `pode_fsm` 순수 시험, `estop` 순수 시험, 주문 DB, 서비스 브리지(DB 사용, PostgreSQL 16), `fleet_core`(계약 시험 포함), CI 도구 시험(`tools/ci`) | 위와 같음 | 5~6분 |
+| `pytest` | ROS 없이 도는 시험 9묶음: 서비스 브리지 단위(DB 없음), `pode_fsm` 순수 시험, `estop` 순수 시험, 주행 관제 실행 창 판단(`tools/run/test`), 운영 화면 판단(`tools/ops/test`), 주문 DB, 서비스 브리지(DB 사용, PostgreSQL 16), `fleet_core`(계약 시험 포함), CI 도구 시험(`tools/ci`) | 위와 같음 | 5~6분 |
 | `changes` | ROS 쪽 파일(`arm/`, `pc/`, `pode/`, `sim/`, `interfaces/`, `design/db/`, `bringup/`, `config/`, `requirements-dev.txt`, `.github/workflows/`)이 바뀌었는지 판단. PR이 아니면(`dev` 푸시) 늘 "바뀜"으로 봄 | 위와 같음 | 수 초 |
 | `ros` | ROS 2 Jazzy 컨테이너에서 rosdep → colcon build → colcon test(노드 시험, C++ gtest). 대상: `fleet_manager` `central` `service_bridge` `fake_robots` `pode_fsm` `pode_nav_config` `pode_follow_wall` `pode_timing_shim` `arm_control` `arm_vision` `estop` `iponic_bringup`(빌드는 이들이 쓰는 패키지까지). `tools/ci/run_ros_local.sh`도 같은 목록 | **지금은 필요할 때만**: PR에 `ci-ros` 라벨을 붙이면 돎. 나중에 `CI_ROS_ENABLED`를 켜면 ROS 쪽이 바뀐 PR과 모든 `dev` 푸시에서 돎(6장) | 25~35분 |
 
@@ -204,7 +206,7 @@ GitHub 오른쪽 위 내 사진 → **Settings** → **Notifications** → **Sys
 |---|---|---|---|---|
 | ruff | `lint` | 정적 | 파이썬의 흔한 실수: 안 쓰는 변수 · import, import 순서, 실수하기 쉬운 문법 | 몇 초면 끝나고 ROS가 필요 없음. 잘못 걸리는 일(오탐)이 거의 없고 대부분 `ruff check --fix`로 자동 수정됨. 지금은 표시만 |
 | gitleaks | `lint` | 정적 | 비밀번호 · 키 · 토큰이 커밋에 들어가는 것 | 이번 PR의 새 커밋만 봄. 찾은 값은 가려서(`REDACTED`) 보여 줌. 걸리면 이력에 남은 것이라 혼자 해결하기 어려움(3장) |
-| ROS 없는 시험 | `pytest` | 실행 | 관제 로직(`fleet_core`), 주문 DB, 서비스 브리지, `pode_fsm`의 계산이 맞는지. contract.yaml 형식 시험(`test_contract.py`)도 여기 | 5~6분. DB 시험은 CI가 만든 일회용 PostgreSQL을 씀. rclpy가 필요한 시험은 여기서 빼고 `ros`에서 돌림 |
+| ROS 없는 시험 | `pytest` | 실행 | 관제 로직(`fleet_core`), 주문 DB, 서비스 브리지, `pode_fsm`의 계산, 주행 관제 실행 창의 판단이 맞는지. contract.yaml 형식 시험(`test_contract.py`)도 여기 | 5~6분. DB 시험은 CI가 만든 일회용 PostgreSQL을 씀. rclpy가 필요한 시험은 여기서 빼고 `ros`에서 돌림 |
 | contract 준수 | `lint` | 정적 | 코드 · 인터페이스 파일이 `contract.yaml`과 맞는지. 코드가 찾는 키가 contract에 있는지(C1), contract 자체가 맞는지(C2, QoS 값 포함), 인터페이스를 바꾼 PR에 명세 · 버전이 같이 바뀌었는지(C3, IR-90. PR과 `dev` 푸시에서만, 수동 실행은 C1 · C2만. PR에서는 GitHub가 만든 **병합 결과**를 `dev` 끝과 비교) | 1~2초, ROS 필요 없음. 걸린 것을 심각(실패) · 주의(보여 주기만) · 참고(W2, 코드에서 찾지 못한 키)로 나누고, 걸린 것이 없으면 "준수". **심각만 실패**이고, 토픽 · 서비스 · 액션 이름을 키 없이 문자열로 직접 쓴 곳(W1)은 주의로 보여 주기만 함. `arm` · `pc` · `pode` · `sim` 아래 파이썬 코드만 보고, `pode/podeamr`(Nav2 · 하드웨어 표준 토픽)와 `test` · `tests` 폴더는 보지 않음 |
 | 바뀐 파일 판단 | `changes` | — | 검사가 아니라 `ros`를 돌릴지 정하는 판단 | 수 초. 거의 실패하지 않음 |
 | ROS 빌드 · 노드 시험 | `ros` | 실행 | 패키지가 빌드되는지, 노드끼리 실제로 주고받는지(토픽 · 서비스 · 액션), C++ 시험(gtest) | 가장 느림(25~35분). 노드를 실제로 띄우고 시간(초)을 재는 시험이 많아, **코드에 오류가 없어도 GitHub 서버에서는 실패할 수 있음**(7장) → 내 PC 결과와 견줘 판단. 같은 시험을 PR 전에 내 PC에서 먼저 돌림(4-3). CI에서는 `ci-ros` 라벨을 붙일 때만 |
@@ -376,5 +378,7 @@ GitHub 오른쪽 위 내 사진 → **Settings** → **Notifications** → **Sys
 
 | 날짜 | 버전 | 내용 |
 |---|---|---|
+| 2026-12-23 | v1.3 | 운영 화면 판단 시험(`tools/ops/test`)을 `pytest` 작업에 더함(9묶음) |
+| 2026-12-18 | v1.2 | 주행 관제 실행 창 판단 시험(`tools/run/test`)을 `pytest` 작업에 더함(8묶음) |
 | 2026-12-09 | v1.1 | contract 준수 검사(`tools/ci/check_contract.py`, `lint` 작업)와 그 시험(`tools/ci`, `pytest` 작업), ROS 공식 린트(`tools/lint_ros.sh`, 내 PC) 추가. 5장에 검사별 역할과 특징. 가상환경 경로를 고정하지 않고 각자 켜서 쓰게 함. ROS 빌드 · 시험을 PR 전에 내 PC에서 돌리는 `tools/ci/run_ros_local.sh`(4-3). 검토 반영: 로컬 ROS 시험의 통과 조건(정상 종료 · 결과 1개 이상 · 실패 0)과 사본별 빌드 폴더, 내 PC 밖 DB 차단 · 접속 정보 숨김, 물려받은 DDS 설정 지움, 팔(`arm/`) 패키지를 검사 범위에 넣음, C2 QoS 값 검사, PR의 C3를 병합 결과로 판정, 인터넷이 안 될 때 `package.xml` 스키마 처리. gitleaks 오탐(이미 커밋된 비밀 아닌 값) 처리: `.gitleaksignore`. `ros`는 코드에 오류가 없어도 GitHub 서버에서 실패할 수 있음과 판단 방법(3 · 5 · 6 · 7장). 3장에 성공 화면 그림. 5장에 지금 걸어 둔 예외(오탐 · 알려진 실패) 표 |
 | 2026-12-09 | v1.0 | 처음 작성. 6장에 검토한 에이전트의 역할을 적음. 검사 작업 4개(`lint` · `pytest` · `changes` · `ros`), ruff는 표시만, `ros`는 `ci-ros` 라벨로 실행 |

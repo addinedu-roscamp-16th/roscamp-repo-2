@@ -140,8 +140,8 @@ class Calls:
         self._run_mode_seen = True
 
     def on_work_seen(self, has_work) -> None:
-        if has_work:
-            self._work_seen = True
+        if has_work and not self._work_seen:
+            self._work_seen, self._work_seen_at = True, self._clock()
 
     def on_dispatch(self, goal_id, station_id, robot_id="") -> None:
         if not robot_id:

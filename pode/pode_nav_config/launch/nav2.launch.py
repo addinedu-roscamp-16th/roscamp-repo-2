@@ -19,6 +19,7 @@ from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitution import Substitution
 from launch.substitutions import (
     AndSubstitution,
+    IfElseSubstitution,
     LaunchConfiguration,
     NotEqualsSubstitution,
     OrSubstitution,
@@ -130,7 +131,7 @@ class AvoidanceFile(Substitution):
 
 class WithOverlays(Substitution):
     def __init__(self, source, avoidance, mask, vision, strips, peers, follow_wall, mppi, goal,
-                 aisle_first, center):
+                 aisle_first, center, escape, tray):
         super().__init__()
         self._goal = normalize_to_list_of_substitutions(goal)
         self._source = normalize_to_list_of_substitutions(source)
@@ -143,14 +144,23 @@ class WithOverlays(Substitution):
         self._mppi = normalize_to_list_of_substitutions(mppi)
         self._aisle_first = normalize_to_list_of_substitutions(aisle_first)
         self._center = normalize_to_list_of_substitutions(center)
+        self._escape = normalize_to_list_of_substitutions(escape)
+        self._tray = normalize_to_list_of_substitutions(tray)
 
     def perform(self, context) -> str:
         data = _read(perform_substitutions(context, self._source))
         avoidance = _read(perform_substitutions(context, self._avoidance))
         vision = perform_substitutions(context, self._vision).lower() == "true"
         with_avoidance(data, avoidance, vision)
+        escape = perform_substitutions(context, self._escape) == "true"
         if perform_substitutions(context, self._mask):
             merge(data, _read(SHARE / "params" / "keepout.yaml"))
+            if escape:
+                costmap = data["global_costmap"]["global_costmap"]["ros__parameters"]
+                costmap["keepout_filter"]["override_lethal_cost"] = True
+        # 띠 거르개도 켜면 그 출력(scan_filtered)을 읽도록 먼저 덧붙인다
+        if perform_substitutions(context, self._tray) == "true":
+            merge(data, _read(SHARE / "params" / "tray_filter.yaml"))
         if perform_substitutions(context, self._strips).strip():
             merge(data, _read(SHARE / "params" / "scan_filter.yaml"))
         if perform_substitutions(context, self._peers) == "true":
@@ -187,7 +197,9 @@ def generate_launch_description():
     mppi_on = Flag("mppi_timed", arg("mppi_timed"))
     aisle_on = Flag("aisle_first", arg("aisle_first"))
     center_on = Flag("rpp_center", arg("rpp_center"))
+    escape_on = Flag("keepout_escape", arg("keepout_escape"))
     relay_on = Flag("pose_relay", arg("pose_relay"))
+    tray_on = Flag("tray_filter", arg("tray_filter"))
     lean_on = Flag("nav_lean", arg("nav_lean"))
     stand_in = Flag("vision_stand_in", arg("vision_stand_in"))
     vision = OrSubstitution(Flag("vision_obstacles", arg("vision_obstacles")), stand_in)
@@ -198,7 +210,7 @@ def generate_launch_description():
                                                            arg("narrow_strips"), peers_on,
                                                            wall_on, mppi_on,
                                                            arg("goal_controller"), aisle_on,
-                                                           center_on),
+                                                           center_on, escape_on, tray_on),
                                   replacements={"<robot_namespace>": ("/", namespace)}),
         root_key=namespace, param_rewrites={}, convert_types=True), allow_substs=True)
     log = ["--ros-args", "--log-level", arg("log_level")]
@@ -319,6 +331,14 @@ def generate_launch_description():
         package="pode_pose_relay", plugin="pode_pose_relay::PoseRelayNode", name="pose_relay",
         remappings=TF_REMAPS, condition=IfCondition(relay_on))
 
+    # ---- 트레이 기둥 지우기(pode_tray_filter): costmap이 읽을 scan_no_tray를 낸다 ----
+    tray_process = Node(
+        package="pode_tray_filter", executable="tray_filter", name="tray_filter", output="screen",
+        arguments=log, remappings=TF_REMAPS, condition=IfCondition(tray_on))
+    tray_component = ComposableNode(
+        package="pode_tray_filter", plugin="pode_tray_filter::TrayFilterNode", name="tray_filter",
+        remappings=TF_REMAPS, condition=IfCondition(tray_on))
+
     # ---- 컴포넌트 컨테이너와 보조 노드 ----
     def container(context):
         lean = lean_on.perform(context) == "true"
@@ -330,17 +350,18 @@ def generate_launch_description():
                                           + manager_components(managers, lean)
                                           + components(keepout_nodes, lean)
                                           + manager_components(keepout_manager, lean)
-                                          + [relay_component]))]
+                                          + [relay_component, tray_component]))]
 
     def separate(context):
         lean = lean_on.perform(context) == "true"
         return [*processes(nav_nodes, lean), *manager_processes(managers, lean),
                 *processes(keepout_nodes, lean), *manager_processes(keepout_manager, lean),
-                relay_process]
+                relay_process, tray_process]
 
     scan_filter = Node(
         package="pode_scan_filter", executable="scan_filter", name="scan_filter",
-        output="screen", arguments=log, remappings=TF_REMAPS, condition=filtered,
+        output="screen", arguments=log, condition=filtered,
+        remappings=[*TF_REMAPS, ("scan", IfElseSubstitution(tray_on, "scan_no_tray", "scan"))],
         parameters=[{"wall_band_m": ParameterValue(arg("wall_band_m"), value_type=float),
                      "strips": ParameterValue(arg("narrow_strips"), value_type=str)}])
     keep_delay = arg("plan_keep_delay_s")
@@ -403,6 +424,10 @@ def generate_launch_description():
         DeclareLaunchArgument("keepout_mask", default_value="",
                               description="급행·도크 구역 keepout 마스크 yaml(map_server 형식)."
                                           " 비면 keepout 필터와 그 서버를 띄우지 않는다"),
+        DeclareLaunchArgument("keepout_escape", default_value="false",
+                              description="true면 로봇이 keepout 안에 있는 동안만 그 칸들을 막힘이"
+                                          " 아닌 가장 비싼 칸으로 낮춰 빠져나올 길을 만들게 한다"
+                                          "(KeepoutFilter override_lethal_cost). false면 지금과 같다"),
         DeclareLaunchArgument("vision_obstacles", default_value="false",
                               description="true면 두 costmap의 장애물 층에"
                                           " /<로봇>/vision_obstacles(PointCloud2)를 더한다"),
@@ -447,6 +472,10 @@ def generate_launch_description():
                               description="true면 자세 중계 노드(pode_pose_relay)를 띄우고"
                                           " aisle_first가 /tf 대신 pose_relay_slow를 듣는다."
                                           " false면 지금과 같다"),
+        DeclareLaunchArgument("tray_filter", default_value="false",
+                              description="true면 라이다에 찍힌 트레이 기둥을 지운 스캔"
+                                          "(pode_tray_filter의 scan_no_tray)을 두 costmap이"
+                                          " 읽는다. false면 costmap이 원래 scan을 읽는다"),
         DeclareLaunchArgument("nav_lean", default_value="false",
                               description="true면 bond 토픽을 lifecycle manager마다 나누고 노드"
                                           " 박동을 0.5 s로 늘린다(CPU 줄이기. 끊김 판단 4.0 s는"

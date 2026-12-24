@@ -274,7 +274,8 @@ export function commandText(entry) {
 
 export const COMMAND_LABEL = { force_partial: "일부 출고 강제 처리", fault_resolved: "장애 처리 완료", resume_fill: "담기 재개", manual_ship: "수동 출고 완료",
   force_ship: "강제 출고 처리", requeue_trip: "접수됨으로 되돌림",
-  reinstate_empty: "다시 투입 · 빈 바구니", reinstate_none: "다시 투입 · 바구니 없음", confirm_clear: "운행 복귀 확인" };
+  reinstate_empty: "다시 투입 · 빈 바구니", reinstate_none: "다시 투입 · 바구니 없음", confirm_clear: "운행 복귀 확인",
+  rl_basket_ready: "RL 바구니 준비" };
 // [운행 복귀 확인] (C-15 보완): 격리 알림 글의 쥔 구역을 읽지 못하면 버튼을 끄고 이 글을 보임
 export const CONFIRM_CLEAR_UNKNOWN = "쥔 구역을 알 수 없음 · 실행 안내 4절 명령줄로";
 // 구역 코드 → 화면 이름 (모르는 코드는 코드 그대로)
@@ -307,6 +308,10 @@ export const MARK_MISSING_LABEL = "보충 불가";
 export const REINSTATE_HOLD_LINE = "이 Pode에 끝나지 않은 보류 건이 있습니다. 그 건을 먼저 끝내야 다시 투입할 수 있습니다.";
 // [다시 투입] 버튼을 끈 까닭 한 줄(C-1). 같은 판단(reinstateBlockedByHold)으로 창의 보내기도 막을 때 창에 보임
 export const REINSTATE_HOLD_NOTE = "끝나지 않은 보류 건이 있어 다시 투입할 수 없음 · 보류 건을 먼저 처리하세요";
+
+// RL 운반 건 확인 창 셋(rl_*)의 둘째 줄 (RL 계획 2)
+export const RL_RECOVER_LINE = "팔이 HOME 밖에 있으면 먼저 팔이 멈췄는지와 주변을 확인하고, 팔을 HOME으로 옮겨 확인합니다.";
+const RL_HOME_BOX_CHECK = "팔이 HOME에 있고 상자가 작업대 시작 위치에 있음을 확인했습니다";
 
 export const CONFIRM_TEXT = {
   force_partial: {
@@ -343,6 +348,26 @@ export const CONFIRM_TEXT = {
   fault_resolved: {
     lines: ["팔 장애를 처리했다고 로봇 관제에 알립니다.", "되돌릴 수 없습니다."],
     check: "팔 주변이 비었고 장애 원인을 치웠음을 확인했습니다",
+  },
+  // ---- RL 바구니 · RL 운반 건 (RL 계획 2) ----
+  rl_basket_ready: {   // 출고 팔 카드의 [RL 바구니 준비]
+    lines: ["팔이 멈춰 있고 주변을 비웠는지 봅니다", "상자를 쥐고 있으면 빼서 작업대 시작 위치에 둡니다",
+            "팔이 HOME인지 확인한 뒤 바구니를 비우고 누릅니다"],
+    check: "위 순서를 마쳤습니다",
+  },
+  // RL 운반 건의 requeue_trip · resume_fill · mark_missing(보충 불가): 명령 이름은 같고 창 글만 다름(detached_partial처럼)
+  rl_requeue_trip: {
+    lines: ["이 운반 건을 접수됨으로 되돌립니다. RL 바구니가 준비되면 다시 싣습니다.", RL_RECOVER_LINE,
+            "상자를 쥐고 있으면 빼서 작업대 시작 위치에 둡니다."],
+    check: RL_HOME_BOX_CHECK,
+  },
+  rl_resume_fill: {
+    lines: ["같은 운반 건을 다시 싣습니다.", RL_RECOVER_LINE, "상자가 작업대 시작 위치에 있는지 확인합니다."],
+    check: RL_HOME_BOX_CHECK,
+  },
+  rl_mark_missing: {
+    lines: ["이 상품을 싣지 않고 운반 건을 취소합니다.", RL_RECOVER_LINE, "작업대 위 상자를 치웁니다."],
+    check: "팔이 HOME에 있고 작업대를 정리했음을 확인했습니다",
   },
 };
 
@@ -421,7 +446,8 @@ export function outboundErrorText(status, body, retry) {
 }
 
 // ---- 담기 일시 중지 카드 글 ----
-export const PAUSE_HEAD_TEXT = { reassign: "재배정 대기 · Pode 풀림", bench: (robot) => `담기 일시 중지 · ${robot} 작업대 대기` };
+export const PAUSE_HEAD_TEXT = { reassign: "재배정 대기 · Pode 풀림", bench: (robot) => `담기 일시 중지 · ${robot} 작업대 대기`,
+  rl: "담기 일시 중지 · RL 적재대" };   // RL 운반 건(출고 팔이 싣는 건)
 export const ARM_UNKNOWN_TEXT = "팔 상태 모름";
 export const PAUSE_REASON_TEXT = { RECOGNITION_ERROR: "인식 오류", PICK_FAILED: "집기 실패", OUT_OF_STOCK: "결품", ARM_FAULT: "팔 장애" };
 

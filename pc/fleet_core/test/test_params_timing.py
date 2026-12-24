@@ -44,3 +44,12 @@ DOCK_NODE_GOAL_TIMEOUT_S = 120.0
 def test_the_dock_stall_time_is_longer_than_the_dock_node_goal_timeout():
     for name in ("fleet_params.yaml", "fleet_params_real.yaml"):
         assert load_params(DEFAULT_PARAMS.with_name(name)).dock_stall_s > DOCK_NODE_GOAL_TIMEOUT_S, name
+
+
+# pode_fsm person_watch.py wait_s: 사람 앞에서 서 있는 합의 한도
+PERSON_STOP_S = 3.0
+
+
+def test_the_cleaner_waits_longer_than_a_person_stop_before_giving_up():
+    for name in ("fleet_params.yaml", "fleet_params_real.yaml"):
+        assert load_params(DEFAULT_PARAMS.with_name(name)).clean_blocked_s > PERSON_STOP_S + 0.5, name

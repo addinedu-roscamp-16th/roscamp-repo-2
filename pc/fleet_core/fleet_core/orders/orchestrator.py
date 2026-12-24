@@ -11,6 +11,8 @@
 비상정지(ES-04)는 `on_estop`이 진행 중 운반 건을 정지에 걸고(`estop_caught`), 팔 답을 기다린 뒤
 `_judge_estop`이 담은 수와 상관없이 로봇에서 떨어진 `ESTOP` 보류로 한 번 보고한다. 전역 막음
 (`on_estop_block`) 동안 step은 아무것도 묻지 않는다.
+RL 상품(`stand_kinds`) 건은 Pode에 묶지 않고 `step_stand`가 출고 팔의 세우기(StandBox, `StandFlow`)로
+보낸다(RL 계획 2). 보고의 robot은 늘 `RL_ARM`("arm_ship")이다.
 흐름은 같은 폴더의 pseudocode.md에 있다.
 
 FleetManager가 이 클래스를 하나 만들어 아래 입력 함수를 부르고, `take_output()`으로 명령을
@@ -75,7 +77,9 @@ from fleet_core.common.commands import (
     ReportTripCmd,
     RobotFaultCmd,
 )
-from fleet_core.orders.recovery import OrderRecovery, _count, _DetachedHold
+from fleet_core.orders import stand
+from fleet_core.orders.recovery import RL_ARM, OrderRecovery, _count, _DetachedHold
+from fleet_core.orders.stand import StandFlow, StandOutcome
 
 # ---- 다른 모듈이 가져다 쓰는 상태 이름 ----
 FILLING = "FILLING"
@@ -223,6 +227,14 @@ class OrderOrchestrator(OrderRecovery):
         # 길 [다시 투입](on_basket_checked) · 격리 길 [다시 투입](on_robot_reinstated)이 뺀다. 이 Pode는
         # 바구니를 모르므로 빈 바구니를 받으러 가지 않는다(새 호출은 교통 층이 이미 주지 않음).
         self._checking: set[str] = set()
+        # ---- RL 세우기(RL 계획 2) ----
+        # 세우기 작업 하나와 시작 조건. 재시작하면 새로 만들어져 바구니는 "모름"(거짓)이다.
+        self._stand = StandFlow(params)
+        # 보낸 RL 건의 품목(운반 건 -> {상품: 수}). 결과 보고 · 보류에 싣는다. 주문판에서 빠져도 지금
+        # 작업의 결과를 받을 수 있게 그 건은 남긴다.
+        self._stand_items: dict[str, dict[str, int]] = {}
+        # 멈춘 RL 건(FILLING_PAUSE). [담기 재개] · [보충 불가] · [강제 종료]를 기다린다(S-7).
+        self._stand_paused: set[str] = set()
         self._out = []
 
     @property
@@ -267,6 +279,10 @@ class OrderOrchestrator(OrderRecovery):
         self._detached = {k: v for k, v in self._detached.items() if k in keep}
         self._parked = {k: v for k, v in self._parked.items() if k in keep}
         self._carry_missing = {k: v for k, v in self._carry_missing.items() if k in on_board}
+        # RL: 멈춘 건(_stand_paused) · 다시 보내기를 기다리는 건(retry_trip)과 그 품목도 같은 까닭으로
+        # 여기서 지우지 않는다. 지우면 다시 들어올 때 [담기 재개] 없이 다시 보내거나 다른 RL 건이 같은
+        # 작업대를 쓴다. 끝 보고 · [강제 종료] · 리셋 · 비상정지 보류로만 빠진다. 지금 작업도 그대로 결과를
+        # 기다린다. 감수하는 값: central이 다른 길로 그 건을 닫으면 리셋까지 S-7이 막는다(판단 8의 RL 보류와 같음).
         # ---- 설계 4.6: held 로봇의 주문이 빠지면 로봇의 주문만 비움 ----
         # 로봇은 붙잡은 채 둔다. 풀기는 2차의 치움 몫이라 여기서 하지 않는다.
         for rec in self._robots.values():
@@ -768,7 +784,9 @@ class OrderOrchestrator(OrderRecovery):
     def estop_hold_robots(self) -> frozenset:
         """해제 때 바구니 확인 대기로 둘 Pode: 사유 ESTOP인 떨어진 보류의 Pode와 판단 전 Pode(Critical 3).
         조회만."""
-        held = {h.robot for h in self._detached.values() if h.reason == HOLD_ESTOP and h.robot}
+        # Pode만(RL_ARM 보류는 바구니 확인 대상이 아님)
+        held = {h.robot for h in self._detached.values()
+                if h.reason == HOLD_ESTOP and h.robot in self._robots}
         return frozenset(held | set(self.estop_undecided()))
 
     def on_estop(self) -> None:
@@ -778,9 +796,18 @@ class OrderOrchestrator(OrderRecovery):
         대기가 모두 없음)도 건드리지 않는다(P1). 나머지는 `estop_caught`를 켜고, 일시 중지 · [복구]
         대기는 팔 작업을 버린 뒤(ArmDropCmd), 로봇마다 `_judge_estop`으로 판단한다. 담기 · 교환 답을
         기다리는 로봇은 그 답이 온 뒤 판단한다.
-        낼 수 있는 출력: ArmDropCmd, ReportOrderCmd(HELD), DispatchCmd, CancelDispatchCmd.
+        RL 세우기 작업은 취소하고(결과가 오면 ESTOP 보류), 다시 보내기를 기다리던 RL 건(DB는 이미
+        FILLING)은 곧바로 ESTOP 보류로 둔다. 멈춘 RL 건(FILLING_PAUSE)은 버튼 없이 움직이지 않으므로 둔다.
+        낼 수 있는 출력: ArmDropCmd, ReportOrderCmd(HELD), DispatchCmd, CancelDispatchCmd, StandCancelCmd.
         """
         self._estop_block = True
+        cancel = self._stand.cancel(stand.CANCEL_ESTOP)
+        if cancel is not None:
+            self._out.append(cancel)
+        retry = self._stand.take_retry()
+        if retry:
+            self._stand_outcome(StandOutcome(retry, stand.HOLD, HOLD_ESTOP,
+                                             "estop while waiting to resend"))
         caught = []
         for robot, rec in self._robots.items():
             if rec.isolated or robot in self._manual:
@@ -967,6 +994,13 @@ class OrderOrchestrator(OrderRecovery):
             return False, FORCE_NOT_IMPLEMENTED, "주문 쪽 미구현"
         if self._recovering():
             return False, REJECT_NOT_READY, "recovering after a fleet restart"
+        hold = self._detached.get(trip_id)
+        if command == "requeue_trip" and hold is not None and hold.robot == RL_ARM:
+            # RL 보류의 [접수됨으로 되돌림]: 보고는 기존 그대로, 받았으면 S-6 막힘을 푼다
+            answer = self._detached_command(command, trip_id)
+            if answer[0]:
+                self._stand.clear_block()
+            return answer
         if command in ("force_partial", "requeue_trip") and trip_id in self._detached:
             return self._detached_command(command, trip_id)
         if command == "requeue_trip":
@@ -974,6 +1008,10 @@ class OrderOrchestrator(OrderRecovery):
         if command == "resume_fill":
             return self._resume_fill(trip_id, mark_missing)
         abort = command == "abort_trip"
+        if abort:
+            answer = self._stand_abort(trip_id)
+            if answer is not None:
+                return answer
         if abort and trip_id in self._parked:
             self._cancel_parked(trip_id)
             return True, "", ""
@@ -1028,6 +1066,8 @@ class OrderOrchestrator(OrderRecovery):
         갈래: 재배정 대기 -> 로봇에 묶인 건(asked paused만 받음) -> 주문판에만 있음 -> 모름.
         뺀 수 검사는 갈래를 고른 뒤, 상태를 바꾸기 전에 한다."""
         mark = dict(mark or {})
+        if trip_id in self._stand_paused:
+            return self._stand_resume(trip_id, mark)
         if trip_id in self._parked:
             b = self._parked[trip_id]
             bad = self._check_mark(b, mark)
@@ -1422,6 +1462,145 @@ class OrderOrchestrator(OrderRecovery):
                 and not rec.isolated and not rec.estop_caught and robot not in self._checking
                 and not self.service_paused):
             self._start_outbound(robot)
+
+    # ---- RL 세우기 (RL 계획 2) ----
+    def on_stand_ready(self, ready: bool) -> None:
+        """세우기 노드가 준비됐는지(S-3). 출력 없음."""
+        self._stand.set_ready(bool(ready))
+
+    def on_stand_feedback(self, trip_id, attempt, phase) -> None:
+        """세우기 진행 단계. 보고하지 않고 결과의 detail에만 남긴다. 출력 없음."""
+        self._stand.on_feedback(trip_id, attempt, phase)
+
+    def on_stand_result(self, trip_id, attempt, success, reason, box_at, home_pending) -> None:
+        """세우기 결과. 지금 작업(trip_id, attempt)의 것만 받는다(리셋 전 늦은 결과는 무시).
+        낼 수 있는 출력: ReportOrderCmd, ReportTripCmd, EventOut."""
+        outcome = self._stand.on_result(trip_id, attempt, success, reason, box_at, home_pending)
+        if outcome is not None:
+            self._stand_outcome(outcome)
+
+    def on_rl_basket_ready(self) -> tuple[bool, str, str]:
+        """관리자 [RL 바구니 준비](S-5). 늘 받는다. S-6 막힘도 푼다. 출력 없음."""
+        self._stand.basket_ready()
+        return True, "", ""
+
+    def stand_busy(self) -> bool:
+        """세우기 작업이 있는지(조회). 모드 전환 리셋을 미루는 데 쓴다."""
+        return self._stand.job is not None
+
+    def step_stand(self, now: float) -> None:
+        """tick마다 한 번. 시간 한도 · 취소 뒤 기다림을 먼저 처리하고, 보낼 수 있으면 RL 건 하나를 보낸다.
+
+        보낼 때는 같은 묶음에서 FILLING 보고를 StandCmd보다 먼저 낸다(판단 4).
+        낼 수 있는 출력: StandCmd, StandCancelCmd, ReportOrderCmd, ReportTripCmd, EventOut.
+        """
+        for item in self._stand.check(now):
+            if isinstance(item, StandOutcome):
+                self._stand_outcome(item)
+            else:
+                self._out.append(item)
+        run_ok = self._run_mode == "RUN" and not self._estop_block and not self._gate
+        if not self._stand.can_start(run_ok, now):
+            return
+        order = self._stand_candidate()
+        if order is None:
+            return
+        self._stand_items[order.order_id] = dict(order.items)
+        self._out.append(ReportTripCmd(order.order_id, RL_ARM, TRIP_FILLING, {}, {}))
+        self._out.append(self._stand.start(order.order_id, next(iter(order.items)), now))
+
+    def _stand_candidate(self):
+        """보낼 RL 건. 다시 보내기를 기다리는 건이 먼저다. 그다음 주문판 차례대로 품목이 모두 RL 상품이고
+        끝 · 보류 · 재배정 대기 · 멈춤이 아니며 Pode에 묶이지 않은 건. 복구 목록에서는 고르지 않는다.
+        멈춘 RL 건이나 RL 보류, 다시 보내기를 기다리는 건(주문판에서 잠시 빠져도)이 있으면 새 건을
+        고르지 않는다(S-7)."""
+        retry = self._stand.retry_trip
+        for o in self._board:
+            if retry and o.order_id == retry:
+                return o
+        if retry or self._stand_paused or any(h.robot == RL_ARM for h in self._detached.values()):
+            return None
+        kinds = self.params.stand_kinds
+        bound = {r.order.order_id for r in self._robots.values() if r.order is not None}
+        for o in self._board:
+            tid = o.order_id
+            if (o.items and all(k in kinds for k in o.items) and tid not in bound
+                    and tid not in self._final and tid not in self._holds
+                    and tid not in self._detached and tid not in self._parked
+                    and tid not in self._stand_paused):
+                return o
+        return None
+
+    def _stand_outcome(self, outcome) -> None:
+        """세우기 판정(StandOutcome)을 운반 건 보고로 옮긴다. Pode 기록이 없으므로 _report_trip ·
+        _report_final을 쓰지 않는다. NOT_STARTED는 보고 없음(DB는 FILLING, 같은 건을 다시 보냄)."""
+        tid = outcome.trip_id
+        items = dict(self._stand_items.get(tid, {}))
+        if outcome.kind == stand.SHIPPED:
+            self._out.append(ReportOrderCmd(tid, RL_ARM, SHIPPED, items, {}, ""))
+            self._final.add(tid)
+            self.shipped += 1
+            if outcome.arm_error:
+                self._out.append(EventOut("ERROR", "ARM_ERROR", "stand box ended outside HOME",
+                                          RL_ARM, tid))
+        elif outcome.kind == stand.PAUSE:
+            self._out.append(ReportTripCmd(tid, RL_ARM, TRIP_FILLING_PAUSE, {}, {}, outcome.reason))
+            self._out.append(EventOut("WARN", "FILL_PAUSED", outcome.detail, RL_ARM, tid))
+            self._stand_paused.add(tid)
+            return
+        elif outcome.kind == stand.HOLD:
+            self._detached[tid] = _DetachedHold(robot=RL_ARM, reason=outcome.reason, items=items,
+                                                placed={}, missing={})
+            self._out.append(ReportOrderCmd(tid, RL_ARM, HELD, {}, dict(items), outcome.detail,
+                                            outcome.reason))
+            if outcome.reason == HOLD_ARM_FAULT:
+                self._out.append(EventOut("ERROR", "FILL_FAILED", outcome.detail, RL_ARM, tid))
+        elif outcome.kind == stand.ABORTED:
+            self._out.append(ReportOrderCmd(tid, RL_ARM, CANCELED, {}, items, outcome.detail,
+                                            end_reason=OPERATOR_ABORT))
+            self._final.add(tid)
+        else:
+            return
+        self._stand_items.pop(tid, None)
+
+    def _stand_resume(self, trip_id, mark) -> tuple[bool, str, str]:
+        """멈춘 RL 건의 [담기 재개](mark 빈 값) · [보충 불가](mark 있음). S-6 막힘을 푼다.
+        남은 것이 있으면 다음 step_stand가 같은 건을 다시 보내고, 없으면 취소로 끝낸다."""
+        items = self._stand_items.get(trip_id, {})
+        bad = self._check_mark(_Bound(trip_id, dict(items), {}, {}, {}, False), mark)
+        if bad:
+            return False, REJECT_INVALID_REQUEST, bad
+        self._stand.clear_block()
+        self._stand_paused.discard(trip_id)
+        if mark and not self._remaining_of(items, mark):
+            missing = dict(items)
+            self._out.append(ReportOrderCmd(trip_id, RL_ARM, CANCELED, {}, missing,
+                                            f"nothing could be placed, missing {missing}"))
+            self._final.add(trip_id)
+            self._stand_items.pop(trip_id, None)
+            return True, "", ""
+        self._stand.retry_trip = trip_id
+        return True, "", ""
+
+    def _stand_abort(self, trip_id):
+        """RL 건의 [강제 종료]. RL 건이 아니면 None(기존 갈래로). 비상정지가 강제 종료보다 앞선다."""
+        job = self._stand.job
+        if job is not None and job.trip_id == trip_id:
+            cancel = self._stand.cancel(stand.CANCEL_ABORT)
+            if cancel is not None:
+                self._out.append(cancel)
+            elif job.cancel_why == stand.CANCEL_ESTOP:
+                return (False, REJECT_ORDER_STATE,
+                        f"{trip_id}: emergency stop, waiting for the arm answer")
+            return True, "", ""
+        if trip_id in self._stand_paused or trip_id == self._stand.retry_trip:
+            if trip_id == self._stand.retry_trip:
+                self._stand.take_retry()
+            self._stand_paused.discard(trip_id)
+            self._stand.clear_block()
+            self._stand_outcome(StandOutcome(trip_id, stand.ABORTED, "", "abort_trip"))
+            return True, "", ""
+        return None
 
     # ---- 출력과 조회 ----
     def take_output(self) -> list:

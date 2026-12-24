@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- camera_rx용 Fast DDS 설정: 공유 메모리를 16 MB로 둔다.
+     기본 크기는 640x480 bgr8 영상 한 장(921 KB)보다 작아 같은 PC의 받는 노드가 영상을 놓친다 -->
+<profiles xmlns="http://www.eprosima.com">
+  <transport_descriptors>
+    <transport_descriptor>
+      <transport_id>shm_image</transport_id>
+      <type>SHM</type>
+      <segment_size>16777216</segment_size>
+    </transport_descriptor>
+    <transport_descriptor>
+      <transport_id>udp</transport_id>
+      <type>UDPv4</type>
+    </transport_descriptor>
+  </transport_descriptors>
+  <participant profile_name="camera_rx" is_default_profile="true">
+    <rtps>
+      <userTransports>
+        <transport_id>shm_image</transport_id>
+        <transport_id>udp</transport_id>
+      </userTransports>
+      <useBuiltinTransports>false</useBuiltinTransports>
+    </rtps>
+  </participant>
+</profiles>

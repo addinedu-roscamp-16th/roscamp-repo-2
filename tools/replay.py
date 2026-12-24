@@ -10,6 +10,7 @@ import json
 import sys
 from dataclasses import dataclass, fields
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "pc" / "fleet_core"))
@@ -19,6 +20,7 @@ from fleet_core.common.params import FleetParams  # noqa: E402
 from fleet_core.manager import FleetManager  # noqa: E402
 from fleet_core.traffic.modes import NoZoneTraffic  # noqa: E402
 from fleet_core.traffic.site import site_from_text  # noqa: E402
+from fleet_core.traffic.zone.clean_avoid import CleanAvoid  # noqa: E402
 
 # 기록에 없는 키는 옛 기본값으로 재생한다
 RECORD_DEFAULTS = {"stall_s": 6.0, "use_order_model": False}
@@ -101,6 +103,20 @@ def start_core(head: dict, clock) -> FleetManager:
         raise ValueError(f"these parameters do not fit this code: {error}") from error
     site = site_from_text(head["map"])
     return FleetManager(site, params, head["robots"], clock)
+
+
+def _old_floor(traffic, c):
+    plan = traffic._clean_plan
+    cell = plan.grid.cell(c)
+    return cell is not None and bool(plan.free[cell[1], cell[0]])
+
+
+def old_object_check():
+    """12-14 관제의 청소 물체 판정(청소 격자 빈칸 위의 칸만, 줄을 보낸 뒤에만 봄)으로 되짚는 동안만 쓴다.
+    지금 판정은 물체 앞에서 더 일찍 멈춰 그 기록의 결과 입력과 어긋난다."""
+    return mock.patch.multiple(CleanAvoid, _avoid_floor=_old_floor,
+                               _avoid_before_line=lambda self, m, job, leg: False,
+                               _avoid_objects=lambda self, m, lmap, before: lmap)
 
 
 def replay(path) -> Result:

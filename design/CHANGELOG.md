@@ -2,6 +2,11 @@
 
 새 항목은 위에 추가합니다. 형식: `## 날짜` 아래에 `- 문서 버전: 바뀐 내용`.
 
+## 2026-12-23
+
+- 주문 DB v1.6: `admin_action.action` 로봇 조치 값에 `RL_BASKET_READY`([RL 바구니 준비], 관리 명령 `rl_basket_ready` → `/fleet/rl_basket_ready`). 마이그레이션 `migrate/2026-12-23-admin-action-rl-basket-ready.sql`(`rl-product` 뒤, 두 번 돌려도 됨, 배포 순서 DB → 브리지 → fleet). RL 계획 2
+- 인터페이스 명세 v0.31: 3.1 · 3.3 `rl_basket_ready`의 "아직 구현 안 됨"을 지우고 관리 명령 줄 목록 · 404 설명에 더함, 4.4 `RobotCommand.srv` 주석에 `manual_ship · rl_basket_ready`. RL 운반 건 보고 순서를 "`FILLING` 보고 → `StandBox`"로(판단 4), StandBox `request_id`를 `trip_id#boot_id.attempt`로(판단 7). RL 계획 2
+
 ## 2026-12-22
 
 - 인터페이스 명세 v0.28 · contract 1.11: RL 상품(`box_blue`) StandBox 적재(설계 6판, PR #96). `StandBox.action` 다시 씀(goal `kind`, 사유 상수 10개, result `box_at` · `home_pending`, 단계 6개), 새 토픽 `/arm_ship/stand_state`(`ArmState` 재사용), 새 관리 명령 `/fleet/rl_basket_ready`(`RobotCommand`), `stand_box`를 가짜 시스템에도 엶(가짜 출고 팔 `stand_box_enabled`). 명세 3.1에 PR #97이 요청한 고객 상태 말 "RL 상품 준비 중" · `rl_pickup` · 재고 줄 `handling`(병합 때 적용). 그림(인터페이스 명세 그림 · IFP 다이어그램)은 아직 고치지 않음

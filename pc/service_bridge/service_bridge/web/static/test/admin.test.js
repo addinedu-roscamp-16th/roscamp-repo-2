@@ -10,7 +10,7 @@ import { resolveAdminPage, adminAlertBadge, resetLedgerRead, initialState, apply
   abortRowsVisible, abortPayload, abortResultText, abortKey, abortPlaced,
   estopPanel, sameStamp, ESTOP_KEY, startRelease, estopReleaseRequest, releaseResultText, estopPressText, runModeNote,
   estopValueChanged, startEstopPress, finishEstopPress, estopPressView, estopKind, estopNoticeText,
-  isolationZones, testMenuVisible, testRows, forceConfirm, forcePayload, chargeEndPayload, chargeEndConfirm, testResultText, testKey, testBusy, reinstateSendBlocked,
+  isRlTrip, isolationZones, testMenuVisible, testRows, forceConfirm, forcePayload, chargeEndPayload, chargeEndConfirm, testResultText, testKey, testBusy, reinstateSendBlocked,
   COMMAND_WAIT_MS, COMMAND_SLOW_MS, markCommandSlow, dialogSlowText, sendWithSlowMark,
   focusTarget, findFocus, FOCUS_PAGE, clearZones } from "../admin/state.js";
 import { alertTimeText, LEDGER_TYPE_TEXT, LEDGER_REASON_TEXT, LEDGER_TEXT, pauseReasonText, adminStatusText, CONFIRM_TEXT, OUTBOUND_REASONS, OUTBOUND_TEXT,
@@ -786,6 +786,21 @@ test("admin: 출고 팔 카드는 늘 [수동 출고 완료]", () => {
   eq(commandView(s, "arm_ship", "robot", "IDLE").buttons[0], { command: "manual_ship", label: "수동 출고 완료", kind: "manual_ship" });
   eq(commandView(s, "arm_ship", "robot", "ERROR").buttons[0].command, "manual_ship");
   eq(commandView(s, "arm_left", "robot", "IDLE").buttons, []);
+});
+
+test("admin: 출고 팔 카드 버튼은 [수동 출고 완료] · [RL 바구니 준비] 차례", () => {
+  const s = applyMessage(initialState(), snap({ robots: [{ robot_id: "arm_ship", fsm_state: "IDLE", kind: "ARM" }] }));
+  eq(commandView(s, "arm_ship", "robot", "IDLE").buttons.map(b => b.command), ["manual_ship", "rl_basket_ready"]);
+  eq(commandView(s, "arm_ship", "robot", "IDLE").buttons[1], { command: "rl_basket_ready", label: "RL 바구니 준비", kind: "rl_basket_ready" });
+  eq(commandView(s, "arm_ship", "robot", "ERROR").buttons.map(b => b.command), ["manual_ship", "rl_basket_ready"]);
+  const c = confirmOf("rl_basket_ready");
+  eq(c.lines, ["팔이 멈춰 있고 주변을 비웠는지 봅니다", "상자를 쥐고 있으면 빼서 작업대 시작 위치에 둡니다",
+    "팔이 HOME인지 확인한 뒤 바구니를 비우고 누릅니다"]);
+  eq(c.check, "위 순서를 마쳤습니다");
+  eq(canSend({ confirm: c, checked: false, kind: "rl_basket_ready" }), false);
+  eq(canSend({ confirm: c, checked: true, kind: "rl_basket_ready" }), true);
+  eq(sendPayload(s, { kind: "rl_basket_ready", target: "robot", key: "arm_ship" }, {}, 3).body,
+    { account_id: 3, robot_id: "arm_ship", via: "button" });
 });
 
 test("admin: 수동 출고 창 — 고른 Pode의 건과 예정 결과", () => {
@@ -2629,4 +2644,67 @@ test("현황 알림을 키로 그리면 갱신 뒤에도 같은 버튼 요소", 
   draw([item(3)]);
   eq(parent.childElementCount, 1);
   ok(parent.firstElementChild.querySelector("button"));
+});
+
+// ---- RL 운반 건(출고 팔이 싣는 건, RL 계획 2) ----
+const RLP = [
+  { product_id: 1, name: "멘토스", stock_qty: 12, available_qty: 12, handling: "PICK" },
+  { product_id: 9, name: "파란 상자", stock_qty: 2, available_qty: 2, handling: "STAND_LOAD" },
+];
+const RL_RECOVER = "팔이 HOME 밖에 있으면 먼저 팔이 멈췄는지와 주변을 확인하고, 팔을 HOME으로 옮겨 확인합니다.";
+const rlTripOf = (status, pid = 9, extra = {}) => ({ trip_id: "T-R", order_id: "O-R", status, robot_id: "arm_ship",
+  items: [{ product_id: pid, qty_ordered: 1, qty_placed: 0, qty_missing: 0 }], ...extra });
+const rlState = (t) => applyMessage(initialState(), snap({
+  stock: { items: RLP }, orders: [{ order_id: "O-R", status: t.status, created_at: "1" }], trips: [t] }));
+const rlCard = (s) => [].concat(...Object.values(columns(s))).find(c => c.tripId === "T-R");
+
+test("admin: isRlTrip — 모든 상품이 RL 상품인 운반 건만", () => {
+  eq(isRlTrip(rlTripOf("FILLING"), RLP), true);
+  eq(isRlTrip(rlTripOf("FILLING", 1), RLP), false);
+  eq(isRlTrip({ ...rlTripOf("FILLING"), items: [] }, RLP), false);
+  eq(isRlTrip(rlTripOf("FILLING"), []), false);
+  eq(isRlTrip(null, RLP), false);
+});
+
+test("admin: RL 운반 건 담기 일시 중지 머리", () => {
+  const s = rlState(rlTripOf("FILLING_PAUSE", 9, { pause_reason: "PICK_FAILED" }));
+  eq(rlCard(s).headText, "담기 일시 중지 · RL 적재대");
+  eq(rlCard(s).label, "RL 적재대");
+  eq(tripButtons(s, rlCard(s)).map(b => [b.command, b.kind]), [["resume_fill", "resume_fill"], ["resume_fill", "mark_missing"]]);
+  // 일반 건은 지금 그대로
+  eq(rlCard(rlState(rlTripOf("FILLING_PAUSE", 1, { robot_id: "pode1" }))).headText, "담기 일시 중지 · pode1 작업대 대기");
+});
+
+test("admin: RL 운반 건 HELD(팔 장애)는 [접수됨으로 되돌림]", () => {
+  const s = rlState(rlTripOf("HELD", 9, { hold_reason: "ARM_FAULT", held_from: "FILLING" }));
+  eq(tripButtons(s, rlCard(s)).map(b => [b.command, b.kind]), [["requeue_trip", "requeue_trip"]]);
+  // 일반 HELD(ARM_FAULT)는 지금과 같음
+  const g = rlState(rlTripOf("HELD", 1, { hold_reason: "ARM_FAULT", held_from: "FILLING" }));
+  eq(tripButtons(g, rlCard(g)).map(b => [b.command, b.kind]), [["force_partial", "force_partial"]]);
+});
+
+test("admin: RL 운반 건 확인 창 글", () => {
+  const held = rlCard(rlState(rlTripOf("HELD", 9, { hold_reason: "ARM_FAULT", held_from: "FILLING" })));
+  const paused = rlCard(rlState(rlTripOf("FILLING_PAUSE", 9, { pause_reason: "PICK_FAILED" })));
+  const rq = confirmOf("requeue_trip", held);
+  eq(rq.lines, ["이 운반 건을 접수됨으로 되돌립니다. RL 바구니가 준비되면 다시 싣습니다.", RL_RECOVER,
+    "상자를 쥐고 있으면 빼서 작업대 시작 위치에 둡니다."]);
+  eq(rq.check, "팔이 HOME에 있고 상자가 작업대 시작 위치에 있음을 확인했습니다");
+  const rf = confirmOf("resume_fill", paused);
+  eq(rf.lines, ["같은 운반 건을 다시 싣습니다.", RL_RECOVER, "상자가 작업대 시작 위치에 있는지 확인합니다."]);
+  eq(rf.check, "팔이 HOME에 있고 상자가 작업대 시작 위치에 있음을 확인했습니다");
+  const mm = confirmOf("mark_missing", paused);
+  eq(mm.lines, ["이 상품을 싣지 않고 운반 건을 취소합니다.", RL_RECOVER, "작업대 위 상자를 치웁니다."]);
+  eq(mm.check, "팔이 HOME에 있고 작업대를 정리했음을 확인했습니다");
+  for (const c of [rq, rf, mm]) ok(!c.lines.some(l => l.includes("바구니 확인 대기")));
+  // 비상정지 보류로 담은 것이 없어도 RL 건은 RL 글 그대로(Pode 바구니 줄을 덧붙이지 않음)
+  const estop = rlCard(rlState(rlTripOf("HELD", 9, { hold_reason: "ESTOP", held_from: "FILLING" })));
+  eq(confirmOf("requeue_trip", estop).lines, rq.lines);
+  // 일반 건은 지금 글
+  const g = rlCard(rlState(rlTripOf("HELD", 1, { hold_reason: "ROBOT_FAULT", held_from: "FILLING", robot_id: "pode1" })));
+  eq(confirmOf("requeue_trip", g), { lines: [...CONFIRM_TEXT.requeue_trip.lines], check: CONFIRM_TEXT.requeue_trip.check });
+  ok(confirmOf("requeue_trip", g).lines.some(l => l.includes("바구니 확인 대기")));
+  const gp = rlCard(rlState(rlTripOf("FILLING_PAUSE", 1, { robot_id: "pode1" })));
+  eq(confirmOf("resume_fill", gp), { lines: ["남은 상품을 다시 담습니다."], check: null });
+  eq(confirmOf("mark_missing", gp).check, null);
 });

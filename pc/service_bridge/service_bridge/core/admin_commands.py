@@ -53,6 +53,9 @@ COMMANDS: dict[str, CommandSpec] = {
     "fault_resolved": CommandSpec("RobotCommand", "robot_id", ("FAULT_RESOLVED",), targets=ARMS),
     # 수동 출고 완료(C-05): 대상은 Pode. fleet이 /fleet/manual_ship으로 받는다
     "manual_ship": CommandSpec("RobotCommand", "robot_id", ("MANUAL_SHIP",), targets=PODES),
+    # [RL 바구니 준비](RL 계획 2): 사람이 RL 바구니를 비우고 팔을 복구함. 대상은 출고 팔 하나, fleet이 /fleet/rl_basket_ready로 받는다
+    "rl_basket_ready": CommandSpec("RobotCommand", "robot_id", ("RL_BASKET_READY",),
+                                   targets=frozenset({"arm_ship"})),
     # 떨어진 보류 마무리(C-01 ④): 출고 강제 처리 · 선반 복귀 · 치운 Pode 다시 투입
     "force_ship": CommandSpec("TripCommand", "trip_id", ("FORCE_SHIP",)),
     "requeue_trip": CommandSpec("TripCommand", "trip_id", ("REQUEUE_TRIP",)),
@@ -77,7 +80,8 @@ ALL_COMMANDS: dict[str, CommandSpec] = {**COMMANDS, **TEST_COMMANDS}
 
 
 # 로봇 이름이 아닐 때의 404 문구 (대상 집합별)
-_NOT_TARGET = {ARMS: "팔 이름이 아님", PODES: "Pode 이름이 아님", ALL_ROBOTS: "로봇 이름이 아님"}
+_NOT_TARGET = {ARMS: "팔 이름이 아님", PODES: "Pode 이름이 아님", ALL_ROBOTS: "로봇 이름이 아님",
+               frozenset({"arm_ship"}): "RL 바구니 준비 대상이 아님"}
 
 # 강제 입력 키 표 (명세 4.4 끝 "강제 입력 키"). 한 줄 = (로봇들, kind, key, 값 규칙) = 사례 파일
 # static/test/force_keys_cases.json의 한 줄(시험이 같음을 지킴, 화면도 그 파일을 읽음).

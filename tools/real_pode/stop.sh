@@ -10,7 +10,12 @@ pgrep -g "$pid" -f 'real_pode\.launch\.py|pode_fsm\.launch\.py namespace:=[^ ]+ 
   echo "group $pid is not real_pode.launch.py or pode_fsm.launch.py (old pid file?); nothing stopped"
   exit 1; }
 kill -TERM -- "-$pid"
-for _ in $(seq 40); do pgrep -g "$pid" > /dev/null || break; sleep 0.5; done
+for i in $(seq 40); do
+  pgrep -g "$pid" > /dev/null || break
+  # 녹화만 하는 IMU 노드가 버티면 2 s 뒤 그것만 강제로 끝낸다(정지를 늦추지 않게)
+  [ "$i" -lt 5 ] || pkill -KILL -g "$pid" -f 'lib/pinky_imu_bno055/main_node'
+  sleep 0.5
+done
 # launch가 끝난 뒤에는 이 그룹을 다시 찾지 못하므로 남은 것은 여기서 마저 끝낸다.
 # 바퀴를 모는 제조사 bringup이 남았으면 아무것도 강제로 끝내지 않고 아래에서 실패로 알린다
 if pgrep -g "$pid" > /dev/null && ! pgrep -g "$pid" -f 'pinky_bringup' > /dev/null; then

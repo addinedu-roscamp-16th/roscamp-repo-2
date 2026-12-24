@@ -2,6 +2,7 @@
 # (다른 자리에 두면 CONF=<파일>로 알려 준다). 이 설정을 주고 robots.sh · fleet.sh를 돌릴 때만 2 + 1이 켜진다
 
 # 로봇 이름=ssh 주소. 청소 로봇이 아닌 둘은 적은 순서대로 P-2 · P-3에 선다
+# 다른 사람과 같이 쓰는 로봇은 우리 묶음을 깐 폴더를 주소 뒤에 붙인다: pode3=pinky@<pode3 주소>:ifp_1217
 HOSTS="pode1=pinky@<pode1 주소> pode2=pinky@<pode2 주소> pode3=pinky@<pode3 주소>"
 # 청소 로봇(집 P-1에서 시작)
 CLEANER=pode2

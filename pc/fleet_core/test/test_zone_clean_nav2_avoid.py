@@ -62,10 +62,11 @@ def test_the_go_around_beside_a_shelf_is_refused_when_off_and_sent_when_on():
 
 
 # ---- 2. 줄 사이 이동 ----
-def test_off_drives_the_fixed_path_to_the_next_line_into_the_object():
+def test_off_does_not_send_the_next_line_through_the_object_either():
     w = _world(on=False)
     _stop_on_line_5(w)
-    assert not w.moves("nav_goal") and w.job.leg.kind == LINE and w.job.leg.line == LINE_6
+    assert not w.moves("nav_goal")
+    assert not any(q.target_id == f"clean_line_{LINE_6}" for q in w.moves("follow_path"))
 
 
 def test_on_goes_to_the_next_line_by_a_nav2_goal():

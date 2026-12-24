@@ -26,6 +26,9 @@ robot_timeout_settle_s: 30.0  # 시간 초과·결과 잃음(결과 모름)을 �
 arm_retry_wait_s: 2.0
 fill_timeout_s: 1200.0        # 팔 두 대가 바구니 하나를 채우는 제한 시간 (Phody 실측 뒤 다시 맞춤)
 swap_timeout_s: 60.0          # arm_ship이 바구니를 바꾸는 제한 시간
+# 팔 서버 이름: 제한 시간(s). 없는 팔은 swap_timeout_s. 출고 팔 실물 교환 실측 65 · 66 · 82 s(PR #95, 12-19)라
+# 60 s면 정상 교환도 중간에 취소되고, 취소되면 사람이 풀 때까지 팔이 막힌다. 대가: 정말 멈춘 출고 팔을 60 s 늦게 안다
+swap_timeout_by_arm: {arm_ship: 120.0}
 cancel_retry_s: 1.0           # 취소한 goal 결과가 없으면 이 주기로 다시 요청
 cancel_warn_after: 38         # 결과 없이 이만큼 주기가 지나면 CANCEL_UNCONFIRMED
                               # 지터 하한(×0.8)을 곱해도 arm_cancel_wait_s·robot_timeout_settle_s 이상
@@ -100,9 +103,11 @@ blocked_retry_max_s: 300.0    # 다시 막히면 다음 지우기까지 시간�
 plan_split: false             # 해결안 B: 켜면 지도 splits의 출발 자리에서 가는 Nav2 goal을 중간 지점을 거쳐 둘로 나눈다. 기본 끔
 dock_exit_replan: false       # 켜면 도크 노드 위에서 계획기 출구 다리(W -> M_E)가 막힌 로봇에게 그 다리만 닫고(떠나거나 blocked_retry_max_s 뒤 다시 엶)
                               # 막힘 표시 · 물러나기 · CheckClear 없이 고정 길(W -> W_X)로 다시 고른다. 기본 끔(12-13)
+keepout_backout: false        # 켜면 홀에서 도크로 들어가는 정해진 길에서 막힌 로봇이 Nav2 금지 구역 안일 때, 다른 길을 찾기 전에
+                              # 그 길의 시작 노드까지 되돌아 나온다(금지 구역 안에서는 Nav2가 길을 못 만든다). 기본 끔(12-17)
 # 청소 로봇(cleaners). 모두 제안값이다
 clean_reach_m: 0.18           # 청소 경로에서 이 안의 지도 지점을 다리에 넣어 쥐고 구역 검사를 하며, 몸이 이 밖으로 나간 지점은 놓는다(몸 지름 + 여유). 다른 로봇 검사는 clean_conflict_reach_m
-clean_blocked_s: 2.0          # 청소 로봇이 줄에서 BLOCKED로 이만큼 서 있으면 우회하거나 미룬다
+clean_blocked_s: 4.0          # 청소 로봇이 줄에서 BLOCKED로 이만큼 서 있으면 우회하거나 미룬다
 clean_retry_s: 5.0            # 미룬 줄은 마지막으로 미룬 뒤 이만큼 지나 다시 본다
 clean_defer_limit: 3          # 한 바퀴에서 이만큼 넘게 미뤄진 줄은 그 바퀴에서 포기한다
 clean_detour_margin_m: 0.20   # 우회 여유: 복귀점은 장애물 자리에서 몸 반지름 + 이만큼 앞, 점유 띠 폭은 몸 지름 + 이만큼
@@ -119,7 +124,7 @@ clean_plan_off_m: 0.15        # 로봇이 경로에서, 또는 경로 끝이 조
 clean_yield_near_m: 0.30      # 청소 로봇이 움직이는 중 운반 로봇과 거리가 이 안에서 줄어들면 만난다(near_m과 같게)
 clean_yield_wait_s: 10.0      # 같은 운반 로봇과 처음 만난 뒤 이만큼 지나도 아직 만나면 집 자리로 간다(운반 로봇 막힘 표시 blocked_mark_s와 같게)
 clean_stuck_s: 5.0            # 집 자리로 가는 다리를 이만큼 못 보내면 CLEAN_STUCK 경고를 낸다(미룬 줄 다시 보기 clean_retry_s와 같게)
-clean_wait_max_s: 20.0       # 다음 줄이 운반 로봇과 겹치면 다른 줄로 건너뛰지 않고 이만큼까지 기다린 뒤 미룬다
+clean_wait_max_s: 10.0       # 다음 줄이 운반 로봇과 겹치면 다른 줄로 건너뛰지 않고 이만큼까지 기다린 뒤 미룬다
 clean_wait_check_s: 1.0      # 기다리는 동안 다음 줄을 이 간격으로 다시 본다
 clean_backup_max_m: 0.30     # 운반 로봇 길을 막으면 먼저 몸 방향 그대로 이만큼 안에서 후진해 띠 밖으로 빠진다. 안 되면 비킬 점으로 간다
 clean_tuck_rows: 3            # 좁은 통로에서 운반 로봇 길을 막으면 좌표가 큰 쪽 면으로 붙어 선다: 옆에 운반 로봇 Nav2 계획이 지날 칸(2.5 cm)이 이만큼 남을 때만. 0이면 붙지 않는다
@@ -128,11 +133,39 @@ clean_tuck_wait_s: 30.0       # 붙어 선 뒤에도 같은 운반 로봇과 처
 clean_tuck_lane_m: 0.30       # 선 청소 로봇에서 운반 로봇 쪽으로 costmap에 늘여 찍히는 띠 길이(gz.launch peer_lane_m과 같게). 띠가 운반 로봇이 갈 지점을 덮는 자리에는 붙지 않는다
 clean_edge_every: 0           # 이 바퀴 수마다 줄을 다 쓴 뒤 벽을 따라 가장자리 한 바퀴를 돈다(FollowWall, 계획 6-1). 0이면 돌지 않는다(기본, 실물 줄자 확인 전)
 clean_edge_corner_radius_m: 0  # 가장자리 다리에서 두 바깥 벽의 가장자리 선이 만나는 안쪽 모서리 점을 이 반지름(m) 원호로 보낸다(gap4 계획 8.2). 0이면 꺾인 점(기본). 0이 아니면 0.10~0.15만 받는다
+clean_edge_gap_m: 0            # 가장자리 선에서 몸 옆과 벽 사이 틈(m). 0이면 coverage 기본 0.03(기본). 0이 아니면 0.03~0.06만 받는다. 0.03 선 위 제자리 회전은 몸 가장 먼 꼭짓점이 벽에서 1.5 mm라 닿을 수 있다(12-13 Gazebo s2 1). 0.045면 여유 16.5 mm
+clean_edge_end_in_m: 0         # 벽 모서리 바로 뒤에서 끝나는 가장자리 다리(v7 2번, 남동)의 끝점을 벽에서 이만큼(m) 더 안쪽으로 옮겨, 모서리를 나온 넘침을 받고 벽에서 떨어져 돌게 한다. 0이면 그대로(기본). 0이 아니면 0.025~0.10만 받는다. 옮긴 다리가 쓸기 검사를 못 지나면(틈 0.03에 원호) 그대로 두므로 clean_edge_gap_m 0.045와 함께 쓴다(results/2026-12-17/clean_small/d29)
 clean_max_laps: 0             # 이만큼 바퀴를 마치면 집에 서서 다음 바퀴를 시작하지 않는다(CLEAN_LAPS_END). 0이면 끝없이 돈다. 관제를 띄운 동안 세고, 다시 띄우거나 reinstate면 처음부터 센다
 clean_wait_run_mode: false     # true면 첫 운영 상태(/central/orders run_mode)를 받기 전에는 바퀴를 시작하지 않는다. false면 받기 전에도 RUN으로 본다
 clean_wait_first_order: false  # true면 주문판(/central/orders)에 첫 주문이 보이기 전에는 바퀴를 시작하지 않고 집에서 기다린다(CLEAN_WAIT_ORDER). 한 번 보면 주문판이 비어도 다시 기다리지 않는다
+clean_order_delay_s: 0.0       # clean_wait_first_order가 true일 때 첫 주문을 본 뒤 이만큼 더 기다렸다가 바퀴를 시작한다(운반 로봇과 함께 나오지 않게). 0이면 바로
+clean_share: false            # true면 넓은 곳 줄(넓은 쪽 빈 거리 + 띠 반폭 >= clean_share_width_m)에서 청소 로봇이 앞 띠만 쥐고 운반 로봇은 그 옆으로 지나간다. 좁은 곳 · 도크는 지금처럼 쥐고, 갈림길(fork) 지점은 넓은 줄에서도 보낼 때 쥔다
+clean_share_width_m: 0.45     # 넓은 곳 기준 폭: 앞 띠 0.20 + 운반 로봇 몸 외접원 지름 0.17 + 여유 0.08. 한쪽 비교(넓은 쪽 빈 거리 + 띠 반폭): v7 줄 0 · 1 · 3 · 4만 넓은 곳
+clean_share_band_m: 0.20      # 앞 띠 폭: 청소 로봇 몸 폭 0.112 + 여유. 다른 로봇 중심이 띠 중심선에서 반폭 + footprint_radius_m 안이면 띠에 든다
+clean_share_ahead_m: 0.30     # 앞 띠 길이: 지금 자리부터 남은 줄을 따라(고정 경로 0.12 m/s로 2.5 s)
 skip_cancel_before_move: false  # true면 같은 tick에 같은 로봇에게 새 이동(MoveCmd · 새 주문)을 바로 이어 보낼 때 그 앞 이동 취소를 보내지 않는다(Nav2 취소 경쟁 H1 · H2 줄이기). 기본 끔
 eta_from_plan: true            # true면 ETA(차선 차례 · 주문 늘리기 · 출고 대기 자리 기다리기, 끊김 때 base 끝 시간은 빼고)의 nav_goal 첫 조각 남은 거리를 운반 로봇이 보고한 경로(move_plan) 길이로 잰다. 쓸 경로가 없거나 조각이 맞지 않으면 곧은 선(지금 조각 뒤에 nav_goal 조각이 이어지고 ETA 대상이 그 뒤까지 걸치는 경우도 곧은 선). 기본 켬(false면 곧은 선만)
+eta_expected_wait: false       # true면 로봇이 조각 중간에 서 있는 동안에만 ETA에 예상 기다림을 더한다: 사람은 person_wait_s의 남은 시간, 물체는 막힘 판정(blocked_mark_s)까지 남은 시간, 종류를 모르면 서 있은 시간(2 s부터). 끊김 때 base 끝 시간에는 더하지 않는다. 기본 끔
+person_wait_s: 3.0             # eta_expected_wait에서 사람 앞 기다림(로봇 pode_fsm 사람 모델의 person_wait_s와 같게)
+clean_yield_eta_s: 0.0         # 0보다 크면 청소 로봇은 운반 로봇이 만날 자리에 이 시간(s) 안에 올 때만 비킨다(쥔 지점을 기다리는 로봇 · 가까이 다가오는 로봇에게는 늘 비킨다). 0이면 끔
+merge_slowdown: false          # true면 운반 로봇이 곧 빌 도크의 대기 지점 앞 merge_zone_m 안에서만 줄여, 서지 않고 들어간다. 청소 줄과 겹치는 자리와 늦춰도 서야 할 때는 줄이지 않는다. 속도 명령(PaceCmd)을 받는 로봇 인터페이스가 아직 없어 머리 없는 세계에서만 듣는다. 기본 끔
+merge_min_speed_mps: 0.05      # merge_slowdown에서 이보다 느리게 줄이지 않는다
+merge_zone_m: 0.40             # merge_slowdown이 줄이는 구간: 대기 지점까지 남은 길
+clean_hold_eta: false          # true면 청소 로봇의 다음 줄이 남이 쥔 지점에 걸리고 그 지점이 clean_hold_eta_s보다 늦게 풀릴 것 같으면 서지 않는다. 걸리는 끝만 다음 바퀴의 빈틈으로 남기고 닦고, 뺄 수 없으면 다음 빈 줄을 먼저 닦는다. 기본 끔
+clean_hold_eta_s: 5.0          # clean_hold_eta에서 이보다 빨리 풀릴 지점은 줄 앞에서 기다린다
+clean_no_prewait: false        # true면 청소 줄을 운반 로봇이 쥔 지점 · 앞길 띠 · base 때문에 미리 막지 않는다. 운반 로봇이 설 자리(대기 지점, 도크 앞) · 정해진 길과 겹치는 줄은 전처럼 막고, clean_yield_near_m 안으로 다가오면 비킨다
+clean_yield_fast: false       # true면 청소 로봇이 비킬 자리를 찾을 때 후보마다 길을 다듬지 않고(A* 칸 길로 검사) 고른 하나만 다듬는다. 다듬은 길이 같은 검사를 못 넘으면 다듬지 않은 길을 보낸다. 기본 끔
+clean_yield_budget_s: 0.3     # clean_yield_fast에서 한 번 찾는 데 쓸 벽시계 시간 상한. 넘기면 그만 찾고(비킬 곳 없음) 집으로 간다. 관제 신호가 1.5 s 끊기면 로봇이 선다
+clean_close_on_pose: false    # true면 운반 로봇이 다가오는지를 그 로봇의 새 자세가 들어온 차례에만 다시 판단하고, 새 자세가 없는 차례에는 앞 판단을 쓴다(보냈다 세웠다 되풀이 막기). 기본 끔
+clean_close_margin_m: 0.0     # clean_close_on_pose에서 세운 뒤 clean_yield_near_m + 이 값 밖이거나 가장 가까웠던 때보다 이 값만큼 멀어지거나 goal이 없어져야 다시 보낸다. 0이면 여유 없음
+clean_close_skip_dock: false  # true면 도킹 중인 운반 로봇은 다가오는 로봇으로 보지 않고, clean_yield_near_m 안에서 남은 길이 그 로봇이나 들어갈 도크에 닿을 때만 선다. 기본 끔
+start_settle_s: 0.0           # 관제를 켠 뒤 로봇마다 자세 보고가 이만큼(s) 끊기지 않고 이어져야 첫 goal을 보낸다. 30 s가 지나면 알리고 보낸다. 0이면 바로 보낸다
+clean_home_meet: false        # true면 청소 로봇이 집으로 가는 다리(피난 · 경로 다리)에서도 만남 검사를 하고 만나면 선다. 만남이 clean_yield_wait_s 넘게 이어지면 다시 집으로 간다. clean_close_on_pose와 함께 켠다(없으면 새 자세가 없는 차례마다 다가옴이 풀려 집 가는 다리를 0.2 s마다 보냈다 거둔다). 기본 끔
+clean_conflict_skip_start: false  # true면 "곁에 선 로봇" 검사에서 다리 첫 점(청소 로봇 자기 자리)이 이미 겹침 거리 안일 때 첫 점은 빼고, 그 로봇에서 멀어지는 다리(다가가지 않고 clean_yield_band_m 안에 나가며 다시 닿지 않음)만 보낸다. 기본 끔
+clean_yield_band_ahead: false # true면 청소 로봇이 비킬 자리 후보를 거르는 띠를 운반 로봇의 남은 길 전체가 아니라 곧 지날 앞 띠(첫 구간과 그 뒤 clean_conflict_ahead_m)로 줄인다. 길 검사는 그대로. 기본 끔
+clean_yield_margin_zero: false # true면 비킬 자리 후보를 거를 때 띠 밖 여유 clean_yield_margin_m을 0으로 본다. 길 검사는 그대로. 기본 끔
+clean_rejoin_check: false     # true면 청소 회피의 우회 · 줄 시작까지 가기 · 바퀴 끝 다시 시도를 보내기 전에 복귀점에서 줄 앞 clean_avoid_look_m을 지금 비용 지도와 앞서 본 물체 칸으로 보고, 막혔으면 보내지 않고 건너뜀으로 적는다(헛걸음 막기). 기본 끔
+clean_rejoin_min_m: 0.10      # clean_rejoin_check에서 복귀점 뒤 남은 줄이 이 이하이면 가지 않고 건너뜀으로 적는다
 queue_spot_wait: false         # true면 줄 아닌 스테이션(출고)의 가장 싼 대기 자리(W에서는 O_X)를 지나가는 로봇이 곧 비울 때 다른 자리 · 주차로 가지 않고 선 자리에서 기다린다. 기본 끔
 queue_spot_soon_s: 10.0        # 그 자리를 쥔 로봇이 지나가며 그 자리에 닿을 ETA가 이 안이면 곧 비워진다고 본다
 queue_spot_wait_max_s: 20.0    # 이만큼 기다려도 안 비면 지금 규칙(빈 대기 자리, 주차)으로 간다
@@ -140,6 +173,7 @@ clean_avoid: false             # true면 청소 줄 위 장애물을 청소 로�
 clean_home_dock: false         # true면 청소 로봇도 집 칸(P-1)에 마커 도킹으로 들어간다(dock_front일 때만, 두 번 실패하면 그 바퀴는 후진 다리). 기본 끔
 clean_avoid_look_m: 0.20       # 로봇 중심에서 다리를 따라 이만큼 앞까지 몸 자리(footprint_radius_m)에 치명 칸이 있으면 멈춘다
 clean_avoid_margin_m: 0.03     # 너머 빈자리는 몸 반지름 + 이만큼 안에 치명 칸이 없는 자리
+clean_avoid_known_m: 0.07      # 진열대 · 벽 · 금지 구역에서 이 안의 치명 칸은 이미 아는 것으로 보고 세지 않는다(위치 추정 · 라이다 오차 몫)
 clean_avoid_map_age_s: 3.0     # 비용 지도가 이보다 오래되면 피하기를 하지 않고 지금 흐름(BLOCKED 기다림 뒤 우회)으로 둔다
 clean_avoid_costmap_topic: "/{robot}/global_costmap/costmap"  # clean_avoid가 켜졌을 때 관제 노드가 청소 로봇마다 구독할 이름
 clean_avoid_detour_half_m: 0.0  # clean_avoid 돌아가는 다리의 금지 구역 띠 검사 반폭만. 0이면 다른 우회 띠와 같은 footprint_radius_m + clean_detour_margin_m / 2(지금 0.185). 띠 안 지점 쥐기 · 다른 다리 띠 · BLOCKED 우회는 그대로
@@ -149,4 +183,12 @@ clean_skip_parked: false      # true면 줄을 막는 운반 로봇이 주문 �
 clean_nav2_avoid: false       # true면 clean_avoid의 돌아가는 다리를 금지 구역 띠로 거절하지 않고, 다음 줄 시작까지 가는 길이 비용 지도의 물체를 지나면 그 길도 Nav2 goal로 간다. 남이 쥔 지점 · base 겹침 검사는 그대로. clean_avoid가 켜져 있어야 한다. 기본 끔
 clean_trim_parked: false      # true면 clean_skip_parked가 줄을 통째로 넘기는 대신 주차한 운반 로봇의 겹침 거리 안에 드는 부분만 다음 바퀴의 빈틈으로 남기고 나머지를 닦는다. clean_skip_parked가 켜져 있어야 한다. 기본 끔
 clean_avoid_remember: false   # true면 clean_avoid가 건너뛴 구간을 바퀴 끝에 다시 보냈는데 물체(다른 로봇이 아닌 치명 칸)에 또 막혔을 때 그 구간을 기억하고, 다음 바퀴부터는 그 구간을 뺀 줄을 보낸다. 관제를 다시 띄우거나 reinstate하면 잊는다. clean_avoid가 켜져 있어야 한다. 기본 끔
+clean_avoid_near_shelf: false  # true면 진열대 · 벽 · 금지 구역에서 clean_avoid_known_m 안의 치명 칸도, 지도와 라이다가 어긋나는 크기 밖에 5장 잇달아 찍히면 물체로 센다. clean_avoid가 켜져 있어야 한다. 기본 끔
+clean_avoid_edge: false        # true면 가장자리 다리도 줄 다리처럼 앞 막힘을 보고, 물체가 있으면 물러났다가 한 번만 더 간다. clean_avoid가 켜져 있어야 한다. 기본 끔
+clean_avoid_hold: false        # true면 다른 로봇 곁 near_m 경계 밖에서 안으로 옮겨 찍힌 물체 칸도 이어 쥔다. clean_avoid가 켜져 있어야 한다. 기본 끔
+clean_avoid_sweep: false       # true면 비키기 다리의 앞 막힘 검사가 검사 자리 사이에 쓸린 몸까지 본다. clean_avoid가 켜져 있어야 한다. 기본 끔
+clean_private_leave: false     # true면 공유 구역이 아닌 지점(W · O 등)에서 멀어지는 청소 다리는 그 지점을 쥘 목록에서 뺀다
+clean_private_goal_m: 0        # 청소 로봇이 설 자리(줄 시작 · 끝, 비켜 설 자리)를 그런 지점에서 이 거리(m)보다 멀리 둔다. 0이면 끔, 아니면 clean_reach_m 이상
 stand_kinds: [box_blue]  # RL 상품: Pode에 배차하지 않음(K-2)
+stand_enabled: false  # RL 운영(설계 4-1). 켜는 동안 바꾸지 않음
+stand_timeout_s: 360.0  # StandBox 결과 한도(RL-F7)

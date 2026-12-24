@@ -6,12 +6,13 @@
 """
 from __future__ import annotations
 
+import time
 from types import SimpleNamespace
 
 from action_msgs.msg import GoalStatus
 from conftest import send_estop
 from fleet_core.common.commands import EventOut, ReportOrderCmd
-from fleet_interfaces.action import Dock, FillBasket, MoveTo, Retreat, SwapBasket
+from fleet_interfaces.action import Dock, FillBasket, MoveTo, Retreat, StandBox, SwapBasket
 from fleet_interfaces.msg import (
     ArmState,
     CentralState,
@@ -35,7 +36,7 @@ from rclpy.task import Future
 from test_report_flush import _ReportClient
 
 ARMS = ("arm_left", "arm_right", "arm_ship")
-MOVE, DOCK, RETREAT, FILL, SWAP = "move", "dock", "retreat", "fill", "swap"
+MOVE, DOCK, RETREAT, FILL, SWAP, STAND = "move", "dock", "retreat", "fill", "swap", "stand"
 ROBOT_GOALS = (MOVE, DOCK, RETREAT)
 _ANSWER = {
     TRIP: lambda: ReportTrip.Response(accepted=True, result="APPLIED"),
@@ -50,13 +51,17 @@ def items(counts):
 
 
 class Sent:
-    """보낸 goal 하나: 수락 future(response) · 결과 future(result) · 취소 요청 수. 자기가 goal handle이다."""
+    """보낸 goal 하나: 수락 future(response) · 결과 future(result) · 취소 요청 수. 자기가 goal handle이다.
 
-    def __init__(self, kind, robot, goal):
+    feedback은 보낼 때 받은 feedback 콜백(없으면 None), cancel_replies는 취소마다 돌려준 답 future."""
+
+    def __init__(self, kind, robot, goal, feedback=None):
         self.kind, self.robot, self.goal = kind, robot, goal
         self.response, self.result = Future(), Future()
+        self.feedback = feedback
         self.accepted = True
         self.cancels = 0
+        self.cancel_replies: list[Future] = []
         self.ended = False
 
     def get_result_async(self):
@@ -64,7 +69,8 @@ class Sent:
 
     def cancel_goal_async(self):
         self.cancels += 1
-        return Future()
+        self.cancel_replies.append(Future())
+        return self.cancel_replies[-1]
 
 
 class FakeAction:
@@ -75,7 +81,7 @@ class FakeAction:
         return True
 
     def send_goal_async(self, goal, feedback_callback=None):
-        sent = Sent(self.kind, self.robot, goal)
+        sent = Sent(self.kind, self.robot, goal, feedback_callback)
         self._bench.sent.append(sent)
         return sent.response
 
@@ -108,6 +114,7 @@ class Bench:
             fms._fill[station] = FakeAction(self, FILL, fms.site.stations[station].server)
         for station in fms._swap:
             fms._swap[station] = FakeAction(self, SWAP, fms.site.stations[station].server)
+        fms._stand = FakeAction(self, STAND, fms._stand_arm)
         fms._report_clients = {k: _ReportClient() for k in fms._report_clients}
         fms._list_client = _ReportClient()
         fms._silent_until = 0.0
@@ -139,6 +146,12 @@ class Bench:
                                               boot_id=f"b-{arm}",
                                               mode=self.mode if self.arm_mode is None
                                               else self.arm_mode))
+
+    def post_stand_state(self, state="IDLE", lock=True, mode=None, detail="", ago=0.0):
+        """세우기 노드 준비 상태 하나를 ago 초 전에 온 것으로 넣는다. mode None이면 시스템 모드와 같음."""
+        msg = ArmState(arm_id="arm_ship", state=state, lock=lock, detail=detail,
+                       mode=self.mode if mode is None else mode)
+        self.fms._post(self.fms._on_stand_state, msg, time.monotonic() - ago)
 
     def post_board(self, run_mode, orders=None):
         orders = [Order(order_id=oid, items=items(c)) for oid, c in (orders or {}).items()]
@@ -225,6 +238,10 @@ class Bench:
             placed = fields.pop("placed", wanted if ok else {})
             result = FillBasket.Result(success=ok, placed=items(placed),
                                        reason=fields.pop("reason", "" if ok else "ESTOP"))
+        elif sent.kind == STAND:
+            result = StandBox.Result(success=ok, reason=fields.pop("reason", ""),
+                                     box_at=fields.pop("box_at", "BASKET" if ok else "PLATE"),
+                                     home_pending=fields.pop("home_pending", False))
         else:
             took = fields.pop("took_full", goal.take_full if ok else False)
             result = SwapBasket.Result(success=ok, took_full=took, put_empty_done=ok,

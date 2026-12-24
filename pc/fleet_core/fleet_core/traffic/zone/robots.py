@@ -141,6 +141,15 @@ class Watches:
     blocked: BlockedEpisode = field(default_factory=BlockedEpisode)
 
 
+# ---- 관제를 켠 뒤 첫 goal 전에 자세 보고가 이어지는지 보기(start_settle_s) ----
+@dataclass
+class StartWatch:
+    since: float | None = None  # 첫 보고
+    steady_from: float = 0.0  # 끊김 없이 이어진 처음
+    waits: bool = False
+    done: bool = False
+
+
 # ---- 로봇 한 대의 관제 상태: 위치와 보고 ----
 @dataclass
 class Robot:
@@ -162,6 +171,9 @@ class Robot:
     move_order: MoveOrder | None = None
     plan: MovePlan | None = None
     plan_dropped: set = field(default_factory=set)  # 버리고 이미 알린 경로의 (주문, 조각)
+    stand: object = None  # 조각 중간에 선 시간(stand_wait.StandClock)
+    along: tuple | None = None  # (주문, 길을 따라 지나온 거리 m). eta_query.py가 쓴다
+    pace: tuple | None = None  # 보낸 속도 상한 (주문, m/s, 시각). merge_pace.py가 쓴다
     spot_wait: object = None  # 곧 비워질 대기 자리 기다림 기록(spot_wait.SpotWait)
     base_until: float = 0.0
     attempts: int = 0
@@ -182,6 +194,7 @@ class Robot:
     hold: bool = False
     mode_blocked: bool = False  # 운영 모드가 달라 새 호출에서 뺌 (IR-73)
     mode_wait: bool = False  # 로봇 모드가 시스템 모드와 맞기 전: 새 goal과 새 호출을 보류 (RQ-F2)
+    start: StartWatch = field(default_factory=StartWatch)
     estop_stopped: bool = False  # 비상정지로 goal만 거둔 이동 · 도킹 단계 Pode. 풂 뒤 남은 길을 이어 간다 (ES-09)
     manual_hold: bool = False  # 수동 출고 승인 대기: 새 goal·order 늘리기·새 호출을 보류, 하던 goal은 그대로 (C-05)
     basket_check: bool = False  # 재시작 뒤 바구니 확인 대기: 새 호출만 받지 않고 길 · 목표 · 점유는 그대로 (C-01 F-18)
@@ -197,6 +210,11 @@ class Robot:
     @property
     def live(self) -> bool:
         return self.placed and not self.health.fault
+
+    @property
+    def waits_start(self) -> bool:
+        """새 goal을 아직 내지 않는가: 모드가 맞기 전이거나, 켠 뒤 자세가 한동안 이어지기 전."""
+        return self.mode_wait or self.start.waits
 
     @property
     def available(self) -> bool:
