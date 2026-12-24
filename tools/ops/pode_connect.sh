@@ -18,6 +18,9 @@ declare -gA POD_INFO=()
 # 준비되어 지켜보는 Pode와 마지막으로 지켜본 때($SECONDS), 마지막 결과가 ok가 아닌 Pode
 declare -ga READY_LIST=()
 declare -gA WATCH_BAD=()
+# 지켜보기에서 연달아 답이 없던 횟수. 읽기만 하는 확인은 UNKNOWN_LIMIT번까지 기다린다
+declare -gA WATCH_MISS=()
+UNKNOWN_LIMIT=3
 WATCH_AT=0
 # 원격 명령이 답 없이 끊겼을 때의 설명
 UNKNOWN_MSG='결과 확인 못함'
@@ -76,6 +79,7 @@ remote_cmd() {
 
 # ssh_pode PODE 문자열: 그대로 보냄
 # 제한 시간 안에 끝나지 않으면 124. 9>&-: ssh가 잠금을 물려받지 않게
+# (start에서 $(…)로 부를 때는 서브셸도 $(exec 9>&-; …)로 닫아야 한다)
 ssh_pode() {
   timeout "${PC_SSH_TIMEOUT:-60}" ssh -o BatchMode=yes -o ConnectTimeout=5 "$(pode_val "$1" HOST)" "$2" < /dev/null 9>&-
 }
@@ -145,7 +149,7 @@ check_ssh() {
 check_deploy() {
   local pode=$1 out rc missing msg
   pode_state "$pode" deploy run
-  out=$(rssh "$pode" "$(deploy_probe "$(pode_val "$pode" CAMERA)")" 2>&1)
+  out=$(exec 9>&-; rssh "$pode" "$(deploy_probe "$(pode_val "$pode" CAMERA)")" 2>&1)
   rc=$?
   POD_INFO[$pode.HOME]=$(printf '%s\n' "$out" | sed -n 's/^HOME=//p' | tail -n 1)
   if [ "$rc" -eq 124 ]; then
@@ -172,7 +176,7 @@ check_deploy() {
 find_running() {
   local out
   local rc
-  out=$(rssh "$1" "pgrep -af '$2'; [ \$? -le 1 ]" 2>&1)
+  out=$(exec 9>&-; rssh "$1" "pgrep -af '$2'; [ \$? -le 1 ]" 2>&1)
   rc=$?
   [ "$rc" -eq 0 ] || { last_line "$out"; return "$rc"; }
   printf '%s\n' "$out" | grep -E '^[0-9]+ ' | head -n 1
@@ -182,7 +186,7 @@ find_running() {
 check_overlap() {
   local pode=$1 line rc
   pode_state "$pode" overlap run
-  line=$(find_running "$pode" '[p]ode_fsm|[c]ontroller_server')
+  line=$(exec 9>&-; find_running "$pode" '[p]ode_fsm|[c]ontroller_server')
   rc=$?
   if [ "$rc" -eq 124 ]; then
     pode_state "$pode" overlap unknown "$UNKNOWN_MSG"
@@ -197,7 +201,7 @@ check_overlap() {
     return 1
   fi
   if [ "$(pode_val "$pode" CAMERA)" = 1 ]; then
-    line=$(find_running "$pode" '[c]amera_tx|[c]am_tx|[g]st-launch')
+    line=$(exec 9>&-; find_running "$pode" '[c]amera_tx|[c]am_tx|[g]st-launch')
     rc=$?
     if [ "$rc" -eq 124 ]; then
       pode_state "$pode" overlap unknown "$UNKNOWN_MSG"
@@ -238,19 +242,34 @@ cmd_check() {
 
 # 주행 관제가 켜졌는지(컨테이너 또는 컨테이너 밖 실행)
 fleet_on() {
-  [ "$(timeout 10 docker inspect -f '{{.State.Running}}' iponic-fleet-fleet-1 2> /dev/null)" = true ] ||
+  [ "$(exec 9>&-; timeout 10 docker inspect -f '{{.State.Running}}' iponic-fleet-fleet-1 2> /dev/null)" = true ] ||
     pgrep -f '[f]leet_manager_node' > /dev/null
 }
 
-# step_ssh PODE STEP INNER: 결과는 OUT · RC. 답이 없거나(124) 연결이 끊기면(255)
-# 로봇에서 실행됐을 수 있으므로 unknown으로 남기고 1
-step_ssh() {
-  OUT=$(rssh "$1" "$3" 2>&1)
+# run_ssh PODE INNER: 결과는 OUT · RC. 답이 없거나(124) 연결이 끊기면(255) 1
+run_ssh() {
+  OUT=$(exec 9>&-; rssh "$1" "$2" 2>&1)
   RC=$?
-  if [ "$RC" -eq 124 ] || [ "$RC" -eq 255 ]; then
-    pode_state "$1" "$2" unknown "$UNKNOWN_MSG"
-    return 1
-  fi
+  [ "$RC" -ne 124 ] && [ "$RC" -ne 255 ]
+}
+
+# step_ssh PODE STEP INNER: 로봇을 바꾸는 명령. 답이 없으면 실행됐을 수 있으므로 unknown으로 남기고 1
+step_ssh() {
+  run_ssh "$1" "$3" || { pode_state "$1" "$2" unknown "$UNKNOWN_MSG"; return 1; }
+}
+
+# poll_ssh PODE STEP INNER: 읽기만 하는 확인. 답 없음이 연달아 UNKNOWN_LIMIT번이면 unknown
+poll_ssh() {
+  local miss=0
+  until run_ssh "$1" "$3"; do
+    miss=$((miss + 1))
+    if [ "$miss" -ge "$UNKNOWN_LIMIT" ]; then
+      pode_state "$1" "$2" unknown "$UNKNOWN_MSG"
+      return 1
+    fi
+    sleep "${PC_POLL_S:-5}" 9>&-
+    watch_due
+  done
 }
 
 # stack_env PODE: 주행 스택(5단계)에 주는 환경(설계 4-3의 고정 값)
@@ -288,7 +307,7 @@ start_stack() {
   step_ssh "$pode" start "$NEWEST_LOG" || return 1
   PREV_LOG=$(last_line "$OUT")
   cmd="$(stack_env "$pode") ./start.sh $pode $(q "$(pode_val "$pode" X)") $(q "$(pode_val "$pode" Y)") $(q "$(pode_val "$pode" YAW)")"
-  step_ssh "$pode" start "$cmd" || return 1
+  step_ssh "$pode" start "$cmd" || { printf '%s\n' "$OUT"; return 1; }
   printf '%s\n' "$OUT"
   if [ "$RC" -ne 0 ]; then
     pode_state "$pode" start fail "start.sh 실패: $(last_line "$OUT")"
@@ -309,7 +328,7 @@ wait_ready() {
   pode_state "$pode" ready run
   while :; do
     watch_due
-    step_ssh "$pode" ready "$(ready_probe)" || return 1
+    poll_ssh "$pode" ready "$(ready_probe)" || return 1
     log=$(printf '%s\n' "$OUT" | sed -n 's/^LOG=//p' | tail -n 1)
     tail=
     if [ -n "$log" ] && [ "$log" != "$PREV_LOG" ]; then
@@ -340,7 +359,7 @@ check_status() {
   pode_state "$pode" status run
   while :; do
     watch_due
-    step_ssh "$pode" status "$(status_probe "$pode")" || return 1
+    poll_ssh "$pode" status "$(status_probe "$pode")" || return 1
     state=$(printf '%s\n' "$OUT" | sed -n 's/^STATE=//p' | tail -n 1)
     required=$(printf '%s\n' "$OUT" | sed -n 's/^Boolean value is: //p' | tail -n 1)
     POD_INFO[$pode.ROBOT_STATE]=$state
@@ -419,6 +438,13 @@ watch_one() {
     cmd+=$'\n''kill -0 "$(cat logs/camera_tx.pid)" 2>/dev/null || exit 3'
   rssh "$pode" "$cmd" > /dev/null 2>&1
   rc=$?
+  case $rc in
+    0 | 1 | 3) unset "WATCH_MISS[$pode]" ;;
+    *)
+      WATCH_MISS[$pode]=$((${WATCH_MISS[$pode]:-0} + 1))
+      [ "${WATCH_MISS[$pode]}" -ge "$UNKNOWN_LIMIT" ] || return 0
+      ;;
+  esac
   case $rc in
     0)
       [ -z "${WATCH_BAD[$pode]:-}" ] || pode_state "$pode" watch ok

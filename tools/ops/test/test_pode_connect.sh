@@ -7,7 +7,7 @@
 #   ssh   가짜. 받은 인자를 $T/ssh.log에 "ARGS: …" 한 줄로 덧붙이고(줄바꿈은 빈칸), $T/ssh.rules
 #         (줄마다 "grep -E 패턴<TAB>종료 코드<TAB>표준 출력")의 첫 맞는 줄로 답함. 없으면 0과 빈 출력.
 #         원격 문자열은 bash -n으로 문법을 보고(bash -lc 안쪽까지) 틀리면 $T/syntax.fail에 남김.
-#         종료 코드 칸이 sleep이면 답하지 않고 5초 잠(제한 시간 시험).
+#         종료 코드 칸이 sleep이면 답하지 않고 5초 잠(제한 시간 시험). "124x2"는 처음 두 번만 맞고 그 뒤는 다음 줄.
 #   docker · pgrep  가짜(주행 관제 켜짐 확인). $T/fleet.docker가 있으면 docker가 true,
 #         $T/fleet.pgrep이 있으면 pgrep이 찾음. 없으면 꺼짐.
 # 결과 돕기: t_eq · t_has · t_lacks · t_rc · t_case
@@ -45,8 +45,16 @@ case $remote in
     eval "set -- $remote"
     bash -n -c "$3" 2>/dev/null || printf '%s\n' "$3" >> "$T/syntax.fail" ;;
 esac
+n=0
 while IFS=$'\t' read -r pat rc out; do
+  n=$((n + 1))
   if printf '%s\n' "${all//$'\n'/ }" | grep -qE -- "$pat"; then
+    if [[ $rc == *x* ]]; then
+      hit=$(($(cat "$T/hit.$n" 2>/dev/null || echo 0) + 1))
+      echo "$hit" > "$T/hit.$n"
+      [ "$hit" -le "${rc#*x}" ] || continue
+      rc=${rc%x*}
+    fi
     [ "$rc" != sleep ] || exec sleep 5
     [ -z "$out" ] || printf '%b\n' "$out"
     exit "$rc"
@@ -71,7 +79,7 @@ FAKE
 reset() {
   : > "$T/ssh.log"
   : > "$T/ssh.rules"
-  rm -f "$T/fleet.docker" "$T/fleet.pgrep" "$T/docker.log"
+  rm -f "$T/fleet.docker" "$T/fleet.pgrep" "$T/docker.log" "$T"/hit.*
   S="$T/s/$CASE"
   rm -rf -- "$S"
   mkdir -p "$S"
@@ -566,6 +574,76 @@ t_lock_free_after_kill() {
   [ -z "$child" ] || kill $child 2>/dev/null
 }
 
+# ssh가 답을 기다리는 중에 죽여도 잠금이 바로 풀려야 한다($(…) 서브셸도 잠금을 물려받는다)
+t_lock_free_after_kill_in_ssh() {
+  t_case t_lock_free_after_kill_in_ssh
+  local pat pid i
+  for pat in 'local_setup' 'ode_fsm' '\./start\.sh pode'; do
+    reset; session 1; rule "$pat" sleep; happy
+    env PC_POLL_S=0 PC_CAMERA_WAIT_S=0 bash "$SCRIPT" start "$S" > /dev/null 2>&1 &
+    pid=$!
+    for i in $(seq 100); do grep -qE -- "$pat" "$T/ssh.log" && break; sleep 0.1; done
+    sleep 0.3
+    flock -n "$S/lock" true; RC=$?
+    t_rc 1 "$pat: ssh 중에는 잠금을 쥠"
+    kill "$pid"; wait "$pid" 2>/dev/null
+    flock -w 1 "$S/lock" true; RC=$?
+    t_rc 0 "$pat: 죽이면 ssh가 끝나기 전에 잠금이 풀림"
+  done
+}
+
+t_start_partial_output_logged() {
+  t_case t_start_partial_output_logged
+  local rc
+  for rc in 124 255; do
+    reset; session 1; rule '\./start\.sh pode' "$rc" 'last stop was 5s ago: waiting 35s'; happy
+    run_start
+    t_has 'waiting 35s' "$OUT" "$rc: start.sh가 남긴 출력이 로그에 남음"
+  done
+}
+
+# 읽기만 하는 확인은 답 없음이 연달아 세 번일 때만 unknown
+t_poll_tolerates_unknown() {
+  t_case t_poll_tolerates_unknown
+  local pat step rc
+  for pat in 'start pose trusted:ready' 'estop_required:status'; do
+    step=${pat##*:}; pat=${pat%:*}
+    for rc in 124 255; do
+      reset; session 1; rule "$pat" "${rc}x2"; happy
+      run_start
+      t_rc 0 "$step $rc 두 번 뒤 답: 종료 0"
+      t_eq ready "$(state session PHASE)" "$step $rc 두 번 뒤 답: PHASE=ready"
+      reset; session 1; rule "$pat" "${rc}x3"; happy
+      run_start
+      t_eq "$step" "$(state pode1 STEP)" "$step $rc 세 번: STEP"
+      t_eq unknown "$(state pode1 RESULT)" "$step $rc 세 번: unknown"
+      t_eq 3 "$(grep -cE -- "$pat" "$T/ssh.log")" "$step $rc 세 번: 세 번 읽음"
+    done
+  done
+  # 답을 읽으면 다시 센다: 답 없음 2 → 아직 준비 안 됨 → 답 없음 2 → 준비됨
+  reset; session 1
+  rule 'start pose trusted' 124x2
+  rule 'start pose trusted' 0x1 'LOG=logs/launch_b.log'
+  rule 'start pose trusted' 124x2
+  happy
+  run_start
+  t_rc 0 "띄엄띄엄 네 번은 종료 0"
+}
+
+t_watch_tolerates_unknown() {
+  t_case t_watch_tolerates_unknown
+  session 1
+  rule 'ode_fsm' 124x2
+  rule 'ode_fsm' 0x1
+  rule 'ode_fsm' 255x3
+  OUT=$(bash -c 'source "$SCRIPT" && set -u && load_session "$1" || exit 9
+    watch_one pode1; watch_one pode1; watch_one pode1; watch_one pode1; watch_one pode1
+    echo "--세 번째 전--"; watch_one pode1' _ "$S" 2>&1)
+  t_lacks 'RESULT=unknown' "${OUT%%--세 번째 전--*}" "두 번까지는(답을 읽으면 다시 셈) 그대로"
+  t_eq unknown "$(state pode1 RESULT)" "연달아 세 번이면 unknown"
+  t_eq watch "$(state pode1 STEP)" "STEP=watch"
+}
+
 t_start_needs_values() {
   t_case t_start_needs_values
   local key
@@ -703,6 +781,10 @@ t_sequential_order
 t_stops_when_fleet_on
 t_lock_busy
 t_lock_free_after_kill
+t_lock_free_after_kill_in_ssh
+t_start_partial_output_logged
+t_poll_tolerates_unknown
+t_watch_tolerates_unknown
 t_start_needs_values
 t_duplicate_pode
 t_ssh_timeout_unknown
