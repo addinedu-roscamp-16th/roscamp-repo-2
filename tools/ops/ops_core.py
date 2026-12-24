@@ -72,7 +72,7 @@ REAL_WARNING = ("실물 망(도메인 {domain}, 서버 {server})에 붙습니다
                 "학원 망에서 켜면 진짜 브리지와 같은 이름의 서비스가 하나 더 생겨 "
                 "주문 보고가 이 PC의 DB로 갈 수 있습니다. 계속할까요?")
 NO_ANSWER_STOP = "브리지가 응답하지 않습니다. 그래도 끌까요?"
-REAL_DEVICES_QUESTION = "실물 장치를 움직입니다: {names}. 계속할까요?"
+REAL_DEVICES = "실물 장치를 움직입니다: {names}"
 FLEET_STOP_NO_ANSWER = "브리지가 응답하지 않아 운반 중인지 모릅니다. 그래도 끌까요?"
 CENTRAL_NOT_RUNNING = "주문 처리(central)가 실행 중이 아니라 주문이 흐르지 않습니다"
 RUN_BLOCK = "서비스가 실행 중입니다(RUN). 관리자 화면에서 [서비스 정지]를 먼저 누르세요"
@@ -279,9 +279,12 @@ def _parse_pode(body: Mapping) -> tuple[Action | None, str | None]:
     podes, err = _parse_podes(body.get("podes"))
     if err:
         return None, err
-    pc_ip = body.get("pc_ip") or None
-    needs_ip = any(p.camera for _, p in podes)
-    if (pc_ip is None and needs_ip) or (pc_ip is not None and not _matches(_IPV4_RE, pc_ip)):
+    pc_ip = body.get("pc_ip", "")
+    if pc_ip == "":   # 칸이 없거나 빈 글만 '주소 없음'. 카메라를 켜면 필요하다
+        if any(p.camera for _, p in podes):
+            return None, BAD_PC_IP
+        pc_ip = None
+    elif not _matches(_IPV4_RE, pc_ip):
         return None, BAD_PC_IP
     memo = body.get("memo")
     if memo == "":
@@ -457,6 +460,10 @@ def _fleet_start(a: Action, s: OpsState, env: Mapping[str, str]) -> list[str]:
     return reasons
 
 
+def _real_devices_line(real: list[str]) -> str:
+    return REAL_DEVICES.format(names=", ".join(REAL_NAMES[k] for k in real))
+
+
 def _central_start(a: Action, s: OpsState, env: Mapping[str, str]) -> list[str]:
     c = s.central
     if c.health is Health.RUNNING:
@@ -606,32 +613,44 @@ def pode_blockers(a: Action, s: OpsState) -> tuple[list[str], str | None]:
     return [], "\n".join(questions) or None
 
 
+def _real_in_session(a: Action, p: PodeState) -> list[tuple[str, dict]]:
+    """세션의 Pode 가운데 주행 관제에서 실물로 고른 것. 목업으로 고른 Pode는 켜기 규칙에서 뺀다."""
+    if not _has_session(p):
+        return []
+    mocks = choice_of(a).mocks()
+    return [(k, d) for k, d in p.robots if not mocks[k]]
+
+
 def fleet_pode_reasons(a: Action, s: OpsState) -> list[str]:
-    """주행 관제 켜기: 세션이 있는데 준비된 Pode가 없으면 막음."""
-    p = s.pode
-    if _has_session(p) and not any(_robot_ready(p, d) for _, d in p.robots):
+    """주행 관제 켜기: 실물로 고른 세션 Pode가 있는데 그 가운데 준비된 것이 없으면 막음."""
+    robots = _real_in_session(a, s.pode)
+    if robots and not any(_robot_ready(s.pode, d) for _, d in robots):
         return [NO_READY_PODE]
     return []
 
 
 def fleet_pode_consent(a: Action, s: OpsState) -> dict | None:
-    """준비 안 된 Pode가 남았고 문구가 정확히 같지 않으면 {"text": 안내, "phrase": 입력할 문구}."""
+    """실물로 고른 Pode가 준비 안 됐고 문구가 정확히 같지 않으면 {"text": 안내, "phrase": 입력할 문구}.
+
+    이 동의는 실물 장치 확인 질문을 대신하므로 움직이는 실물 장치 이름도 적는다.
+    """
     p = s.pode
-    if not _has_session(p) or a.consent == CONSENT_PHRASE:
+    if a.consent == CONSENT_PHRASE:
         return None
     lines = [f"{DEVICE_LABELS[k]} {'정지 중' if p.phase == 'stopping' else _pode_text(d)}"
-             for k, d in p.robots if not _robot_ready(p, d)]
+             for k, d in _real_in_session(a, p) if not _robot_ready(p, d)]
     if not lines:
         return None
-    return {"text": "\n".join(lines) + "\n\n" + CONSENT_GUIDE, "phrase": CONSENT_PHRASE}
+    text = "\n\n".join(("\n".join(lines), CONSENT_GUIDE, _real_devices_line(choice_of(a).real_devices())))
+    return {"text": text, "phrase": CONSENT_PHRASE}
 
 
 def fleet_pode_notes(a: Action, s: OpsState) -> list[str]:
-    """실물로 고른 Pode가 세션에서 준비됨이 아니면 알림(터미널에서 따로 띄웠을 수 있어 막지 않음)."""
+    """실물로 고른 Pode가 세션에 없으면 알림(터미널에서 따로 띄웠을 수 있어 막지 않음)."""
     p = s.pode
-    ready = {k for k, d in p.robots if _robot_ready(p, d)} if _has_session(p) else set()
+    in_session = {k for k, _ in p.robots} if _has_session(p) else set()
     return [UNCONNECTED_NOTE.format(label=DEVICE_LABELS[k], josa=_josa(k))
-            for k, v in (a.devices or ()) if k in PODES and v == "real" and k not in ready]
+            for k, v in (a.devices or ()) if k in PODES and v == "real" and k not in in_session]
 
 
 def blockers(a: Action, s: OpsState, env: Mapping[str, str],
@@ -661,7 +680,7 @@ def blockers(a: Action, s: OpsState, env: Mapping[str, str],
         if a.target == "fleet":
             real = choice_of(a).real_devices()
             if real:
-                return [], REAL_DEVICES_QUESTION.format(names=", ".join(REAL_NAMES[k] for k in real))
+                return [], f"{_real_devices_line(real)}. 계속할까요?"
         return [], None
     reasons = {"bridge": _bridge_stop, "fleet": _fleet_stop, "central": _central_stop}[a.target]
     reasons = reasons(s)

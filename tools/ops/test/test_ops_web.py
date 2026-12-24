@@ -284,7 +284,8 @@ def test_start_notes_in_response(hist):
 
 def test_notes_in_confirm_response(hist):
     r = post(client(FakeProbe(), hist), REAL_FLEET)
-    assert r.json()["notes"] == [CENTRAL_NOT_RUNNING]
+    assert r.json()["notes"] == [CENTRAL_NOT_RUNNING,
+                                 "Pode1은 이 화면에서 연결하지 않았습니다. 따로 띄웠다면 무시하세요"]
 
 
 def test_slow_network_check_keeps_lock(hist):
