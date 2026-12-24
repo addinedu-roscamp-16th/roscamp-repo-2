@@ -108,7 +108,7 @@ CONSENT_GUIDE = ("준비 안 된 Pode는 주행 관제가 위치를 받지 못�
                  "준비된 Pode로만 운영하려면 나머지를 [정지]하거나 주행 관제에서 목업으로 고르세요.")
 UNCONNECTED_NOTE = "{label}{josa} 이 화면에서 연결하지 않았습니다. 따로 띄웠다면 무시하세요"
 _STEP_NAMES = {"ssh": "SSH 확인", "deploy": "배포판 확인", "overlap": "겹침 확인", "bag": "bag 녹화",
-               "start": "주행 프로그램 시작", "ready": "준비 신호", "status": "상태 확인",
+               "start": "주행 프로그램 시작", "ready": "READY", "status": "상태 확인",
                "camera": "카메라 송출", "watch": "지켜보기"}
 
 
