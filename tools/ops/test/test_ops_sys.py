@@ -818,7 +818,7 @@ def test_run_fleet_start_command(tmp_path):
     assert p.run_action(REAL_FLEET, {**ENV, "FLEET_DS": "9.9.9.9:1"}) == (True, "켰습니다")
     cmd, timeout, env = ex.calls[0]
     assert cmd == [FD, "real", "up", "fleet", "-d", "--fake-robots", "pode2 pode3",
-                   "--fake-arms", "arm_ship", "--confirmed-real-devices"]
+                   "--fake-arms", "arm_ship", "--rl", "off", "--confirmed-real-devices"]
     assert timeout == 900 and env == {**ENV, "FLEET_DS": SERVER}
 
 
@@ -826,7 +826,7 @@ def test_run_fleet_start_all_mock_no_flag(tmp_path):
     p, _, ex = make(tmp_path)
     p.run_action(Action("fleet", "start", "real", True, SERVER, tuple((k, "mock") for k, _ in DEVS)), ENV)
     assert ex.calls[0][0] == [FD, "real", "up", "fleet", "-d", "--fake-robots", "pode1 pode2 pode3",
-                              "--fake-arms", "arm_left arm_right arm_ship"]
+                              "--fake-arms", "arm_left arm_right arm_ship", "--rl", "off"]
 
 
 def test_run_fleet_start_real_unconfirmed_refused(tmp_path):
@@ -1268,3 +1268,37 @@ def test_pode_timeout_keeps_partial_output(tmp_path, verb, out, err):
     for part, text in ((out, "pode1 STEP=ssh RESULT=ok"), (err, "경고 줄")):
         if part is not None:
             assert text in detail and text in log
+
+
+# ---- 고래밥(RL) 처리 (설계 2026-12-25-ops-rl-and-map) ----
+
+def test_fleet_container_rl_from_env(tmp_path):
+    p, _, _ = make(tmp_path, fleet_up(FLEET_ENV + "\nIPONIC_RL=real"), tree=FLEET_TREE)
+    assert p.read_state(ENV).fleet.rl == "real"
+
+
+@pytest.mark.parametrize("extra", ["", "\nIPONIC_RL=", "\nIPONIC_RL=bogus"])
+def test_fleet_container_rl_missing_is_off(tmp_path, extra):
+    # 이 기능 전 이미지 · 빈 값 · 모르는 값은 끔으로 본다
+    p, _, _ = make(tmp_path, fleet_up(FLEET_ENV + extra), tree=FLEET_TREE)
+    assert p.read_state(ENV).fleet.rl == "off"
+
+
+def test_fleet_off_has_no_rl(tmp_path):
+    p, _, _ = make(tmp_path)
+    assert p.read_state(ENV).fleet.rl is None
+
+
+@pytest.mark.parametrize("rl", ["off", "mock", "real"])
+def test_run_fleet_start_passes_rl(tmp_path, rl):
+    p, _, ex = make(tmp_path)
+    devs = tuple((k, "mock") for k, _ in DEVS)
+    p.run_action(Action("fleet", "start", "real", True, SERVER, devs, rl=rl), ENV)
+    assert ex.calls[0][0][-2:] == ["--rl", rl]
+
+
+def test_run_fleet_start_rl_real_unconfirmed_refused(tmp_path):
+    p, _, ex = make(tmp_path)
+    devs = tuple((k, "mock") for k, _ in DEVS)
+    ok, text = p.run_action(Action("fleet", "start", "real", False, SERVER, devs, rl="real"), ENV)
+    assert (ok, text) == (False, "고래밥 실물 세우기 확인이 없어 켜지 않습니다") and ex.calls == []

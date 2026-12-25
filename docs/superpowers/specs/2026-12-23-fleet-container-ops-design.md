@@ -1,6 +1,6 @@
 # 주행 관제 · central 컨테이너와 운영 화면 실행 · 정지 설계
 
-- 버전 v0.6 (2026-12-24, 사용자 승인)
+- 버전 v0.7 (2026-12-25, 고래밥(RL) 처리 `--rl` · `IPONIC_RL` 추가. 설계 `2026-12-25-ops-rl-and-map-design.md`)
 - 브랜치 `feat/sprint8-fleet-docker`. 운영 화면 브랜치 `feat/sprint8-bridge-docker`에서 따서 그 위에 쌓습니다. 운영 화면 PR이 `dev`에 병합되면 `dev`를 합친 뒤 이 브랜치를 별도 PR로 올립니다(사용자 12-23, PR 방식은 13장).
 - 바탕 문서
   - LAN 운영 설계 v0.3 `docs/superpowers/specs/2026-12-22-lan-container-operations-design.md`. 이 문서가 그 5장 1-c(fleet 컨테이너)와 2-a(운영 화면에서 주행 관제 켜기 · 끄기)를 앞당기고, 6장 3번(central 관리 범위, U8-10)을 닫습니다.
@@ -27,9 +27,9 @@
 - 컨테이너를 내려도 비상정지 상태 · 통신 기록 · ROS 로그가 호스트에 남음(LAN 설계 R-3).
 
 **하지 않는 것**
-- RL 운영 선택(`stand_enabled`, 세우기 노드). 관제 설정 · launch 인자 전달이 아직 어느 브랜치에도 없고, 세우기 노드는 torch가 필요합니다. 그것들이 `dev`에 들어온 뒤 선택 칸을 더합니다(사용자 12-23).
+- RL 운영 선택(`stand_enabled`, 세우기 노드). 관제 설정 · launch 인자 전달이 아직 어느 브랜치에도 없고, 세우기 노드는 torch가 필요합니다. 그것들이 `dev`에 들어온 뒤 선택 칸을 더합니다(사용자 12-23). **v0.7에서 더함**: 관제 설정 · 인자 전달(5-2 · 5-3의 `IPONIC_RL` · `--rl`)만 하고, 세우기 노드는 여전히 컨테이너 밖에서 켭니다.
 - 호스트 실행 창 · tmuxp 경로를 없애는 것. 그대로 두고, 운영 화면에서는 "외부 실행"으로 봅니다.
-- `pc.launch.py`와 fleet · 비상정지 · central 노드 코드를 고치는 것. `estop_it.launch.py`에는 실물 Pode 도킹 인자 하나만 더합니다(5-2, v0.4).
+- `pc.launch.py`와 fleet · 비상정지 · central 노드 코드를 고치는 것. `estop_it.launch.py`에는 실물 Pode 도킹 인자(5-2, v0.4)와 `fake_stand_box` 전달(v0.7)만 더합니다.
 - 실행 창(호스트)의 실물 Pode 도킹. 실행 창 설계 5.6과 같이 범위 밖으로 두고, 컨테이너만 실물 도킹을 띄웁니다(v0.4).
 - 컨테이너 자동 재시작(`restart`). 브리지와 같이 비목표.
 - 디스커버리 서버 켜기. 운영 화면은 주소의 서버 PC가 ping에 응답하는지만 봅니다(LAN 설계 R-9, v0.5에서 TCP 확인을 바꿈).
@@ -108,6 +108,7 @@ flowchart LR
   - `dock_node_robots`는 실물로 고른 Pode(가짜 목록에 없는 Pode)입니다. `estop_it.launch.py`는 이 로봇마다 PC 도킹 노드(`pc.launch.py`가 `pode_dock`으로 띄움)와 영상 받기(`pode_vision vision.launch.py robot:=podeN`, `with_dock` 꺼짐)를 함께 띄웁니다. 실물 도킹에는 둘이 다 있어야 합니다(영상이 없으면 `CAMERA_LOST`, 도킹 대역 `dock_wait_robots`는 실제로 도킹하지 않고 주차 자리를 거절). 목업 Pode는 둘 다 띄우지 않습니다(v0.4, 사용자 12-23). 12-23 실물 시험 명령(`pc.launch.py` 직접)과 달리 `estop_it.launch.py`를 그대로 씁니다. 실물 시험 명령과 같은 값(`use_sim_clock:=false` · 가짜 central · 브리지 대역 · 감시 노드 끔, 지도 v7은 시나리오 `real_three_orders`가 가리킴)이 이미 고정돼 있고, 비상정지 노드도 함께 띄웁니다. `real`에서 디스커버리 주소가 비면 `fleet_docker.sh`가 시작하지 않습니다(5-3).
   - 로봇 쪽 준비는 컨테이너 밖입니다: 로봇을 `DOCK_STUB=1`로 시작(`tools/real_pode/start.sh`), 로봇에서 `camera_tx.sh <이 PC 주소>`로 영상을 보냄(포트는 `config/robots.yaml`의 `udp_port`). `docker/fleet/README.md`에 적습니다.
 - 컨테이너 환경에 망 · 서버 · 고른 값(`fake_robots` · `fake_arms`)을 남겨, 운영 화면이 "지금 도는 값"을 읽게 합니다(칸 이름은 빌더 몫).
+- 고래밥(RL) 처리 `IPONIC_RL`(v0.7): `mock` · `real`이면 entrypoint가 이미지 안 `pc/fleet_core/fleet_core/data/fleet_params.yaml`을 `/tmp/home/fleet_params_rl.yaml`로 복사하며 `stand_enabled: false` 한 줄만 `true`로 바꾸고(그 줄이 하나가 아니면 끝냄) `params_file:=`로 넘깁니다. `real`이면 `fake_stand_box:=false`도 넘깁니다(`estop_it.launch.py`가 `pc.launch.py`로 전달, 기본 `true`). 빈 값은 `off`. RL 운영의 v0.1 비목표("RL 제외")를 이 줄로 좁힙니다.
 
 ### 5-3. 스크립트 (`tools/run/fleet_docker.sh`)
 
@@ -121,6 +122,7 @@ fleet_docker.sh down <fleet|central> | logs <fleet|central> [-f]
 
 - 서비스 이름(`fleet` · `central`)은 늘 적습니다. 하나를 끌 때 다른 하나를 건드리지 않습니다(`docker compose stop` + `rm`처럼 그 서비스만, 빌더 몫).
 - 인자 값은 허용 목록만 받습니다: `--fake-robots`는 `pode1` · `pode2` · `pode3`의 부분집합 또는 `none`, `--fake-arms`는 `arm_left arm_right`(함께) · `arm_ship`의 조합 또는 `none`. 다른 글자는 쓰는 법 오류. `central`에는 이 인자를 받지 않음.
+- `--rl off|mock|real`(v0.7, 기본 `off`, `fleet`에서만): `mock` · `real`인데 `--fake-arms`에 `arm_ship`이 없으면(출고 팔 실물) 거절하고, `local`에서 `real`도 거절합니다. 값은 `IPONIC_RL`로 컨테이너에 넘깁니다.
 - `local`인데 실물 장치가 하나라도 있으면(목업 목록에서 빠진 장치) 거절합니다. `LOCALHOST`라 실물 장치와 통신할 수 없기 때문입니다.
 - 실물 장치가 있으면 터미널에서는 `[y/N]`으로 묻고, 터미널이 아니면 `--confirmed-real-devices`가 있을 때만 켭니다. 브리지 `--confirmed-real`과 같은 규칙이고, 환경 변수로는 건너뛸 수 없습니다. 이 인자를 붙이는 호출자는 운영 화면 하나입니다.
 - `real` 망 연결 자체는 묻지 않습니다. 실행 창과 같이 망 검사가 "이미 다른 주행 관제 · central이 보임"을 막기 때문입니다(6장).
@@ -287,6 +289,7 @@ fleet_docker.sh down <fleet|central> | logs <fleet|central> [-f]
 | 버전 | 날짜 | 내용 |
 |---|---|---|
 | v0.6 | 2026-12-24 | 사용자 승인. Pode 연결 준비(사용자 12-24): 6-4 주행 관제 켜기에 지금 세션의 실물 Pode 막음 · 문구 동의와 세션 밖 Pode 알림, 8장 켜는 순서(비상정지 먼저 → 확인 → 해제) · 끄는 순서에 Pode 연결 · 정지 |
+| v0.7 | 2026-12-25 | 고래밥(RL) 처리(사용자 12-25): `fleet_docker.sh --rl`, 환경 `IPONIC_RL`, entrypoint의 RL 설정 파일 · `fake_stand_box`, `estop_it.launch.py`에 `fake_stand_box` 인자. RL이면 출고 팔 목업만 |
 | v0.5 | 2026-12-23 | 디스커버리 서버 확인을 TCP 접속에서 서버 PC ping으로 바꿈(LAN 설계 R-9 v0.5, 사용자 12-23): 서버가 UDP로만 들어 실제 서버도 응답 없음으로 보이던 것. 6-2 칸 상태가 확인하는 주소를 코드에 맞춤 |
 | v0.4 | 2026-12-23 | 실물 도킹(사용자 12-23, 12-23 실물 시험 확인 안내의 "상황 \| 제안" 표대로): 실물 Pode마다 PC 도킹 노드 · 영상 받기를 컨테이너에서 띄움. `estop_it.launch.py`에 `dock_node_robots` 인자, 이미지에 `pode_dock` · `pode_vision` · `config/robots.yaml` · GStreamer. 실물 Pode의 도킹이 이미 망에 보이면 켜기를 막음(6-4, 검토 I-1, 사용자 12-23). 디스커버리 기본값(`net_ds.sh`)은 그대로(사용자 12-23). 실행 창은 그대로 |
 | v0.3 | 2026-12-23 | 커밋 전 검토 반영(사용자 12-23): Q-30 덧붙임에 "협의 대신 PR 리뷰"를 적음, 브리지 응답 없을 때 확인 질문 뒤 끄기를 확정, `RUN`이 아니면 끄기 허용 한 줄, LAN v0.4에서 고칠 곳(6장 2번 · 3-2 · R-3) 더함. |

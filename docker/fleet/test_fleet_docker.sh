@@ -275,6 +275,39 @@ sec_fleet_docker() {
   env FLEET_DS=192.168.0.252:11811 "$T/bin/fd_nt" real up fleet --fake-robots pode1 --fake-arms none --confirmed-real-devices > /dev/null 2>&1
   t_has "fake 값이 compose env로" "IPONIC_FAKE_ROBOTS=pode1" "$(d_env)"
   t_has "fake arms none이 env로" "IPONIC_FAKE_ARMS=none" "$(d_env)"
+  t_has "RL 없으면 off가 env로" "IPONIC_RL=off" "$(d_env)"
+
+  # ---- 고래밥(RL) 처리 --rl (설계 2026-12-25 4-1) ----
+  rl_of() { bash -c 'source "$FD" || exit 99; fd_parse_args "$@" 2>/dev/null && echo "$FD_RL"' _ "$@"; }
+  t_eq "RL 기본 off" off "$(rl_of local up fleet)"
+  t_eq "RL mock" mock "$(rl_of local up fleet --rl mock)"
+  t_eq "RL real" real "$(rl_of real up fleet --rl real -d)"
+  t_eq "RL off 명시" off "$(rl_of local up fleet --rl off)"
+  t_eq "바깥 FD_RL=real 무시" off "$(FD_RL=real rl_of local up fleet)"
+  t_rc "RL 틀린 값 거절(2)" 2 fd_run local up fleet --rl on
+  t_rc "RL 두 번 거절(2)" 2 fd_run local up fleet --rl mock --rl real
+  t_rc "RL 값 없음 거절(2)" 2 fd_run local up fleet --rl
+  t_rc "central에 RL 거절(2)" 2 fd_run local up central --rl mock
+  fd_reset
+  out=$(env IPONIC_MY_DOMAIN=47 "$T/bin/fd_nt" local up fleet --rl mock --fake-arms "arm_left arm_right" 2>&1); rc=$?
+  t_eq "RL + 출고 팔 실물 → 1" 1 "$rc"
+  t_has "RL + 출고 팔 실물 문구" "고래밥(RL) 처리를 켜면 출고 팔(Phony)은 목업만 씁니다" "$out"
+  t_lacks "그때 up 안 불림" "up --build" "$(d_log)"
+  fd_reset
+  out=$(env IPONIC_MY_DOMAIN=47 "$T/bin/fd_nt" local up fleet --rl real 2>&1); rc=$?
+  t_eq "local + RL 실물 → 1" 1 "$rc"
+  t_has "local + RL 실물 문구" "개인 망(local)에서는 고래밥 실물 세우기를 쓸 수 없습니다" "$out"
+  t_lacks "그때 up 안 불림(RL 실물)" "up --build" "$(d_log)"
+  fd_reset
+  t_rc "local + RL 목업 → 0" 0 env IPONIC_MY_DOMAIN=47 "$T/bin/fd_nt" local up fleet -d --rl mock
+  t_has "RL mock이 env로" "IPONIC_RL=mock" "$(d_env)"
+  fd_reset
+  env FLEET_DS=192.168.0.252:11811 "$T/bin/fd_nt" real up fleet -d --rl real > /dev/null 2>&1
+  t_has "RL real이 env로" "IPONIC_RL=real" "$(d_env)"
+  fd_reset
+  env IPONIC_MY_DOMAIN=47 "$T/bin/fd_nt" local up central -d > /dev/null 2>&1
+  t_has "central은 RL 빈 값" "IPONIC_RL=" "$(d_env)"
+  t_lacks "central은 RL off도 안 넘김" "IPONIC_RL=off" "$(d_env)"
 
   fd_reset
   out=$(env IPONIC_MY_DOMAIN=47 "$T/bin/fd_nt" local up fleet --fake-robots "pode2 pode3" 2>&1); rc=$?
@@ -434,6 +467,37 @@ dock_node_robots:=pode1 pode3" "$(IPONIC_FAKE_ROBOTS=pode2 IPONIC_FAKE_ARMS=none
   t_eq "fleet 인자: 모두 실물" "fake_robots:=none
 fake_arms:=none
 dock_node_robots:=pode1 pode2 pode3" "$(IPONIC_FAKE_ROBOTS=none IPONIC_FAKE_ARMS=none ep_call ep_fleet_args)"
+  # 고래밥(RL): 목업은 RL 설정 파일, 실물은 그에 더해 가짜 출고 팔의 세우기를 끔(설계 2026-12-25 4-1)
+  t_eq "fleet 인자: RL off" "fake_robots:=pode1 pode2 pode3
+fake_arms:=arm_left arm_right arm_ship" "$(IPONIC_RL=off ep_call ep_fleet_args)"
+  t_eq "fleet 인자: RL mock" "fake_robots:=pode1 pode2 pode3
+fake_arms:=arm_left arm_right arm_ship
+params_file:=/tmp/home/fleet_params_rl.yaml" "$(IPONIC_RL=mock ep_call ep_fleet_args)"
+  t_eq "fleet 인자: RL real" "fake_robots:=pode1 pode2 pode3
+fake_arms:=arm_left arm_right arm_ship
+params_file:=/tmp/home/fleet_params_rl.yaml
+fake_stand_box:=false" "$(IPONIC_RL=real ep_call ep_fleet_args)"
+  t_rc "RL 값 off · mock · real · 빈 값 통과" 0 bash -c 'for v in off mock real ""; do IPONIC_RL=$v; source "$ROOT/docker/fleet/entrypoint.sh" && ep_check_rl || exit 1; done'
+  t_rc "RL 값 on 거절" 1 env IPONIC_RL=on bash -c 'source "$ROOT/docker/fleet/entrypoint.sh" && ep_check_rl 2>/dev/null'
+  t_has "RL 값 거절 문구" "IPONIC_RL은 off · mock · real 중 하나여야 합니다" "$(IPONIC_RL='a;b' ep_call ep_check_rl 2>&1)"
+  # RL 설정 파일: 원본의 stand_enabled: false 한 줄만 true로
+  local rp="$T/rlp" got
+  mkdir -p "$rp/pc/fleet_core/fleet_core/data"
+  printf 'a: 1\nstand_enabled: false  # RL\nb: 2\n' > "$rp/pc/fleet_core/fleet_core/data/fleet_params.yaml"
+  t_rc "RL 설정 만들기 → 0" 0 ep_call ep_rl_params "$rp" "$T/rl_out.yaml"
+  got=$(cat "$T/rl_out.yaml" 2>/dev/null)
+  t_eq "RL 설정: 그 줄만 true" "a: 1
+stand_enabled: true  # RL
+b: 2" "$got"
+  printf 'a: 1\n' > "$rp/pc/fleet_core/fleet_core/data/fleet_params.yaml"
+  t_rc "원본에 줄 없음 → 1" 1 ep_call ep_rl_params "$rp" "$T/rl_out2.yaml"
+  t_has "줄 없음 문구" "stand_enabled: false 줄이 하나가 아닙니다" "$(ep_call ep_rl_params "$rp" "$T/rl_out2.yaml" 2>&1)"
+  printf 'stand_enabled: false\nstand_enabled: false\n' > "$rp/pc/fleet_core/fleet_core/data/fleet_params.yaml"
+  t_rc "원본에 줄 둘 → 1" 1 ep_call ep_rl_params "$rp" "$T/rl_out3.yaml"
+  t_rc "원본 파일 없음 → 1" 1 ep_call ep_rl_params "$T/nowhere" "$T/rl_out4.yaml"
+  t_has "실제 원본에 줄 하나" "1" "$(grep -c '^stand_enabled: false' "$ROOT/pc/fleet_core/fleet_core/data/fleet_params.yaml")"
+  t_has "fleet은 RL이면 설정 파일을 만든 뒤 launch" 'ep_rl_params "$repo" "$EP_RL_PARAMS"' "$(cat "$ROOT/docker/fleet/entrypoint.sh")"
+  t_has "compose가 IPONIC_RL을 넘김" 'IPONIC_RL: ${IPONIC_RL:-}' "$(cat "$ROOT/docker/fleet/compose.yaml")"
   t_has "fleet은 ep_fleet_args로 launch" 'estop_it.launch.py "${args[@]}"' "$(cat "$ROOT/docker/fleet/entrypoint.sh")"
   # ros2 launch 인자 해석기에 실제로 넣어 봄(호스트에 ROS Jazzy가 있을 때만)
   local fr out

@@ -26,7 +26,7 @@
 ## 쓰는 법
 
 ```
-tools/run/fleet_docker.sh <local|real> up fleet [-d] [--fake-robots "<pode1 pode2 pode3 중 일부>|none"] [--fake-arms "<arm_left arm_right arm_ship | arm_left arm_right | arm_ship | none>"] [--confirmed-real-devices]
+tools/run/fleet_docker.sh <local|real> up fleet [-d] [--fake-robots "<pode1 pode2 pode3 중 일부>|none"] [--fake-arms "<arm_left arm_right arm_ship | arm_left arm_right | arm_ship | none>"] [--confirmed-real-devices] [--rl off|mock|real]
 tools/run/fleet_docker.sh <local|real> up central [-d]
 tools/run/fleet_docker.sh <local|real> check
 tools/run/fleet_docker.sh down <fleet|central>
@@ -36,6 +36,7 @@ tools/run/fleet_docker.sh logs <fleet|central> [-f]
 - 서비스 이름(`fleet` · `central`)은 늘 적습니다. `down`은 그 서비스만 내리고 다른 하나를 건드리지 않습니다.
 - `-d`를 빼면 앞에서 돕니다(Ctrl+C로 끔).
 - `--fake-robots` · `--fake-arms`는 **목업(가짜)으로 둘 장치**입니다. 목록에서 빠진 장치가 실물입니다. 인자를 안 주면 모두 목업(`pode1 pode2 pode3` · `arm_left arm_right arm_ship`)입니다. 허용 목록 밖의 값은 쓰는 법 오류입니다. `central`에는 이 인자가 없습니다.
+- `--rl`은 고래밥(RL) 처리입니다(기본 `off`). `mock`이면 관제 설정의 `stand_enabled`를 켠 복사본(컨테이너 안 `/tmp/home/fleet_params_rl.yaml`)으로 켜고 가짜 출고 팔이 교환과 세우기를 함께 맡습니다. `real`이면 거기에 더해 가짜 출고 팔의 세우기를 끕니다(`fake_stand_box:=false`). 실물 세우기 노드는 따로 켭니다([고래밥 운영 실행 안내](../../docs/RL_운영_실행_안내.md) 2-1). 출고 자리의 실물 팔이 하나라 `mock` · `real`에서는 출고 팔이 목업(`--fake-arms`에 `arm_ship`)이어야 하고, `real`은 실물 망(`real`)에서만 켭니다.
 - `check`는 같은 이미지로 망 검사(`ros2 node list` 등) 출력만 하고 끝납니다.
 
 ## local과 real

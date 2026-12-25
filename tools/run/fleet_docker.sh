@@ -2,7 +2,7 @@
 # 주행 관제(fleet) · central을 컨테이너로 띄우는 호스트 명령 하나. 운영 화면(tools/ops)도 이 명령을 부른다.
 #   fleet_docker.sh <local|real> up fleet [-d] [--fake-robots "<pode1 pode2 pode3 중 일부>|none"]
 #                                         [--fake-arms "<arm_left arm_right arm_ship|arm_left arm_right|arm_ship|none>"]
-#                                         [--confirmed-real-devices]
+#                                         [--confirmed-real-devices] [--rl <off|mock|real>]
 #   fleet_docker.sh <local|real> up central [-d]
 #   fleet_docker.sh <local|real> check           망 검사 출력(entrypoint check). 이미지가 없으면 빌드
 #   fleet_docker.sh down <fleet|central>         그 서비스만 멈추고 지움
@@ -11,6 +11,8 @@
 #   FLEET_DOMAIN_ID(real, 없으면 net_ds.sh 기본 6)
 # 가짜(목업)로 두지 않은 장치가 실물이다. 실물이 있으면 켜기 전에 한 번 묻는다(터미널이 아니면
 # --confirmed-real-devices 인자로 확인한 것으로 봄). local(개인 망)에서는 실물을 쓸 수 없다.
+# --rl: 고래밥(RL) 처리. mock · real이면 출고 팔(arm_ship)은 가짜여야 하고(실물 팔 하나를 세우기가 씀),
+#   real(실물 세우기 노드, 따로 켬)은 real 망에서만. 설계 docs/superpowers/specs/2026-12-25-ops-rl-and-map-design.md 4-1
 # 알림은 표준 오류에 "fleet_docker.sh: " 머리를 붙인다. 쓰는 법 오류는 종료 2, 검사 · 취소 실패는 1.
 # 설계: docs/superpowers/specs/2026-12-23-fleet-container-ops-design.md 5-3 · 6-1
 #
@@ -20,7 +22,7 @@
 
 umask 077
 
-FD_USAGE='쓰는 법: fleet_docker.sh <local|real> up fleet [-d] [--fake-robots "…|none"] [--fake-arms "…|none"] [--confirmed-real-devices] | <local|real> up central [-d] | <local|real> check | down <fleet|central> | logs <fleet|central> [-f]'
+FD_USAGE='쓰는 법: fleet_docker.sh <local|real> up fleet [-d] [--fake-robots "…|none"] [--fake-arms "…|none"] [--confirmed-real-devices] [--rl off|mock|real] | <local|real> up central [-d] | <local|real> check | down <fleet|central> | logs <fleet|central> [-f]'
 FD_ALL_ROBOTS="pode1 pode2 pode3"
 FD_ALL_ARMS="arm_left arm_right arm_ship"
 # 이미지에 들어가는 입력(docker/fleet/Dockerfile의 COPY). 여기가 바뀌었으면 커밋 표시에 +dirty
@@ -75,7 +77,7 @@ fd_norm_arms() {
 
 # up 뒤 선택 인자. 틀리면 1(쓰는 법은 부른 쪽이 보임). central은 -d만 받는다
 fd_parse_up_opts() {
-  local seen_r=0 seen_a=0 v
+  local seen_r=0 seen_a=0 seen_l=0 v
   while [ "$#" -gt 0 ]; do
     case $1 in
       -d) [ "$FD_DETACH" = 0 ] || return 1; FD_DETACH=1 ;;
@@ -90,6 +92,10 @@ fd_parse_up_opts() {
       --confirmed-real-devices)
         [ "$FD_SERVICE" = fleet ] && [ "$FD_CONFIRMED_REAL_DEVICES" = 0 ] || return 1
         FD_CONFIRMED_REAL_DEVICES=1 ;;
+      --rl)
+        [ "$FD_SERVICE" = fleet ] && [ "$seen_l" = 0 ] && [ "$#" -ge 2 ] || return 1
+        case $2 in off|mock|real) FD_RL=$2 seen_l=1 ;; *) return 1 ;; esac
+        shift ;;
       *) return 1 ;;
     esac
     shift
@@ -97,12 +103,12 @@ fd_parse_up_opts() {
   return 0
 }
 
-# 인자 → 전역 FD_NET · FD_ACTION · FD_SERVICE · FD_DETACH · FD_FOLLOW · FD_FAKE_ROBOTS · FD_FAKE_ARMS · FD_CONFIRMED_REAL_DEVICES.
+# 인자 → 전역 FD_NET · FD_ACTION · FD_SERVICE · FD_DETACH · FD_FOLLOW · FD_FAKE_ROBOTS · FD_FAKE_ARMS · FD_CONFIRMED_REAL_DEVICES · FD_RL.
 # 틀리면 쓰는 법을 보이고 2. FD_CONFIRMED_REAL_DEVICES는 늘 여기서 0으로 시작한다:
 # 셸에 남은 같은 이름의 값으로는 실물 장치 확인을 건너뛰지 못함
 fd_parse_args() {
   FD_NET= FD_ACTION= FD_SERVICE= FD_DETACH=0 FD_FOLLOW=0
-  FD_FAKE_ROBOTS=$FD_ALL_ROBOTS FD_FAKE_ARMS=$FD_ALL_ARMS FD_CONFIRMED_REAL_DEVICES=0
+  FD_FAKE_ROBOTS=$FD_ALL_ROBOTS FD_FAKE_ARMS=$FD_ALL_ARMS FD_CONFIRMED_REAL_DEVICES=0 FD_RL=off
   case ${1:-} in local|real) FD_NET=$1; shift ;; esac
   FD_ACTION=${1:-}
   [ "$#" -gt 0 ] && shift
@@ -115,7 +121,7 @@ fd_parse_args() {
             if fd_parse_up_opts "$@"; then return 0; fi ;;
         esac
       fi
-      FD_SERVICE= FD_DETACH=0 FD_FAKE_ROBOTS=$FD_ALL_ROBOTS FD_FAKE_ARMS=$FD_ALL_ARMS FD_CONFIRMED_REAL_DEVICES=0 ;;
+      FD_SERVICE= FD_DETACH=0 FD_FAKE_ROBOTS=$FD_ALL_ROBOTS FD_FAKE_ARMS=$FD_ALL_ARMS FD_CONFIRMED_REAL_DEVICES=0 FD_RL=off ;;
     check)
       [ -n "$FD_NET" ] && [ "$#" -eq 0 ] && return 0 ;;
     down)
@@ -315,6 +321,14 @@ fd_main() {
   # ---- up · check ----
   fd_check_net || return 1
   if [ "$FD_ACTION" = up ] && [ "$FD_SERVICE" = fleet ]; then
+    if [ "$FD_RL" != off ] && [[ " $FD_FAKE_ARMS " != *" arm_ship "* ]]; then
+      fd_err "고래밥(RL) 처리를 켜면 출고 팔(Phony)은 목업만 씁니다(출고 자리의 실물 팔 하나를 세우기가 씀)"
+      return 1
+    fi
+    if [ "$FD_RL" = real ] && [ "$FD_NET" = local ]; then
+      fd_err "개인 망(local)에서는 고래밥 실물 세우기를 쓸 수 없습니다. 실물은 실물 망(real)에서만 켭니다"
+      return 1
+    fi
     names=$(fd_real_names "$FD_FAKE_ROBOTS" "$FD_FAKE_ARMS")
     if [ -n "$names" ]; then
       if [ "$FD_NET" = local ]; then
@@ -344,11 +358,13 @@ fd_main() {
   if [ "$FD_ACTION" = up ] && [ "$FD_SERVICE" = fleet ]; then
     IPONIC_FAKE_ROBOTS=$FD_FAKE_ROBOTS
     IPONIC_FAKE_ARMS=$FD_FAKE_ARMS
+    IPONIC_RL=$FD_RL
   else
     IPONIC_FAKE_ROBOTS=
     IPONIC_FAKE_ARMS=
+    IPONIC_RL=
   fi
-  export IPONIC_NET IPONIC_GIT_REV IPONIC_MY_DOMAIN IPONIC_FLEET_DS IPONIC_FLEET_DOMAIN_ID IPONIC_FAKE_ROBOTS IPONIC_FAKE_ARMS
+  export IPONIC_NET IPONIC_GIT_REV IPONIC_MY_DOMAIN IPONIC_FLEET_DS IPONIC_FLEET_DOMAIN_ID IPONIC_FAKE_ROBOTS IPONIC_FAKE_ARMS IPONIC_RL
 
   if [ "$FD_ACTION" = check ]; then
     fd_wait_child "${FD_COMPOSE[@]}" run --rm --build fleet check; return $?

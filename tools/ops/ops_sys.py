@@ -64,6 +64,7 @@ from ops_core import (  # noqa: E402
     LOG_TAIL,
     NETS,
     NO_SESSION,
+    RL_VALUES,
     SPOT_YAW,
     SPOTS,
     Action,
@@ -93,6 +94,7 @@ SNAPSHOT_URL = f"http://127.0.0.1:{BRIDGE_PORT}/api/snapshot?view=admin"
 NO_OBJECT = "no such object"   # docker 판마다 "Error: No such object" · "error: no such object"
 REAL_UNCONFIRMED = "실물 망 확인이 없어 켜지 않습니다"
 REAL_DEVICES_UNCONFIRMED = "실물 장치 확인이 없어 켜지 않습니다"
+RL_REAL_UNCONFIRMED = "고래밥 실물 세우기 확인이 없어 켜지 않습니다"
 CENTRAL_SEEN = "망에 이미 주문 처리(central)가 떠 있습니다(다른 PC일 수 있음). 먼저 그쪽을 끄세요"
 CENTRAL_EXE = "central"
 # Pode 연결(설계 2026-12-24 4-3 · 4-4). 폴더 · 마지막 값은 운영 화면을 띄운 계정의 홈 아래
@@ -174,6 +176,12 @@ def _running_choice(env: Mapping[str, str], server: str | None) -> Choice | None
     return Choice(pode1_mock="pode1" in fake_robots, pode2_mock="pode2" in fake_robots,
                   pode3_mock="pode3" in fake_robots, phody_mock="arm_left" in fake_arms,
                   phony_mock="arm_ship" in fake_arms, server=server or "")
+
+
+def _running_rl(env: Mapping[str, str]) -> str:
+    """컨테이너 환경의 고래밥(RL) 처리. 없거나(이 기능 전 이미지) 빈 값 · 모르는 값은 끔."""
+    value = env.get("IPONIC_RL", "")
+    return value if value in RL_VALUES else "off"
 
 
 def is_bridge_argv(argv: Sequence[str]) -> bool:
@@ -446,7 +454,7 @@ class OpsProbe:
         server = _env_server(box.env, net)
         return FleetState(status_from(obs, None, self.clock()).value,
                           self._outside(exes, mine, procs, panes), last, net, server,
-                          _running_choice(box.env or {}, server))
+                          _running_choice(box.env or {}, server), _running_rl(box.env or {}))
 
     def _central(self, procs: list[Proc] | None, panes: dict[int, str] | None) -> CentralState:
         box = self._inspect(CENTRAL_CONTAINER)
@@ -502,7 +510,7 @@ class OpsProbe:
         if a.target == "fleet" and a.verb == "start" and a.net in NETS:
             args = launch_args(choice_of(a))
             cmd = [fd, a.net, "up", "fleet", "-d", "--fake-robots", args["fake_robots"],
-                   "--fake-arms", args["fake_arms"]]
+                   "--fake-arms", args["fake_arms"], "--rl", a.rl]
             if choice_of(a).real_devices() and a.confirmed:
                 cmd.append("--confirmed-real-devices")
             return cmd, BRIDGE_TIMEOUT_S
@@ -549,6 +557,8 @@ class OpsProbe:
         if (a.target == "fleet" and a.verb == "start" and not a.confirmed
                 and choice_of(a).real_devices()):
             return False, REAL_DEVICES_UNCONFIRMED
+        if a.target == "fleet" and a.verb == "start" and not a.confirmed and a.rl == "real":
+            return False, RL_REAL_UNCONFIRMED
         found = self._command(a)
         if found is None:
             return False, "허용되지 않은 조작입니다"
