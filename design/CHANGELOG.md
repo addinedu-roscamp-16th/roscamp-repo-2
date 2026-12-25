@@ -14,6 +14,7 @@
 
 - 주문 DB v1.6: `admin_action.action` 로봇 조치 값에 `RL_BASKET_READY`([RL 바구니 준비], 관리 명령 `rl_basket_ready` → `/fleet/rl_basket_ready`). 마이그레이션 `migrate/2026-12-23-admin-action-rl-basket-ready.sql`(`rl-product` 뒤, 두 번 돌려도 됨, 배포 순서 DB → 브리지 → fleet). RL 계획 2
 - 인터페이스 명세 v0.31: 3.1 · 3.3 `rl_basket_ready`의 "아직 구현 안 됨"을 지우고 관리 명령 줄 목록 · 404 설명에 더함, 4.4 `RobotCommand.srv` 주석에 `manual_ship · rl_basket_ready`. RL 운반 건 보고 순서를 "`FILLING` 보고 → `StandBox`"로(판단 4), StandBox `request_id`를 `trip_id#boot_id.attempt`로(판단 7). RL 계획 2
+- 인터페이스 명세 v0.28 본문 정정(판 · contract 그대로): 5-4 `stand_state`의 온도 검사 문구를 "팔을 움직이기 전 `NOT_READY`, 움직인 뒤 `ARM_FAULT`"로. 세우기 노드가 시작 자세로 옮긴 뒤의 온도 정지도 `NOT_READY`로 내던 것을 `StandBox.action`의 `NOT_READY`(팔은 움직이지 않음)에 맞춤(PR #106 검토)
 
 ## 2026-12-22
 

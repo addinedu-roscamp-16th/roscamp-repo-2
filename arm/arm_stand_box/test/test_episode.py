@@ -151,6 +151,30 @@ def test_a_hot_servo_before_the_start_is_not_ready():
     robot.temps = lambda: [30, 30, 30, 61, 30, 30]
     result, *_ = run(robot)
     assert (result["reason"], result["code"]) == ("NOT_READY", "servo_hot")
+    assert not result["moved"] and robot.q == [0.0] * 6
+
+
+HOT, COOL = [30, 30, 30, 61, 30, 30], [30] * 6
+
+
+def test_a_hot_servo_after_moving_to_the_start_is_arm_fault():
+    """NOT_READY는 팔이 움직이지 않았다는 뜻이다(StandBox.action). 시작 자세로 옮긴 뒤 온도에 걸리면
+    정책 걸음 전(steps 0)이어도 ARM_FAULT로 끝나고, 멈춤은 그대로 보낸다."""
+    robot = ArmStandIn()
+    robot.temps = lambda: COOL
+    robot.on_move = lambda: setattr(robot, "temps", lambda: HOT)
+    result, robot, *_ = run(robot)
+    assert (result["reason"], result["code"]) == ("ARM_FAULT", "servo_hot")
+    assert result["moved"] and result["steps"] == 0 and robot.stops == 1
+
+
+def test_a_hot_servo_on_the_first_policy_step_is_arm_fault():
+    """첫 걸음의 온도 검사는 steps_done을 올리기 전이라, 옛 판은 여기서도 NOT_READY를 냈다."""
+    robot = ArmStandIn()
+    robot.temps = lambda: HOT if robot.sent >= 1 else COOL
+    result, robot, *_ = run(robot)
+    assert (result["reason"], result["code"]) == ("ARM_FAULT", "servo_hot")
+    assert result["moved"] and result["steps"] == 0 and robot.stops == 1
 
 
 def test_losing_the_box_or_the_robot_stops():
