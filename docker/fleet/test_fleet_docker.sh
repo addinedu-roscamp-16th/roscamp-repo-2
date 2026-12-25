@@ -459,7 +459,13 @@ dock_node_robots:=pode1 pode2 pode3" "$(IPONIC_FAKE_ROBOTS=none IPONIC_FAKE_ARMS
   done
   t_has "Dockerfile: colcon에 pode_dock · pode_vision" "fake_robots iponic_bringup pode_dock pode_vision" "$dtxt"
   t_has "Dockerfile: rosdep에 pode_dock · pode_vision" "pode/pode_dock pode/pode_vision" "$dtxt"
-  for w in '!pode/pode_dock' '!pode/pode_vision' '!config/robots.yaml'; do
+  # pode_vision이 exec 의존으로 적은 저장소 안 podeamr(기본 YOLO 모델). 빠지면 rosdep이 키를 못 찾아 빌드 실패
+  for w in "COPY pode/podeamr/package.xml pode/podeamr/package.xml" "COPY pode/podeamr pode/podeamr"; do
+    t_has "Dockerfile: $w" "$w" "$dtxt"
+  done
+  t_has "Dockerfile: rosdep에 podeamr" "pode/pode_dock pode/pode_vision pode/podeamr" "$dtxt"
+  t_has "Dockerfile: colcon에 podeamr" "pode_dock pode_vision podeamr" "$dtxt"
+  for w in '!pode/pode_dock' '!pode/pode_vision' '!pode/podeamr' '!config/robots.yaml'; do
     t_has ".dockerignore: $w" "$w" "$ig"
   done
   # Dockerfile의 COPY 원본이 모두 fleet_docker.sh FD_IMAGE_PATHS(커밋 표시 +dirty 대상) 안에 있음
@@ -469,6 +475,21 @@ dock_node_robots:=pode1 pode2 pode3" "$(IPONIC_FAKE_ROBOTS=none IPONIC_FAKE_ARMS
     printf '%s\n' "$paths" | awk -v s="$src" '$0 == s || index(s, $0 "/") == 1 { f = 1 } END { exit !f }' || miss="$miss $src"
   done
   t_eq "FD_IMAGE_PATHS가 COPY 원본을 모두 덮음" "" "$miss"
+  # rosdep에 넘기는 패키지가 기대는 저장소 안 패키지는 모두 함께 넘기거나 skip-keys에 있음
+  # (없으면 rosdep이 키를 못 찾아 이미지 빌드가 실패한다. #110 podeamr, #124 pode_tray_filter)
+  local froms skips repo dep pkgdir lost=
+  froms=$(sed -n '/--from-paths/,/-t buildtool/p' "$ROOT/docker/fleet/Dockerfile" | tr ' \\' '\n\n' | grep -E '^[a-z_]+/[a-z_]+$')
+  skips=$(sed -n 's/.*--skip-keys "\([^"]*\)".*/\1/p' "$ROOT/docker/fleet/Dockerfile")
+  repo=$(cd "$ROOT" && git ls-files '*package.xml' | xargs -r sed -n 's:.*<name>\(.*\)</name>.*:\1:p' | sort -u)
+  for pkgdir in $froms; do
+    for dep in $(sed -n 's:.*<[a-z_]*depend>\([^<]*\)</[a-z_]*depend>.*:\1:p' "$ROOT/$pkgdir/package.xml"); do
+      printf '%s\n' "$repo" | grep -qx "$dep" || continue
+      printf '%s\n' "$froms" | grep -q "/$dep\$" && continue
+      printf ' %s ' "$skips" | grep -q " $dep " && continue
+      lost="$lost $pkgdir:$dep"
+    done
+  done
+  t_eq "저장소 안 의존은 rosdep 경로나 skip-keys에 있음" "" "$lost"
 }
 
 # 신호 시험: 뒤에서 sigrun fd_call fd_main local up central(앞에서)을 띄우고 가짜 compose가 잠들면 SIG를 보낸다

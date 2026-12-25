@@ -89,7 +89,7 @@ flowchart LR
 ### 5-1. 이미지 (`docker/fleet/`)
 
 - `Dockerfile`: 브리지와 같은 바탕(`ros:jazzy-ros-base`), 같은 규칙(경로를 하나씩 복사, `package.xml` 먼저 복사해 의존 층 캐시, symlink 없이 빌드, `IPONIC_GIT_REV`는 빌드 뒤 층).
-- 빌드할 패키지: `estop_it.launch.py`가 실제로 끌어오는 것과 `central`. 지금 확인한 목록은 `fleet_interfaces`, `fleet_core`, `fleet_manager`, `estop`, `fake_robots`, `pode_fsm`, `pode_nav_config`, `iponic_bringup`, `central`, 그리고 실물 Pode 도킹에 쓰는 `pode_dock` · `pode_vision`(캘리브레이션 `calib/*.npz` 포함)과 포트 표 `config/robots.yaml`(v0.4). 영상 받기 GStreamer 플러그인(`gstreamer1.0-plugins-good` · `-bad` · `gstreamer1.0-libav`)은 apt로, OpenCV는 apt `python3-opencv`(GStreamer 지원 판)를 rosdep으로 받습니다. 빠진 것이 있으면 이미지 시험(11장)이 launch를 끝까지 못 띄우는 것으로 드러납니다.
+- 빌드할 패키지: `estop_it.launch.py`가 실제로 끌어오는 것과 `central`. 지금 확인한 목록은 `fleet_interfaces`, `fleet_core`, `fleet_manager`, `estop`, `fake_robots`, `pode_fsm`, `pode_nav_config`, `iponic_bringup`, `central`, 그리고 실물 Pode 도킹에 쓰는 `pode_dock` · `pode_vision`(캘리브레이션 `calib/*.npz` 포함), `pode_vision`이 exec 의존으로 적은 `podeamr`(기본 YOLO 모델, PR #110부터)과 포트 표 `config/robots.yaml`(v0.4). 영상 받기 GStreamer 플러그인(`gstreamer1.0-plugins-good` · `-bad` · `gstreamer1.0-libav`)은 apt로, OpenCV는 apt `python3-opencv`(GStreamer 지원 판)를 rosdep으로 받습니다. 빠진 것이 있으면 이미지 시험(11장)이 launch를 끝까지 못 띄우는 것으로 드러납니다. `pode_nav_config`이 적은 로봇 전용 저장소 안 패키지(`pode_scan_filter` · `pode_tray_filter` 등)는 이미지에 넣지 않고 rosdep `--skip-keys`로 뺍니다. 저장소 안 의존이 빌드 목록에도 skip-keys에도 없으면 셸 시험(`test_fleet_docker.sh`)이 이미지 빌드 전에 잡습니다.
 - 가상환경 · 파이썬 의존은 이 패키지들이 실제로 import하는 것만(브리지처럼 시험 의존은 뺌).
 - 이미지 이름 `iponic/fleet:dev`, compose 프로젝트 `iponic-fleet`, 서비스 `fleet` · `central`, 컨테이너 `iponic-fleet-fleet-1` · `iponic-fleet-central-1`.
 
