@@ -12,7 +12,7 @@ import { resolveAdminPage, adminAlertBadge, resetLedgerRead, initialState, apply
   estopValueChanged, startEstopPress, finishEstopPress, estopPressView, estopKind, estopNoticeText,
   isRlTrip, isolationZones, testMenuVisible, testRows, forceConfirm, forcePayload, chargeEndPayload, chargeEndConfirm, testResultText, testKey, testBusy, reinstateSendBlocked,
   COMMAND_WAIT_MS, COMMAND_SLOW_MS, markCommandSlow, dialogSlowText, sendWithSlowMark,
-  focusTarget, findFocus, FOCUS_PAGE, clearZones } from "../admin/state.js";
+  focusTarget, findFocus, FOCUS_PAGE, clearZones, resumable } from "../admin/state.js";
 import { alertTimeText, LEDGER_TYPE_TEXT, LEDGER_REASON_TEXT, LEDGER_TEXT, pauseReasonText, adminStatusText, CONFIRM_TEXT, OUTBOUND_REASONS, OUTBOUND_TEXT,
   SWITCH_CONFIRM_TEXT, SWITCH_CANCEL_CONFIRM_TEXT, SWITCH_CANCEL_ERROR_TEXT, SWITCH_MISSING_TEXT, SWITCH_PHASE_TEXT, SWITCHING_TEXT, SWITCH_ERROR_TEXT, TEST_BANNER_TEXT,
   CONFIRM_CLEAR_UNKNOWN, CONFIRM_CLEAR_COMM_LOST, parseKeeps, FOCUS_TEXT, ABORT_STATEMENT, ABORT_STAGES, ABORT_REJECT_TEXT, ABORT_ERROR_TEXT, FORCE_KEYS, TEST_ERROR_TEXT, REINSTATE_HOLD_NOTE, ESTOP_TEXT, COMMAND_TEXT } from "../common/words.js";
@@ -2707,4 +2707,22 @@ test("admin: RL 운반 건 확인 창 글", () => {
   const gp = rlCard(rlState(rlTripOf("FILLING_PAUSE", 1, { robot_id: "pode1" })));
   eq(confirmOf("resume_fill", gp), { lines: ["남은 상품을 다시 담습니다."], check: null });
   eq(confirmOf("mark_missing", gp).check, null);
+});
+
+// ---- [복구](TT-124 설계 5-6 K-2): 팔 앱이 다시 켜져 담기가 [복구]를 기다릴 때만 ----
+test("admin: [복구]는 [복구] 기다림 알림 + 작업대 담는 중일 때 그 팔 카드에만", () => {
+  const wait = { alert_id: 7, code: "ARM_RESTARTED", level: "WARN", robot_id: "arm_left", created_at: "2026-12-24T10:49:46Z", message: "x" };
+  const base = { ...initialState(), alerts: [wait], trips: { "T-1": trip("T-1", "O-1", "FILLING", "pode3") } };
+  const v = commandView(base, "arm_left", "robot", "IDLE");
+  eq([v.show, v.command, v.label], [true, "resume_arm", "복구"]);
+  eq(resumable(base, "arm_right"), false);                                              // 알림이 가리키는 팔만
+  eq(commandView(base, "arm_left", "robot", "ERROR").command, "fault_resolved");          // 팔 고장이면 [장애 처리 완료]가 먼저
+  eq(resumable({ ...base, alerts: [] }, "arm_left"), false);                              // 일시 정지만(알림 없음)은 버튼 없음
+  eq(resumable({ ...base, alerts: [{ ...wait, level: "ERROR" }] }, "arm_left"), false);   // 쥔 채 재시작(보류)은 대상 아님
+  eq(resumable({ ...base, trips: { "T-1": trip("T-1", "O-1", "HELD", "pode3") } }, "arm_left"), false);   // 담기가 끝남
+  eq(resumable({ ...base, trips: { "T-R": trip("T-R", "O-R", "FILLING", "arm_ship") } }, "arm_left"), false);   // 출고 팔(RL) 건은 작업대 담기가 아님
+  const stopped = commandView({ ...base, estop: { active: true } }, "arm_left", "robot", "IDLE").buttons[0];
+  eq([stopped.command, stopped.disabled], ["resume_arm", true]);                          // 비상정지 중에는 꺼짐
+  const c = confirmOf("resume_arm", null);
+  ok(c.lines[0].includes("남은 상품만") && c.check.includes("HOME"));
 });

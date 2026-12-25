@@ -240,6 +240,8 @@ export function commandView(s, key, kind, status) {
     : confirmClearable(s, key) ? [{ ...button("confirm_clear"), disabled: zones === null }]
     : FAULT_RESOLVED_ARMS.includes(key) && status === "ERROR"
       ? [s.estop && s.estop.active === true ? { ...button("fault_resolved"), disabled: true, note: ESTOP_TEXT.faultBlocked } : button("fault_resolved")]
+    : resumable(s, key)
+      ? [s.estop && s.estop.active === true ? { ...button("resume_arm"), disabled: true, note: ESTOP_TEXT.faultBlocked } : button("resume_arm")]
     // 출고 팔 카드는 상태와 상관없이 늘 [수동 출고 완료] · [RL 바구니 준비](RL 계획 2)
     : key === MANUAL_SHIP_ARM ? [button("manual_ship"), button("rl_basket_ready")] : [];
   const c = s.commands[key];
@@ -251,6 +253,14 @@ export function commandView(s, key, kind, status) {
     buttonNotes: [...new Set(buttons.map(b => b.note).filter(Boolean))],   // 꺼진 버튼의 까닭(같은 글은 하나)
     text: c ? (manualShipLine(s, c) || commandText(c)) : null,
   };
+}
+
+// [복구](TT-124 설계 5-6 K-2): 그 작업대 팔의 "[복구] 기다림" 알림(ARM_RESTARTED · WARN)이 열려 있고 작업대 운반 건이
+// 담는 중일 때만. 일시 정지 팔은 보이지 않음(L-01 · 12-24 취소). 지난 담기의 알림인지는 브리지가 접수 때 다시 봄(core/resume_arm.py)
+export function resumable(s, key) {
+  return FAULT_RESOLVED_ARMS.includes(key)
+    && s.alerts.some(a => a.code === "ARM_RESTARTED" && a.level === "WARN" && a.robot_id === key)
+    && Object.values(s.trips).some(t => t.status === "FILLING" && t.robot_id !== "arm_ship");
 }
 
 // [다시 투입] 두 버튼. 되살린 보류가 남으면 fleet이 거절하므로 둘 다 끄고 까닭 한 줄(C-1)

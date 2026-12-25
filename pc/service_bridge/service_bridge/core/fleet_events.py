@@ -17,6 +17,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
+from service_bridge.core.resume_arm import RESUME_CODE, is_resume_alert
 from service_bridge.core.retry import run_tx_guarded
 from service_bridge.core.types import FleetEventIn, FleetEventOut
 
@@ -37,12 +38,14 @@ ALERT_CODES = frozenset({
     "ROBOT_MODE_MISMATCH",     # 로봇 모드가 시스템 모드와 다름 (IR-73)
     "MODE_SWITCH_INCOMPLETE",  # 모드 전환 미완료 (fleet RQ-F7, 들어오면 띄움)
     "RECOVERY_BLOCKED",        # fleet 재시작 · 모드 전환 뒤 복구가 막혀 배정이 닫힘 (C-01, 2026-12-11 정함)
+    "ARM_RESTARTED",           # 작업대 팔 재시작으로 담기가 [복구]를 기다림. WARN · 작업대 팔만 (core/resume_arm.py, 12-25)
 })
 
 
 def apply_event(pool: ConnectionPool, ev: FleetEventIn, deadline: float) -> FleetEventOut:
     """사건 하나를 처리하고 커밋한 뒤 응답 값을 돌려준다. DB 오류는 accepted=false, DB_ERROR."""
-    if ev.level not in ALERT_LEVELS or ev.code not in ALERT_CODES:
+    if (ev.level not in ALERT_LEVELS or ev.code not in ALERT_CODES
+            or (ev.code == RESUME_CODE and not is_resume_alert(ev.level, ev.code, ev.robot_id))):
         log.info("fleet 사건 (알림 아님) %s %s %s: %s", ev.level, ev.code, ev.robot_id, ev.detail)
         return FleetEventOut(True, "SKIPPED")
 

@@ -683,7 +683,7 @@ def test_admin_command_errors(client, conn, seeded, case, status, code):
     elif case == "extra_field":
         body["bogus"] = 1
     elif case == "unknown_command":
-        command = "resume_arm"
+        command = "resume_held"   # 열지 않은 명령(resume_arm은 12-25 [복구]로 엶)
     elif case == "unknown_account":
         body["account_id"] = 999999
     elif case == "user_account":
