@@ -56,6 +56,16 @@ main { padding: 22px 24px; }
 .robot.bad .r-state { color: var(--red); }
 .r-sub { font-size: 12px; color: var(--sub); }
 
+/* ---- 옮겨 가기 · 강조 (TT-124) ---- */
+#robot-summary .robot { cursor: pointer; }
+.a-btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.a-btns:empty { display: none; }
+.go-btn { padding: 3px 8px; border-radius: 6px; border: 1px solid var(--line); background: transparent; color: var(--text); font-size: 12px; cursor: pointer; }
+.go-btn:hover { border-color: var(--blue); }
+.focus-flash { outline: 3px solid var(--yellow); outline-offset: 2px; }
+.focus-miss { margin: 0 0 12px; font-size: 13px; color: var(--yellow); }
+.focus-miss:empty { display: none; }
+
 /* ---- 주문 진행 칸 ---- */
 .cols { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; align-items: start; }
 .col { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 12px; min-height: 178px; }

@@ -229,6 +229,14 @@ function heldGet(ctx, requestId) {
   return c ? reply(200, { ...c, trip_status: null }) : reply(404, { code: "UNKNOWN_REQUEST", message: "모르는 요청", detail: null });
 }
 
+// ---- comm_lost: pode1 통신 끊김(작업대 구역을 쥔 채). [운행 복귀 확인] 손 확인용, 보낸 본문은 콘솔에 남김 ----
+function commLostAdmin() {
+  const m = adminModel(), d = m.data;
+  d.robots[0] = robot("pode1", "IDLE", "COMM_LOST", 86, 0.12, 0.103, "");
+  d.alerts = [{ alert_id: 1, level: "WARN", code: "COMM_LOST", message: "no state for 3.0 s, keeps ['HALL', 'WORK_DOCK']", order_id: null, trip_id: null, robot_id: "pode1", product_id: null, detail: null, created_at: at("09:30") }];
+  return m;
+}
+
 // ---- recovery: 로봇 관제 재시작 뒤 모습. 떨어진 보류 넷(revived) · 로봇에 묶인 보류 · 재배정 대기, 바구니 확인 대기 · 서비스 불가 Pode ----
 function recoveryAdmin() {
   const m = adminModel(), d = m.data;
@@ -478,6 +486,16 @@ export const SCENES = {
     placeOrder: async (ctx, body) => normalOrder(ctx, body),
     postCommand: async (ctx, command, body, key) => estopPost(ctx, command, body, key, false),
     getCommand: async (ctx, requestId) => heldGet(ctx, requestId),
+  },
+  // 통신이 끊긴 Pode: [운행 복귀 확인]
+  comm_lost: {
+    views: ["admin"],
+    init: () => commLostAdmin(),
+    start: () => {},
+    postCommand: async (ctx, command, body, key) => {
+      console.info(`[가짜 데이터] ${command} 본문 ${JSON.stringify(body)}`);
+      return reply(202, { request_id: key, command, target: body.robot_id, result: "SENT", reason: "", final_result: null });
+    },
   },
   // 주문 · 운반 건 여러 개
   many: {

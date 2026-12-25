@@ -318,7 +318,7 @@ test("words: 알림 본문 - 늦은 명령 결과 · 모르는 코드", () => {
 });
 test("words: 알림 본문 - 나머지 코드는 화면 말", () => {
   const codes = Object.keys(words.ALERT_CODE_TEXT).filter(c => c !== "ROBOT_ISOLATED" && c !== "LATE_COMMAND_RESULT");
-  eq(codes.length, 16);
+  eq(codes.length, 17);
   for (const code of codes) for (const robot_id of ["pode1", null]) {
     const t = alertBodyText({ code, robot_id, message: "RAW_MESSAGE_X", product_id: 3, order_id: "O-1" }, [{ product_id: 3, name: "사과" }]);
     ok(t.length > 0, code);
@@ -394,4 +394,12 @@ test("words: [RL 바구니 준비] · RL 확인 창 글에 내부 이름 없음"
 
 test("words: 지도 글", () => {
   eq(MAP_TEXT.missing(["pode1", "pode3"]), "지도에 없는 Pode: pode1, pode3 (위치 모름)");
+});
+
+test("words: [복구] 기다림 알림 글 · 버튼 이름 (TT-124 설계 5-6 K-1)", () => {
+  const t = alertBodyText({ code: "ARM_RESTARTED", robot_id: "arm_left", message: "x" });
+  ok(t.startsWith("arm_left · 팔 앱이 담는 도중 다시 켜져"), t);
+  ok(t.includes("[복구]") && t.includes("팔 앱 로그"), t);
+  eq(words.COMMAND_LABEL.resume_arm, "복구");
+  eq(alertCodeText("ARM_RESTARTED"), "팔 다시 켜짐 · 복구 기다림");
 });

@@ -86,6 +86,16 @@ export function robotWord(robot) {
   return { text: robot.fsm_state, tone: "busy" };
 }
 
+// 알림 제목에 쓰는 로봇 이름. 종류를 모르면(목록에 없는 로봇) 번호 머리로 가림
+export function robotName(id, kind) {
+  const arm = kind ? kind === "ARM" : String(id).startsWith("arm");
+  return `${arm ? "팔" : "Pode"} ${id}`;
+}
+
+// ---- 옮겨 가기 버튼 · 안내 (TT-124) ----
+export const FOCUS_TEXT = { toRobot: "로봇으로", toOrder: "주문 관리로", toStock: "재고로",
+  notFound: "대상을 찾을 수 없습니다(이미 처리되었거나 목록에서 빠졌습니다)" };
+
 // ---- 상품 이름 ----
 export function productName(p) {
   return p.name ? p.name : `상품 ${p.product_id}`;
@@ -265,7 +275,7 @@ export function commandText(entry) {
 export const COMMAND_LABEL = { force_partial: "일부 출고 강제 처리", fault_resolved: "장애 처리 완료", resume_fill: "담기 재개", manual_ship: "수동 출고 완료",
   force_ship: "강제 출고 처리", requeue_trip: "접수됨으로 되돌림",
   reinstate_empty: "다시 투입 · 빈 바구니", reinstate_none: "다시 투입 · 바구니 없음", confirm_clear: "운행 복귀 확인",
-  rl_basket_ready: "RL 바구니 준비" };
+  rl_basket_ready: "RL 바구니 준비", resume_arm: "복구" };
 // [운행 복귀 확인] (C-15 보완): 격리 알림 글의 쥔 구역을 읽지 못하면 버튼을 끄고 이 글을 보임
 export const CONFIRM_CLEAR_UNKNOWN = "쥔 구역을 알 수 없음 · 실행 안내 4절 명령줄로";
 // 구역 코드 → 화면 이름 (모르는 코드는 코드 그대로)
@@ -273,10 +283,19 @@ export const ZONE_TEXT = { HALL: "복도", WORK_DOCK: "작업대 도크", OUT_DO
 export function zoneText(zones) {
   return zones.map(z => Object.hasOwn(ZONE_TEXT, z) ? `${ZONE_TEXT[z]}(${z})` : z).join(" · ");
 }
+// 통신이 끊긴 Pode의 확인 창 덧줄 (설계 5-5)
+export const CONFIRM_CLEAR_COMM_LOST = "통신이 끊긴 Pode입니다. Pode가 이 구역 밖에 있는지 현장에서 눈으로 확인한 뒤 누르세요. Pode는 운행에서 빠지고, 고친 뒤 [다시 투입]으로 되돌립니다.";
 // 격리 알림 글 끝의 "holds [ ... ]"에서 구역 코드 목록을 읽음. 끝이 이 모양이 아니거나 코드가 아니면 null
 export function parseHolds(message) {
+  return parseZoneList(message, /holds \[([^\]]*)\]$/);
+}
+// 통신 끊김 알림 글 끝의 "keeps [ ... ]"(뒤에 ", drives on to <자리> (about N s)"가 붙을 수 있음)에서 읽음
+export function parseKeeps(message) {
+  return parseZoneList(message, /keeps \[([^\]]*)\](?:, drives on to \S+ \(about \d+ s\))?$/);
+}
+function parseZoneList(message, pattern) {
   if (typeof message !== "string") return null;
-  const m = /holds \[([^\]]*)\]$/.exec(message);
+  const m = pattern.exec(message);
   if (!m) return null;
   if (m[1].trim() === "") return [];
   const zones = m[1].split(",").map(x => x.trim().replace(/^(['"])(.*)\1$/, "$2"));
@@ -329,6 +348,11 @@ export const CONFIRM_TEXT = {
   fault_resolved: {
     lines: ["팔 장애를 처리했다고 로봇 관제에 알립니다.", "되돌릴 수 없습니다."],
     check: "팔 주변이 비었고 장애 원인을 치웠음을 확인했습니다",
+  },
+  // 작업대 팔 카드의 [복구](TT-124 설계 5-6 K-2): 팔 앱이 다시 켜져 담기가 기다릴 때만 보임. 남은 상품만 새로 보냄
+  resume_arm: {
+    lines: ["팔 앱이 다시 켜져 멈춘 담기를 이어 갑니다. 남은 상품만 다시 담습니다.", "양팔이 HOME에 있고 집게가 비었는지 확인합니다."],
+    check: "양팔이 HOME이고 집게가 비었음을 확인했습니다",
   },
   // ---- RL 바구니 · RL 운반 건 (RL 계획 2) ----
   rl_basket_ready: {   // 출고 팔 카드의 [RL 바구니 준비]
@@ -450,11 +474,12 @@ export const ALERT_CODE_TEXT = {
   COMMAND_UNCONFIRMED: "관리 명령 결과 모름", NEGATIVE_STOCK: "재고 부족 출고",
   STOCK_SHIP_FAILED: "출고 재고 빼기 실패", LATE_REPORT: "늦은 보고", LATE_COMMAND_RESULT: "늦은 명령 결과",
   DISPATCH_STALLED: "운반 건 넘기기 멈춤", LOW_STOCK: "재고 부족 주문 거절", CENTRAL_RESTART: "주문 처리 다시 시작",
-  // fleet 사건 (ReportEvent, C-09a). 브리지 core/fleet_events.py ALERT_CODES와 같은 10개
+  // fleet 사건 (ReportEvent, C-09a). 브리지 core/fleet_events.py ALERT_CODES와 같은 11개(ARM_RESTARTED는 12-25)
   SWAP_FAILED: "바구니 교환 실패", FILL_FAILED: "담기 실패", ROBOT_ISOLATED: "Pode 격리",
   ARM_STATE_LOST: "팔 상태 모름", COMM_LOST: "Pode 통신 끊김", ARM_ERROR: "팔 고장",
   RECOGNITION_SHORT: "인식 부족", ROBOT_MODE_MISMATCH: "로봇 모드 다름",
   MODE_SWITCH_INCOMPLETE: "모드 전환 덜 끝남", RECOVERY_BLOCKED: "관제 재시작 뒤 배정 멈춤",
+  ARM_RESTARTED: "팔 다시 켜짐 · 복구 기다림",
 };
 
 // 표에 없으면 코드 그대로
@@ -483,6 +508,8 @@ const ALERT_BODY = {
   RECOGNITION_SHORT: (a, r) => `${r.sub()}상품이 덜 인식되어 담을 수가 모자랍니다. 상품 놓임을 확인하세요.`,
   ROBOT_MODE_MISMATCH: (a, r) => `${r.of()}동작 모드가 운영 모드와 다릅니다. 모드를 다시 맞추거나 로봇을 다시 켜세요.`,
   MODE_SWITCH_INCOMPLETE: (a, r) => `${r.of()}모드 전환이 끝나지 않았습니다. 로봇 상태를 확인하고 전환을 다시 시도하세요.`,
+  // 브리지는 담기가 [복구]를 기다릴 때(WARN · 작업대 팔)만 띄움. 일시 정지 팔에 [복구]를 누르면 담기가 취소될 수 있어(12-24 시험) 로그 확인으로 돌림
+  ARM_RESTARTED: (a, r) => `${r.sub()}팔 앱이 담는 도중 다시 켜져 담기가 멈췄습니다. 양팔이 HOME에 있고 집게가 비었는지 확인한 뒤 팔 카드의 [복구]를 누르면 남은 상품만 다시 담습니다. 카드에 [복구]가 없으면 이미 처리됐거나 담기가 끝난 것입니다. 팔이 일시 정지로 멈춰 있으면 [복구] 대신 팔 앱 로그를 먼저 확인하세요.`,
   RECOVERY_BLOCKED: () => "주행 관제가 다시 켜진 뒤 배정이 멈췄습니다. 로봇과 운반 건 상태를 확인하고 필요하면 관제를 다시 켜세요.",
 };
 // 로봇 말 붙이기: sub()는 "pode1 · "/"" , of()는 "pode1의 "/"", to(x)는 "pode1" + x / ""

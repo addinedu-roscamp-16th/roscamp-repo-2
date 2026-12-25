@@ -4,14 +4,14 @@
 # 노드는 자기 준비 상태를 /arm_ship/stand_state(ArmState)로 냄. 관제는 그 값이 IDLE이고 최신일 때만 보냄
 
 # ---- goal ----
-string request_id          # 중복 요청 방지. 관제는 trip_id + 시도 번호. 끝난 번호는 처음 결과(노드 재시작 전까지),
+string request_id          # 중복 요청 방지. 관제는 trip_id#boot_id.attempt(IR-20 UUID의 예외, 노드는 해석하지 않는 문자열 키). 끝난 번호는 처음 결과(노드 재시작 전까지),
                            # 도는 중인 번호는 NOT_READY, 시작하지 못한 번호는 다시 판단 (IR-20 · IR-21)
 string order_id            # trip_id
 string kind                # RL 상품 코드(1.11). 지금은 box_blue 하나. 노드가 모르는 값 · 빈 값이면 UNKNOWN_TARGET
 ---
 # ---- result: reason에 넣는 값 ----
 string REASON_CANCELED="CANCELED"                     # 관제가 취소함(비상정지 포함). 팔은 그 자리에 멈춤
-string REASON_NOT_READY="NOT_READY"                   # 시작하지 않음. 팔은 움직이지 않음. 관제가 다시 보내는 사유는 이것뿐
+string REASON_NOT_READY="NOT_READY"                   # 시작하지 않음. 팔은 움직이지 않음. 관제는 상자가 받침 위이고 home_pending이 거짓일 때만 다시 보내기 한도 안에서 같은 건을 다시 보냄(그 밖은 보류 ARM_FAULT)
 string REASON_UNKNOWN_TARGET="UNKNOWN_TARGET"         # 모르는 kind
 string REASON_MODE_MISMATCH="MODE_MISMATCH"           # /system/mode를 아직 받지 못함 · 모르는 모드
 string REASON_LOCK_RELEASED="LOCK_RELEASED"           # 시작 때 락이 풀려 있음 · 도중에 사람이 락을 풂

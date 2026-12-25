@@ -2,6 +2,10 @@
 
 새 항목은 위에 추가합니다. 형식: `## 날짜` 아래에 `- 문서 버전: 바뀐 내용`.
 
+## 2026-12-25
+
+- 인터페이스 명세 v0.33 · contract 1.12(칸 · 타입 · 이름 변경 없음): 사유 코드 표 `event`에 `ARM_RESTARTED`(팔 재시작. WARN · 작업대 팔이면 담기가 [복구]를 기다림 → 관리자 알림, 검토_팔복구_화면 2판 K-1). `StandBox` `request_id` · `REASON_NOT_READY`, `SystemMode` 머리 주석(고래밥 주문 남은 개발 계획 Task 6)
+
 ## 2026-12-23
 
 - 주문 DB v1.6: `admin_action.action` 로봇 조치 값에 `RL_BASKET_READY`([RL 바구니 준비], 관리 명령 `rl_basket_ready` → `/fleet/rl_basket_ready`). 마이그레이션 `migrate/2026-12-23-admin-action-rl-basket-ready.sql`(`rl-product` 뒤, 두 번 돌려도 됨, 배포 순서 DB → 브리지 → fleet). RL 계획 2
