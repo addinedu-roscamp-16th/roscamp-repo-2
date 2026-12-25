@@ -43,7 +43,7 @@ setup() {  # 로봇 셋의 가짜 실행 묶음을 새로 만든다
     k="$root/$h/nav2fleet_real"
     rm -rf "${k:?}"; mkdir -p "$k/logs"
     printf '#!/usr/bin/env bash\ncd "$(dirname "$0")"; date +%%s.%%N >> logs/stop_called; [ -e fail_stop ] && exit 1; rm -f logs/started; echo stopped\n' > "$k/stop.sh"
-    printf '#!/usr/bin/env bash\ncd "$(dirname "$0")"; [ -e fail_start ] && { touch logs/started; exit 1; }; sleep "${FAKE_START_DELAY:-0}"; date +%%s.%%N >> logs/start_count; touch logs/started logs/start_ran; echo "${FSM_WATCH-unset}" > logs/fsmwatch; echo "$* ${PEER_ROBOTS:-} ${DOCK_STUB:-}" > logs/start_args; echo "${LOC_TRUST-unset}" > logs/loc_trust; echo "${NAV_CTL-unset} ${NAV_PLANNER-unset} ${LOCAL_INFLATION-unset}" > logs/nav; echo "${PLAN_KEEP-unset}" > logs/plan_keep; echo "${KEEP_TIMED-unset}" > logs/keep_timed; echo "${AISLE_FIRST-unset}" > logs/aisle; echo "${RPP_CENTER-unset}" > logs/center; echo "${PLAN_FAIL_RETRY-unset}" > logs/planfail; echo "${KEEPOUT_ESCAPE-unset}" > logs/escape; echo "${NO_JSP-unset}" > logs/nojsp; echo "${NO_JOINT_STATES-unset} ${POSE_RELAY-unset} ${FSM_LEAN-unset} ${WATCHDOG_CPP-unset} ${NAV_LEAN-unset}" > logs/lean; echo "${IMU_REC-unset}" > logs/imu; echo "${POSE_HOLD-unset}" > logs/posehold; echo "${EARLY_YIELD-unset}" > logs/earlyyield; echo "${AMCL_REFRESH-unset}" > logs/amclrefresh; echo "${VISION_LINK-unset}" > logs/vision; echo "${AMCL_ALPHA-unset} ${EKF-unset}" > logs/loc; echo "${SCAN_DESKEW-unset}" > logs/deskew; echo "${NAV_PROGRESS_S-unset} ${MPPI_REGEN-unset}" > logs/mppistuck; echo "start $1" >> "$FAKE_ROOT/order"; echo started\n' > "$k/start.sh"
+    printf '#!/usr/bin/env bash\ncd "$(dirname "$0")"; [ -e fail_start ] && { touch logs/started; exit 1; }; sleep "${FAKE_START_DELAY:-0}"; date +%%s.%%N >> logs/start_count; touch logs/started logs/start_ran; echo "${FSM_WATCH-unset}" > logs/fsmwatch; echo "$* ${PEER_ROBOTS:-} ${DOCK_STUB:-}" > logs/start_args; echo "${LOC_TRUST-unset}" > logs/loc_trust; echo "${NAV_CTL-unset} ${NAV_PLANNER-unset} ${LOCAL_INFLATION-unset}" > logs/nav; echo "${PLAN_KEEP-unset}" > logs/plan_keep; echo "${KEEP_TIMED-unset}" > logs/keep_timed; echo "${AISLE_FIRST-unset}" > logs/aisle; echo "${RPP_CENTER-unset}" > logs/center; echo "${PLAN_FAIL_RETRY-unset}" > logs/planfail; echo "${KEEPOUT_ESCAPE-unset}" > logs/escape; echo "${NO_JSP-unset}" > logs/nojsp; echo "${NO_JOINT_STATES-unset} ${POSE_RELAY-unset} ${FSM_LEAN-unset} ${WATCHDOG_CPP-unset} ${NAV_LEAN-unset}" > logs/lean; echo "${IMU_REC-unset}" > logs/imu; echo "${POSE_HOLD-unset}" > logs/posehold; echo "${EARLY_YIELD-unset}" > logs/earlyyield; echo "${AMCL_REFRESH-unset}" > logs/amclrefresh; echo "${VISION_LINK-unset}" > logs/vision; echo "${AMCL_ALPHA-unset} ${EKF-unset}" > logs/loc; echo "${SCAN_DESKEW-unset}" > logs/deskew; echo "${TRAY_FILTER-unset}" > logs/tray; echo "${NAV_PROGRESS_S-unset} ${MPPI_REGEN-unset}" > logs/mppistuck; echo "start $1" >> "$FAKE_ROOT/order"; echo started\n' > "$k/start.sh"
     printf '#!/usr/bin/env bash\ncd "$(dirname "$0")"; [ "$1" = stop ] && touch logs/bag_stop_called; [ "$1" = start ] && { echo "${BAG_COSTMAP-unset}" > logs/bag_costmap; echo "${BAG_LEAN-unset}" > logs/bag_lean; echo "${BAG_IMU-unset}" > logs/bag_imu; touch logs/bag_waiting; sleep "${FAKE_BAG_DELAY:-0}"; }; exit 0\n' > "$k/bag_record.sh"
     # 실물에서 본 것처럼 SIGINT를 무시하는 로거
     printf 'import signal, time\nsignal.signal(signal.SIGINT, signal.SIG_IGN)\nwhile True:\n    time.sleep(0.2)\n' > "$k/cpu_log.py"
@@ -899,7 +899,13 @@ setup; SCAN_DESKEW=1 run start t69g > "$root/out" 2>&1; rc=$?; run stop > /dev/n
 check "SCAN_DESKEW=1은 세 대 모두에 넘긴다(rc $rc, $(lean deskew))" "$([ $rc = 0 ] && [ "$(lean deskew)" = "1|1|1|" ] && echo 0 || echo 1)"
 setup; SCAN_DESKEW=yes run start t69h > "$root/out" 2>&1; rc=$?
 check "틀린 SCAN_DESKEW는 아무 로봇도 안 켠다(rc $rc)" "$([ $rc = 2 ] && none_started && grep -q 'bad SCAN_DESKEW' "$root/out" && echo 0 || echo 1)"
-for sw in AMCL_ALPHA=0.05 EKF=1 SCAN_DESKEW=1; do
+setup; run start t69j > "$root/out" 2>&1; rc=$?; run stop > /dev/null 2>&1
+check "TRAY_FILTER가 없으면 넘기지 않는다(로봇 기본이 켬, rc $rc, $(lean tray))" "$([ $rc = 0 ] && [ "$(lean tray)" = "unset|unset|unset|" ] && grep -q '트레이 기둥 지우기 1' "$root/out" && echo 0 || echo 1)"
+setup; TRAY_FILTER=0 run start t69k > "$root/out" 2>&1; rc=$?; run stop > /dev/null 2>&1
+check "TRAY_FILTER=0은 세 대 모두에 넘긴다(rc $rc, $(lean tray))" "$([ $rc = 0 ] && [ "$(lean tray)" = "0|0|0|" ] && echo 0 || echo 1)"
+setup; TRAY_FILTER=no run start t69l > "$root/out" 2>&1; rc=$?
+check "틀린 TRAY_FILTER는 아무 로봇도 안 켠다(rc $rc)" "$([ $rc = 2 ] && none_started && grep -q 'bad TRAY_FILTER' "$root/out" && echo 0 || echo 1)"
+for sw in AMCL_ALPHA=0.05 EKF=1 SCAN_DESKEW=1 TRAY_FILTER=0 TRAY_FILTER=; do
   setup; sed -i "s/${sw%=*}/LOC_X/g" "$k1/start.sh"; env NO_JSP=1 "$sw" PATH="$root/bin:$PATH" FAKE_ROOT="$root" CONF=/dev/null HOSTS="$ALL" IDLE_POLL=0.2 bash "$target" start t69e > "$root/out" 2>&1; rc=$?
   check "start.sh가 ${sw%=*}를 모르는 로봇이 있으면 아무 로봇도 안 켠다(rc $rc)" "$([ $rc = 1 ] && none_started && grep -q "start.sh는 ${sw%=*}를 쓰지 않는다" "$root/out" && echo 0 || echo 1)"
 done
@@ -1070,7 +1076,7 @@ git -C "$repo" cat-file -e "$rev:pode/pode_turn_band" 2>/dev/null \
   && git -C "$repo" archive "$rev" pode/pode_turn_band | tar -x -C "$h/nav2fleet_ws/src"    # deploy.sh처럼(12-13 15:40)
 git -C "$repo" cat-file -e "$rev:pode/pode_aisle_first" 2>/dev/null \
   && git -C "$repo" archive "$rev" pode/pode_aisle_first | tar -x -C "$h/nav2fleet_ws/src"  # deploy.sh처럼(12-15 판)
-for p in pode/pode_pose_relay pode/pode_cmd_watchdog pode/pode_rpp_center pode/pode_gyro_fix pode/pode_scan_deskew; do  # deploy.sh처럼
+for p in pode/pode_pose_relay pode/pode_cmd_watchdog pode/pode_rpp_center pode/pode_gyro_fix pode/pode_scan_deskew pode/pode_tray_filter; do  # deploy.sh처럼
   git -C "$repo" cat-file -e "$rev:$p" 2>/dev/null && git -C "$repo" archive "$rev" "$p" | tar -x -C "$h/nav2fleet_ws/src"
 done
 git -C "$repo" archive "$rev" tools/real_pode | tar -x -C "$root/x" && cp -a "$root/x/tools/real_pode/." "$h/nav2fleet_real/"

@@ -1,12 +1,12 @@
 // ---- 관리자 화면 상태 계산 (순수 함수: 받은 상태를 고치지 않음) ----
 import { adminStatusText, adminColumn, manualShipText, robotWord, productName, centralText, CENTRAL_TEXT, commandText, rejectGuideText, COMMAND_TEXT, COMMAND_LABEL, RUN_MODE_BUTTON, PAUSE_CONFIRM_TEXT, holdReasonText, alertCodeText, alertBodyText, alertTimeText, LEDGER_TYPE_TEXT, LEDGER_REASON_TEXT, LEDGER_TEXT,
   CONFIRM_TEXT, REINSTATE_HOLD_LINE, REINSTATE_HOLD_NOTE, MARK_MISSING_LABEL, RESUME_FILL_TEXT, MARK_MISSING_TEXT, PAUSE_HEAD_TEXT, ARM_UNKNOWN_TEXT, pauseReasonText,
-  OUTBOUND_REASONS, OUTBOUND_TEXT, outboundErrorText,
+  OUTBOUND_REASONS, OUTBOUND_TEXT, outboundErrorText, INBOUND_REASONS, INBOUND_TEXT, inboundErrorText,
   SWITCH_BUTTON_LABEL, SWITCH_MODE_NAME, SWITCH_CONFIRM_TEXT, TEST_BANNER_TEXT, SWITCH_MISSING_TEXT, SWITCH_PHASE_TEXT,
   SWITCH_PHASE_OTHER_TEXT, SWITCH_CANCEL_ERROR_TEXT, SWITCH_CANCEL_CONFIRM_TEXT, SWITCHING_TEXT, SWITCH_ERROR_TEXT, SWITCH_UNAVAILABLE_TEXT,
   ABORT_STATEMENT, ABORT_ERROR_TEXT, ABORT_REJECT_TEXT,
   FORCE_KEYS, forceValueText, TEST_BUTTON_LABEL, TEST_REJECT_TEXT, TEST_ROBOT_REASON_TEXT, TEST_ERROR_TEXT, TEST_FORM_ERROR,
-  TEST_SCREEN_TEXT, forceKeyText, commandRejectText, CONFIRM_CLEAR_UNKNOWN, zoneText, parseHolds, ESTOP_TEXT, FSM_TEXT, RL_PLACE_LABEL } from "../common/words.js";
+  TEST_SCREEN_TEXT, forceKeyText, commandRejectText, CONFIRM_CLEAR_UNKNOWN, zoneText, parseHolds, parseKeeps, CONFIRM_CLEAR_COMM_LOST, ESTOP_TEXT, FSM_TEXT, RL_PLACE_LABEL, FOCUS_TEXT, robotName } from "../common/words.js";
 
 // ---- 처음 상태 ----
 export const COMMAND_WAIT_MS = 30000;               // 이 시간 뒤에도 waiting이면 GET으로 한 번 확인
@@ -234,12 +234,14 @@ export function applyCommandCheck(s, key, view) {
 // 버튼이 여럿이어도 명령 칸은 키 하나(commands[key])라 하나가 보내는 중이면 모두 꺼짐.
 // command · label은 첫 버튼(버튼 하나인 카드의 옛 모양)
 export function commandView(s, key, kind, status) {
-  const zones = kind === "robot" && confirmClearable(s, key) ? isolationZones(s, key) : undefined;
+  const zones = kind === "robot" && confirmClearable(s, key) ? clearZones(s, key) : undefined;
   const buttons = kind === "trip" ? tripButtons(s, { tripId: key, status })
     : reinstatable(s, key) ? reinstateButtons(s, key)
     : confirmClearable(s, key) ? [{ ...button("confirm_clear"), disabled: zones === null }]
     : FAULT_RESOLVED_ARMS.includes(key) && status === "ERROR"
       ? [s.estop && s.estop.active === true ? { ...button("fault_resolved"), disabled: true, note: ESTOP_TEXT.faultBlocked } : button("fault_resolved")]
+    : resumable(s, key)
+      ? [s.estop && s.estop.active === true ? { ...button("resume_arm"), disabled: true, note: ESTOP_TEXT.faultBlocked } : button("resume_arm")]
     // 출고 팔 카드는 상태와 상관없이 늘 [수동 출고 완료] · [RL 바구니 준비](RL 계획 2)
     : key === MANUAL_SHIP_ARM ? [button("manual_ship"), button("rl_basket_ready")] : [];
   const c = s.commands[key];
@@ -253,24 +255,43 @@ export function commandView(s, key, kind, status) {
   };
 }
 
+// [복구](TT-124 설계 5-6 K-2): 그 작업대 팔의 "[복구] 기다림" 알림(ARM_RESTARTED · WARN)이 열려 있고 작업대 운반 건이
+// 담는 중일 때만. 일시 정지 팔은 보이지 않음(L-01 · 12-24 취소). 지난 담기의 알림인지는 브리지가 접수 때 다시 봄(core/resume_arm.py)
+export function resumable(s, key) {
+  return FAULT_RESOLVED_ARMS.includes(key)
+    && s.alerts.some(a => a.code === "ARM_RESTARTED" && a.level === "WARN" && a.robot_id === key)
+    && Object.values(s.trips).some(t => t.status === "FILLING" && t.robot_id !== "arm_ship");
+}
+
 // [다시 투입] 두 버튼. 되살린 보류가 남으면 fleet이 거절하므로 둘 다 끄고 까닭 한 줄(C-1)
 function reinstateButtons(s, key) {
   const blocked = reinstateBlockedByHold(s, key);
   return ["reinstate_empty", "reinstate_none"].map(k => blocked ? { ...button(k), disabled: true, note: REINSTATE_HOLD_NOTE } : button(k));
 }
 
-// [운행 복귀 확인] 대상: 오류(ERROR)로 격리된 Pode (서비스 제외 · 바구니 확인 대기는 위 reinstatable이 먼저)
+// [운행 복귀 확인] 대상: 오류(ERROR)로 격리됐거나 통신이 끊긴(COMM_LOST) Pode (서비스 제외 · 바구니 확인 대기는 위 reinstatable이 먼저)
 function confirmClearable(s, key) {
   const r = s.robots.find(x => x.robot_id === key);
-  return !!r && r.kind === "POD" && r.fault === "ERROR";
+  return !!r && r.kind === "POD" && (r.fault === "ERROR" || r.fault === "COMM_LOST");
 }
 
 // 그 Pode의 가장 늦은 열린 격리 알림(ROBOT_ISOLATED)이 쥔 구역 목록. 알림이 없거나 글을 못 읽으면 null
 export function isolationZones(s, robotId) {
-  const list = s.alerts.filter(a => a.code === "ROBOT_ISOLATED" && a.robot_id === robotId);
+  const last = lastAlert(s, "ROBOT_ISOLATED", robotId);
+  return last ? parseHolds(last.message) : null;
+}
+// [운행 복귀 확인]으로 풀 구역: 그 Pode의 fault에 맞는 알림에서 읽음 (설계 5-5). 대상이 아니거나 못 읽으면 null
+export function clearZones(s, robotId) {
+  const fault = s.robots.find(x => x.robot_id === robotId)?.fault;
+  if (fault === "ERROR") return isolationZones(s, robotId);
+  if (fault !== "COMM_LOST") return null;
+  const last = lastAlert(s, "COMM_LOST", robotId);
+  return last ? parseKeeps(last.message) : null;
+}
+function lastAlert(s, code, robotId) {
+  const list = s.alerts.filter(a => a.code === code && a.robot_id === robotId);
   if (!list.length) return null;
-  const last = list.reduce((a, b) => (b.created_at > a.created_at || (b.created_at === a.created_at && b.alert_id > a.alert_id)) ? b : a);
-  return parseHolds(last.message);
+  return list.reduce((a, b) => (b.created_at > a.created_at || (b.created_at === a.created_at && b.alert_id > a.alert_id)) ? b : a);
 }
 
 // [다시 투입] 대상: 서비스 제외 Pode, 또는 고장이 없는데 바구니 확인을 기다리는 Pode (R5: 다른 고장이 있으면 그 고장이 먼저)
@@ -413,10 +434,12 @@ export function confirmOf(kind, card, holdBlocked = false) {
     return { lines, check: null };
   }
   if (kind === "mark_missing") return { lines: [...MARK_MISSING_TEXT.lines], check: null };
-  if (kind === "confirm_clear") {   // card = {pode, zones}
-    const { pode, zones } = card;
-    return { lines: [zones.length ? `${pode} · 쥔 구역: ${zoneText(zones)}. 현장에서 이 구역이 비었는지 확인하세요. 확인하면 다른 Pode가 이 구역을 지나갑니다.`
-      : `${pode} · 쥔 구역 없음. 운행에서 빼고 [다시 투입]을 기다립니다.`], check: null };
+  if (kind === "confirm_clear") {   // card = {pode, zones, fault}
+    const { pode, zones, fault } = card;
+    const lines = [zones.length ? `${pode} · 쥔 구역: ${zoneText(zones)}. 현장에서 이 구역이 비었는지 확인하세요. 확인하면 다른 Pode가 이 구역을 지나갑니다.`
+      : `${pode} · 쥔 구역 없음. 운행에서 빼고 [다시 투입]을 기다립니다.`];
+    if (fault === "COMM_LOST") lines.push(CONFIRM_CLEAR_COMM_LOST);
+    return { lines, check: null };
   }
   const c = CONFIRM_TEXT[kind];
   if (c && (kind === "force_ship" || kind === "requeue_trip") && card && card.holdReason === "ESTOP" && card.placed === 0) {
@@ -475,7 +498,19 @@ export function sendPayload(s, d, form, accountId) {
 
 // ---- 재고 반출 창 (C-03 설계 4-5 · 10장 R4, PR ②) ----
 const TERMINAL_TRIP = ["SHIPPED", "PARTIAL", "CANCELLED"];
-const REASON_VALUES = OUTBOUND_REASONS.map(r => r.value);
+// 반출 사유 목록. 운반 건 [보충 불가] 창에는 입력 오류가 없음(정정은 재고 줄에서만, TT-126)
+export function outboundReasons(tripId) {
+  return tripId ? OUTBOUND_REASONS.filter(r => r.value !== "INPUT_ERROR") : OUTBOUND_REASONS;
+}
+
+// 바로잡을 입고 기록 한 줄: "12-23 14:05 · 정기 입고 · 5개"(보는 PC의 지역 시각). 모르는 사유는 코드를 보이지 않음
+export function recordLabel(rec) {
+  const d = new Date(rec.created_at);
+  const two = (n) => String(n).padStart(2, "0");
+  const at = `${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;
+  const reason = INBOUND_REASONS.find(r => r.value === rec.reason);
+  return `${at} · ${reason ? reason.label : INBOUND_TEXT.otherRecord} · ${INBOUND_TEXT.count(rec.change_qty)}`;
+}
 
 // [보충 불가]를 보낼 때: 보낸 뒤 기대하는 qty_missing = 보낼 때의 qty_missing + 뺀 수. items = 본문 mark_missing.
 // 뺀 수는 더하는 값(markMissingForm의 범위가 남은 수)이라 앞서 뺀 수가 있으면 그만큼 높게 기다린다
@@ -519,14 +554,18 @@ function qtyOf(v) {
 // 반출 창. o = {tripId(null = 재고 줄에서 엶), sentMissing, products(줄마다 상품 id, 없으면 sentMissing의 상품 ·
 //   재고 줄이면 고르는 줄 하나), inputs([{productId(고르는 줄만), qty, reason}]), note, available({상품 id: 다시 읽은 가용}),
 //   done([줄 등록됨]), locked([같은 키로 다시 보낼 줄: 망 오류 · 503 · 5xx 뒤 잠김]), waitedMs(창을 연 뒤 지난 시간),
-//   readFailed(가용 다시 읽기 실패)}
+//   readFailed(가용 다시 읽기 실패), correctable({상품 id: 정정할 수 있는 입고 기록 목록 · null = 읽는 중}),
+//   recordsFailed(그 목록 읽기 실패)}. 입력 오류 줄은 inputs[i].correctsLedgerId로 기록을 고르고 수는 그 기록의 수
 // 돌려줌: rows, choices(고르는 줄의 상품 목록), lines(창 글), ready(R4), needRead([다시 읽을 상품 id]),
+//   needRecords([정정 목록을 읽을 상품 id]), overHeld(정정할 수가 가용보다 큼),
 //   reread([다시 읽기] 보임), status(기다림 글, 없으면 ""), noteMissing, valid([반출 등록] 켜짐: 채운 줄 1개 이상 · 채운 줄 모두 맞음), items(보낼 줄 = 채운 줄만)
 export function outboundForm(s, o = {}) {
   const tripId = o.tripId || null;
   const inputs = o.inputs || [];
   const available = o.available || {};
   const note = (o.note || "").trim();
+  const correctable = o.correctable || {};
+  const reasonValues = outboundReasons(tripId).map(r => r.value);
   const ids = o.products || (tripId ? Object.keys(o.sentMissing || {}).map(Number).sort((a, b) => a - b) : [null]);
   const rows = ids.map((id, i) => {
     const inp = inputs[i] || {};
@@ -536,16 +575,26 @@ export function outboundForm(s, o = {}) {
     const stockQty = p ? p.stock_qty : null;
     const fresh = productId !== null && Object.hasOwn(available, productId);
     const avail = fresh ? available[productId] : p ? (p.available_qty != null ? p.available_qty : p.stock_qty) : null;
-    const value = qtyOf(inp.qty);
-    const reason = inp.reason || REASON_VALUES[0];
+    const reason = inp.reason || reasonValues[0];
     // 잠긴 줄은 가용 상한을 보지 않는다: 첫 요청이 커밋됐으면 가용이 그만큼 줄어 있어도 같은 키로 처음 결과를
     // 받아야 하고, 커밋되지 않았으면 서버가 다시 판단한다(칸이 잠겨 고칠 수도 없음)
     const locked = !!(o.locked || [])[i];
+    const done = !!(o.done || [])[i];
+    // 입력 오류 줄: 수는 고른 입고 기록의 수. 잠긴 줄은 목록을 다시 보지 않고 처음 고른 번호 · 수를 그대로 씀
+    // (첫 정정이 커밋됐으면 목록에서 그 기록이 빠짐)
+    const fix = reason === "INPUT_ERROR" && reasonValues.includes(reason);
+    const records = fix && productId !== null ? correctable[productId] : undefined;
+    const picked = (records || []).find(x => x.ledger_id === Number(inp.correctsLedgerId)) || null;
+    const corrects = !fix ? null : locked || done ? Number(inp.correctsLedgerId) || null : picked ? picked.ledger_id : null;
+    const value = !fix || locked || done ? qtyOf(inp.qty) : picked ? picked.change_qty : null;
+    const recordsNote = !fix || locked || done || productId === null ? ""
+      : !records ? (o.recordsFailed ? "" : OUTBOUND_TEXT.recordsReading) : records.length ? "" : OUTBOUND_TEXT.recordsNone;
     const qtyOk = avail !== null && Number.isInteger(value) && value >= 1 && (locked || value <= avail);
-    const reasonOk = REASON_VALUES.includes(reason) && (reason !== "OTHER" || note !== "");
+    const reasonOk = reasonValues.includes(reason) && (reason !== "OTHER" || note !== "") && (!fix || corrects !== null);
     return { productId, pick, name: productId === null ? "" : productName(p || { product_id: productId }),
       stockQty, held: stockQty !== null && avail !== null ? Math.max(0, stockQty - avail) : null, available: avail,
-      value, reason, fresh, done: !!(o.done || [])[i], locked, skip: !(o.done || [])[i] && value === null,
+      value, reason, fresh, done, locked, skip: !done && !fix && value === null,
+      fix, corrects, records: records || null, recordsNote,
       ok: !!p && qtyOk && reasonOk };
   });
   const ready = outboundReady(s, tripId, o.sentMissing);
@@ -555,27 +604,32 @@ export function outboundForm(s, o = {}) {
   const needRead = ready ? pending.filter(r => r.productId !== null && !r.fresh).map(r => r.productId) : [];
   const slow = !ready && (o.waitedMs || 0) >= OUTBOUND_WAIT_MS;
   const readFailed = ready && !!o.readFailed;
+  const recordsFailed = !!o.recordsFailed && pending.some(r => r.fix && !r.locked && !r.records);
+  const needRecords = pending.filter(r => r.fix && !r.locked && r.productId !== null && correctable[r.productId] === undefined)
+    .map(r => r.productId);
   const status = !ready ? (slow ? OUTBOUND_TEXT.slow : OUTBOUND_TEXT.waiting)
-    : readFailed ? OUTBOUND_TEXT.readFail : needRead.length ? OUTBOUND_TEXT.reading : "";
+    : readFailed ? OUTBOUND_TEXT.readFail : recordsFailed ? OUTBOUND_TEXT.recordsFail : needRead.length ? OUTBOUND_TEXT.reading : "";
   return {
     rows, lines: tripId ? [OUTBOUND_TEXT.missing, OUTBOUND_TEXT.skip, OUTBOUND_TEXT.held] : [OUTBOUND_TEXT.missing, OUTBOUND_TEXT.held],
     choices: s.products.map(p => ({ productId: p.product_id, name: productName(p) })),
-    ready, needRead, reread: slow || readFailed, status,
+    ready, needRead, needRecords, reread: slow || readFailed || recordsFailed, status,
+    overHeld: pending.some(r => r.fix && !r.locked && r.value !== null && r.available !== null && r.value > r.available),
     noteMissing: pending.some(r => r.reason === "OTHER") && note === "",
     valid: ready && pending.length > 0 && pending.every(r => r.ok) && needRead.length === 0,
-    items: pending.filter(r => r.ok).map(r => ({ index: rows.indexOf(r), product_id: r.productId, qty: r.value, reason: r.reason })),
+    items: pending.filter(r => r.ok).map(r => ({ index: rows.indexOf(r), product_id: r.productId, qty: r.value, reason: r.reason,
+      ...(r.fix ? { corrects_ledger_id: r.corrects } : {}) })),
   };
 }
 
 // 반출 한 줄 답 → {done, retry, text, availableQty}. 200 = 등록됨(새 재고 · 가용). 망 오류 · 503 · 5xx는 써졌는지
 // 모르므로 retry(같은 본문 · 같은 키로 다시). availableQty = 답에 실린 지금 가용(OVER_AVAILABLE의 detail 포함), 없으면 null
-export function outboundResult(status, body) {
+export function outboundResult(status, body, reason = null) {
   if (status === 200 && body) {
     return { done: true, retry: false, text: OUTBOUND_TEXT.done(body.stock_qty, body.available_qty), availableQty: body.available_qty };
   }
   const retry = status === 0 || status >= 500;
   const d = body && body.detail;
-  return { done: false, retry, text: outboundErrorText(status, body, retry),
+  return { done: false, retry, text: outboundErrorText(status, body, retry, reason),
     availableQty: d && d.available_qty != null ? d.available_qty : null };
 }
 
@@ -585,6 +639,32 @@ export function outboundKey(prev, body, newKey) {
   const sig = JSON.stringify(body);
   if (prev && !prev.done && prev.sig === sig) return { key: prev.key, sig, done: false };
   return { key: newKey(), sig, done: false };
+}
+
+// ---- 재고 입고 창 (TT-126). 키는 반출 창과 같은 outboundKey ----
+const INBOUND_REASON_VALUES = INBOUND_REASONS.map(r => r.value);
+
+export function inboundForm({ productId, qty, reason, note, sending } = {}) {
+  const value = qtyOf(qty);
+  const memo = (note || "").trim();
+  const error = !(Number.isInteger(value) && value >= 1) ? INBOUND_TEXT.qtyNeeded
+    : !INBOUND_REASON_VALUES.includes(reason) ? INBOUND_TEXT.reasonNeeded
+    : reason === "OTHER" && memo === "" ? INBOUND_TEXT.noteNeeded : "";
+  const ok = !error && !sending;
+  return { ok, error, body: ok ? { product_id: productId, qty: value, reason, note: memo } : null };
+}
+
+// 입고 답 → {done, retry, text}. 망 오류 · 5xx는 써졌는지 모르므로 retry(같은 본문 · 같은 키로 다시)
+export function inboundResult(status, body) {
+  if (status === 200 && body) return { done: true, retry: false, text: INBOUND_TEXT.done(body.stock_qty) };
+  return { done: false, retry: status === 0 || status >= 500, text: inboundErrorText(status, body) };
+}
+
+// 입고 창 칸 잠금. locked = 결과를 모름(inboundResult의 retry): 수량 · 사유 · 메모를 고정해 같은 본문 · 같은 키로만
+// 다시 보낸다(고쳐서 새 키로 보내면 처음 것이 써진 경우 두 번 들어감). 닫기는 보내는 중에만 막음
+// confirmClose: 결과를 모르는 동안(locked) 사람이 창을 닫으면 먼저 확인을 받음. 모드 전환 · 마감 시작으로 닫힐 때는 묻지 않음
+export function inboundDisabled({ sending, locked } = {}) {
+  return { fields: !!(sending || locked), close: !!sending, confirmClose: !sending && !!locked };
 }
 
 // 마감 요청 키. 시작 요청의 sig는 마지막으로 본 마감 번호를 담아, 그 마감이 취소 · 확정되는 등 바뀐 뒤에는
@@ -598,11 +678,55 @@ export function closeRequestKey(prev, sig, newKey) {
 
 // ---- 열린 알림 (보기만): 최근 순, 같은 시각이면 번호 큰 것이 위 ----
 const ALERT_TONE = { ERROR: "bad", WARN: "warn", INFO: "ok" };
-export function alertItems(s, now = new Date(), products = s.products || []) {
+const hasValue = (v) => v !== null && v !== undefined && v !== "";
+
+// 알림이 가리키는 대상 버튼(로봇 → 운반 건 → 상품, 빈 값은 뺌). 상품 버튼은 withProduct일 때만
+function alertTargets(a, withProduct) {
+  return [["robot", a.robot_id, FOCUS_TEXT.toRobot], ["trip", a.trip_id, FOCUS_TEXT.toOrder],
+    ["product", withProduct ? a.product_id : null, FOCUS_TEXT.toStock]]
+    .filter(([, id]) => hasValue(id))
+    .map(([kind, id, label]) => ({ kind, id, label }));
+}
+
+// 제목: 대상 이름(로봇 → 운반 건 → 상품 가운데 처음 것) · 알림 말. 상품 버튼이 없어도 상품 이름은 붙임
+function alertTitle(s, a, products) {
+  let name = "";
+  let code = alertCodeText(a.code);
+  if (hasValue(a.robot_id)) {
+    const r = s.robots.find(x => x.robot_id === a.robot_id);
+    name = robotName(a.robot_id, r && r.kind);
+    const kindWord = name.slice(0, name.indexOf(" ") + 1);   // "Pode " · "팔 ": 코드 말 앞머리와 겹치면 뗌
+    if (code.startsWith(kindWord)) code = code.slice(kindWord.length);
+  } else if (hasValue(a.trip_id)) {
+    name = a.trip_id;
+  } else if (hasValue(a.product_id)) {
+    name = productName(products.find(x => x.product_id === a.product_id) || { product_id: a.product_id });
+  }
+  return name ? `${name} · ${code}` : code;
+}
+
+export function alertItems(s, now = new Date(), products = s.products || [], { withProduct = false } = {}) {
   return [...s.alerts]
     .sort((a, b) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : b.alert_id - a.alert_id))
-    .map(a => ({ alertId: a.alert_id, title: alertCodeText(a.code), text: alertBodyText(a, products), raw: a.message,
+    .map(a => ({ alertId: a.alert_id, title: alertTitle(s, a, products), targets: alertTargets(a, withProduct), text: alertBodyText(a, products), raw: a.message,
       tone: Object.hasOwn(ALERT_TONE, a.level) ? ALERT_TONE[a.level] : "warn", at: alertTimeText(a.created_at, now) }));
+}
+
+// ---- 옮겨 갈 대상 (TT-124): 알림 · 카드의 버튼이 가는 메뉴와 카드 ----
+export const FOCUS_PAGE = { robot: "robots", trip: "orders", product: "stock" };
+
+export function focusTarget(kind, id) {
+  return Object.hasOwn(FOCUS_PAGE, kind) ? { page: FOCUS_PAGE[kind], kind, id } : null;
+}
+
+// 대상이 지금 목록에 있으면 카드 키(문자열), 없으면 found: false
+export function findFocus(s, target) {
+  if (!target || !hasValue(target.id)) return { found: false };
+  const key = String(target.id);
+  const found = target.kind === "robot" ? s.robots.some(r => r.robot_id === key)
+    : target.kind === "trip" ? Object.hasOwn(s.trips, key)
+    : target.kind === "product" && s.products.some(p => String(p.product_id) === key);
+  return found ? { found: true, key } : { found: false };
 }
 
 // ---- central 표시 (모드 표시 옆). 값이 없으면 null = 숨김 ----
@@ -972,11 +1096,26 @@ export function columns(s) {
   return out;
 }
 
-// ---- 로봇 카드: 받은 로봇을 모두 그림. 보조 줄은 운반 건 번호, 없으면 배터리 ----
+// 로봇이 맡은 열린 운반 건. 여럿이면 주문 시각이 가장 늦은 것, 같거나 한쪽이라도 없으면 번호가 큰 것. 없으면 null
+function openTripOf(s, robotId) {
+  const orderedAt = (t) => (s.orders[t.order_id] || {}).created_at;
+  const later = (a, b) => {
+    const at = orderedAt(a), bt = orderedAt(b);
+    return at && bt && at !== bt ? at > bt : a.trip_id > b.trip_id;
+  };
+  return Object.values(s.trips)
+    .filter(t => t.robot_id === robotId && !TERMINAL_TRIP.includes(t.status))
+    .reduce((best, t) => (!best || later(t, best) ? t : best), null);
+}
+
+// ---- 로봇 카드: 받은 로봇을 모두 그림. 보조 줄은 열린 운반 건(상태 · 번호), 없으면 보고한 번호, 그다음 배터리 ----
 export function robotCards(s) {
   return s.robots.map(r => {
     const w = robotWord(r);
-    const card = { robotId: r.robot_id, kind: r.kind, text: w.text, tone: w.tone, sub: r.trip_id ? r.trip_id : r.kind === "ARM" ? "" : `배터리 ${Number.isFinite(r.battery) ? Math.round(r.battery) + "%" : "—"}` };
+    const open = openTripOf(s, r.robot_id);
+    const idle = r.kind === "ARM" ? "" : `배터리 ${Number.isFinite(r.battery) ? Math.round(r.battery) + "%" : "—"}`;
+    const sub = open ? `${adminStatusText(open.status)} · ${open.trip_id}` : r.trip_id || idle;
+    const card = { robotId: r.robot_id, kind: r.kind, text: w.text, tone: w.tone, sub, openTripId: open ? open.trip_id : null };
     // 출고 팔 고장은 평소에도 같은 글(설계 6장)
     const broken = r.fsm_state === "ERROR" || (!!r.fault && r.fault !== "NONE");
     return r.robot_id === MANUAL_SHIP_ARM && broken ? { ...card, note: ESTOP_TEXT.armShipError } : card;
@@ -1117,19 +1256,15 @@ export function estopPressText(url, status) {
   return { text: ESTOP_TEXT.pressFailed, tone: "bad" };
 }
 
-// ---- 재고 한 줄: DB 재고, 가용이 다르면 "(가용 n)"을 덧붙임 ----
-export function stockLine(s) {
-  return s.products.map(p => {
-    const avail = p.available_qty != null && p.available_qty !== p.stock_qty ? ` (가용 ${p.available_qty})` : "";
-    return `${productName(p)} ${p.stock_qty}${avail}`;
-  }).join(" · ");
-}
-
-// 재고 줄 글(화면용). 실사 중에는 수를 숨김(C-8): 센 사람이 장부 수에 끌리지 않게
+// ---- 재고 표 (TT-126): 상품마다 한 줄. 실사 중에는 수를 숨김(C-8): 센 사람이 장부 수에 끌리지 않게 ----
 export const STOCK_HIDDEN_TEXT = "실사 중에는 재고 수를 숨깁니다";
-export function stockText(s) {
-  if (!s.products.length) return "";
-  return `재고: ${s.close && s.close.phase === "COUNTING" ? STOCK_HIDDEN_TEXT : stockLine(s)}`;
+export function stockRows(s) {
+  const counting = !!s.close && s.close.phase === "COUNTING";
+  const open = outboundAllowed(s);   // 마감 중에는 [입고] · [반출]을 숨김
+  return s.products.map(p => ({ key: String(p.product_id), productId: p.product_id, name: productName(p),
+    stockText: counting ? "—" : String(p.stock_qty),
+    availText: counting ? "—" : String(p.available_qty != null ? p.available_qty : p.stock_qty),
+    hiddenNote: counting ? STOCK_HIDDEN_TEXT : "", canInbound: open, canOutbound: open }));
 }
 
 // ---- 재고 마감 (7회차 C-13) ----

@@ -124,6 +124,8 @@ nav_env() {
     [ "${!v:-}" = 1 ] && { NV+="$v=1 "; NVK+=" $v"; }
   done
   [ -z "${AMCL_ALPHA:-}" ] || { NV+="AMCL_ALPHA=$AMCL_ALPHA "; NVK+=" AMCL_ALPHA"; }
+  # 트레이 기둥 지우기는 start.sh 기본이 켬이라 끌 때만 붙이고, 그 기능이 있는 묶음인지는 늘 본다
+  NVK+=" TRAY_FILTER"; [ "${TRAY_FILTER:-}" != 0 ] || NV+="TRAY_FILTER=0 "
   [ "$1" = "$CLEANER" ] && [ "${CLEANER_NAV:-}" != 1 ] && return 0
   for v in NAV_CTL NAV_PLANNER LOCAL_INFLATION KEEP_TIMED; do
     # 계획기는 운반 로봇만 바꾼다(사용자 12-20). 청소 로봇은 CLEANER_NAV=1이어도 NavFn 그대로다
@@ -320,6 +322,7 @@ PY
     for v in $ALL_SW; do
       case ${!v-} in ''|0|1) ;; *) echo "bad $v: use 0 or 1 (or unset)"; exit 2 ;; esac
     done
+    case ${TRAY_FILTER-} in ''|0|1) ;; *) echo "bad TRAY_FILTER: use 0 (or unset/1)"; exit 2 ;; esac
     for v in ${VISION_OFF:-}; do [[ " ${NAMES[*]} " == *" $v "* ]] || { echo "bad VISION_OFF: $v (로봇 이름을 빈칸으로 띄어 적는다)"; exit 2; }; done
     [ "${NO_JOINT_STATES:-}" != 1 ] || [ "${NO_JSP:-}" = 1 ] \
       || { echo "NO_JOINT_STATES=1 needs NO_JSP=1"; exit 2; }
@@ -387,7 +390,7 @@ PY
       "통로 먼저 ${AISLE_FIRST:-0}(운반 로봇만), 길 만들기 재시도 ${PLAN_FAIL_RETRY:-0}(운반 로봇만), 금지 구역 탈출 ${KEEPOUT_ESCAPE:-0}(운반 로봇만), 통로 가운데 맞추기 ${RPP_CENTER:-0}(운반 로봇만), 진행 검사 ${NAV_PROGRESS_S:-파일 값 10} s · MPPI 잡음 매 주기 ${MPPI_REGEN:-0}(운반 로봇만), joint_state_publisher 끔 ${NO_JSP:-0}(모든 로봇), bag costmap $([[ $BC == *BAG_COSTMAP* ]] && echo 켬 || echo 끔)," \
       "CPU 줄이기(모든 로봇): NO_JOINT_STATES=${NO_JOINT_STATES:-0} POSE_RELAY=${POSE_RELAY:-0} FSM_LEAN=${FSM_LEAN:-0} WATCHDOG_CPP=${WATCHDOG_CPP:-0} NAV_LEAN=${NAV_LEAN:-0} BAG_LEAN=${BAG_LEAN:-0}, 마지막 자세 보내기 ${POSE_HOLD:-0}(모든 로봇), 닿기 전 양보 ${EARLY_YIELD:-0}(모든 로봇), 비전 연결 ${VISION_LINK:-0}(${VISION_OFF:+$VISION_OFF 빼고 }모든 로봇), 교착 감시 ${FSM_WATCH:-0}(모든 로봇)"
     [ "${IMU_REC:-}" != 1 ] || echo "IMU 녹화: IMU_REC=1(모든 로봇, bag에 imu_raw. 없는 로봇은 IMU 없이 뜬다)"
-    echo "위치 추정(모든 로봇): AMCL_ALPHA=${AMCL_ALPHA:-파일 값} EKF=${EKF:-0} SCAN_DESKEW=${SCAN_DESKEW:-0} AMCL_REFRESH=${AMCL_REFRESH:-0}"
+    echo "위치 추정(모든 로봇): AMCL_ALPHA=${AMCL_ALPHA:-파일 값} EKF=${EKF:-0} SCAN_DESKEW=${SCAN_DESKEW:-0} AMCL_REFRESH=${AMCL_REFRESH:-0}, 트레이 기둥 지우기 ${TRAY_FILTER:-1}"
     [ -z "${KEEP_TIMED-}" ] || echo "길 유지 시간 조건: KEEP_TIMED=1(운반 로봇. 청소 로봇은 CLEANER_NAV=1 · CLEANER_PLAN_KEEP=1일 때만)"
     each nav_pre_one || { echo "사전 확인 실패(스위치가 없는 묶음, 라이다를 쓰는 다른 묶음, 또는 ssh 실패. 위 줄): 아무 로봇도 켜지 않음"; exit 1; }
     if [ "${PARALLEL:-}" = 1 ]; then

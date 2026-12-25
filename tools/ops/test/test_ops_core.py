@@ -4,13 +4,19 @@
 계획: docs/superpowers/plans/2026-12-22-ops-screen.md Task 4
 """
 import json
+from dataclasses import replace
+from datetime import datetime
 
 import pytest
 from fleet_launcher_core import Choice
 from ops_core import (
     CENTRAL_NOT_RUNNING,
+    CONSENT_PHRASE,
+    DEFAULT_SPOTS,
     FLEET_STOP_NO_ANSWER,
     REAL_WARNING,
+    SPOT_YAW,
+    SPOTS,
     Action,
     BridgeState,
     CentralState,
@@ -18,13 +24,18 @@ from ops_core import (
     FleetState,
     Health,
     OpsState,
+    PodeInput,
+    PodeState,
     blockers,
     choice_of,
     dock_taken,
     history_record,
     parse_action,
+    pode_history_record,
+    pode_ready,
     request_refusal,
     same_net_reasons,
+    session_name,
     start_notes,
     state_json,
 )
@@ -685,3 +696,459 @@ def test_dock_taken_lists_each_real_pode_in_order():
     c = Choice(pode1_mock=False, pode2_mock=False, pode3_mock=False)
     r = dock_taken(_goals("/pode3/dock", "/pode1/dock"), c)
     assert [x.split("의 ")[0] for x in r] == ["Pode1", "Pode3"]
+
+
+# ---- Pode 연결 준비 (설계 2026-12-24 4-3 · 5-1 · 5-2 · 5-5) ----
+
+def pin(host="pinky@192.168.2.11", home="", spot="P-2", bag=True, camera=True):
+    return PodeInput(host, home, spot, bag, camera)
+
+
+def pode_body(verb="start", pode=None, **kw):
+    entry = {"host": "pinky@192.168.2.11", "home": "/home/pinky/ifp_it1218", "spot": "P-2",
+             "bag": True, "camera": True}
+    entry.update(pode or {})
+    body = {"target": "pode", "verb": verb, "server": "192.168.2.252:11811",
+            "pc_ip": "192.168.2.20", "memo": "it", "podes": {"pode1": entry}}
+    body.update(kw)
+    return body
+
+
+def pact(verb="start", podes=None, confirmed=False, robot=None, server=DS):
+    if verb in ("start", "check"):
+        podes = podes or (("pode1", pin()),)
+        return Action("pode", verb, confirmed=confirmed, server=server, podes=tuple(podes),
+                      pc_ip="192.168.2.20")
+    return Action("pode", verb, confirmed=confirmed, robot=robot)
+
+
+READY = {"STEP": "status", "RESULT": "ok"}
+WAIT = {"STEP": "ready", "RESULT": "run"}
+ESTOP_FAIL = {"STEP": "status", "RESULT": "fail",
+              "MSG": "비상정지를 따르지 않게 설정되어 있습니다"}
+
+
+def pst(robots=(), phase="connecting", session="s20261224-153012", **kw):
+    base = st(**kw)
+    pode = PodeState(session, phase, True, None, tuple(robots))
+    return OpsState(**{**base.__dict__, "pode": pode})
+
+
+def test_spots():
+    assert SPOTS == {"P-1": (0.12, 0.10), "P-2": (0.38, 0.10), "P-3": (0.64, 0.10)}
+    assert SPOT_YAW == 1.5708
+    assert DEFAULT_SPOTS == {"pode1": "P-2", "pode2": "P-1", "pode3": "P-3"}
+
+
+def test_ops_state_pode_default_empty():
+    assert st().pode == PodeState(None, None, False, None, ())
+
+
+def test_parse_pode_start_ok():
+    a, err = parse_action(pode_body())
+    assert err is None
+    assert a == Action("pode", "start", server="192.168.2.252:11811", pc_ip="192.168.2.20", memo="it",
+                       podes=(("pode1", pin(home="/home/pinky/ifp_it1218")),))
+
+
+def test_parse_pode_check_orders_podes_and_empty_memo():
+    body = pode_body("check", memo="")
+    body["podes"]["pode3"] = {**body["podes"]["pode1"], "spot": "P-3"}
+    body["podes"] = {k: body["podes"][k] for k in ("pode3", "pode1")}
+    a, err = parse_action(body)
+    assert err is None and a.verb == "check" and a.memo is None
+    assert [p for p, _ in a.podes] == ["pode1", "pode3"]
+
+
+@pytest.mark.parametrize("home", ["~/x", "/a b", "/a;b", "rel/x", "/a$(x)", "/a\n", "/", 3, None])
+def test_parse_pode_rejects_bad_home(home):
+    a, why = parse_action(pode_body(pode={"home": home}))
+    assert a is None and why
+
+
+def test_parse_pode_empty_home_ok():
+    assert parse_action(pode_body(pode={"home": ""}))[1] is None
+
+
+@pytest.mark.parametrize("host", ["pinky@host", "pinky@1.2.3.4;x", "-o@1.2.3.4", "1.2.3.4",
+                                  "pinky@1.2.3.4\n", "", None])
+def test_parse_pode_rejects_bad_host(host):
+    a, why = parse_action(pode_body(pode={"host": host}))
+    assert a is None and why
+
+
+@pytest.mark.parametrize("body", [
+    pode_body(pode={"spot": "P-4"}),
+    pode_body(pode={"spot": ["P-1"]}),
+    pode_body(pode={"yaw": 0}),
+    pode_body(pode={"bag": "yes"}),
+    pode_body(pode={"camera": 1}),
+    pode_body(podes={}),
+    pode_body(podes=[]),
+    pode_body(podes={"pode4": {}}),
+    pode_body(podes={"pode1": "pinky@1.2.3.4"}),
+    pode_body(net="real"),
+    pode_body(devices=dict(MOCKS)),
+    pode_body(robot="pode1"),
+    pode_body(memo="a b"),
+    pode_body(memo="x" * 21),
+    pode_body(memo=3),
+    pode_body(pc_ip="1.2.3.4;x"),
+    pode_body(pc_ip=""),
+    pode_body(pode={"camera": False}, pc_ip=0),
+    pode_body(pode={"camera": False}, pc_ip=False),
+    pode_body(pode={"camera": False}, pc_ip=[]),
+    pode_body(pode={"camera": False}, pc_ip=None),
+    pode_body(pode={"camera": False}, pc_ip="host"),
+    pode_body(confirmed="yes"),
+    {"target": "pode", "verb": "remove"},
+])
+def test_parse_pode_rejects_unknown_spot_and_key(body):
+    a, why = parse_action(body)
+    assert a is None and why
+
+
+def test_parse_pode_pc_ip_optional_without_camera():
+    a, err = parse_action(pode_body(pode={"camera": False}, pc_ip=""))
+    assert err is None and a.pc_ip is None
+    body = pode_body(pode={"camera": False})
+    del body["pc_ip"]
+    a, err = parse_action(body)
+    assert err is None and a.pc_ip is None
+
+
+def test_parse_pode_requires_server_for_start_check():
+    for verb in ("start", "check"):
+        body = pode_body(verb)
+        del body["server"]
+        assert parse_action(body) == (None, "디스커버리 서버 주소를 넣으세요(IP:포트)")
+    assert parse_action({"target": "pode", "verb": "restart", "robot": "pode2"}) == \
+        (Action("pode", "restart", robot="pode2"), None)
+    assert parse_action({"target": "pode", "verb": "stop", "confirmed": True}) == \
+        (Action("pode", "stop", confirmed=True), None)
+    for body in ({"target": "pode", "verb": "restart"},
+                 {"target": "pode", "verb": "restart", "robot": "pode4"},
+                 {"target": "pode", "verb": "restart", "robot": "pode1", "server": DS},
+                 {"target": "pode", "verb": "stop", "robot": "pode1"},
+                 {"target": "pode", "verb": "stop", "server": DS}):
+        assert parse_action(body) == (None, "허용되지 않은 조작입니다")
+
+
+def test_session_name():
+    now = datetime(2026, 12, 24, 15, 30, 12).timestamp()
+    assert session_name(now, "it") == "s20261224-153012_it"
+    assert session_name(now, None) == "s20261224-153012"
+    assert session_name(now, "") == "s20261224-153012"
+
+
+@pytest.mark.parametrize("d, ready", [
+    (READY, True),
+    ({"STEP": "status", "RESULT": "skip"}, True),
+    ({"STEP": "camera", "RESULT": "ok"}, True),
+    ({"STEP": "camera", "RESULT": "skip"}, True),
+    ({"STEP": "camera", "RESULT": "fail"}, True),
+    ({"STEP": "watch", "RESULT": "ok"}, True),
+    ({"STEP": "watch", "RESULT": "fail"}, False),
+    ({"STEP": "status", "RESULT": "fail"}, False),
+    ({"STEP": "status", "RESULT": "run"}, False),
+    ({"STEP": "ready", "RESULT": "ok"}, False),
+    ({"STEP": "stop", "RESULT": "ok"}, False),
+    ({}, False),
+])
+def test_pode_ready(d, ready):
+    assert pode_ready(d) is ready
+
+
+@pytest.mark.parametrize("phase", ["checking", "connecting", "ready", "stopping", "failed", None])
+def test_pode_start_blocked_when_session_exists(phase):
+    for verb in ("start", "check"):
+        assert blockers(pact(verb), pst(phase=phase), ENV, True) == (["지금 세션을 먼저 정지하세요"], None)
+
+
+def test_pode_start_allowed_after_stopped_session():
+    assert blockers(pact("check"), pst(phase="stopped"), ENV, True) == ([], None)
+
+
+@pytest.mark.parametrize("kw", [{"fleet_status": "켜짐"}, {"fleet_status": "켜는 중"},
+                                {"fleet_status": "외부 실행"}, {"fleet_external": ("iponic-fleet",)}])
+def test_pode_start_blocked_when_fleet_on(kw):
+    reasons, q = blockers(pact(), st(**kw), ENV, True)
+    assert q is None
+    assert reasons == ["로봇을 먼저 띄운 뒤 주행 관제를 켜야 합니다. 주행 관제를 끄고 연결하세요"]
+
+
+def test_pode_start_blocked_when_fleet_unknown():
+    assert blockers(pact(), st(fleet_status="확인 불가"), ENV, True)[0] == \
+        ["주행 관제 상태를 확인하지 못했습니다"]
+
+
+def test_pode_start_blocked_same_spot():
+    podes = (("pode1", pin(spot="P-1")), ("pode2", pin(spot="P-1")))
+    for verb in ("start", "check"):
+        assert blockers(pact(verb, podes), st(), ENV, True)[0] == \
+            ["Pode1, Pode2의 시작 자리가 같습니다(P-1). 자리를 다르게 고르세요"]
+
+
+def test_pode_start_blocked_other_net():
+    s = st(bridge_health=Health.RUNNING, net="local")
+    assert blockers(pact(), s, ENV, True)[0] == \
+        ["이미 켜진 브리지(개인 망)와 망 · 주소가 다릅니다. 같은 망 · 주소로 켜세요"]
+    s = st(central=Health.RUNNING, central_net="real", central_server=DS2)
+    assert blockers(pact(), s, ENV, True)[0] == \
+        [f"이미 켜진 주문 처리(central)(실물 망 {DS2})와 망 · 주소가 다릅니다. 같은 망 · 주소로 켜세요"]
+
+
+def test_pode_start_question_names_home():
+    podes = (("pode1", pin(home="/home/pinky/ifp_it1218")), ("pode2", pin(spot="P-1")))
+    assert blockers(pact(podes=podes), st(), ENV, True) == \
+        ([], "실물 로봇을 띄웁니다: Pode1(시험판 /home/pinky/ifp_it1218), Pode2(정규판). 계속할까요?")
+    assert blockers(pact(podes=podes, confirmed=True), st(), ENV, True) == ([], None)
+    assert blockers(pact("check", podes), st(), ENV, True) == ([], None)
+
+
+def test_pode_restart_rules():
+    a = pact("restart", robot="pode1")
+    robots = (("pode1", WAIT),)
+    assert blockers(a, pst(robots), ENV, True) == ([], None)
+    assert blockers(a, st(), ENV, True)[0] == ["지금 세션이 없습니다"]
+    assert blockers(a, pst(robots, phase="stopped"), ENV, True)[0] == ["지금 세션이 없습니다"]
+    assert blockers(pact("restart", robot="pode2"), pst(robots), ENV, True)[0] == \
+        ["Pode2는 지금 세션에 없습니다"]
+    assert blockers(a, pst(robots, fleet_status="켜짐"), ENV, True)[0] == \
+        ["로봇을 먼저 띄운 뒤 주행 관제를 켜야 합니다. 주행 관제를 끄고 다시 시작하세요"]
+
+
+def test_pode_stop_rules():
+    a = pact("stop")
+    paused = {"bridge_health": Health.RUNNING, "net": "real", "work_state": {"run_mode": "PAUSE"}}
+    assert blockers(a, pst(**paused), ENV, True) == ([], None)
+    assert blockers(a, pst(phase="stopped", **paused), ENV, True) == ([], None)
+    assert blockers(a, st(**paused), ENV, True) == (["지금 세션이 없습니다"], None)
+    running = {**paused, "work_state": {"run_mode": "RUN"}}
+    assert blockers(a, pst(**running), ENV, True)[0] == \
+        ["서비스가 실행 중입니다(RUN). 관리자 화면에서 [서비스 정지]를 먼저 누르세요"]
+    assert blockers(a, pst(), ENV, True) == ([], FLEET_STOP_NO_ANSWER)
+    assert blockers(pact("stop", confirmed=True), pst(), ENV, True) == ([], None)
+    lost = "주행 관제가 켜져 있습니다. 로봇을 내리면 주행 관제가 로봇을 잃습니다. 그래도 내릴까요?"
+    assert blockers(a, pst(fleet_status="켜짐", **paused), ENV, True) == ([], lost)
+    assert blockers(a, pst(fleet_external=("iponic-fleet",), **paused), ENV, True) == ([], lost)
+    assert blockers(a, pst(fleet_status="켜짐"), ENV, True) == ([], f"{FLEET_STOP_NO_ANSWER}\n{lost}")
+
+
+REAL12 = ("pode1", "pode2")
+ASK1 = "실물 장치를 움직입니다: Pode1. 계속할까요?"
+
+
+def test_fleet_start_blocked_no_ready_pode():
+    s = pst((("pode1", WAIT), ("pode2", {})))
+    devices = fstart(real=REAL12).devices
+    for consent in (None, CONSENT_PHRASE):
+        a = Action("fleet", "start", "real", consent is not None, DS, devices, consent=consent)
+        assert blockers(a, s, ENV, True) == \
+            (["준비된 Pode가 없습니다. Pode 연결이 끝난 뒤 켜세요"], None)
+
+
+STALE_CONSENT = ("Pode 연결이 멈춰 표시된 준비 상태는 마지막으로 확인한 것이며, 더는 지켜보지 않습니다. "
+                 "실패한 Pode는 [다시 시작]하거나 주행 관제에서 목업으로 고르세요.")
+
+
+def dead(robots, phase):
+    """연결 스크립트가 죽은 세션."""
+    s = pst(robots, phase=phase)
+    return replace(s, pode=replace(s.pode, runner_alive=False))
+
+
+@pytest.mark.parametrize("phase", ["failed", "ready", "connecting", "checking"])
+def test_fleet_start_stale_with_one_ready_asks_consent(phase):
+    s = dead((("pode1", READY), ("pode2", WAIT)), phase)
+    text = (f"Pode2 READY 기다리는 중\n\n{STALE_CONSENT}\n\n{GUIDE}\n\n"
+            "실물 장치를 움직입니다: Pode1, Pode2")
+    a = fstart("real", real=REAL12, server=DS)
+    assert blockers(a, s, ENV, True) == ([], {"text": text, "phrase": CONSENT_PHRASE})
+    ok = Action(a.target, a.verb, a.net, True, a.server, a.devices, consent=CONSENT_PHRASE)
+    assert blockers(ok, s, ENV, True) == ([], None)
+    assert state_json(s)["pode"]["stale"] is True
+    # 목업으로만 고르면 Pode 규칙이 없다
+    assert blockers(fstart("real", server=DS), s, ENV, True) == ([], None)
+
+
+@pytest.mark.parametrize("phase", ["failed", "ready"])
+def test_fleet_start_stale_all_ready_asks_consent(phase):
+    s = dead((("pode1", READY),), phase)
+    text = f"{STALE_CONSENT}\n\n실물 장치를 움직입니다: Pode1"
+    assert blockers(fstart("real", real=("pode1",), server=DS), s, ENV, True) == \
+        ([], {"text": text, "phrase": CONSENT_PHRASE})
+
+
+def test_fleet_start_stale_all_ready_confirmed_without_phrase_still_asks():
+    s = dead((("pode1", READY),), "ready")
+    a = fstart("real", real=("pode1",), server=DS)
+    confirmed = Action(a.target, a.verb, a.net, True, a.server, a.devices)
+    assert blockers(confirmed, s, ENV, True) == blockers(a, s, ENV, True)
+    assert blockers(confirmed, s, ENV, True)[1]["phrase"] == CONSENT_PHRASE
+
+
+def test_fleet_start_stale_without_phase_asks_consent():
+    # 첫 phase를 쓰기 전에 죽은 스크립트(만든 지 60초 넘음)
+    s = dead((("pode1", READY),), None)
+    s = replace(s, read_at=1000.0, pode=replace(s.pode, created=939.0))
+    q = blockers(fstart("real", real=("pode1",), server=DS), s, ENV, True)[1]
+    assert q["text"] == f"{STALE_CONSENT}\n\n실물 장치를 움직입니다: Pode1"
+    young = replace(s, pode=replace(s.pode, created=940.0))
+    assert blockers(fstart("real", real=("pode1",), server=DS), young, ENV, True) == ([], ASK1)
+
+
+def test_fleet_start_stale_with_none_ready_blocked():
+    s = dead((("pode1", WAIT), ("pode2", ESTOP_FAIL)), "failed")
+    assert blockers(fstart("real", real=REAL12, server=DS), s, ENV, True) == \
+        (["준비된 Pode가 없습니다. Pode 연결이 끝난 뒤 켜세요"], None)
+
+
+def test_fleet_start_no_stale_line_while_runner_alive():
+    s = pst((("pode1", READY), ("pode2", WAIT)), phase="failed")
+    assert state_json(s)["pode"]["stale"] is False
+    q = blockers(fstart("real", real=REAL12, server=DS), s, ENV, True)[1]
+    assert q["phrase"] == CONSENT_PHRASE and STALE_CONSENT not in q["text"]
+
+
+def test_fleet_start_stopped_session_never_stale():
+    s = dead((("pode1", READY),), "stopped")
+    assert state_json(s)["pode"]["stale"] is False
+    assert blockers(fstart("real", real=("pode1",), server=DS), s, ENV, True) == ([], ASK1)
+
+
+def test_fleet_start_no_pode_block_after_stopped_session():
+    s = pst((("pode1", {"STEP": "stop", "RESULT": "ok"}),), phase="stopped")
+    a = fstart("real", real=("pode1",), server=DS)
+    assert blockers(a, s, ENV, True) == ([], ASK1)
+
+
+def test_fleet_start_ready_count_only_real_podes():
+    # 준비된 Pode가 목업으로 고른 것뿐이면 0대
+    s = pst((("pode1", READY), ("pode2", WAIT)))
+    assert blockers(fstart("real", real=("pode2",), server=DS), s, ENV, True) == \
+        (["준비된 Pode가 없습니다. Pode 연결이 끝난 뒤 켜세요"], None)
+
+
+def test_fleet_start_no_pode_rules_without_real_pode_in_session():
+    s = pst((("pode1", WAIT), ("pode2", ESTOP_FAIL)))
+    assert blockers(fstart("real", server=DS), s, ENV, True) == ([], None)
+    assert blockers(fstart("real", real=("pode3",), server=DS), s, ENV, True) == \
+        ([], "실물 장치를 움직입니다: Pode3. 계속할까요?")
+
+
+def test_fleet_start_mock_choice_clears_consent():
+    s = pst((("pode1", READY), ("pode2", WAIT)))
+    assert blockers(fstart("real", real=("pode1",), server=DS), s, ENV, True) == ([], ASK1)
+    q = blockers(fstart("real", real=REAL12, server=DS), s, ENV, True)[1]
+    assert q["phrase"] == CONSENT_PHRASE and "Pode2 READY 기다리는 중" in q["text"]
+
+
+def test_fleet_start_consent_lists_only_real_podes():
+    s = pst((("pode1", READY), ("pode2", WAIT), ("pode3", ESTOP_FAIL)))
+    q = blockers(fstart("real", real=("pode1", "pode3", "phony"), server=DS), s, ENV, True)[1]
+    assert q["text"] == (f"Pode3 비상정지 설정 확인에서 멈춤\n\n{GUIDE}\n\n"
+                         "실물 장치를 움직입니다: Pode1, Pode3, 출고 팔(Phony)")
+
+
+GUIDE = ("준비 안 된 Pode는 주행 관제가 위치를 받지 못해 바구니 확인 대기에 걸리거나, "
+         "비상정지를 따르지 않을 수 있습니다. 도킹 실패가 발생할 수 있습니다. "
+         "준비된 Pode로만 운영하려면 나머지를 주행 관제에서 목업으로 고르세요.")
+
+
+@pytest.mark.parametrize("state, line", [
+    (WAIT, "Pode2 READY 기다리는 중"),
+    (ESTOP_FAIL, "Pode2 비상정지 설정 확인에서 멈춤"),
+    ({}, "Pode2 아직 시작하지 않음"),
+    ({"STEP": "stop", "RESULT": "run"}, "Pode2 정지 중"),
+])
+def test_fleet_start_consent_when_some_not_ready(state, line):
+    s = pst((("pode1", READY), ("pode2", state)))
+    expected = {"text": f"{line}\n\n{GUIDE}\n\n실물 장치를 움직입니다: Pode1, Pode2",
+                "phrase": "준비 안 된 Pode 확인"}
+    a = fstart("real", real=REAL12, server=DS)
+    assert blockers(a, s, ENV, True) == ([], expected)
+    confirmed = Action(a.target, a.verb, a.net, True, a.server, a.devices)
+    assert blockers(confirmed, s, ENV, True) == ([], expected)
+
+
+def test_fleet_start_consent_when_stopping():
+    s = pst((("pode1", READY),), phase="stopping")
+    assert blockers(fstart("real", real=("pode1",), server=DS), s, ENV, True)[0] == \
+        ["준비된 Pode가 없습니다. Pode 연결이 끝난 뒤 켜세요"]
+
+
+@pytest.mark.parametrize("consent, ok", [
+    ("준비 안 된 Pode 확인", True), ("준비 안 된 Pode 확인 ", False), (" 준비 안 된 Pode 확인", False),
+    ("준비 안된 Pode 확인", False), ("", False),
+])
+def test_fleet_start_consent_accepted(consent, ok):
+    s = pst((("pode1", READY), ("pode2", WAIT)))
+    body = fleet_body(consent=consent)
+    body["devices"].update(pode1="real", pode2="real")
+    a, err = parse_action(body)
+    assert err is None and a.consent == consent and a.confirmed is ok
+    reasons, question = blockers(a, s, ENV, True)
+    assert reasons == []
+    assert (question is None) if ok else question["phrase"] == CONSENT_PHRASE
+
+
+def test_fleet_start_all_ready_no_consent():
+    s = pst((("pode1", READY), ("pode2", {"STEP": "camera", "RESULT": "fail"})), phase="ready")
+    assert blockers(fstart("real", real=("pode1",), server=DS), s, ENV, True) == \
+        ([], "실물 장치를 움직입니다: Pode1. 계속할까요?")
+
+
+@pytest.mark.parametrize("body", [
+    {"target": "fleet", "verb": "stop", "consent": CONSENT_PHRASE},
+    {"target": "central", "verb": "start", "net": "local", "consent": CONSENT_PHRASE},
+    {"target": "bridge", "verb": "start", "net": "local", "consent": CONSENT_PHRASE},
+    {"target": "db", "verb": "stop", "consent": CONSENT_PHRASE},
+    {"target": "pode", "verb": "stop", "consent": CONSENT_PHRASE},
+    pode_body(consent=CONSENT_PHRASE),
+    fleet_body(consent=True),
+    fleet_body(consent=None),
+    fleet_body(podes={}),
+    fleet_body(robot="pode1"),
+])
+def test_parse_consent_only_fleet_start(body):
+    assert parse_action(body) == (None, "허용되지 않은 조작입니다")
+
+
+def test_fleet_start_note_unconnected_real():
+    a = fstart("real", real=("pode2", "pode3", "phony"), server=DS)
+    s = pst((("pode2", READY),), central=Health.RUNNING)
+    note = "Pode3은 이 화면에서 연결하지 않았습니다. 따로 띄웠다면 무시하세요"
+    assert start_notes(a, s) == [note]
+    assert blockers(a, s, ENV, True)[0] == []
+    # 세션에 있는 Pode는 연결 중 · 실패여도 알림 대상이 아니다(동의가 맡음)
+    waiting = pst((("pode2", WAIT), ("pode3", {})), central=Health.RUNNING)
+    assert start_notes(a, waiting) == []
+    stopped = pst((("pode2", READY),), phase="stopped", central=Health.RUNNING)
+    assert len(start_notes(a, stopped)) == 2
+    assert start_notes(a, st(central=Health.RUNNING)) == \
+        ["Pode2는 이 화면에서 연결하지 않았습니다. 따로 띄웠다면 무시하세요", note]
+    assert start_notes(fstart(), st(central=Health.RUNNING)) == []
+
+
+def test_pode_history_rows():
+    podes = (("pode1", pin(home="/home/pinky/ifp_it1218")), ("pode2", pin(spot="P-1", bag=False)))
+    rec = pode_history_record("start", "s1", podes, True, "시작함", "ane", 0.0, server=DS)
+    assert (rec["target"], rec["verb"], rec["session"], rec["server"], rec["ok"], rec["result"]) == \
+        ("pode", "start", "s1", DS, True, "시작함")
+    assert rec["podes"]["pode1"] == {"host": "pinky@192.168.2.11", "home": "/home/pinky/ifp_it1218",
+                                     "spot": "P-2", "bag": True, "camera": True}
+    assert rec["podes"]["pode2"]["home"] == "정규판" and rec["podes"]["pode2"]["bag"] is False
+    robots = (("pode1", {**READY, "BAG_PATH": "/h/bags/s1", "BAG_SIZE": "85MB"}), ("pode2", WAIT))
+    rec = pode_history_record("stop", "s1", robots, False, "남은 프로세스", "ane", 0.0)
+    assert rec["result"] == "정지 실패" and rec["detail"] == "남은 프로세스"
+    assert rec["podes"]["pode1"] == {"step": "준비됨", "bag_path": "/h/bags/s1", "bag_size": "85MB"}
+    assert rec["podes"]["pode2"] == {"step": "READY 기다리는 중", "bag_path": "", "bag_size": ""}
+    json.loads(json.dumps(rec))
+
+
+def test_state_json_pode():
+    rec = state_json(pst((("pode1", READY),), phase="ready"))["pode"]
+    json.loads(json.dumps(rec))
+    assert rec == {"session": "s20261224-153012", "phase": "ready", "runner_alive": True, "waiting": None,
+                   "robots": {"pode1": {**READY, "ready": True}}, "stale": False}

@@ -160,7 +160,7 @@ class FleetParams:
     report_max_in_flight: int = 4
     report_retry_max_s: float = 10.0
     clean_reach_m: float = 0.18
-    clean_blocked_s: float = 2.0
+    clean_blocked_s: float = 4.0
     clean_retry_s: float = 5.0
     clean_defer_limit: int = 3
     clean_detour_margin_m: float = 0.20
@@ -178,7 +178,7 @@ class FleetParams:
     clean_yield_near_m: float = 0.30
     clean_yield_wait_s: float = 10.0
     clean_stuck_s: float = 5.0
-    clean_wait_max_s: float = 20.0
+    clean_wait_max_s: float = 10.0
     clean_wait_check_s: float = 1.0
     clean_backup_max_m: float = 0.30
     clean_tuck_rows: int = 3

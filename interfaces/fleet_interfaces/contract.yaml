@@ -4,9 +4,13 @@
 #   fake 모드 검사(scripts/check_interfaces.py --mode fake)는 건너뛰고 real 모드는 검사한다.
 # SubmitOrder.srv(0.6 파일)는 쓰지 않는다. SubmitTrip으로 대신한다.
 
-version: "1.11"   # 따옴표 필수: 없으면 YAML이 수 1.1로 읽어 1.1판과 같아짐
+version: "1.12"   # 따옴표 필수: 없으면 YAML이 수 1.1로 읽어 1.1판과 같아짐
 
 # ---- 변경 이력 (IR-02: 바꾼 구역) ----
+# 1.12 (2026-12-25): 브리지 ↔ fleet(C) · 로봇 ↔ fleet(E) — 칸 · 타입 · 이름 변경 없음, fleet_interfaces만 다시 빌드.
+#   사유 코드 표 event에 ARM_RESTARTED(팔 재시작, fleet이 이미 냄. WARN · 작업대 팔이면 담기가 [복구]를 기다림 → 브리지 관리자 알림,
+#   검토_팔복구_화면 2판 K-1). 주석만: StandBox request_id(trip_id#boot_id.attempt) · REASON_NOT_READY(다시 보내는 조건),
+#   SystemMode 머리 주석(웹 전환 때 다시 냄). 고래밥 주문 남은 개발 계획 Task 6
 # 1.11 (2026-12-22): 로봇 ↔ fleet(E) · 브리지 ↔ fleet(C) — RL 상품(box_blue) StandBox 적재(설계 6판, PR #96).
 #   StandBox.action 다시 씀: goal kind, 사유 상수(CANCELED · NOT_READY · UNKNOWN_TARGET · MODE_MISMATCH · LOCK_RELEASED ·
 #   RECOGNITION_ERROR · STAND_FAILED · PICK_FAILED · ARM_FAULT · ESTOP), result box_at(PLATE · GRIPPER · BASKET · UNKNOWN) ·
@@ -87,7 +91,7 @@ reason_codes:
   # ALERT_CODES의 코드는 fleet이 WARN 이상으로 내야 브리지에 닿는다(ReportEvent는 WARN 이상 + MODE_SWITCHED). fleet_core test_contract.py가 대조
   event: [MANUAL_SHIP_DONE, MODE_SWITCHED, MODE_SWITCH_INCOMPLETE, RECOGNITION_SHORT,
           SWAP_FAILED, FILL_FAILED, ROBOT_ISOLATED, ARM_STATE_LOST, COMM_LOST, ARM_ERROR, ROBOT_MODE_MISMATCH,
-          RECOVERY_BLOCKED]
+          RECOVERY_BLOCKED, ARM_RESTARTED]
   bridge_reply: [DB_ERROR, UNKNOWN_NODE]  # 브리지 서비스 답 reason: DB를 못 읽거나 씀(다시 부름), Hello의 node가 fleet이 아님
 
 # ---- 토픽 ----

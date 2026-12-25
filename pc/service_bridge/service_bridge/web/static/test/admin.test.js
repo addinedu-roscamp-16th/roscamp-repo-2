@@ -1,20 +1,23 @@
 // ---- admin/state.js 시험 ----
 import { test, eq, ok } from "./harness.js";
-import { resolveAdminPage, adminAlertBadge, resetLedgerRead, initialState, applyMessage, columns, robotCards, stockLine, centralBadge,
+import { resolveAdminPage, adminAlertBadge, resetLedgerRead, initialState, applyMessage, columns, robotCards, centralBadge,
   startCommand, applyCommandReply, applyCommandCheck, commandView, commandRetry, commandsToCheck,
   runModeButton, runModeBadge, runModeRequest, applyRunModeReply, alertItems,
   tripButtons, holdButtons, reinstateBlockedByHold, remainingOf, markMissingForm, manualShipForm, canSend, confirmOf,
-  closeView, closeStartSig, closeRequestKey, countPayload, keepDrafts, savedCountsFor, needsRefill, refillDraft, sentFields, settleSaved, unsavedRows, leaveWarning, stockText, recountWarning, closeAlertRowView, confirmAlertRows, RECOUNT_WARN_PRODUCTS, closeErrorText, countRowState, RECOUNT_WARN_TEXT, COUNT_GUIDE_TEXT, closeConfirmText, ledgerHidden, ledgerNote, ledgerCells, ledgerReply, ledgerVisible, confirmCountsOf, outboundAllowed,
+  closeView, closeStartSig, closeRequestKey, countPayload, keepDrafts, savedCountsFor, needsRefill, refillDraft, sentFields, settleSaved, unsavedRows, leaveWarning, recountWarning, closeAlertRowView, confirmAlertRows, RECOUNT_WARN_PRODUCTS, closeErrorText, countRowState, RECOUNT_WARN_TEXT, COUNT_GUIDE_TEXT, closeConfirmText, ledgerHidden, ledgerNote, ledgerCells, ledgerReply, ledgerVisible, confirmCountsOf, outboundAllowed,
   missingTarget, sendPayload, outboundToOpen, outboundReady, outboundForm, outboundResult, outboundKey, OUTBOUND_WAIT_MS,
   applyRole, modeButtons, systemModeRequest, applySystemModeReply, switchView, testBanner, cancelRequest, applyCancelReply,
   abortRowsVisible, abortPayload, abortResultText, abortKey, abortPlaced,
   estopPanel, sameStamp, ESTOP_KEY, startRelease, estopReleaseRequest, releaseResultText, estopPressText, runModeNote,
   estopValueChanged, startEstopPress, finishEstopPress, estopPressView, estopKind, estopNoticeText,
   isRlTrip, isolationZones, testMenuVisible, testRows, forceConfirm, forcePayload, chargeEndPayload, chargeEndConfirm, testResultText, testKey, testBusy, reinstateSendBlocked,
-  COMMAND_WAIT_MS, COMMAND_SLOW_MS, markCommandSlow, dialogSlowText, sendWithSlowMark } from "../admin/state.js";
+  COMMAND_WAIT_MS, COMMAND_SLOW_MS, markCommandSlow, dialogSlowText, sendWithSlowMark,
+  focusTarget, findFocus, FOCUS_PAGE, clearZones,
+  stockRows, inboundForm, inboundResult, inboundDisabled, outboundReasons, recordLabel, STOCK_HIDDEN_TEXT, resumable } from "../admin/state.js";
 import { alertTimeText, LEDGER_TYPE_TEXT, LEDGER_REASON_TEXT, LEDGER_TEXT, pauseReasonText, adminStatusText, CONFIRM_TEXT, OUTBOUND_REASONS, OUTBOUND_TEXT,
   SWITCH_CONFIRM_TEXT, SWITCH_CANCEL_CONFIRM_TEXT, SWITCH_CANCEL_ERROR_TEXT, SWITCH_MISSING_TEXT, SWITCH_PHASE_TEXT, SWITCHING_TEXT, SWITCH_ERROR_TEXT, TEST_BANNER_TEXT,
-  CONFIRM_CLEAR_UNKNOWN, ABORT_STATEMENT, ABORT_STAGES, ABORT_REJECT_TEXT, ABORT_ERROR_TEXT, FORCE_KEYS, TEST_ERROR_TEXT, REINSTATE_HOLD_NOTE, ESTOP_TEXT, COMMAND_TEXT } from "../common/words.js";
+  CONFIRM_CLEAR_UNKNOWN, CONFIRM_CLEAR_COMM_LOST, parseKeeps, FOCUS_TEXT, ABORT_STATEMENT, ABORT_STAGES, ABORT_REJECT_TEXT, ABORT_ERROR_TEXT, FORCE_KEYS, TEST_ERROR_TEXT, REINSTATE_HOLD_NOTE, ESTOP_TEXT, COMMAND_TEXT,
+  INBOUND_REASONS, INBOUND_TEXT } from "../common/words.js";
 import { SCENES } from "../common/demo_scenes.js";
 
 const P = [
@@ -83,7 +86,7 @@ test("admin: 오류 로봇 카드", () => {
     { robot_id: "pode2", fsm_state: "MOVING", fault: "ERROR", battery: 30, trip_id: "O-1-1" },
   ] }));
   const r = robotCards(s);
-  eq(r[0], { robotId: "pode1", text: "대기", tone: "ok", sub: "배터리 82%" });
+  eq(r[0], { robotId: "pode1", text: "대기", tone: "ok", sub: "배터리 82%", openTripId: null });
   eq(r[1].tone, "bad"); eq(r[1].sub, "O-1-1"); eq(r[1].text, "오류");
   s = applyMessage(s, { type: "robots", data: { robots: [] } });
   eq(robotCards(s), []);
@@ -91,9 +94,9 @@ test("admin: 오류 로봇 카드", () => {
 
 test("admin: 재고 한 줄", () => {
   let s = applyMessage(initialState(), snap({}));
-  eq(stockLine(s), "미니멘토스 12 · 과즙팡 5");
+  eq(stockRows(s).map(r => [r.name, r.stockText]), [["미니멘토스", "12"], ["과즙팡", "5"]]);
   s = applyMessage(s, { type: "stock", data: { items: [{ product_id: 7, stock_qty: 1 }] } });
-  eq(stockLine(s), "상품 7 1");
+  eq(stockRows(s).map(r => [r.name, r.stockText]), [["상품 7", "1"]]);
 });
 
 test("admin: 배터리는 반올림, 숫자가 아니면 —", () => {
@@ -402,7 +405,7 @@ test("admin: 결과 모름은 카드와 알림 목록 둘 다, 거절은 카드�
 
 test("demo: 장면 held 스냅샷에 알림 하나, many의 HELD에 hold_reason", () => {
   const h = applyMessage(initialState(), { type: "snapshot", data: SCENES.held.init("admin").data });
-  eq(alertItems(h).map(x => x.title), ["재고 부족 출고"]);
+  eq(alertItems(h).map(x => x.title), ["Pode pode1 · 재고 부족 출고"]);
   const m = SCENES.many.init("admin").data.trips.find(t => t.status === "HELD");
   eq(m.hold_reason, "ARM_FAULT");
 });
@@ -675,10 +678,11 @@ test("admin: 반출 줄 검사", () => {
   // GET으로 다시 읽은 가용이 있으면 그것이 상한
   eq(outboundForm(s, { tripId: null, products: [1], inputs: [{ qty: "3" }], available: { 1: 2 } }).valid, false);
   // 사유 넷
-  eq(OUTBOUND_REASONS.map(r => r.value), ["LOST", "DAMAGED", "EXPIRED", "OTHER"]);
-  eq(OUTBOUND_REASONS.map(r => r.label), ["분실", "파손", "유통기한", "기타"]);
+  eq(OUTBOUND_REASONS.map(r => r.value), ["LOST", "DAMAGED", "EXPIRED", "INPUT_ERROR", "OTHER"]);
+  eq(OUTBOUND_REASONS.map(r => r.label), ["분실", "파손", "유통기한", "입력 오류", "기타"]);
   for (const r of ["DAMAGED", "EXPIRED"]) eq(form("1", { reason: r }).valid, true, r);
-  eq(form("1", { reason: "INPUT_ERROR" }).valid, false);          // 목록 밖
+  eq(form("1", { reason: "INPUT_ERROR" }).valid, false);          // 바로잡을 기록을 고르지 않음
+  eq(form("1", { reason: "NOPE" }).valid, false);                 // 목록 밖
   // 기타는 메모가 있어야 함
   eq(outboundForm(s, { tripId: null, products: [1], inputs: [{ qty: "1", reason: "OTHER" }], note: " ", available: AV }).valid, false);
   eq(outboundForm(s, { tripId: null, products: [1], inputs: [{ qty: "1", reason: "OTHER" }], note: "바닥에 없음", available: AV }).valid, true);
@@ -771,8 +775,8 @@ test("admin: 재고 줄 가용", () => {
     { product_id: 1, name: "미니멘토스", stock_qty: 12, available_qty: 2 },
     { product_id: 2, name: "과즙팡", stock_qty: 5, available_qty: 5 },
   ] } }));
-  eq(stockLine(s), "미니멘토스 12 (가용 2) · 과즙팡 5");
-  eq(stockLine(applyMessage(s, { type: "stock", data: { items: [{ product_id: 1, name: "미니멘토스", stock_qty: 12, available_qty: 12 }] } })), "미니멘토스 12");
+  eq(stockRows(s).map(r => [r.stockText, r.availText]), [["12", "2"], ["5", "5"]]);
+  eq(stockRows(applyMessage(s, { type: "stock", data: { items: [{ product_id: 1, name: "미니멘토스", stock_qty: 12, available_qty: 12 }] } })).map(r => r.availText), ["12"]);
 });
 
 // ---- [수동 출고 완료] (C-05 설계 6장) ----
@@ -1147,13 +1151,13 @@ test("close: 새 마감이면 앞 마감 입력을 버림 (keepDrafts)", () => {
   eq(keepDrafts(d, null, 8), {});
 });
 
-test("close: 실사 중에는 재고 수를 숨김 (stockText)", () => {
+test("close: 실사 중에는 재고 수를 숨김 (stockRows)", () => {
   const stock = { type: "stock", data: { items: [{ product_id: 1, name: "미니멘토스", stock_qty: 12, available_qty: 12 }] } };
   let s = applyMessage(withClose(closeOf("COUNTING")), stock);
-  eq(stockText(s), "재고: 실사 중에는 재고 수를 숨깁니다");
-  for (const ph of ["WAIT_HOLD", "WAITING", "CONFIRMED", "CANCELLED"]) eq(stockText(applyMessage(withClose(closeOf(ph)), stock)), "재고: 미니멘토스 12");
-  eq(stockText(applyMessage(withClose(null), stock)), "재고: 미니멘토스 12");
-  eq(stockText(initialState()), "");   // 상품 없음
+  eq(stockRows(s).map(r => [r.stockText, r.availText, r.hiddenNote]), [["—", "—", STOCK_HIDDEN_TEXT]]);
+  for (const ph of ["WAIT_HOLD", "WAITING", "CONFIRMED", "CANCELLED"]) eq(stockRows(applyMessage(withClose(closeOf(ph)), stock)).map(r => [r.stockText, r.hiddenNote]), [["12", ""]], ph);
+  eq(stockRows(applyMessage(withClose(null), stock)).map(r => r.stockText), ["12"]);
+  eq(stockRows(initialState()), []);   // 상품 없음
 });
 
 test("close: 마감이 끝나면 작업 모드 낡은 오류를 비움", () => {
@@ -1674,6 +1678,45 @@ test("admin: [운행 복귀 확인] 창 글과 본문", () => {
   const clearBody = sendPayload(initialState(), { command: "confirm_clear", target: "robot", key: "pode1", kind: "confirm_clear", card: { zones: ["HALL"] } }, null, 7).body;
   eq(clearBody, { account_id: 7, robot_id: "pode1", zone_ids: ["HALL"], via: "button" });
   eq(Object.keys(clearBody).sort(), ["account_id", "robot_id", "via", "zone_ids"]);   // 서버는 confirm 칸을 받지 않음
+});
+
+// ---- 통신이 끊긴 Pode의 [운행 복귀 확인] (TT-124, 설계 5-5) ----
+const lostAlert = (message, at = "2026-12-24T10:00:00", id = 11, robot = "pode1") =>
+  ({ alert_id: id, level: "WARN", code: "COMM_LOST", message, robot_id: robot, created_at: at });
+test("parseKeeps: 끝 drives on to 있음 · 없음 · 빈 목록 · 잘못된 코드", () => {
+  eq(parseKeeps("no state for 3.0 s, keeps ['HALL', 'WORK_DOCK']"), ["HALL", "WORK_DOCK"]);
+  eq(parseKeeps("no state for 3.0 s, keeps ['HALL'], drives on to W (about 12 s)"), ["HALL"]);
+  eq(parseKeeps("no state for 3.0 s, keeps []"), []);
+  eq(parseKeeps("no state for 3.0 s, keeps ['hall']"), null);
+  eq(parseKeeps("no state for 3.0 s, keeps ['HALL'] trailing"), null);
+  eq(parseKeeps(null), null);
+});
+test("clearZones: fault에 맞는 알림만, 가장 늦은 것", () => {
+  const robots = (fault) => [{ robot_id: "pode1", kind: "POD", fault }];
+  const iso = { alert_id: 1, level: "ERROR", code: "ROBOT_ISOLATED", message: "x; holds ['J_E']", robot_id: "pode1", created_at: "2026-12-24T09:00:00" };
+  const lost = [lostAlert("no state for 3.0 s, keeps ['HALL']", "2026-12-24T09:30:00", 10),
+                lostAlert("no state for 3.0 s, keeps ['HALL', 'WORK_DOCK']", "2026-12-24T10:00:00", 11),
+                lostAlert("no state for 3.0 s, keeps ['OUT_DOCK']", "2026-12-24T10:30:00", 12, "pode2")];
+  const s = (fault) => ({ ...initialState(), robots: robots(fault), alerts: [iso, ...lost] });
+  eq(clearZones(s("COMM_LOST"), "pode1"), ["HALL", "WORK_DOCK"]);
+  eq(clearZones(s("ERROR"), "pode1"), ["J_E"]);
+  eq(clearZones({ ...s("COMM_LOST"), alerts: [iso] }, "pode1"), null);   // 격리 알림만 있으면 못 읽음
+  eq(clearZones(s("NONE"), "pode1"), null);
+});
+test("commandView: COMM_LOST Pode에 [운행 복귀 확인], 팔 · 고장 없는 Pode에는 없음", () => {
+  const robots = [{ robot_id: "pode1", kind: "POD", fault: "COMM_LOST" }, { robot_id: "pode3", kind: "POD", fault: "NONE" },
+                  { robot_id: "arm_left", kind: "ARM", fault: "COMM_LOST" }];
+  const s = { ...initialState(), robots, alerts: [lostAlert("no state for 3.0 s, keeps ['HALL', 'WORK_DOCK']")] };
+  const v = commandView(s, "pode1", "robot", "COMM_LOST");
+  eq([v.buttons[0].kind, v.buttons[0].disabled, v.note], ["confirm_clear", false, null]);
+  eq(commandView({ ...s, alerts: [] }, "pode1", "robot", "COMM_LOST").note, CONFIRM_CLEAR_UNKNOWN);
+  ok(!commandView(s, "pode3", "robot", "IDLE").buttons.some(b => b.kind === "confirm_clear"));
+  ok(!commandView(s, "arm_left", "robot", "").buttons.some(b => b.kind === "confirm_clear"));
+});
+test("confirmOf: 통신이 끊긴 Pode면 덧줄", () => {
+  const lines = (fault) => confirmOf("confirm_clear", { pode: "pode1", zones: ["HALL"], fault }).lines;
+  eq(lines("COMM_LOST")[1], CONFIRM_CLEAR_COMM_LOST);
+  eq(lines("ERROR").length, 1);
 });
 
 test("admin: 팔 카드는 운반 건이 없으면 보조 줄이 비고, Pode는 배터리", () => {
@@ -2461,6 +2504,284 @@ test("admin: 운반 건 줄 label — 모두 RL 상품인 운반 건만 RL 적�
   eq(columns(applyMessage(initialState(), snap({ orders: [{ order_id: "O-2", status: "RECEIVED", created_at: "2" }] }))).received[0].label, "");
 });
 
+// ---- TT-124: 옮겨 갈 대상 · 알림 버튼 · 로봇 카드 운반 건 ----
+test("focusTarget: 종류별 메뉴, 모르는 종류는 null", () => {
+  eq(FOCUS_PAGE, { robot: "robots", trip: "orders", product: "stock" });
+  eq(focusTarget("robot", "pode1"), { page: "robots", kind: "robot", id: "pode1" });
+  eq(focusTarget("trip", "T-1-1").page, "orders");
+  eq(focusTarget("product", 3).page, "stock");
+  eq(focusTarget("x", "a"), null);
+  eq(focusTarget("toString", "a"), null);
+});
+test("findFocus: 있으면 문자열 키, 빈 값 · 없는 값은 못 찾음", () => {
+  const s = { ...initialState(), robots: [{ robot_id: "pode1" }], trips: { "T-1-1": { trip_id: "T-1-1" } }, products: [{ product_id: 3 }] };
+  eq(findFocus(s, focusTarget("robot", "pode1")), { found: true, key: "pode1" });
+  eq(findFocus(s, focusTarget("trip", "T-1-1")), { found: true, key: "T-1-1" });
+  eq(findFocus(s, focusTarget("product", 3)), { found: true, key: "3" });
+  eq(findFocus(s, focusTarget("robot", "pode9")), { found: false });
+  eq(findFocus(s, focusTarget("robot", "")), { found: false });
+  eq(findFocus(s, focusTarget("trip", "toString")), { found: false });
+  eq(findFocus(s, null), { found: false });
+});
+const fa = { alert_id: 1, level: "ERROR", code: "COMM_LOST", robot_id: "pode1", trip_id: "T-1-1", product_id: 2, message: "pode1 통신 끊김", created_at: "2026-12-23T10:00:00" };
+test("alertItems: targets 순서, 상품은 withProduct일 때만, 제목 앞 대상 이름", () => {
+  const s = { ...initialState(), alerts: [fa] };
+  const it = alertItems(s)[0];
+  eq(it.targets, [{ kind: "robot", id: "pode1", label: FOCUS_TEXT.toRobot }, { kind: "trip", id: "T-1-1", label: FOCUS_TEXT.toOrder }]);
+  ok(it.title.startsWith("Pode pode1 · "));            // 본문에 이름이 있어도 제목에 붙임
+  const p = alertItems(s, undefined, undefined, { withProduct: true })[0].targets;
+  eq(p.map(t => t.kind), ["robot", "trip", "product"]);
+  eq(p[2], { kind: "product", id: 2, label: FOCUS_TEXT.toStock });
+  eq(alertItems({ ...s, alerts: [{ ...fa, robot_id: null, trip_id: "", product_id: null }] })[0].targets, []);
+});
+test("alertItems: 제목 앞 이름은 로봇 → 운반 건 → 상품, 팔은 '팔'", () => {
+  const title = (patch, extra = {}) => alertItems({ ...initialState(), ...extra, alerts: [{ ...fa, code: "LATE_REPORT", ...patch }] })[0].title;
+  eq(title({ robot_id: "arm_left" }), "팔 arm_left · 늦은 보고");
+  eq(title({ robot_id: "r7" }, { robots: [{ robot_id: "r7", kind: "ARM" }] }), "팔 r7 · 늦은 보고");
+  eq(title({ robot_id: null }), "T-1-1 · 늦은 보고");
+  eq(title({ robot_id: null, trip_id: null }, { products: P }), "과즙팡 · 늦은 보고");
+  eq(title({ robot_id: null, trip_id: null, product_id: null }), "늦은 보고");
+});
+test("alertItems: 로봇 이름과 겹치는 코드 말 앞머리는 뗌", () => {
+  const item = (patch) => alertItems({ ...initialState(), alerts: [{ ...fa, ...patch }] })[0];
+  eq(item({}).title, "Pode pode1 · 통신 끊김");
+  eq(item({ code: "ROBOT_ISOLATED" }).title, "Pode pode1 · 격리");
+  eq(item({ code: "ARM_ERROR", robot_id: "arm_left" }).title, "팔 arm_left · 고장");
+  eq(item({ code: "ARM_ERROR" }).title, "Pode pode1 · 팔 고장");              // 앞머리가 다르면 그대로
+  eq(item({ code: "COMM_LOST", robot_id: null }).title, "T-1-1 · Pode 통신 끊김"); // 로봇 이름이 없으면 그대로
+});
+test("robotCards: 열린 운반 건만 이어 붙임, 여럿이면 최근, 보고 번호만 있으면 버튼 없음", () => {
+  const robot = { robot_id: "pode1", kind: "POD", fsm_state: "IDLE", battery: 80, trip_id: "" };
+  const trip = (id, status) => ({ trip_id: id, order_id: "O" + id, robot_id: "pode1", status, items: [] });
+  const s = { ...initialState(), robots: [robot],
+    trips: { "T-1-1": trip("T-1-1", "SHIPPED"), "T-2-1": trip("T-2-1", "FILLING"), "T-3-1": trip("T-3-1", "ASSIGNED") },
+    orders: { "OT-2-1": { created_at: "2026-12-23T10:00:00" }, "OT-3-1": { created_at: "2026-12-23T11:00:00" } } };
+  const c = robotCards(s)[0];
+  eq(c.openTripId, "T-3-1");
+  eq(c.sub, `${adminStatusText("ASSIGNED")} · T-3-1`);
+  // 주문 시각이 늦은 것이 번호보다 먼저, 시각이 같거나 없으면 번호 큰 것
+  const at = (a, b) => robotCards({ ...s, orders: { "OT-2-1": { created_at: a }, "OT-3-1": { created_at: b } } })[0].openTripId;
+  eq(at("2026-12-23T12:00:00", "2026-12-23T11:00:00"), "T-2-1");
+  eq(at("2026-12-23T12:00:00", "2026-12-23T12:00:00"), "T-3-1");
+  eq(robotCards({ ...s, orders: {} })[0].openTripId, "T-3-1");
+  // 한쪽만 시각이 없으면(order_changed로 온 새 주문) 번호로 비교
+  eq(at("2026-12-23T12:00:00", undefined), "T-3-1");
+  eq(at(undefined, "2026-12-23T12:00:00"), "T-3-1");
+  const reportedOnly = robotCards({ ...initialState(), robots: [{ ...robot, trip_id: "T-9-1" }] })[0];
+  eq([reportedOnly.openTripId, reportedOnly.sub], [null, "T-9-1"]);
+  eq(robotCards({ ...initialState(), robots: [robot], trips: { "T-1-1": trip("T-1-1", "PARTIAL") } })[0].openTripId, null);
+});
+
+// ---- 옮겨 가기 · 강조 (TT-124) ----
+import { flashFocus, keepFlash, showMiss } from "../admin/focus.js";
+import { syncAlerts } from "../admin/render_list.js";
+
+const focusRoot = (...keys) => {
+  const root = document.createElement("div");
+  for (const key of keys) {
+    const card = document.createElement("div");
+    card.dataset.focusKey = key;
+    root.append(card);
+  }
+  document.body.append(root);
+  return root;
+};
+
+test("flashFocus: 찾으면 강조 · 포커스, 못 찾으면 false", () => {
+  const root = focusRoot("pode1");
+  const card = root.firstChild;
+  eq(flashFocus(root, "pode1", { now: 0 }), true);
+  ok(card.classList.contains("focus-flash"));
+  ok(document.activeElement === card);
+  eq(card.tabIndex, -1);
+  eq(flashFocus(root, "x", { now: 0 }), false);
+  root.remove();
+});
+test("keepFlash: className을 통째로 다시 써도 끝 시각까지 다시 붙음", () => {
+  const root = focusRoot("pode1");
+  const card = root.firstChild;
+  flashFocus(root, "pode1", { now: 0 });
+  card.className = "robot ok";
+  keepFlash(1000);
+  ok(card.classList.contains("focus-flash"));
+  keepFlash(3001);
+  ok(!card.classList.contains("focus-flash"));
+  root.remove();
+});
+test("keepFlash: 같은 키의 새 요소로 옮겨 붙음", () => {
+  const root = focusRoot("T-1-1");
+  flashFocus(root, "T-1-1", { now: 0 });
+  const old = root.firstChild;
+  old.remove();
+  const col = document.createElement("div"), card = document.createElement("div");
+  card.dataset.focusKey = "T-1-1";
+  col.append(card);
+  root.append(col);
+  keepFlash(1000);
+  ok(card.classList.contains("focus-flash"));
+  keepFlash(3000);
+  ok(!card.classList.contains("focus-flash"));
+  root.remove();
+});
+test("showMiss: 글을 띄우고 5초 뒤 비움", () => {
+  const el = document.createElement("p");
+  let later = null, delay = null;
+  showMiss(el, FOCUS_TEXT.notFound, { setTimer: (fn, ms) => { later = fn; delay = ms; } });
+  eq([el.textContent, delay], [FOCUS_TEXT.notFound, 5000]);
+  later();
+  eq(el.textContent, "");
+});
+test("현황 알림을 키로 그리면 갱신 뒤에도 같은 버튼 요소", () => {
+  const parent = document.createElement("div"), went = [];
+  const item = (alertId) => ({ alertId, title: "제목", text: "글", raw: "원문", at: "09:00", tone: "warn",
+    targets: [{ kind: "robot", id: "pode1", label: FOCUS_TEXT.toRobot }] });
+  const draw = items => syncAlerts(parent, items, "열린 알림 없음", (kind, id) => went.push([kind, id]));
+  draw([item(1), item(2)]);
+  const button = parent.firstElementChild.querySelector("button");
+  draw([item(1), item(2)]);
+  ok(parent.firstElementChild.querySelector("button") === button);
+  button.click();
+  eq(went, [["robot", "pode1"]]);
+  draw([]);
+  eq([parent.childElementCount, parent.textContent], [1, "열린 알림 없음"]);
+  draw([item(3)]);
+  eq(parent.childElementCount, 1);
+  ok(parent.firstElementChild.querySelector("button"));
+});
+
+// ---- TT-126 재고 표 · 입고 창 · 반출 입력 오류 ----
+test("stockRows: 평시 수와 버튼, 마감 중에는 버튼 끔, 키는 문자열", () => {
+  const s = ost(ptrip(null));
+  eq(stockRows(s)[0], { key: "1", productId: 1, name: "멘토스", stockText: "5", availText: "3", hiddenNote: "", canInbound: true, canOutbound: true });
+  for (const ph of ["WAIT_HOLD", "WAITING", "COUNTING"]) {
+    const r = stockRows(applyMessage(withClose(closeOf(ph)), { type: "stock", data: { items: PO } }))[0];
+    eq([r.canInbound, r.canOutbound], [false, false], ph);
+  }
+});
+
+test("inboundForm: 수량 · 사유 · 메모 · 보내는 중", () => {
+  const base = { productId: 1, qty: "5", reason: "REGULAR", note: "" };
+  const form = (patch) => inboundForm({ ...base, ...patch });
+  eq(form({}), { ok: true, error: "", body: { product_id: 1, qty: 5, reason: "REGULAR", note: "" } });
+  for (const qty of ["", "0", "-1", "1.5", "abc", undefined]) {
+    eq([form({ qty }).ok, form({ qty }).body], [false, null], String(qty));
+    eq(form({ qty }).error, INBOUND_TEXT.qtyNeeded, String(qty));
+  }
+  eq(form({ reason: "OTHER", note: "  " }), { ok: false, error: INBOUND_TEXT.noteNeeded, body: null });
+  eq(form({ reason: "OTHER", note: " 반품 " }).body, { product_id: 1, qty: 5, reason: "OTHER", note: "반품" });
+  eq(form({ reason: "INPUT_ERROR" }).ok, false);
+  eq([form({ sending: true }).ok, form({ sending: true }).body], [false, null]);
+  eq(INBOUND_REASONS, [{ value: "REGULAR", label: "정기 입고" }, { value: "ADDITIONAL", label: "추가 입고" }, { value: "OTHER", label: "기타" }]);
+});
+
+test("입고 키: 같은 본문은 같은 키, 수량을 바꾸면 새 키", () => {
+  const body = (qty) => ({ account_id: 1, ...inboundForm({ productId: 1, qty, reason: "REGULAR" }).body });
+  const a = outboundKey(null, body("5"), () => "K-1");
+  eq(outboundKey(a, body("5"), () => "K-2").key, "K-1");
+  eq(outboundKey(a, body("6"), () => "K-2").key, "K-2");
+});
+
+test("inboundResult: 성공 · 다시 보냄 · 거절 글에 내부 코드 없음", () => {
+  eq(inboundResult(200, { ledger_id: 3, stock_qty: 25, available_qty: 20 }), { done: true, retry: false, text: "입고했습니다. 재고 25개" });
+  for (const st of [0, 500, 503]) {
+    const r = inboundResult(st, st === 503 ? { code: "BUSY" } : null);
+    eq([r.done, r.retry], [false, true], String(st));
+  }
+  for (const [st, code] of [[409, "CLOSING"], [409, "IDEMPOTENCY_CONFLICT"], [403, "NOT_ADMIN"], [503, "BUSY"], [404, "UNKNOWN_ACCOUNT"],
+    [422, "UNKNOWN_PRODUCT"], [400, "BAD_REQUEST"], [418, "SOMETHING_NEW"]]) {
+    const r = inboundResult(st, { code });
+    ok(r.text.length > 0 && !/[A-Z]{2,}/.test(r.text), code + ": " + r.text);
+  }
+  ok(inboundResult(409, { code: "CLOSING" }).text.includes("마감"));
+  ok(inboundResult(403, { code: "NOT_ADMIN" }).text.includes("관리자"));
+});
+
+test("입고 창 잠금: 결과를 모르면 칸 고정, 성공 · 거절이면 풀림", () => {
+  const after = (st, body) => inboundDisabled({ sending: false, locked: inboundResult(st, body).retry });
+  for (const st of [0, 500, 503]) eq(after(st, null), { fields: true, close: false, confirmClose: true }, String(st));
+  eq(after(200, { stock_qty: 25 }), { fields: false, close: false, confirmClose: false });
+  for (const [st, code] of [[409, "CLOSING"], [422, "UNKNOWN_PRODUCT"], [400, "BAD_REQUEST"]]) {
+    eq(after(st, { code }), { fields: false, close: false, confirmClose: false }, code);
+  }
+  eq(inboundDisabled({ sending: true, locked: false }), { fields: true, close: true, confirmClose: false });
+  eq(inboundDisabled({ sending: true, locked: true }), { fields: true, close: true, confirmClose: false });
+});
+
+test("outboundReasons: 운반 건 창에는 입력 오류 없음", () => {
+  ok(!outboundReasons("T-1-1").some(r => r.value === "INPUT_ERROR"));
+  ok(outboundReasons(null).some(r => r.value === "INPUT_ERROR"));
+});
+
+const REC = { ledger_id: 41, created_at: new Date(2026, 11, 23, 14, 5).toISOString(), change_qty: 2, reason: "REGULAR", note: null };
+const fixForm = (correctable, inp = {}, extra = {}) => outboundForm(ost(ptrip(null)), {
+  tripId: null, products: [1], inputs: [{ reason: "INPUT_ERROR", qty: "", ...inp }], available: { 1: 3 }, correctable, ...extra });
+
+test("outboundForm 입력 오류: 목록을 읽기 전 · 빈 목록이면 보낼 수 없음", () => {
+  let f = fixForm({});
+  eq([f.needRecords, f.valid, f.rows[0].fix, f.rows[0].ok], [[1], false, true, false]);
+  eq([f.rows[0].skip, f.rows[0].recordsNote], [false, OUTBOUND_TEXT.recordsReading]);
+  f = fixForm({ 1: null });
+  eq([f.needRecords, f.valid, f.rows[0].recordsNote], [[], false, OUTBOUND_TEXT.recordsReading]);
+  f = fixForm({ 1: null }, {}, { recordsFailed: true });
+  eq([f.valid, f.reread, f.status], [false, true, OUTBOUND_TEXT.recordsFail]);
+  f = fixForm({ 1: [] });
+  eq([f.valid, f.rows[0].recordsNote, f.rows[0].value], [false, "바로잡을 입고 기록이 없습니다", null]);
+});
+
+test("outboundForm 입력 오류: 기록을 고르면 수량이 고정되고 본문에 번호가 들어감", () => {
+  let f = fixForm({ 1: [REC] }, { qty: "9" });   // 고르기 전에는 적힌 수를 쓰지 않음
+  eq([f.valid, f.rows[0].value], [false, null]);
+  f = fixForm({ 1: [REC] }, { correctsLedgerId: 41, qty: "9" });
+  eq([f.rows[0].value, f.rows[0].ok, f.valid], [2, true, true]);
+  eq(f.items, [{ index: 0, product_id: 1, qty: 2, reason: "INPUT_ERROR", corrects_ledger_id: 41 }]);
+  // 일반 사유 줄의 items는 지금 모양 그대로
+  const plain = outboundForm(ost(ptrip(null)), { tripId: null, products: [1], inputs: [{ qty: "1" }], available: { 1: 3 } });
+  eq(plain.items, [{ index: 0, product_id: 1, qty: 1, reason: "LOST" }]);
+  ok(!("corrects_ledger_id" in plain.items[0]));
+});
+
+test("outboundForm 입력 오류: 가용이 모자라면 막고 안내, 잠긴 줄은 처음 값 그대로", () => {
+  const big = { ...REC, change_qty: 4 };
+  let f = fixForm({ 1: [big] }, { correctsLedgerId: 41 });
+  eq([f.valid, f.overHeld], [false, true]);
+  // 첫 정정이 커밋돼 목록에서 빠지고 가용이 줄어도, 잠긴 줄은 처음 본문으로 다시 보냄
+  f = fixForm({ 1: [] }, { correctsLedgerId: 41, qty: "4" }, { locked: [true], available: { 1: 0 } });
+  eq([f.valid, f.needRecords, f.overHeld], [true, [], false]);
+  eq(f.items, [{ index: 0, product_id: 1, qty: 4, reason: "INPUT_ERROR", corrects_ledger_id: 41 }]);
+});
+
+test("outboundForm 입력 오류: 운반 건 창에서는 무효", () => {
+  const f = outboundForm(ost({ ...ptrip(null), status: "CANCELLED" }), { tripId: "T-9", sentMissing: { 1: 1 },
+    inputs: [{ reason: "INPUT_ERROR", qty: "2", correctsLedgerId: 41 }], available: { 1: 3 }, correctable: { 1: [REC] } });
+  eq([f.rows[0].fix, f.rows[0].ok, f.valid, f.needRecords], [false, false, false, []]);
+});
+
+test("recordLabel: 때 · 사유 · 수, 모르는 사유는 코드를 보이지 않음", () => {
+  eq(recordLabel(REC), "12-23 14:05 · 정기 입고 · 2개");
+  const t = recordLabel({ ...REC, reason: "INPUT_ERROR" });
+  eq(t, `12-23 14:05 · ${INBOUND_TEXT.otherRecord} · 2개`);
+});
+
+test("반출 거절 글: 바로잡을 수 없음 · 입력 오류의 가용 부족", () => {
+  for (const why of ["MISSING", "NOT_INBOUND", "OTHER_PRODUCT", "QTY_MISMATCH", "BEFORE_CLOSE", "ALREADY_CORRECTED"]) {
+    const r = outboundResult(409, { code: "NOT_CORRECTABLE", detail: { why } }, "INPUT_ERROR");
+    eq([r.done, r.retry], [false, false], why);
+    ok(r.text.includes("바로잡") && !/[A-Z]{2,}/.test(r.text), why + ": " + r.text);
+  }
+  const over = { code: "OVER_AVAILABLE", detail: { available_qty: 1 } };
+  eq(outboundResult(422, over, "INPUT_ERROR").text,
+    "주문에 잡힌 수량이 있어 지금은 되돌릴 수 없습니다. 주문이 끝난 뒤 다시 하거나 마감 실사로 맞춰 주세요");
+  eq(outboundResult(422, over, "INPUT_ERROR").availableQty, 1);
+  ok(outboundResult(422, over, "LOST").text.includes("가용 1"));
+});
+
+test("알림 [재고로]의 키가 재고 표 줄 키와 같은 문자열", () => {
+  const s = { ...ost(ptrip(null)), alerts: [{ ...fa, product_id: 2 }] };
+  const t = alertItems(s, undefined, undefined, { withProduct: true })[0].targets.find(x => x.kind === "product");
+  const found = findFocus(s, focusTarget(t.kind, t.id));
+  eq(found, { found: true, key: stockRows(s)[1].key });
+});
+
 // ---- RL 운반 건(출고 팔이 싣는 건, RL 계획 2) ----
 const RLP = [
   { product_id: 1, name: "멘토스", stock_qty: 12, available_qty: 12, handling: "PICK" },
@@ -2522,4 +2843,22 @@ test("admin: RL 운반 건 확인 창 글", () => {
   const gp = rlCard(rlState(rlTripOf("FILLING_PAUSE", 1, { robot_id: "pode1" })));
   eq(confirmOf("resume_fill", gp), { lines: ["남은 상품을 다시 담습니다."], check: null });
   eq(confirmOf("mark_missing", gp).check, null);
+});
+
+// ---- [복구](TT-124 설계 5-6 K-2): 팔 앱이 다시 켜져 담기가 [복구]를 기다릴 때만 ----
+test("admin: [복구]는 [복구] 기다림 알림 + 작업대 담는 중일 때 그 팔 카드에만", () => {
+  const wait = { alert_id: 7, code: "ARM_RESTARTED", level: "WARN", robot_id: "arm_left", created_at: "2026-12-24T10:49:46Z", message: "x" };
+  const base = { ...initialState(), alerts: [wait], trips: { "T-1": trip("T-1", "O-1", "FILLING", "pode3") } };
+  const v = commandView(base, "arm_left", "robot", "IDLE");
+  eq([v.show, v.command, v.label], [true, "resume_arm", "복구"]);
+  eq(resumable(base, "arm_right"), false);                                              // 알림이 가리키는 팔만
+  eq(commandView(base, "arm_left", "robot", "ERROR").command, "fault_resolved");          // 팔 고장이면 [장애 처리 완료]가 먼저
+  eq(resumable({ ...base, alerts: [] }, "arm_left"), false);                              // 일시 정지만(알림 없음)은 버튼 없음
+  eq(resumable({ ...base, alerts: [{ ...wait, level: "ERROR" }] }, "arm_left"), false);   // 쥔 채 재시작(보류)은 대상 아님
+  eq(resumable({ ...base, trips: { "T-1": trip("T-1", "O-1", "HELD", "pode3") } }, "arm_left"), false);   // 담기가 끝남
+  eq(resumable({ ...base, trips: { "T-R": trip("T-R", "O-R", "FILLING", "arm_ship") } }, "arm_left"), false);   // 출고 팔(RL) 건은 작업대 담기가 아님
+  const stopped = commandView({ ...base, estop: { active: true } }, "arm_left", "robot", "IDLE").buttons[0];
+  eq([stopped.command, stopped.disabled], ["resume_arm", true]);                          // 비상정지 중에는 꺼짐
+  const c = confirmOf("resume_arm", null);
+  ok(c.lines[0].includes("남은 상품만") && c.check.includes("HOME"));
 });

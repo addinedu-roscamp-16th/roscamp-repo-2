@@ -18,6 +18,7 @@
 !docker/fleet
 !pode/pode_dock
 !pode/pode_vision
+!pode/podeamr
 !config/robots.yaml
 # 허용한 폴더 안에서도 다시 막음
 **/__pycache__

@@ -23,7 +23,9 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # 스크립트로 띄워도 ops_* 를 찾게
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "run"))   # fleet_launcher_core
 
+from fleet_launcher_core import PODES  # noqa: E402
 from ops_core import (  # noqa: E402
     OPS_HOST,
     OPS_PORT,
@@ -31,6 +33,7 @@ from ops_core import (  # noqa: E402
     blockers,
     history_record,
     parse_action,
+    pode_history_record,
     request_refusal,
     start_notes,
     state_json,
@@ -40,7 +43,7 @@ from ops_sys import OpsProbe  # noqa: E402
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 HISTORY_REL = ".local/state/iponic/ops_history.jsonl"   # 홈 기준
 HISTORY_SHOWN = 20
-LOG_TARGETS = ("db", "bridge", "fleet", "central")
+LOG_TARGETS = ("db", "bridge", "fleet", "central", "pode")
 BUSY = "처리 중입니다"
 PORT_BUSY = f"포트 {OPS_PORT}을 다른 프로그램이 쓰고 있습니다"
 SERVER_DOWN = "디스커버리 서버 PC({addr})가 응답하지 않습니다"
@@ -82,6 +85,38 @@ def _append_history(path: Path, row: dict) -> None:
         f.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
+def _pode_before_stop(probe: OpsProbe) -> tuple[Path | None, str | None, list[dict]]:
+    """정지 전의 (세션 폴더, 세션 이름, Pode별 상태). 정지에 성공하면 current가 없어져 뒤에는 알 수 없다."""
+    try:
+        folder = probe.current_folder()
+        if folder is None:
+            return None, None, []
+        return folder, probe.read_pode().session, probe.pode_rows(folder)
+    except Exception as e:   # noqa: BLE001 — 이력 때문에 정지를 못 하면 안 됨
+        print(f"Pode 상태를 읽지 못했습니다({e})", file=sys.stderr)
+        return None, None, []
+
+
+def _pode_history(probe: OpsProbe, a: Action, before: tuple[Path | None, str | None, list[dict]],
+                  ok: bool, detail: str, user: str, now: float) -> dict:
+    """Pode 조작의 이력 한 줄(설계 5-5).
+
+    정지 줄은 정지 전의 단계(준비됨 · 어디서 멈춤)에 정지 뒤의 bag 경로 · 크기를 담는다.
+    """
+    if a.verb == "stop":
+        folder, session, pre = before
+        stage = {r["pode"]: {k: r.get(k, "") for k in ("STEP", "RESULT", "MSG")} for r in pre}
+        post = probe.pode_rows(folder) if folder else []
+        rows = [(r["pode"], {**r, **stage.get(r["pode"], {})}) for r in post]
+    else:
+        session = None if a.verb == "check" else probe.read_pode().session
+        rows = a.podes or ()
+    row = pode_history_record(a.verb, session, rows, ok, detail, user, now, server=a.server)
+    if a.robot:
+        row["robot"] = a.robot
+    return row
+
+
 def create_app(probe: OpsProbe, history: Path, env: Mapping[str, str],
                user: str | None = None, clock: Callable[[], float] = time.time) -> FastAPI:
     user = user or getpass.getuser()
@@ -96,7 +131,11 @@ def create_app(probe: OpsProbe, history: Path, env: Mapping[str, str],
         why = request_refusal(request.method, request.headers.get("host"), request.headers.get("origin"))
         if why:
             return JSONResponse({"error": why}, status_code=403)
-        return await call_next(request)
+        response = await call_next(request)
+        # 갱신 뒤 브라우저가 옛 화면 파일을 섞어 쓰지 않게, 쓸 때마다 서버에 다시 묻게 한다
+        if request.url.path == "/" or request.url.path.startswith("/static/"):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
 
     @app.get("/")
     def index():
@@ -108,8 +147,14 @@ def create_app(probe: OpsProbe, history: Path, env: Mapping[str, str],
     app.mount("/static", StaticFiles(directory=STATIC_DIR, check_dir=False), name="static")
 
     @app.get("/api/state")
-    def get_state():
+    def get_state(host: str = ""):
         body = state_json(probe.read_state(env))
+        saved = probe.pode_saved()
+        # 영상 받을 PC의 처음 값: 저장한 첫 로봇 주소, 없으면 화면에 넣은 주소(host)로 가는 경로의 내 주소
+        robot = next((v["host"] for v in saved["podes"].values() if v["host"]), host).rsplit("@", 1)[-1]
+        body["pode_saved"] = saved
+        body["camera_ports"] = probe.camera_ports()
+        body["pc_ip_default"] = probe.default_pc_ip(robot) if robot else None
         rows = _read_history(history)
         body["busy"] = dict(busy) or None
         body["last"] = rows[-1] if rows else None
@@ -122,15 +167,27 @@ def create_app(probe: OpsProbe, history: Path, env: Mapping[str, str],
             return JSONResponse({"error": "모르는 대상입니다"}, status_code=404)
         return {"text": probe.logs(target)}
 
+    @app.get("/api/video")
+    def get_video():
+        running = probe.read_state(env).fleet.running
+        mocks = running.mocks() if running else {}
+        return probe.video_seen([p for p in PODES if mocks.get(p) is False])
+
     def worker(a: Action) -> None:
         try:
+            before = _pode_before_stop(probe) if a.target == "pode" and a.verb == "stop" else (None, None, [])
             try:
                 ok, detail = probe.run_action(a, env)
             except Exception as e:   # noqa: BLE001 — 실패도 이력에 남기고 잠금을 푼다
                 ok, detail = False, f"실행 중 오류({e})"
             try:
-                _append_history(history, history_record(a, ok, _mask(detail, secrets), user, clock()))
-            except OSError as e:
+                detail = _mask(detail, secrets)
+                if a.target == "pode":
+                    row = _pode_history(probe, a, before, ok, detail, user, clock())
+                else:
+                    row = history_record(a, ok, detail, user, clock())
+                _append_history(history, row)
+            except Exception as e:   # noqa: BLE001 — 이력을 못 써도 잠금은 풂
                 print(f"이력을 쓰지 못했습니다({e})", file=sys.stderr)
         finally:
             busy.clear()
@@ -146,7 +203,8 @@ def create_app(probe: OpsProbe, history: Path, env: Mapping[str, str],
             # 화면이 본 오래된 상태가 아니라, 잠금을 잡은 뒤 새로 읽은 상태로 판단
             s = probe.read_state(env)
             reasons, question = blockers(a, s, env, probe.secrets_present())
-            if not reasons and a.net == "real" and not probe.server_ok(a.server):
+            real = a.net == "real" or (a.target == "pode" and a.verb in ("start", "check"))
+            if not reasons and real and not probe.server_ok(a.server):
                 reasons = [SERVER_DOWN.format(addr=a.server)]
             if not reasons and a.target in ("fleet", "central") and a.verb == "start":
                 reasons = probe.network_blockers(a, env)
@@ -158,7 +216,9 @@ def create_app(probe: OpsProbe, history: Path, env: Mapping[str, str],
             if reasons:
                 return 200, {"blocked": reasons}
             if question:
-                return 200, {"confirm": question, "notes": notes}
+                # dict면 주행 관제 켜기의 문구 동의(경고창 + 입력), 글이면 예 · 아니오 확인
+                key = "consent" if isinstance(question, dict) else "confirm"
+                return 200, {key: question, "notes": notes}
             threading.Thread(target=worker, args=(a,), daemon=True).start()
             started = True
             return 202, {"accepted": True, "notes": notes}

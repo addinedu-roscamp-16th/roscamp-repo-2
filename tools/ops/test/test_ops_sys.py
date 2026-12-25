@@ -3,7 +3,10 @@
 계획: docs/superpowers/plans/2026-12-22-ops-screen.md Task 5
 """
 import json
+import os
 import subprocess
+import time
+from dataclasses import replace
 from pathlib import Path
 
 import ops_sys
@@ -13,12 +16,16 @@ from fleet_launcher_sys import NET_ERROR
 from ops_core import (
     CENTRAL_CONTAINER,
     FLEET_CONTAINER,
+    NO_SESSION,
     REAL_WARNING,
     Action,
     BridgeState,
     DbState,
     Health,
+    PodeInput,
+    PodeState,
     blockers,
+    session_name,
 )
 from ops_sys import OpsProbe, is_bridge_argv
 
@@ -887,3 +894,377 @@ def test_logs_central(tmp_path):
     p, run, _ = make(tmp_path, {("bash", "-c"): (0, "central 시작\n", "")})
     assert p.logs("central") == "central 시작\n"
     assert run.calls[-1][0] == ["bash", "-c", "docker logs --tail 200 iponic-fleet-central-1 2>&1"]
+
+
+# ---- Pode 연결 준비(설계 2026-12-24 4-3 · 4-4 · 5-4) ----
+
+PODE_SERVER = "192.168.2.252:11811"
+ROOT = Path(__file__).resolve().parents[3]
+NOW = 1_800_000_000.0
+
+
+def pode_repo(tmp_path):
+    repo = tmp_path / "repo"
+    (repo / "config").mkdir(parents=True)
+    (repo / "config/robots.yaml").write_text((ROOT / "config/robots.yaml").read_text())
+    return repo
+
+
+def make_pode(tmp_path, **kw):
+    p, run, ex = make(tmp_path, repo=pode_repo(tmp_path), **kw)
+    p.clock = lambda: NOW
+    return p, run, ex
+
+
+def inp(host="pinky@192.168.2.11", home="", spot="P-2", bag=True, camera=True):
+    return PodeInput(host, home, spot, bag, camera)
+
+
+def pode_action(verb="start", memo="it", pc_ip="192.168.2.20", podes=None, **kw):
+    podes = podes or (("pode1", inp(home="/home/pinky/ifp_it1218")),
+                      ("pode2", inp("pinky@192.168.2.12", spot="P-1", bag=False, camera=False)))
+    return Action("pode", verb, confirmed=True, server=PODE_SERVER, podes=podes, pc_ip=pc_ip,
+                  memo=memo, **kw)
+
+
+def base_dir(p):
+    return p.home / ".local/state/iponic/pode_connect"
+
+
+def env_file(folder):
+    return dict(x.split("=", 1) for x in (folder / "session.env").read_text().splitlines())
+
+
+def test_write_session_env(tmp_path):
+    p, _, _ = make_pode(tmp_path)
+    folder = p.write_session(pode_action(), NOW)
+    name = session_name(NOW, "it")
+    assert folder == base_dir(p) / name
+    assert env_file(folder) == {
+        "SESSION": name, "SERVER": PODE_SERVER, "PC_IP": "192.168.2.20", "PODES": "pode1,pode2",
+        "PODE1_HOST": "pinky@192.168.2.11", "PODE1_HOME": "/home/pinky/ifp_it1218",
+        "PODE1_X": "0.38", "PODE1_Y": "0.10", "PODE1_YAW": "1.5708",
+        "PODE1_BAG": "1", "PODE1_CAMERA": "1", "PODE1_PORT": "4000",
+        "PODE2_HOST": "pinky@192.168.2.12", "PODE2_HOME": "",
+        "PODE2_X": "0.12", "PODE2_Y": "0.10", "PODE2_YAW": "1.5708",
+        "PODE2_BAG": "0", "PODE2_CAMERA": "0", "PODE2_PORT": "4001"}
+    assert (base_dir(p) / "current").resolve() == folder
+    saved = p.pode_saved()
+    assert saved["pc_ip"] == "192.168.2.20"
+    assert saved["podes"]["pode1"]["host"] == "pinky@192.168.2.11"
+    assert saved["podes"]["pode1"]["home"] == "/home/pinky/ifp_it1218"
+    assert saved["podes"]["pode2"]["bag"] is False
+
+
+def test_write_session_without_pc_ip(tmp_path):
+    p, _, _ = make_pode(tmp_path)
+    folder = p.write_session(pode_action(pc_ip=None, memo=None), NOW)
+    assert env_file(folder)["PC_IP"] == ""
+
+
+def test_write_session_replaces_current_and_keeps_unselected_saved(tmp_path):
+    p, _, _ = make_pode(tmp_path)
+    p.write_session(pode_action(), NOW)
+    second = p.write_session(pode_action(podes=(("pode3", inp("pinky@192.168.2.13")),)), NOW + 5)
+    assert (base_dir(p) / "current").resolve() == second
+    assert p.pode_saved()["podes"]["pode1"]["home"] == "/home/pinky/ifp_it1218"
+    assert p.pode_saved()["podes"]["pode3"]["host"] == "pinky@192.168.2.13"
+
+
+def test_write_session_check_no_current(tmp_path):
+    p, _, _ = make_pode(tmp_path)
+    folder = p.write_session(pode_action("check"), NOW)
+    assert folder == base_dir(p) / "check"
+    assert not (base_dir(p) / "current").is_symlink()
+    assert not (p.home / ".local/state/iponic/pode_connect.json").exists()
+    (folder / "pode1.state").write_text("STEP=ssh\n")
+    p.write_session(pode_action("check"), NOW)
+    assert not (folder / "pode1.state").exists()   # 지난 확인 결과는 남기지 않음
+
+
+def test_pode_saved_defaults_and_broken_file(tmp_path):
+    p, _, _ = make_pode(tmp_path)
+    empty = p.pode_saved()
+    assert empty["pc_ip"] == ""
+    assert empty["podes"]["pode1"] == {"host": "", "home": "", "spot": "P-2", "bag": True,
+                                       "camera": True}
+    assert [v["spot"] for v in empty["podes"].values()] == ["P-2", "P-1", "P-3"]
+    path = p.home / ".local/state/iponic/pode_connect.json"
+    path.parent.mkdir(parents=True)
+    for text in ("{", "[1]", '{"podes": {"pode1": {"spot": "P-9", "bag": "no"}}, "pc_ip": 3}'):
+        path.write_text(text)
+        assert p.pode_saved() == empty
+
+
+def session(p, states=None, podes="pode1,pode2", phase="connecting", pid=None):
+    folder = base_dir(p) / "s1"
+    folder.mkdir(parents=True)
+    (folder / "session.env").write_text(f"SESSION=s1\nPODES={podes}\n")
+    if phase:
+        (folder / "session.state").write_text(f"PHASE={phase}\nWAITING=pode2\nAT=1\n")
+    for pode, text in (states or {}).items():
+        (folder / f"{pode}.state").write_text(text)
+    if pid is not None:
+        (folder / "runner.pid").write_text(f"{pid}\n")
+    (base_dir(p) / "current").symlink_to(folder)
+    return folder
+
+
+def test_read_pode_none(tmp_path):
+    p, _, _ = make_pode(tmp_path)
+    assert p.read_pode() == PodeState(None, None, False, None, ())
+    assert p.read_state(ENV).pode == p.read_pode()
+
+
+def test_read_pode_dangling_current(tmp_path):
+    p, _, _ = make_pode(tmp_path)
+    base_dir(p).mkdir(parents=True)
+    (base_dir(p) / "current").symlink_to(base_dir(p) / "gone")
+    assert p.read_pode().session is None
+
+
+def test_read_pode_states(tmp_path):
+    p, _, _ = make_pode(tmp_path, tree=[(77, 1, ["bash"])])
+    session(p, {"pode1": "STEP=status\nRESULT=ok\nMSG=a=b\n", "pode2": "STEP=ssh\nRESULT=run\n"},
+            pid=77)
+    s = p.read_pode()
+    assert (s.session, s.phase, s.runner_alive, s.waiting) == ("s1", "connecting", True, "pode2")
+    assert s.robots == (("pode1", {"STEP": "status", "RESULT": "ok", "MSG": "a=b"}),
+                        ("pode2", {"STEP": "ssh", "RESULT": "run"}))
+    assert p.read_state(ENV).pode == s
+
+
+def test_read_pode_includes_pode_without_state_file(tmp_path):
+    p, _, _ = make_pode(tmp_path)
+    session(p, {"pode1": "STEP=ssh\n"}, podes="pode1,pode2,pode3", phase=None)
+    s = p.read_pode()
+    assert s.phase is None and s.waiting is None
+    assert s.robots == (("pode1", {"STEP": "ssh"}), ("pode2", {}), ("pode3", {}))
+
+
+@pytest.mark.parametrize("pid", [None, 999, "x", ""])
+def test_read_pode_runner_dead(tmp_path, pid):
+    p, _, _ = make_pode(tmp_path)
+    session(p, pid=pid)
+    assert p.read_pode().runner_alive is False
+
+
+def test_read_pode_ignores_partial(tmp_path):
+    p, _, _ = make_pode(tmp_path)
+    folder = session(p, {"pode1": "STEP=ssh\n"})
+    for name in ("pode1.state.tmp", "pode1.state.a1B2c3", "pode2.state.tmp", "session.state.tmp"):
+        (folder / name).write_text("STEP=watch\nPHASE=ready\n")
+    s = p.read_pode()
+    assert s.phase == "connecting"
+    assert s.robots == (("pode1", {"STEP": "ssh"}), ("pode2", {}))
+
+
+@pytest.mark.parametrize("entered", ["", "/home/pinky/ifp_it1218"])
+def test_read_pode_keeps_entered_home_apart_from_robot_home(tmp_path, entered):
+    """상태 파일의 HOME은 로봇의 $HOME이라 판(정규 · 시험)은 세션에 넣은 값으로 본다."""
+    p, _, _ = make_pode(tmp_path)
+    folder = session(p, {"pode1": "STEP=ssh\nHOME=/home/pinky\n"})
+    with open(folder / "session.env", "a", encoding="utf-8") as f:
+        f.write(f"PODE1_HOME={entered}\nPODE2_HOME={entered}\n")
+    robots = dict(p.read_pode().robots)
+    assert robots["pode1"] == {"STEP": "ssh", "HOME": "/home/pinky", "home_input": entered}
+    assert robots["pode2"] == {"home_input": entered}   # 상태 파일이 아직 없어도
+
+
+def test_read_pode_created_is_session_env_time(tmp_path):
+    p, _, _ = make_pode(tmp_path)
+    folder = session(p, phase=None)
+    os.utime(folder / "session.env", (1000.0, 1000.0))
+    assert p.read_pode().created == 1000.0
+
+
+def test_camera_ports(tmp_path):
+    p, _, _ = make(tmp_path, repo=ROOT)
+    assert p.camera_ports() == {"pode1": 4000, "pode2": 4001, "pode3": 4002}
+
+
+def test_camera_ports_missing_file(tmp_path):
+    assert make(tmp_path, repo=tmp_path / "none")[0].camera_ports() == {}
+
+
+def test_default_pc_ip(tmp_path):
+    key = ("ip", "route", "get", "192.168.2.11")
+    out = "192.168.2.11 dev wlp2s0 src 192.168.2.20 uid 1000 \n    cache \n"
+    assert make_pode(tmp_path, overrides={key: (0, out, "")})[0].default_pc_ip("192.168.2.11") == "192.168.2.20"
+
+
+@pytest.mark.parametrize("answer", [(2, "", "unreachable"), (0, "local 1.2.3.4 dev lo\n", ""),
+                                    OSError("no ip"), subprocess.TimeoutExpired("ip", 10)])
+def test_default_pc_ip_failure(tmp_path, answer):
+    p, _, _ = make_pode(tmp_path, overrides={("ip",): answer})
+    assert p.default_pc_ip("192.168.2.11") is None
+
+
+def test_default_pc_ip_rejects_non_address(tmp_path):
+    p, run, _ = make_pode(tmp_path)
+    assert p.default_pc_ip("-help") is None
+    assert run.calls == []
+
+
+def script_of(p):
+    return str(p.repo / "tools/ops/pode_connect.sh")
+
+
+def test_run_action_pode_start_detached(tmp_path):
+    p, _, ex = make_pode(tmp_path)
+    env = {"HOME": "/home/op", "PC_POLL_S": "0", "PC_WATCH_ONCE": "1"}
+    assert p.run_action(pode_action(), env) == (True, "시작함")
+    (cmd, timeout, sent), = ex.calls
+    folder = (base_dir(p) / "current").resolve()
+    assert cmd[cmd.index("setsid"):] == ["setsid", "-f", "bash", script_of(p), "start", str(folder)]
+    assert str(folder / "run.log") in cmd
+    assert timeout <= 10
+    assert sent == {"HOME": "/home/op"}
+    assert env["PC_POLL_S"] == "0"
+
+
+def test_run_action_pode_start_unconfirmed_refused(tmp_path):
+    p, _, ex = make_pode(tmp_path)
+    ok, _ = p.run_action(replace(pode_action(), confirmed=False), {})
+    assert not ok and ex.calls == []
+    assert not (base_dir(p) / "current").is_symlink()
+
+
+def test_run_action_pode_start_launch_failure_removes_current(tmp_path):
+    p, _, _ = make_pode(tmp_path, exec_answers={("bash",): (1, "", "setsid: not found")})
+    ok, detail = p.run_action(pode_action(), {})
+    assert not ok and "setsid: not found" in detail
+    assert not (base_dir(p) / "current").is_symlink()
+
+
+def test_run_action_pode_detach_really_returns_and_logs(tmp_path):
+    """가짜 스크립트를 진짜 실행기로: 곧바로 돌아오고 출력은 run.log에 덧붙는다."""
+    p, _, _ = make_pode(tmp_path)
+    script = p.repo / "tools/ops/pode_connect.sh"
+    script.parent.mkdir(parents=True)
+    script.write_text('echo "got $1 ${3-}"; echo err >&2; sleep 5\n')
+    p.exec_cmd = p._default_exec
+    folder = session(p)
+    (folder / "run.log").write_text("old\n")
+    began = time.monotonic()
+    assert p.run_action(Action("pode", "restart", robot="pode2"), {"PATH": "/usr/bin:/bin"}) == (True, "시작함")
+    assert time.monotonic() - began < 3
+    deadline = time.monotonic() + 3
+    while "err" not in (folder / "run.log").read_text() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert (folder / "run.log").read_text() == "old\ngot restart pode2\nerr\n"
+
+
+def test_run_action_pode_restart_without_session(tmp_path):
+    p, _, ex = make_pode(tmp_path)
+    assert p.run_action(Action("pode", "restart", robot="pode1"), {}) == (False, NO_SESSION)
+    assert p.run_action(Action("pode", "stop", confirmed=True), {}) == (False, NO_SESSION)
+    assert ex.calls == []
+
+
+def test_run_action_pode_check_waits(tmp_path):
+    p, _, ex = make_pode(tmp_path, exec_answers={("bash",): (1, "pode1 STEP=ssh RESULT=fail\n", "")})
+    ok, detail = p.run_action(pode_action("check"), {})
+    assert (ok, detail) == (False, "pode1 STEP=ssh RESULT=fail")
+    (cmd, timeout, _), = ex.calls
+    check = base_dir(p) / "check"
+    assert cmd == ["bash", script_of(p), "check", str(check)] and timeout == 240
+    assert "STEP=ssh" in p.logs("pode")
+
+
+STOPPED = ("STEP=stop\nRESULT=ok\nBAG_PATH=/home/pinky/bags/s1\nBAG_SIZE=85M\n")
+
+
+def test_run_action_pode_stop_waits_and_clears_current(tmp_path):
+    p, _, ex = make_pode(tmp_path, exec_answers={("bash",): (0, "stop done\n", "")})
+    folder = session(p, {"pode1": STOPPED})
+    assert p.current_folder() == folder
+    ok, detail = p.run_action(Action("pode", "stop", confirmed=True), {})
+    assert ok
+    assert "pode1 STEP=stop RESULT=ok BAG_PATH=/home/pinky/bags/s1 BAG_SIZE=85M" in detail
+    assert ex.calls[0][:2] == (["bash", script_of(p), "stop", str(folder)], 240)
+    assert not (base_dir(p) / "current").is_symlink() and folder.is_dir()
+    assert p.current_folder() is None
+    assert p.read_pode().session is None
+    assert p.pode_rows(folder) == [
+        {"pode": "pode1", "STEP": "stop", "RESULT": "ok", "BAG_PATH": "/home/pinky/bags/s1",
+         "BAG_SIZE": "85M"},
+        {"pode": "pode2"}]
+    assert "stop done" in p.logs("pode")
+
+
+@pytest.mark.parametrize("answer", [(1, "남은 프로세스\n", ""), (3, "", "다른 연결 · 정지가 진행 중"),
+                                    subprocess.TimeoutExpired("bash", 240), OSError("no bash")])
+def test_run_action_pode_stop_failure_keeps_current(tmp_path, answer):
+    p, _, _ = make_pode(tmp_path, exec_answers={("bash",): answer})
+    folder = session(p, {"pode1": STOPPED}, phase="failed")
+    ok, detail = p.run_action(Action("pode", "stop", confirmed=True), {})
+    assert not ok and detail
+    assert (base_dir(p) / "current").resolve() == folder
+    assert p.read_pode().session == "s1"
+
+
+def test_logs_pode_tail(tmp_path):
+    p, _, _ = make_pode(tmp_path)
+    assert p.logs("pode") == ""
+    folder = session(p)
+    (folder / "run.log").write_text("".join(f"줄{i}\n" for i in range(300)))
+    lines = p.logs("pode").splitlines()
+    assert lines[0] == "줄100" and lines[-1] == "줄299"
+
+
+def running_fleet():
+    return {("docker", "inspect"): (0, "running|10|2026-12-24T00:00:00Z|IPONIC_NET=real\n", "")}
+
+
+def test_video_seen_fleet_off_none(tmp_path):
+    p, _, ex = make_pode(tmp_path)
+    assert p.video_seen(["pode1", "pode2"]) == {"pode1": None, "pode2": None}
+    assert ex.calls == []
+
+
+@pytest.mark.parametrize("rc,seen", [(0, True), (124, False), (1, None)])
+def test_video_seen_ok_and_timeout(tmp_path, rc, seen):
+    p, _, ex = make_pode(tmp_path, overrides=running_fleet(),
+                         exec_answers={("docker", "exec"): (rc, "", "")})
+    assert p.video_seen(["pode1"]) == {"pode1": seen}
+    (cmd, _, _), = ex.calls
+    assert cmd[:5] == ["docker", "exec", FLEET_CONTAINER, "bash", "-c"]
+    assert ("timeout 5 ros2 topic echo --once --no-arr /pode1/camera/image_raw "
+            "sensor_msgs/msg/Image") in cmd[5]
+
+
+def test_video_seen_exec_error_and_unknown_name(tmp_path):
+    p, _, ex = make_pode(tmp_path, overrides=running_fleet(),
+                         exec_answers={("docker", "exec"): subprocess.TimeoutExpired("docker", 20)})
+    assert p.video_seen(["pode1", "x;rm"]) == {"pode1": None, "x;rm": None}
+    assert len(ex.calls) == 1
+
+
+def test_pode_check_timeout_is_longer_than_scripts_ssh_limit():
+    assert ops_sys.PODE_CHECK_TIMEOUT_S == 240
+
+
+@pytest.mark.parametrize("verb", ["check", "stop"])
+@pytest.mark.parametrize("out,err", [
+    ("pode1 STEP=ssh RESULT=ok\n", "경고 줄\n"),
+    ("pode1 STEP=ssh RESULT=ok\n".encode(), "경고 줄\n".encode()),
+    ("pode1 STEP=ssh RESULT=ok\n".encode() + b"\xed\x95", None),   # 글자 중간에서 끊김
+    (None, None),
+])
+def test_pode_timeout_keeps_partial_output(tmp_path, verb, out, err):
+    timeout = subprocess.TimeoutExpired("bash", 240, output=out, stderr=err)
+    p, _, _ = make_pode(tmp_path, exec_answers={("bash",): timeout})
+    if verb == "stop":
+        folder = session(p)
+        a = Action("pode", "stop", confirmed=True)
+    else:
+        folder = base_dir(p) / "check"
+        a = pode_action("check")
+    ok, detail = p.run_action(a, {})
+    log = (folder / "run.log").read_text()
+    assert not ok
+    assert "240초 안에 끝나지 않았습니다" in detail and "240초 안에 끝나지 않았습니다" in log
+    for part, text in ((out, "pode1 STEP=ssh RESULT=ok"), (err, "경고 줄")):
+        if part is not None:
+            assert text in detail and text in log

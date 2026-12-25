@@ -48,7 +48,7 @@ NAV2_ARGS = ("namespace", "use_sim_time", "map", "map_fine", "keepout_mask", "pa
              "peer_obstacles", "peer_robots", "log_level", "use_composition", "plan_keep",
              "follow_wall", "mppi_timed", "bt_after_plan_keep", "goal_controller",
              "aisle_first", "pose_relay", "nav_lean", "plan_keep_timed",
-             "rpp_center", "keepout_escape")
+             "rpp_center", "keepout_escape", "tray_filter")
 # pode_fsm.launch.py에 넘기는 인자
 FSM_ARGS = ("namespace", "use_sim_time", "heartbeat_timeout_s", "through_controller_id",
             "horizon_cap_mps", "battery_topic", "battery_type", "loc_trust")
@@ -300,6 +300,9 @@ def generate_launch_description():
                                           " odom → base_footprint를 낸다(바퀴 것은 odom_wheel ·"
                                           " tf_wheel로 비킨다. joint_state_publisher:=false가 아니면"
                                           " 켜지지 않는다)"),
+        DeclareLaunchArgument("tray_filter", default_value="true",
+                              description="true(기본)면 두 costmap이 트레이 기둥을 지운 스캔을"
+                                          " 읽는다(pode_tray_filter)"),
         DeclareLaunchArgument("scan_deskew", default_value="false",
                               description="true면 라이다를 scan_raw로 비키고, 도는 동안 번진 스캔을"
                                           " 바퀴 TF로 펴서 scan으로 낸다(pode_scan_deskew)"),

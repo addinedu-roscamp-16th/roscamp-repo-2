@@ -211,6 +211,28 @@ export function createLive({ view, accountId }) {
         return { status: 0, body: null };
       }
     },
+    // 재고 입고 · 정정할 수 있는 입고 기록 읽기 (TT-126, 명세 3.1)
+    async postInbound(body, key) {
+      try {
+        const res = await fetch(apiUrl("/api/admin/stock/inbound"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "Idempotency-Key": key },
+          body: JSON.stringify(body),
+        });
+        return { status: res.status, body: await readJson(res) };
+      } catch {
+        return { status: 0, body: null };
+      }
+    },
+    async getCorrectable(accountId, productId) {
+      try {
+        const q = `account_id=${encodeURIComponent(accountId)}&product_id=${encodeURIComponent(productId)}`;
+        const res = await fetchLimited(apiUrl(`/api/admin/stock/inbound/correctable?${q}`), LEDGER_TIMEOUT_MS);
+        return { status: res.status, body: await readJson(res) };
+      } catch {
+        return { status: 0, body: null };
+      }
+    },
     async getAvailable(productId) {
       try {
         const res = await fetch(apiUrl(`/api/admin/stock/available?product_id=${encodeURIComponent(productId)}`));

@@ -26,7 +26,7 @@ FD_ALL_ARMS="arm_left arm_right arm_ship"
 # 이미지에 들어가는 입력(docker/fleet/Dockerfile의 COPY). 여기가 바뀌었으면 커밋 표시에 +dirty
 FD_IMAGE_PATHS=(interfaces/fleet_interfaces pc/fleet_core pc/fleet_manager pc/estop pc/central
   pode/pode_fsm pode/pode_nav_config sim/fake_robots bringup/iponic_bringup pc/requirements.txt
-  pode/pode_dock pode/pode_vision config/robots.yaml
+  pode/pode_dock pode/pode_vision pode/podeamr config/robots.yaml
   tools/net/net_ds.sh docker/fleet/Dockerfile docker/fleet/entrypoint.sh)
 
 fd_err() { printf 'fleet_docker.sh: %s\n' "$*" >&2; }

@@ -63,7 +63,8 @@ export function centralText(central) {
   return "주문 처리: " + (Object.hasOwn(CENTRAL_TEXT, central) ? CENTRAL_TEXT[central].text : central);
 }
 
-// ---- 로봇 상태 (fsm_state 값은 RobotState.msg의 STATE_* 와 같다) ----
+// ---- 로봇 상태 (fsm_state 값은 Pode는 RobotState.msg, 팔은 ArmState.msg의 STATE_* 와 같다) ----
+// 팔 값이 늘면 여기에도 넣는다. 표에 없는 값은 robotWord가 원래 값(영문 코드)을 그대로 보이므로 화면 규칙에 어긋난다.
 export const FSM_TEXT = {
   IDLE: { text: "대기", tone: "ok" },
   MOVING: { text: "이동 중", tone: "busy" },
@@ -75,6 +76,19 @@ export const FSM_TEXT = {
   RECOVERING: { text: "복구 중", tone: "bad" },
   ERROR: { text: "오류", tone: "bad" },
   ESTOP: { text: "비상정지", tone: "bad" },
+  // ---- 팔(ArmState) 값. IDLE · ERROR · ESTOP은 위 Pode와 같은 말을 쓴다 ----
+  PICK_WAITING: { text: "집기 기다림", tone: "busy" },        // Phody: 담기 중 집을 차례를 기다림
+  PICKING: { text: "집는 중", tone: "busy" },
+  PLACE_WAITING: { text: "담기 기다림", tone: "busy" },       // 바구니 공간이 비기를 기다림(두 팔이 같이 못 들어감)
+  PLACING: { text: "담는 중", tone: "busy" },
+  RETRYING: { text: "다시 시도 중", tone: "busy" },
+  SWAPPING: { text: "바구니 교환 중", tone: "busy" },
+  TAKE_WAITING: { text: "교환 대기", tone: "ok" },           // Phony: 찬 바구니를 꺼낼 차례를 기다림
+  TAKING_FULL: { text: "찬 바구니 꺼내는 중", tone: "busy" },  // Phony: 찬 바구니를 출고대로
+  PUTTING_EMPTY: { text: "빈 바구니 놓는 중", tone: "busy" },  // Phony: 빈 바구니를 Pode 위로
+  // 스스로 멈춤(실행 오류 · 강제 중단 · 락 해제). 팔 재시작 뒤 기다림이 아니면 [복구]는 일시정지만 풀어 담기가 취소될 수 있어(12-24 시험, 12-02 L-01)
+  // 사람이 팔과 팔 앱 로그를 먼저 봐야 함. [복구]는 팔 앱이 다시 켜져 담기가 기다릴 때만 열 예정(PR #114, TT-124 설계 v0.5 5-6, 사용자 12-25). 지도 상태등과 같은 말
+  PAUSED: { text: "팔 확인 필요", tone: "warn" },
 };
 
 // fault가 있고 NONE이 아니면 오류(없으면 정상), 아니면 표, 표에 없으면 원래 값
@@ -85,6 +99,16 @@ export function robotWord(robot) {
   if (Object.hasOwn(FSM_TEXT, robot.fsm_state)) return { ...FSM_TEXT[robot.fsm_state] };
   return { text: robot.fsm_state, tone: "busy" };
 }
+
+// 알림 제목에 쓰는 로봇 이름. 종류를 모르면(목록에 없는 로봇) 번호 머리로 가림
+export function robotName(id, kind) {
+  const arm = kind ? kind === "ARM" : String(id).startsWith("arm");
+  return `${arm ? "팔" : "Pode"} ${id}`;
+}
+
+// ---- 옮겨 가기 버튼 · 안내 (TT-124) ----
+export const FOCUS_TEXT = { toRobot: "로봇으로", toOrder: "주문 관리로", toStock: "재고로",
+  notFound: "대상을 찾을 수 없습니다(이미 처리되었거나 목록에서 빠졌습니다)" };
 
 // ---- 상품 이름 ----
 export function productName(p) {
@@ -267,7 +291,7 @@ export function commandText(entry) {
 export const COMMAND_LABEL = { force_partial: "일부 출고 강제 처리", fault_resolved: "장애 처리 완료", resume_fill: "담기 재개", manual_ship: "수동 출고 완료",
   force_ship: "강제 출고 처리", requeue_trip: "접수됨으로 되돌림",
   reinstate_empty: "다시 투입 · 빈 바구니", reinstate_none: "다시 투입 · 바구니 없음", confirm_clear: "운행 복귀 확인",
-  rl_basket_ready: "RL 바구니 준비" };
+  rl_basket_ready: "RL 바구니 준비", resume_arm: "복구" };
 // [운행 복귀 확인] (C-15 보완): 격리 알림 글의 쥔 구역을 읽지 못하면 버튼을 끄고 이 글을 보임
 export const CONFIRM_CLEAR_UNKNOWN = "쥔 구역을 알 수 없음 · 실행 안내 4절 명령줄로";
 // 구역 코드 → 화면 이름 (모르는 코드는 코드 그대로)
@@ -275,10 +299,19 @@ export const ZONE_TEXT = { HALL: "복도", WORK_DOCK: "작업대 도크", OUT_DO
 export function zoneText(zones) {
   return zones.map(z => Object.hasOwn(ZONE_TEXT, z) ? `${ZONE_TEXT[z]}(${z})` : z).join(" · ");
 }
+// 통신이 끊긴 Pode의 확인 창 덧줄 (설계 5-5)
+export const CONFIRM_CLEAR_COMM_LOST = "통신이 끊긴 Pode입니다. Pode가 이 구역 밖에 있는지 현장에서 눈으로 확인한 뒤 누르세요. Pode는 운행에서 빠지고, 고친 뒤 [다시 투입]으로 되돌립니다.";
 // 격리 알림 글 끝의 "holds [ ... ]"에서 구역 코드 목록을 읽음. 끝이 이 모양이 아니거나 코드가 아니면 null
 export function parseHolds(message) {
+  return parseZoneList(message, /holds \[([^\]]*)\]$/);
+}
+// 통신 끊김 알림 글 끝의 "keeps [ ... ]"(뒤에 ", drives on to <자리> (about N s)"가 붙을 수 있음)에서 읽음
+export function parseKeeps(message) {
+  return parseZoneList(message, /keeps \[([^\]]*)\](?:, drives on to \S+ \(about \d+ s\))?$/);
+}
+function parseZoneList(message, pattern) {
   if (typeof message !== "string") return null;
-  const m = /holds \[([^\]]*)\]$/.exec(message);
+  const m = pattern.exec(message);
   if (!m) return null;
   if (m[1].trim() === "") return [];
   const zones = m[1].split(",").map(x => x.trim().replace(/^(['"])(.*)\1$/, "$2"));
@@ -332,6 +365,11 @@ export const CONFIRM_TEXT = {
     lines: ["팔 장애를 처리했다고 로봇 관제에 알립니다.", "되돌릴 수 없습니다."],
     check: "팔 주변이 비었고 장애 원인을 치웠음을 확인했습니다",
   },
+  // 작업대 팔 카드의 [복구](TT-124 설계 5-6 K-2): 팔 앱이 다시 켜져 담기가 기다릴 때만 보임. 남은 상품만 새로 보냄
+  resume_arm: {
+    lines: ["팔 앱이 다시 켜져 멈춘 담기를 이어 갑니다. 남은 상품만 다시 담습니다.", "양팔이 HOME에 있고 집게가 비었는지 확인합니다."],
+    check: "양팔이 HOME이고 집게가 비었음을 확인했습니다",
+  },
   // ---- RL 바구니 · RL 운반 건 (RL 계획 2) ----
   rl_basket_ready: {   // 출고 팔 카드의 [RL 바구니 준비]
     lines: ["팔이 멈춰 있고 주변을 비웠는지 봅니다", "상자를 쥐고 있으면 빼서 작업대 시작 위치에 둡니다",
@@ -379,10 +417,10 @@ export const MARK_MISSING_TEXT = {
 };
 
 // ---- 재고 반출 창 (C-03 설계 4-5, PR ②) ----
-// 사유 넷. 입력 실수(INPUT_ERROR)는 고칠 원래 기록을 골라야 해서 넣지 않음. 값은 브리지 OUTBOUND_REASONS와 같음
+// 값은 브리지 OUTBOUND_REASONS와 같음. 입력 오류(INPUT_ERROR)는 입고 기록 정정만이라 재고 줄에서 연 창에만 보임(TT-126)
 export const OUTBOUND_REASONS = [
   { value: "LOST", label: "분실" }, { value: "DAMAGED", label: "파손" },
-  { value: "EXPIRED", label: "유통기한" }, { value: "OTHER", label: "기타" },
+  { value: "EXPIRED", label: "유통기한" }, { value: "INPUT_ERROR", label: "입력 오류" }, { value: "OTHER", label: "기타" },
 ];
 export const OUTBOUND_TEXT = {
   title: "재고 반출 등록",
@@ -408,7 +446,63 @@ export const OUTBOUND_TEXT = {
   sending: "보내는 중",
   skipped: "빼지 않음",                                    // 뺄 수를 비운 줄(보내기 전부터 결과 칸)
   done: (stock, avail) => `등록됨 · 재고 ${stock} (가용 ${avail})`,
+  // 입력 오류: 잘못 넣은 입고 되돌리기 (TT-126)
+  recordPick: "바로잡을 입고 기록",
+  recordChoose: "기록 고르기",
+  recordsReading: "입고 기록을 읽는 중",
+  recordsNone: "바로잡을 입고 기록이 없습니다",
+  recordsFail: "입고 기록을 읽지 못했습니다. [다시 읽기]를 누르세요.",
+  fixHeld: "주문에 잡힌 수량이 있어 지금은 되돌릴 수 없습니다. 주문이 끝난 뒤 다시 하거나 마감 실사로 맞춰 주세요",
 };
+export const NOT_CORRECTABLE_TEXT = {
+  ALREADY_CORRECTED: "이미 바로잡은 기록입니다",
+  BEFORE_CLOSE: "마감 전에 넣은 기록은 바로잡을 수 없습니다",
+  other: "이 기록은 바로잡을 수 없습니다. 기록을 다시 골라 주세요",
+};
+
+// ---- 재고 표 · 입고 창 (TT-126) ----
+export const STOCK_TABLE_TEXT = { cols: ["상품", "재고", "가용", ""], inbound: "입고", empty: "상품이 없습니다." };
+export const INBOUND_REASONS = [
+  { value: "REGULAR", label: "정기 입고" }, { value: "ADDITIONAL", label: "추가 입고" }, { value: "OTHER", label: "기타" },
+];
+export const INBOUND_TEXT = {
+  title: "재고 입고 등록",
+  qty: "수량",
+  reason: "사유",
+  note: "메모",
+  send: "입고 등록",
+  close: "닫기",
+  sending: "보내는 중",
+  qtyNeeded: "수량은 1 이상의 정수로 넣으세요.",
+  reasonNeeded: "사유를 골라 주세요.",
+  noteNeeded: "사유가 기타면 메모를 적어 주세요.",
+  otherRecord: "그 밖의 입고",                             // 입고 사유 셋이 아닌 옛 기록
+  count: (n) => `${n}개`,
+  done: (stock) => `입고했습니다. 재고 ${stock}개`,
+  // 결과를 모르는 채 [닫기] · Esc를 누를 때 묻는 글(닫고 다시 넣으면 새 요청이라 두 번 들어갈 수 있음)
+  closeUnknown: "등록됐는지 알 수 없습니다. 창을 닫으면 같은 요청을 다시 보낼 수 없습니다. 다시 입고하기 전에 재고 이력을 확인하세요. 닫을까요?",
+};
+export const INBOUND_ERROR_TEXT = {
+  CLOSING: "마감 중에는 입고할 수 없습니다.",
+  NOT_ADMIN: "관리자 계정만 입고할 수 있습니다.",
+  UNKNOWN_ACCOUNT: "계정을 찾지 못했습니다.",
+  UNKNOWN_PRODUCT: "상품을 찾지 못했습니다.",
+  BAD_REQUEST: "입력한 내용을 확인해 주세요.",
+  IDEMPOTENCY_CONFLICT: "같은 요청이 다른 내용으로 이미 등록됐습니다. 창을 닫고 재고 이력을 확인해 주세요.",
+  unreachable: "서버에 닿지 못했습니다. [입고 등록]을 다시 누르세요.",
+  busy: "서버가 바쁩니다. [입고 등록]을 다시 누르세요.",
+  unknown: "등록됐는지 알 수 없습니다. [입고 등록]을 다시 누르세요.",
+  other: "입고를 등록하지 못했습니다.",
+};
+
+// 입고 실패 글. 코드 이름은 보이지 않음
+export function inboundErrorText(status, body) {
+  if (status === 0) return INBOUND_ERROR_TEXT.unreachable;
+  if (status === 503) return INBOUND_ERROR_TEXT.busy;
+  if (status >= 500) return INBOUND_ERROR_TEXT.unknown;
+  const code = (body && body.code) || "";
+  return Object.hasOwn(INBOUND_ERROR_TEXT, code) ? INBOUND_ERROR_TEXT[code] : INBOUND_ERROR_TEXT.other;
+}
 const OUTBOUND_ERROR_TEXT = {
   STOCK_SHORT: "재고가 0 아래로 감", CLOSING: "마감 중에는 반출할 수 없음",
   IDEMPOTENCY_CONFLICT: "같은 키로 다른 내용이 이미 쓰임", NOT_ADMIN: "관리자 계정이 아님",
@@ -416,13 +510,17 @@ const OUTBOUND_ERROR_TEXT = {
 };
 
 // 반출 한 줄의 실패 글. retry(망 오류 · 503 · 5xx)면 같은 줄을 다시 보내라고 덧붙임
-export function outboundErrorText(status, body, retry) {
+export function outboundErrorText(status, body, retry, reason = null) {
   const code = (body && body.code) || "";
   if (retry) {
     const why = status === 0 ? "서버에 닿지 못함" : status === 503 ? "서버가 바쁨" : String(code || status);
     return `보내지 못함: ${why} · 같은 줄을 다시 보내세요`;
   }
   const d = (body && body.detail) || {};
+  if (code === "NOT_CORRECTABLE") {
+    return Object.hasOwn(NOT_CORRECTABLE_TEXT, d.why) ? NOT_CORRECTABLE_TEXT[d.why] : NOT_CORRECTABLE_TEXT.other;
+  }
+  if (code === "OVER_AVAILABLE" && reason === "INPUT_ERROR") return OUTBOUND_TEXT.fixHeld;
   if (code === "OVER_AVAILABLE") return `거절: 가용 ${d.available_qty}보다 많이 뺄 수 없음(${code})`;
   if (Object.hasOwn(OUTBOUND_ERROR_TEXT, code)) return `거절: ${OUTBOUND_ERROR_TEXT[code]}(${code})`;
   return `거절: ${code || status}`;
@@ -452,11 +550,12 @@ export const ALERT_CODE_TEXT = {
   COMMAND_UNCONFIRMED: "관리 명령 결과 모름", NEGATIVE_STOCK: "재고 부족 출고",
   STOCK_SHIP_FAILED: "출고 재고 빼기 실패", LATE_REPORT: "늦은 보고", LATE_COMMAND_RESULT: "늦은 명령 결과",
   DISPATCH_STALLED: "운반 건 넘기기 멈춤", LOW_STOCK: "재고 부족 주문 거절", CENTRAL_RESTART: "주문 처리 다시 시작",
-  // fleet 사건 (ReportEvent, C-09a). 브리지 core/fleet_events.py ALERT_CODES와 같은 10개
+  // fleet 사건 (ReportEvent, C-09a). 브리지 core/fleet_events.py ALERT_CODES와 같은 11개(ARM_RESTARTED는 12-25)
   SWAP_FAILED: "바구니 교환 실패", FILL_FAILED: "담기 실패", ROBOT_ISOLATED: "Pode 격리",
   ARM_STATE_LOST: "팔 상태 모름", COMM_LOST: "Pode 통신 끊김", ARM_ERROR: "팔 고장",
   RECOGNITION_SHORT: "인식 부족", ROBOT_MODE_MISMATCH: "로봇 모드 다름",
   MODE_SWITCH_INCOMPLETE: "모드 전환 덜 끝남", RECOVERY_BLOCKED: "관제 재시작 뒤 배정 멈춤",
+  ARM_RESTARTED: "팔 다시 켜짐 · 복구 기다림",
 };
 
 // 표에 없으면 코드 그대로
@@ -485,6 +584,8 @@ const ALERT_BODY = {
   RECOGNITION_SHORT: (a, r) => `${r.sub()}상품이 덜 인식되어 담을 수가 모자랍니다. 상품 놓임을 확인하세요.`,
   ROBOT_MODE_MISMATCH: (a, r) => `${r.of()}동작 모드가 운영 모드와 다릅니다. 모드를 다시 맞추거나 로봇을 다시 켜세요.`,
   MODE_SWITCH_INCOMPLETE: (a, r) => `${r.of()}모드 전환이 끝나지 않았습니다. 로봇 상태를 확인하고 전환을 다시 시도하세요.`,
+  // 브리지는 담기가 [복구]를 기다릴 때(WARN · 작업대 팔)만 띄움. 일시 정지 팔에 [복구]를 누르면 담기가 취소될 수 있어(12-24 시험) 로그 확인으로 돌림
+  ARM_RESTARTED: (a, r) => `${r.sub()}팔 앱이 담는 도중 다시 켜져 담기가 멈췄습니다. 양팔이 HOME에 있고 집게가 비었는지 확인한 뒤 팔 카드의 [복구]를 누르면 남은 상품만 다시 담습니다. 카드에 [복구]가 없으면 이미 처리됐거나 담기가 끝난 것입니다. 팔이 일시 정지로 멈춰 있으면 [복구] 대신 팔 앱 로그를 먼저 확인하세요.`,
   RECOVERY_BLOCKED: () => "주행 관제가 다시 켜진 뒤 배정이 멈췄습니다. 로봇과 운반 건 상태를 확인하고 필요하면 관제를 다시 켜세요.",
 };
 // 출고 팔 + 운반 건을 함께 실은 알림은 RL 건뿐(orchestrator._stand_outcome). 일반 운영의 출고 팔 알림(arm/jobs.py)에는
@@ -736,4 +837,9 @@ export const MAP_TEXT = {
   waiting: "Pode 위치 정보를 기다리는 중",
   missing: (names) => `지도에 없는 Pode: ${names.join(", ")} (위치 모름)`,
   last: "마지막으로 받은 위치",
+};
+// 지도의 Phony · Phody 상태등 글 (admin/map.js STATION_STATUS 차례). 오류 · 팔 확인 필요는 로봇 카드(robotWord)와 같은 말
+export const STATION_TEXT = {
+  fault: "오류", stopped: "비상정지", offline: "통신 끊김", paused: "팔 확인 필요",
+  unknown: "상태 미확인", active: "동작 중", idle: "대기",
 };

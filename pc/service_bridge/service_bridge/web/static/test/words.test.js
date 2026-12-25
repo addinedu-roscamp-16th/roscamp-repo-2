@@ -5,7 +5,7 @@ import {
   robotWord, productName, rejectMessage, modeText, centralText, commandRejectText, commandText,
   noticeText, SERVICE_PAUSED_TEXT, RUN_MODE_BUTTON, PAUSE_CONFIRM_TEXT,
   holdReasonText, alertCodeText, alertBodyText, alertTimeText, CONFIRM_TEXT, pauseReasonText, COMMAND_LABEL, MARK_MISSING_LABEL,
-  rejectGuideText, MAP_TEXT,
+  rejectGuideText, MAP_TEXT, STATION_TEXT,
 } from "../common/words.js";
 import * as words from "../common/words.js";
 
@@ -318,7 +318,7 @@ test("words: 알림 본문 - 늦은 명령 결과 · 모르는 코드", () => {
 });
 test("words: 알림 본문 - 나머지 코드는 화면 말", () => {
   const codes = Object.keys(words.ALERT_CODE_TEXT).filter(c => c !== "ROBOT_ISOLATED" && c !== "LATE_COMMAND_RESULT");
-  eq(codes.length, 16);
+  eq(codes.length, 17);
   for (const code of codes) for (const robot_id of ["pode1", null]) {
     const t = alertBodyText({ code, robot_id, message: "RAW_MESSAGE_X", product_id: 3, order_id: "O-1" }, [{ product_id: 3, name: "사과" }]);
     ok(t.length > 0, code);
@@ -411,4 +411,36 @@ test("words: 출고 팔 · 운반 건이 있는 알림은 고래밥 복구 순�
 test("words: 시간 한도 중 [강제 종료] 거절 안내", () => {
   eq(rejectGuideText("abort_trip", "ORDER_STATE", "T-5: timed out, waiting for the arm answer"),
     "팔 답을 기다리는 중입니다. 잠시 뒤 보류로 바뀌면 [접수됨으로 되돌림]으로 처리하세요.");
+});
+
+test("words: 팔 PAUSED는 팔 확인 필요(주의), 지도 상태등과 같은 말", () => {
+  eq(robotWord({ fsm_state: "PAUSED", fault: "NONE" }), { text: "팔 확인 필요", tone: "warn" });
+  eq(STATION_TEXT.paused, "팔 확인 필요");
+  eq(STATION_TEXT.fault, robotWord({ fsm_state: "IDLE", fault: "ERROR" }).text);
+});
+
+test("words: 팔 상태(ArmState)는 모두 화면 말, 영문 코드가 그대로 보이지 않음", () => {
+  const ARM_STATES = ["IDLE", "PICK_WAITING", "PICKING", "PLACE_WAITING", "PLACING", "RETRYING", "PAUSED",
+    "SWAPPING", "TAKE_WAITING", "TAKING_FULL", "PUTTING_EMPTY", "ERROR", "ESTOP"];   // ArmState.msg STATE_*
+  for (const st of ARM_STATES) {
+    const w = robotWord({ fsm_state: st, fault: "NONE", kind: "ARM" });
+    ok(w.text !== st && !/[A-Z_]{3,}/.test(w.text), `${st} → ${w.text}`);
+  }
+  eq(robotWord({ fsm_state: "TAKING_FULL", fault: "NONE" }).text, "찬 바구니 꺼내는 중");
+});
+
+test("words: 재고 표 · 입고 · 반출 글에 내부 이름이 없음", () => {
+  const all = strings([words.STOCK_TABLE_TEXT, words.INBOUND_TEXT, words.INBOUND_REASONS.map(r => r.label),
+    words.OUTBOUND_TEXT, words.OUTBOUND_REASONS.map(r => r.label), words.INBOUND_ERROR_TEXT, words.NOT_CORRECTABLE_TEXT]);
+  all.push(words.INBOUND_TEXT.done(3), words.inboundErrorText(0, null), words.inboundErrorText(503, { code: "BUSY" }), words.inboundErrorText(500, null));
+  ok(all.length > 30);
+  for (const t of all) ok(!/fleet|central|bridge|DB|UUID|API|브리지|[A-Z]{2,}_|INBOUND|CLOSING/.test(t), t);
+});
+
+test("words: [복구] 기다림 알림 글 · 버튼 이름 (TT-124 설계 5-6 K-1)", () => {
+  const t = alertBodyText({ code: "ARM_RESTARTED", robot_id: "arm_left", message: "x" });
+  ok(t.startsWith("arm_left · 팔 앱이 담는 도중 다시 켜져"), t);
+  ok(t.includes("[복구]") && t.includes("팔 앱 로그"), t);
+  eq(words.COMMAND_LABEL.resume_arm, "복구");
+  eq(alertCodeText("ARM_RESTARTED"), "팔 다시 켜짐 · 복구 기다림");
 });

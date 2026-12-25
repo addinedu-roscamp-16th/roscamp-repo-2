@@ -11,6 +11,7 @@ from psycopg.types.json import Jsonb
 from service_bridge.core.commands import write_final
 from service_bridge.core.estop import UNKNOWN, EStopView, record_estop_locked
 from service_bridge.core.hold_buttons import HOLD_COMMANDS, HoldView, hold_buttons
+from service_bridge.core.resume_arm import WORKCELL_ARMS, resume_waiting
 from service_bridge.core.types import CommandIn, PlaceError
 
 
@@ -56,6 +57,8 @@ COMMANDS: dict[str, CommandSpec] = {
     # [RL 바구니 준비](RL 계획 2): 사람이 RL 바구니를 비우고 팔을 복구함. 대상은 출고 팔 하나, fleet이 /fleet/rl_basket_ready로 받는다
     "rl_basket_ready": CommandSpec("RobotCommand", "robot_id", ("RL_BASKET_READY",),
                                    targets=frozenset({"arm_ship"})),
+    # [복구](TT-124 설계 5-6 K-2): 작업대 팔. 담기가 [복구]를 기다릴 때만 접수(core/resume_arm.py), fleet이 /fleet/resume_arm으로 받는다
+    "resume_arm": CommandSpec("RobotCommand", "robot_id", ("RESUME_ARM",), targets=WORKCELL_ARMS),
     # 떨어진 보류 마무리(C-01 ④): 출고 강제 처리 · 선반 복귀 · 치운 Pode 다시 투입
     "force_ship": CommandSpec("TripCommand", "trip_id", ("FORCE_SHIP",)),
     "requeue_trip": CommandSpec("TripCommand", "trip_id", ("REQUEUE_TRIP",)),
@@ -81,12 +84,12 @@ ALL_COMMANDS: dict[str, CommandSpec] = {**COMMANDS, **TEST_COMMANDS}
 
 # 로봇 이름이 아닐 때의 404 문구 (대상 집합별)
 _NOT_TARGET = {ARMS: "팔 이름이 아님", PODES: "Pode 이름이 아님", ALL_ROBOTS: "로봇 이름이 아님",
-               frozenset({"arm_ship"}): "RL 바구니 준비 대상이 아님"}
+               frozenset({"arm_ship"}): "RL 바구니 준비 대상이 아님", WORKCELL_ARMS: "작업대 팔 이름이 아님"}
 
 # 강제 입력 키 표 (명세 4.4 끝 "강제 입력 키"). 한 줄 = (로봇들, kind, key, 값 규칙) = 사례 파일
 # static/test/force_keys_cases.json의 한 줄(시험이 같음을 지킴, 화면도 그 파일을 읽음).
 # 값 규칙: "int>=1" 1 이상 정수 · "any" 아무 글 · "empty" 값 없이 · "one_of:a,b" 그 값 중 하나
-_ARM_PAIR = frozenset({"arm_left", "arm_right"})
+_ARM_PAIR = WORKCELL_ARMS
 _FORCE_ROWS = (
     # nav_fail: 일정이 넘치면 가장 먼저 빼는 줄(설계 9장 ①). 이 줄과 사례 파일의 같은 줄만 지우면 됨
     (PODES, "CONDITION", "nav_fail", "int>=1"),
@@ -315,6 +318,9 @@ def _place(conn: psycopg.Connection, req: AdminCommandIn) -> AdminCommandView | 
         if req.target not in spec.targets:
             return PlaceError(404, "UNKNOWN_ROBOT", _NOT_TARGET.get(spec.targets, "Pode 이름이 아님"))
         robot_id = req.target
+        if req.command == "resume_arm" and not resume_waiting(conn):
+            # 일시정지만 풀리는 [복구](L-01 · 12-24 취소)는 받지 않는다
+            return PlaceError(409, "ORDER_STATE", "[복구]를 기다리는 담기가 없음")
     payload = {"via": req.via, "confirm": req.confirm}
     if req.mark_missing:
         payload["mark_missing"] = req.mark_missing

@@ -39,10 +39,11 @@ from service_bridge.core.intake import (account_exists, account_role, check_shap
                                         place_order)
 from service_bridge.core.mode_switch import MODES, ModeSwitcher, SwitchPorts
 from service_bridge.core.run_mode import INITIAL_VIEW, RUN_MODES, RunModeView, set_run_mode
-from service_bridge.core.stock import check_outbound, outbound, read_available
+from service_bridge.core.stock import (check_inbound, check_outbound, correctable_inbound,
+                                       inbound, outbound, read_available)
 from service_bridge.core.stock_ledger import LEDGER_LIMIT_DEFAULT, LEDGER_LIMIT_MAX, read_ledger
-from service_bridge.core.types import (OrderLine, OrderRequest, OutboundRequest, PlaceError,
-                                       PlaceOk)
+from service_bridge.core.types import (InboundRequest, OrderLine, OrderRequest, OutboundRequest,
+                                       PlaceError, PlaceOk)
 from service_bridge.web.hub import Client, Hub
 from service_bridge.web.listener import ListenerSlot
 
@@ -202,9 +203,20 @@ class _OutboundBody(BaseModel):
     account_id: int
     product_id: int
     qty: int
-    reason: str                   # LOST · DAMAGED · EXPIRED · OTHER
+    reason: str                   # LOST · DAMAGED · EXPIRED · INPUT_ERROR · OTHER
     note: str | None = None
     trip_id: str | None = None    # [보충 불가]에서 온 반출이면 그 운반 건
+    corrects_ledger_id: int | None = None  # INPUT_ERROR면 반드시: 되돌리는 입고 기록
+
+
+class _InboundBody(BaseModel):
+    """재고 입고 본문(TT-126). 한 요청 = 한 상품."""
+    model_config = ConfigDict(strict=True, extra="forbid")
+    account_id: int
+    product_id: int
+    qty: int
+    reason: str                   # REGULAR · ADDITIONAL · OTHER
+    note: str | None = None
 
 
 # ---- 재고 마감 본문 (7회차 C-13, 명세 3.1). 모르는 칸은 거절 ----
@@ -999,7 +1011,7 @@ def create_app(db: DbHolder,
         if error:
             raise ApiError(error)
         req = OutboundRequest(body.account_id, body.product_id, body.qty, body.reason,
-                              body.note, body.trip_id)
+                              body.note, body.trip_id, body.corrects_ledger_id)
         error = check_outbound(req)
         if error:
             raise ApiError(error)
@@ -1019,6 +1031,52 @@ def create_app(db: DbHolder,
             _send_stock()
         return {"ledger_id": res.ledger_id, "stock_qty": res.stock_qty,
                 "available_qty": res.available_qty}
+
+    # ---- POST /api/admin/stock/inbound · GET .../inbound/correctable (TT-126, 명세 3.1) ----
+    @app.post("/api/admin/stock/inbound")
+    def post_stock_inbound(body: _InboundBody,
+                           idempotency_key: str | None = Header(default=None)):
+        # 반출과 같은 꼴: fleet을 거치지 않고 동기로 끝낸다
+        error = check_key(idempotency_key)
+        if error:
+            raise ApiError(error)
+        req = InboundRequest(body.account_id, body.product_id, body.qty, body.reason, body.note)
+        error = check_inbound(req)
+        if error:
+            raise ApiError(error)
+        pool = db.current().bundle.web_pool
+        try:
+            with pool.connection() as conn:
+                current_account(conn, body.account_id, ADMIN_ROLES)
+            with pool.connection() as conn:
+                res = inbound(conn, req, idempotency_key)
+        except BUSY_ERRORS:
+            raise ApiError(PlaceError(503, "BUSY", "잠시 뒤 같은 키로 다시 보내 주세요"),
+                           {"Retry-After": "1"}) from None
+        if isinstance(res, PlaceError):
+            raise ApiError(res)
+        if not res.replayed:
+            # 재고 · 가용이 늘었다: 관리자 · 고객에 stock을 다시 보낸다
+            _send_stock()
+        return {"ledger_id": res.ledger_id, "stock_qty": res.stock_qty,
+                "available_qty": res.available_qty}
+
+    @app.get("/api/admin/stock/inbound/correctable")
+    def get_stock_correctable(account_id: int, product_id: int):
+        # 반출 창의 "입력 오류"에서 고를 입고 기록. 화면 표시용이라 잠그지 않는다
+        snap = db.current()
+        try:
+            with snap.bundle.web_pool.connection() as conn:
+                current_account(conn, account_id, ADMIN_ROLES)
+                items = (None if read_available(conn, product_id) is None
+                         else correctable_inbound(conn, product_id))
+        except BUSY_ERRORS:
+            raise ApiError(PlaceError(503, "BUSY", "잠시 뒤 다시 시도해 주세요"),
+                           {"Retry-After": "1"}) from None
+        if items is None:
+            raise ApiError(PlaceError(404, "UNKNOWN_PRODUCT", "모르는 상품",
+                                      {"product_id": product_id}))
+        return {"product_id": product_id, "items": items}
 
     @app.get("/api/admin/stock/available")
     def get_stock_available(product_id: int):

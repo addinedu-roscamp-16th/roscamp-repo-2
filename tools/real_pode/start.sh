@@ -50,6 +50,7 @@
 # 바퀴 + 자이로 EKF는 NO_JSP=1 EKF=1 start.sh ...  (기본 끔. odom과 odom → base_footprint를 EKF가 내고, 바퀴 것은 odom_wheel로 비킨다.
 #   robot_localization · pode_gyro_fix · 고친 pinky_imu_bno055가 깔려 있어야. results/2026-12-17/loc_ekf_amcl/README.md)
 # 스캔 번짐 펴기는 SCAN_DESKEW=1 start.sh ...  (기본 끔. 라이다는 scan_raw로 비키고, 바퀴 TF로 편 스캔이 scan으로 나온다. 청소 로봇도 받는다)
+# 트레이 기둥 지우기는 기본 켬(라이다에 찍힌 기둥을 costmap이 장애물로 보지 않게). 끄려면 TRAY_FILTER=0 start.sh ...  (청소 로봇도 같다)
 # 비전 연결은 VISION_LINK=1 start.sh ...  (vision_link:=true, 기본 끔. PC의 검출 노드(pode_vision detector)가 같은 이름 공간에 내는 vision/detections를 받아
 #   길 위 사람 앞에서 3 s까지 서서 기다린다. 검출 노드는 로봇에서 띄우지 않는다(키트 fleet.sh가 PC에 띄운다). 청소 로봇도 받는다. NO_MOTION=1과는 함께 받지 않는다)
 # pode_fsm 교착 감시는 FSM_WATCH=1 start.sh ...  (fsm_watch:=true, 기본 끔. 감시에는 heartbeat가 오는데 pode_fsm만 못 받으면
@@ -210,6 +211,12 @@ lean_on FSM_LEAN "${FSM_LEAN:-0}" lean_timers:=true
 lean_on WATCHDOG_CPP "${WATCHDOG_CPP:-0}" watchdog_cpp:=true pode_cmd_watchdog/cmd_watchdog
 lean_on NAV_LEAN "${NAV_LEAN:-0}" nav_lean:=true
 lean_on SCAN_DESKEW "${SCAN_DESKEW:-0}" scan_deskew:=true pode_scan_deskew/scan_deskew
+# 트레이 기둥 지우기만 기본이 켬이다
+case ${TRAY_FILTER:-1} in
+  0) lean+=" tray_filter:=false" ;;
+  1) leanpkg+=" TRAY_FILTER:pode_tray_filter/tray_filter" ;;
+  *) echo "bad TRAY_FILTER: use 0 (or unset/1)"; exit 2 ;;
+esac
 [ -z "$ktimed" ] || lean+=" plan_keep_timed:=true"
 # EKF도 launch 인자 하나만 더한다. 바퀴 odom을 비키려면 bringup을 우리가 펼쳐야 해서 NO_JSP=1이 있어야 한다
 ekf=${EKF:-0}
