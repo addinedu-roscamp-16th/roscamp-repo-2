@@ -603,4 +603,4 @@ INSERT INTO app_setting (key, value) VALUES ('basket_capacity', 4), ('max_order_
 INSERT INTO run_state (id, run_mode) VALUES (1, 'PAUSE') ON CONFLICT (id) DO NOTHING;  -- D-11a. 새 코드는 이 줄이 있다고 가정한다
 
 -- RL 상품 처음 값 (v1.5): 출고 팔이 세워 RL 바구니에 싣는 상품. 재고는 입고로 넣는다(처음엔 0)
-INSERT INTO product (kind, name, handling) VALUES ('box_blue', '파란 상자', 'STAND_LOAD') ON CONFLICT (kind) DO NOTHING;
+INSERT INTO product (kind, name, handling) VALUES ('box_blue', '고래밥', 'STAND_LOAD') ON CONFLICT (kind) DO NOTHING;

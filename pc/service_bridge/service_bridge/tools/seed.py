@@ -13,7 +13,7 @@ PRODUCTS = (
 KINDS = tuple(k for k, _ in PRODUCTS)
 # RL 상품(handling = STAND_LOAD): 출고 팔이 세워 RL 바구니에 싣는다. 시험 DB에도 줄만 두고 입고하지 않는다(재고 0).
 # 운영 DB는 migrate/2026-12-21-rl-product.sql이 같은 줄을 넣는다
-RL_PRODUCTS = (("box_blue", "파란 상자"),)
+RL_PRODUCTS = (("box_blue", "고래밥"),)
 STOCK = 20
 TEST_LOGIN = "tester"
 
