@@ -63,7 +63,8 @@ export function centralText(central) {
   return "주문 처리: " + (Object.hasOwn(CENTRAL_TEXT, central) ? CENTRAL_TEXT[central].text : central);
 }
 
-// ---- 로봇 상태 (fsm_state 값은 RobotState.msg의 STATE_* 와 같다) ----
+// ---- 로봇 상태 (fsm_state 값은 Pode는 RobotState.msg, 팔은 ArmState.msg의 STATE_* 와 같다) ----
+// 팔 값이 늘면 여기에도 넣는다. 표에 없는 값은 robotWord가 원래 값(영문 코드)을 그대로 보이므로 화면 규칙에 어긋난다.
 export const FSM_TEXT = {
   IDLE: { text: "대기", tone: "ok" },
   MOVING: { text: "이동 중", tone: "busy" },
@@ -75,6 +76,19 @@ export const FSM_TEXT = {
   RECOVERING: { text: "복구 중", tone: "bad" },
   ERROR: { text: "오류", tone: "bad" },
   ESTOP: { text: "비상정지", tone: "bad" },
+  // ---- 팔(ArmState) 값. IDLE · ERROR · ESTOP은 위 Pode와 같은 말을 쓴다 ----
+  PICK_WAITING: { text: "집기 기다림", tone: "busy" },        // Phody: 담기 중 집을 차례를 기다림
+  PICKING: { text: "집는 중", tone: "busy" },
+  PLACE_WAITING: { text: "담기 기다림", tone: "busy" },       // 바구니 공간이 비기를 기다림(두 팔이 같이 못 들어감)
+  PLACING: { text: "담는 중", tone: "busy" },
+  RETRYING: { text: "다시 시도 중", tone: "busy" },
+  SWAPPING: { text: "바구니 교환 중", tone: "busy" },
+  TAKE_WAITING: { text: "교환 대기", tone: "ok" },           // Phony: 찬 바구니를 꺼낼 차례를 기다림
+  TAKING_FULL: { text: "찬 바구니 꺼내는 중", tone: "busy" },  // Phony: 찬 바구니를 출고대로
+  PUTTING_EMPTY: { text: "빈 바구니 놓는 중", tone: "busy" },  // Phony: 빈 바구니를 Pode 위로
+  // 스스로 멈춤(실행 오류 · 강제 중단 · 락 해제). 팔 재시작 뒤 기다림이 아니면 [복구]는 일시정지만 풀어 담기가 취소될 수 있어(12-24 시험, 12-02 L-01)
+  // 사람이 팔과 팔 앱 로그를 먼저 봐야 함. [복구]는 팔 앱이 다시 켜져 담기가 기다릴 때만 열 예정(PR #114, TT-124 설계 v0.5 5-6, 사용자 12-25). 지도 상태등과 같은 말
+  PAUSED: { text: "팔 확인 필요", tone: "warn" },
 };
 
 // fault가 있고 NONE이 아니면 오류(없으면 정상), 아니면 표, 표에 없으면 원래 값
@@ -814,4 +828,9 @@ export const MAP_TEXT = {
   waiting: "Pode 위치 정보를 기다리는 중",
   missing: (names) => `지도에 없는 Pode: ${names.join(", ")} (위치 모름)`,
   last: "마지막으로 받은 위치",
+};
+// 지도의 Phony · Phody 상태등 글 (admin/map.js STATION_STATUS 차례). 오류 · 팔 확인 필요는 로봇 카드(robotWord)와 같은 말
+export const STATION_TEXT = {
+  fault: "오류", stopped: "비상정지", offline: "통신 끊김", paused: "팔 확인 필요",
+  unknown: "상태 미확인", active: "동작 중", idle: "대기",
 };

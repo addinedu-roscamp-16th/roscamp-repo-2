@@ -49,10 +49,12 @@ main { padding: 22px 24px; }
 .r-bar { height: 5px; border-radius: 3px; margin: 12px 0 14px; background: var(--blue); }
 .robot.ok .r-bar { background: var(--green); }
 .robot.bad .r-bar { background: var(--red); }
+.robot.warn .r-bar { background: #f76707; }   /* 팔 확인 필요(PAUSED). 지도 상태등과 같은 주황 */
 .r-name { font-weight: 700; font-size: 14px; }
 .r-state { font-weight: 700; font-size: 14px; margin: 6px 0 8px; color: #a5b4fc; }
 .robot.ok .r-state { color: var(--green); }
 .robot.bad .r-state { color: var(--red); }
+.robot.warn .r-state { color: #a63f00; }
 .r-sub { font-size: 12px; color: var(--sub); }
 
 /* ---- 옮겨 가기 · 강조 (TT-124) ---- */
@@ -229,20 +231,80 @@ main { padding: 22px 24px; }
 #estop-notice { margin-bottom: 12px; }
 
 /* ---- 지도 (TT-123) ---- */
+.map-tools { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin: 8px 0; color: var(--sub); font-size: 13px; }
+.map-tools select { border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; background: var(--bg); color: var(--text); font: inherit; }
 .map-box { min-height: 120px; margin-bottom: 28px; border: 1px dashed var(--line); border-radius: 10px; display: flex; align-items: center; justify-content: center; }
 .map-wait { margin: 0; color: var(--sub); font-size: 13px; }
 .map-box.map-on { min-height: 0; flex-direction: column; justify-content: flex-start; padding: 8px; gap: 4px; }
-/* 상한 240px. 낮은 화면(1366 x 768)에서 로봇 여섯 줄이어도 주문 진행 첫 줄이 첫 화면에 들도록 높이에 맞춰 줄임(최소 120px) */
-.map-svg { display: block; width: 100%; max-height: min(240px, max(180px, calc(100vh - 620px))); }
-.map-stale .map-svg { opacity: .45; }
-.map-pode.dim { opacity: .45; }
-.map-img-error .map-marks { display: none; }
+.map-box[data-scale="1.2"] { --map-scale: 1.2; }
+.map-box[data-scale="1.5"] { --map-scale: 1.5; }
+.map-viewport { width: 100%; overflow: auto; }
+/* 1배는 기존 점유 지도의 높이 기준. 팔 표식 여백을 포함한 비율은 SVG가 넘긴다. */
+.map-svg {
+  --map-height: clamp(180px, calc(100vh - 620px), 240px);
+  display: block;
+  width: calc(min(100%, var(--map-height) * var(--map-width-ratio)) * var(--map-scale, 1));
+  height: auto;
+  margin-inline: auto;
+}
+.map-terrain, .map-station { filter: drop-shadow(.5px 1px 1px #24323b30); }
+.map-floor { fill: #f6f3ef; }
+.map-wall-top { fill: #4e718d; }
+.map-wall-side { fill: #28485f; }
+.map-shelf-top { fill: #c9c1b6; }
+.map-shelf-side { fill: #8f857a; }
+.map-station { color: #006e9e; }
+.map-station[data-station="Phody"] { color: #763667; }
+.map-plaque-front { fill: #eae4dd; stroke: #c7bdb3; stroke-width: .4px; }
+.map-plaque-side { fill: #a79c92; }
+.map-cobot { fill: none; stroke: currentColor; stroke-width: 1.05px; stroke-linecap: round; stroke-linejoin: round; }
+.map-cobot circle { fill: currentColor; }
+.map-station-name { fill: #262425; font-size: 6.8px; font-weight: 700; }
+/* 6 단위: 1366 화면 · 기본 1.2배에서 약 10px로 읽힘(4.6 단위는 약 7.8px라 작았음) */
+.map-station-state { fill: #45413e; font-size: 6px; font-weight: 700; }
+.map-beacon-core { fill: #77726d; stroke: #302e2c; stroke-width: .35px; }
+.map-beacon-halo { display: none; fill: none; stroke: #b96b10; stroke-width: .7px; }
+.map-station[data-status="active"] .map-plaque-front { fill: #fff8da; stroke: #d89b36; filter: drop-shadow(0 0 2px #fcd981b0); }
+.map-station[data-status="active"] .map-beacon-core { fill: #ffcf60; stroke: #925509; }
+.map-station[data-status="active"] .map-beacon-halo { display: inline; }
+/* 팔 확인 필요(PAUSED): 주황 고정등 · 판 테두리. 노란 깜빡임(동작 중)과 빨강(오류 · 멈춤) 사이, 사람 조치가 필요함 */
+.map-station[data-status="paused"] .map-beacon-core { fill: #f76707; stroke: #a63f00; }
+.map-station[data-status="paused"] .map-plaque-front { stroke: #f76707; stroke-width: .8px; }
+.map-station[data-status="paused"] .map-station-state { fill: #a63f00; }
+.map-station:is([data-status="fault"], [data-status="offline"], [data-status="stopped"]) .map-beacon-core {
+  fill: #ef374b;
+  stroke: #a4192b;
+}
+.map-station:is([data-status="fault"], [data-status="offline"], [data-status="stopped"]) .map-station-state { fill: #a2192b; }
+/* 장애(오류 · 통신 끊김 · 비상정지): 빨간등 천천히 점멸(사용자 12-24). 동작 중의 노란 빠른 깜빡임(1.4초, 켜짐 · 꺼짐)과
+   구분되게 2.8초 주기로 서서히 어두워졌다 밝아지고, 꺼지지는 않는다(어두울 때도 빨강이 보이게) */
+@media (prefers-reduced-motion: no-preference) {
+  .map-station[data-status="active"] .map-beacon { animation: map-beacon-blink 1.4s step-end infinite; }
+  .map-station:is([data-status="fault"], [data-status="offline"], [data-status="stopped"]) .map-beacon {
+    animation: map-beacon-alarm 2.8s ease-in-out infinite;
+  }
+}
+@keyframes map-beacon-alarm {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .25; }
+}
+@keyframes map-beacon-blink {
+  0%, 100% { opacity: 1; }
+  55% { opacity: 0; }
+}
+.map-stale .map-marks, .map-pode.dim { opacity: .45; }
+.map-img-error :is(.map-terrain, .map-station, .map-marks) { display: none; }
 .map-status, .map-missing { margin: 0; font-size: 12px; color: var(--sub); }
-.map-name, .map-last { font-size: 7px; fill: #111418; stroke: #fff; stroke-width: 2px; paint-order: stroke; font-weight: 700; }
+.map-name, .map-last { font-size: 7px; fill: #162232; stroke: #fff; stroke-width: 1.7px; paint-order: stroke; stroke-linejoin: round; font-weight: 700; }
 .map-last { font-weight: 400; font-size: 6px; }
-.map-pode circle { stroke: #fff; stroke-width: 1.5px; }
-.map-pode polygon { stroke: #fff; stroke-width: 1px; }
-.map-tone-ok { fill: #16a34a; }
-.map-tone-busy { fill: #3b5bdb; }
-.map-tone-warn { fill: #d97706; }
-.map-tone-bad { fill: #dc2626; }
+.map-tire { fill: #283542; }
+.map-rover { fill: var(--rover-fill); stroke: currentColor; stroke-width: .9px; }
+.map-lidar { fill: currentColor; }
+.map-sensor, .map-heading { fill: none; stroke: currentColor; stroke-width: 1.1px; stroke-linecap: round; stroke-linejoin: round; }
+.map-driving .map-heading { stroke-width: 2px; }
+.map-bolt { fill: #08775a; stroke: #fff; stroke-width: .85px; paint-order: stroke; }
+.map-tone-ok { color: #388058; --rover-fill: #dcebdc; }
+.map-tone-busy { color: #2055a1; --rover-fill: #bbd7f8; }
+.map-tone-charge { color: #08775a; --rover-fill: #a9ebce; }
+.map-tone-warn { color: #8c5209; --rover-fill: #fae7be; }
+.map-tone-bad { color: #ad2538; --rover-fill: #f4ccd2; }

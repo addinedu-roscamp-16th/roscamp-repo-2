@@ -5,7 +5,7 @@ import {
   robotWord, productName, rejectMessage, modeText, centralText, commandRejectText, commandText,
   noticeText, SERVICE_PAUSED_TEXT, RUN_MODE_BUTTON, PAUSE_CONFIRM_TEXT,
   holdReasonText, alertCodeText, alertBodyText, alertTimeText, CONFIRM_TEXT, pauseReasonText, COMMAND_LABEL, MARK_MISSING_LABEL,
-  rejectGuideText, MAP_TEXT,
+  rejectGuideText, MAP_TEXT, STATION_TEXT,
 } from "../common/words.js";
 import * as words from "../common/words.js";
 
@@ -394,6 +394,22 @@ test("words: [RL 바구니 준비] · RL 확인 창 글에 내부 이름 없음"
 
 test("words: 지도 글", () => {
   eq(MAP_TEXT.missing(["pode1", "pode3"]), "지도에 없는 Pode: pode1, pode3 (위치 모름)");
+});
+
+test("words: 팔 PAUSED는 팔 확인 필요(주의), 지도 상태등과 같은 말", () => {
+  eq(robotWord({ fsm_state: "PAUSED", fault: "NONE" }), { text: "팔 확인 필요", tone: "warn" });
+  eq(STATION_TEXT.paused, "팔 확인 필요");
+  eq(STATION_TEXT.fault, robotWord({ fsm_state: "IDLE", fault: "ERROR" }).text);
+});
+
+test("words: 팔 상태(ArmState)는 모두 화면 말, 영문 코드가 그대로 보이지 않음", () => {
+  const ARM_STATES = ["IDLE", "PICK_WAITING", "PICKING", "PLACE_WAITING", "PLACING", "RETRYING", "PAUSED",
+    "SWAPPING", "TAKE_WAITING", "TAKING_FULL", "PUTTING_EMPTY", "ERROR", "ESTOP"];   // ArmState.msg STATE_*
+  for (const st of ARM_STATES) {
+    const w = robotWord({ fsm_state: st, fault: "NONE", kind: "ARM" });
+    ok(w.text !== st && !/[A-Z_]{3,}/.test(w.text), `${st} → ${w.text}`);
+  }
+  eq(robotWord({ fsm_state: "TAKING_FULL", fault: "NONE" }).text, "찬 바구니 꺼내는 중");
 });
 
 test("words: 재고 표 · 입고 · 반출 글에 내부 이름이 없음", () => {

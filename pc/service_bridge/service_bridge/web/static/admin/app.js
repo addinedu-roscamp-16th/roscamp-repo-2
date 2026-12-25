@@ -1491,7 +1491,9 @@ function renderStatus() {
     note.hidden = !r.note;
     note.textContent = r.note || "";
   });
-  if (gotState) drawMap($("map-box"), mapView(s.robots), { conn: connTone === "ok", fresh });
+  if (gotState) drawMap($("map-box"), mapView(s.robots), {
+    conn: connTone === "ok", fresh, estopActive: s.estop?.active === true,
+  });
   const groups = columns(s);
   $("order-summary").replaceChildren(...COLS.map(([key, title, cls]) => {
     const col = h("div", "col " + cls);
@@ -1597,6 +1599,10 @@ function onState(st, meta) {
 // ---- 시작 ----
 buildClosePanel();
 buildLedger();
+const mapScale = $("map-scale");
+const setMapScale = () => { $("map-box").dataset.scale = mapScale.value; };
+mapScale.onchange = setMapScale;
+setMapScale();
 window.addEventListener("beforeunload", (e) => {   // 문구는 브라우저 기본
   if (!leaveWarning(s, cl.drafts, cl.tableClose)) return;
   e.preventDefault();

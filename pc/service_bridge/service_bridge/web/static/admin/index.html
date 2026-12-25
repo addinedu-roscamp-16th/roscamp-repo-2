@@ -66,8 +66,15 @@
       </div>
       <h2 class="sec">로봇 상태</h2>
       <div id="robot-summary" class="robots"></div>
-      <!-- 지도 자리 (TT-123 예약): 이 칸 안을 TT-123이 지도로 바꿈 -->
-      <div id="map-box" class="map-box"><p class="map-wait">네비게이션 화면 준비 중</p></div>
+      <div class="map-tools">
+        <label for="map-scale">지도 크기</label>
+        <select id="map-scale" aria-controls="map-box">
+          <option value="1">1배</option>
+          <option value="1.2" selected>1.2배</option>
+          <option value="1.5">1.5배</option>
+        </select>
+      </div>
+      <div id="map-box" class="map-box" data-scale="1.2"><p class="map-wait">네비게이션 화면 준비 중</p></div>
       <h2 class="sec">주문 진행</h2>
       <div id="order-summary" class="cols"></div>
     </div>
