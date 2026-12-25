@@ -75,6 +75,10 @@ class GoalTracker:
             return
         self._cancels[key] = _Cancel(now, _factor(self._rand))
 
+    def handle(self, key):
+        """수락된 goal의 handle(없으면 None)."""
+        return self._handles.get(key)
+
     def canceling(self, key) -> bool:
         return key in self._cancels
 

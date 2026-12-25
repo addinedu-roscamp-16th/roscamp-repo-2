@@ -55,7 +55,7 @@ class PlanKeep(Node):
         declare = self.declare_parameter
         self.keep = bool(declare("keep", True).value)
         self.rules = Rules(same_route_m=float(declare("same_route_m", 0.20).value),
-                           off_route_m=float(declare("off_route_m", 0.30).value),
+                           off_route_m=float(declare("off_route_m", 0.12).value),
                            shorter_m=float(declare("shorter_m", 0.30).value),
                            shorter_ratio=float(declare("shorter_ratio", 0.2).value),
                            same_goal_m=float(declare("same_goal_m", 0.05).value))

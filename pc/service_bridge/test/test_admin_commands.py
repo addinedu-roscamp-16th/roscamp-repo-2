@@ -232,6 +232,38 @@ def test_pending_sends_returns_manual_ship_for_the_pode(conn, seeded, admin):
     assert pending_sends(conn, 15.0) == [SendItem(K1, "manual_ship", "pode3", False)]
 
 
+# ---- [RL 바구니 준비] (RL 계획 2): 대상은 출고 팔 하나. fleet이 /fleet/rl_basket_ready로 받는다 ----
+def test_rl_basket_ready_registered():
+    spec = COMMANDS["rl_basket_ready"]
+    assert (spec.srv, spec.target_field, spec.actions) == ("RobotCommand", "robot_id", ("RL_BASKET_READY",))
+    assert spec.targets == frozenset({"arm_ship"})
+    services = {s["key"]: s for s in yaml.safe_load(
+        (REPO / "interfaces/fleet_interfaces/contract.yaml").read_text())["services"]}
+    assert services["rl_basket_ready"]["type"] == "fleet_interfaces/srv/RobotCommand"
+
+
+def test_rl_basket_ready_is_placed_for_arm_ship(conn, seeded, admin):
+    v = place_command(conn, AdminCommandIn("rl_basket_ready", K1, admin, "arm_ship"))
+    assert (v.command, v.target, v.result) == ("rl_basket_ready", "arm_ship", "SENT")
+    assert rows(conn, K1) == [(admin, "RL_BASKET_READY", None, None, "arm_ship", "SENT", None,
+                               {"via": "button", "confirm": None})]
+    assert pending_sends(conn, 15.0) == [SendItem(K1, "rl_basket_ready", "arm_ship", False)]
+
+
+@pytest.mark.parametrize("target", ["pode1", "arm_left"])
+def test_rl_basket_ready_to_other_robot_is_unknown_robot(conn, seeded, admin, target):
+    err = place_command(conn, AdminCommandIn("rl_basket_ready", K1, admin, target))
+    assert (err.status, err.code, err.message) == (404, "UNKNOWN_ROBOT", "RL 바구니 준비 대상이 아님")
+    assert rows(conn) == []
+
+
+def test_the_same_request_id_replays_rl_basket_ready(conn, seeded, admin):
+    first = place_command(conn, AdminCommandIn("rl_basket_ready", K1, admin, "arm_ship"))
+    second = place_command(conn, AdminCommandIn("rl_basket_ready", K1, admin, "arm_ship"))
+    assert second.body() == first.body() and second.replayed is True
+    assert len(rows(conn)) == 1
+
+
 def test_abort_trip_is_recorded_as_abort_trip_once(conn, seeded, admin, held):
     assert COMMANDS["abort_trip"].action == "ABORT_TRIP"
     place_command(conn, AdminCommandIn("abort_trip", K1, admin, held.trip_id))

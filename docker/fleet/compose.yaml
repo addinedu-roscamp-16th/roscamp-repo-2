@@ -1,0 +1,36 @@
+name: iponic-fleet               # 프로젝트 이름 고정: 어느 폴더에서 불러도 같은 컨테이너
+x-fleet-common: &common
+  build:
+    context: ../..
+    dockerfile: docker/fleet/Dockerfile
+    args: { IPONIC_GIT_REV: "${IPONIC_GIT_REV:-unknown}" }
+  image: iponic/fleet:dev
+  network_mode: host             # 호스트 노드와 같은 망 · 비상정지 HTTP 포트(8100)
+  ipc: host                      # Fast DDS 공유 메모리 전송을 호스트 노드와 함께
+  init: true
+  user: "${IPONIC_UID:?}:${IPONIC_GID:?}"   # fleet_docker.sh가 늘 넣음(down · logs 포함)
+  environment: &env
+    IPONIC_NET: ${IPONIC_NET:-}                         # local | real. 비면 entrypoint가 끝냄
+    IPONIC_MY_DOMAIN: ${IPONIC_MY_DOMAIN:-}
+    IPONIC_FLEET_DS: ${IPONIC_FLEET_DS:-}               # real: 호출한 셸의 FLEET_DS (비면 넘기지 않음)
+    IPONIC_FLEET_DOMAIN_ID: ${IPONIC_FLEET_DOMAIN_ID:-} # real: 호출한 셸의 FLEET_DOMAIN_ID (같음)
+    IPONIC_GIT_REV: ${IPONIC_GIT_REV:-unknown}
+    HOME: /tmp/home
+    ROS_LOG_DIR: /tmp/home/.ros/log
+  volumes:
+    - ${HOME}/.ros:/tmp/home/.ros                       # estop_state.json (기본 ~/.ros) · ROS 로그
+    - ${HOME}/iponic_logs/comm:/tmp/home/iponic_logs/comm  # comm_log (기본 ~/iponic_logs/comm)
+  # restart 없음 (비목표). depends_on 없음
+services:
+  fleet:
+    <<: *common
+    command: ["fleet"]
+    environment:
+      <<: *env
+      IPONIC_FAKE_ROBOTS: ${IPONIC_FAKE_ROBOTS:-pode1 pode2 pode3}   # launch 인자 fake_robots
+      IPONIC_FAKE_ARMS: ${IPONIC_FAKE_ARMS:-arm_left arm_right arm_ship}  # launch 인자 fake_arms (none이면 없음)
+    stop_grace_period: 20s       # 운영 화면 실행 창 정지(20초)에 맞춤
+  central:
+    <<: *common
+    command: ["central"]
+    stop_grace_period: 15s

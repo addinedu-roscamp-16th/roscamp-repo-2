@@ -163,7 +163,7 @@ def test_a_rejected_detour_puts_its_line_back():
     w = World()
     k, a, b, line = w.to_line()
     w.pos[CLEANER_NAME] = w.at(a, b, 0.1)
-    _blocked(w, 2.3, obstacle=(*w.at(a, b, 0.2), "unknown"))
+    _blocked(w, w.params.clean_blocked_s + 0.3, obstacle=(*w.at(a, b, 0.2), "unknown"))
     nav = w.moves("nav_goal")[-1]
     w.t.on_goal_rejected(CLEANER_NAME, nav.goal_id)
     w.state[CLEANER_NAME] = "IDLE"
@@ -195,8 +195,7 @@ def test_a_goal_not_sent_lets_go_of_its_nodes():
     reach, here, plan = w.params.clean_reach_m, (m.x, m.y), w.t._clean_plan
     assert all(w.t._gap(m, node) <= reach or plan.shut_in(here, w.t.site.node_pose(node), reach)
                for node in left)
-    # 12-14 O_IN을 서쪽으로 옮긴 뒤 첫 줄 둘레에 O_IN이 들지 않는다(전에는 {"O_IN", "E-2"})
-    assert "O_IN" not in held and {"E-2"} <= held - left
+    assert {"O_IN", "E-2"} <= held - left
 
 
 def test_the_cleaner_is_not_placed_in_a_dock_or_lane_zone():
@@ -243,8 +242,9 @@ def test_wait_ends_when_progress_moves_on():
     w = World()
     k, a, b, line = w.to_line()
     w.state[CLEANER_NAME] = "BLOCKED"
-    for i in range(30):
-        w.pos[CLEANER_NAME] = w.at(a, b, 0.1 + 0.01 * i)
+    n = round((w.params.clean_blocked_s + 1.0) / 0.1)
+    for i in range(n):
+        w.pos[CLEANER_NAME] = w.at(a, b, 0.1 + 0.3 * i / n)
         w.step()
     assert not [o for o in w.out if isinstance(o, CancelCmd)]
     assert not w.events("CLEAN_DETOUR")
@@ -256,11 +256,12 @@ def test_local_yield_is_not_counted():
     w.pos[CLEANER_NAME] = w.at(a, b, 0.1)
     # 영역 줄은 짧아서 0.5 m 앞을 장애물로 보면 복귀점이 줄 밖이다: 장애물 자리를 준다
     seen = (*w.at(a, b, 0.2), "unknown")
-    _blocked(w, 1.5, obstacle=seen)
+    short = w.params.clean_blocked_s - 0.5
+    _blocked(w, short, obstacle=seen)
     w.state[CLEANER_NAME] = "RECOVERING"
     for _ in range(10):
         w.step()
-    _blocked(w, 1.5, obstacle=seen)
+    _blocked(w, short, obstacle=seen)
     assert not w.events("CLEAN_DETOUR")
     _blocked(w, 0.8, obstacle=seen)
     assert w.events("CLEAN_DETOUR")
@@ -273,7 +274,7 @@ def test_detour_goes_to_a_return_point_past_the_obstacle_and_leaves_a_gap():
     p = w.params
     w.pos[CLEANER_NAME] = w.at(a, b, 0.1)
     seen = w.at(a, b, 0.25)
-    _blocked(w, 2.3, obstacle=(*seen, "unknown"))
+    _blocked(w, w.params.clean_blocked_s + 0.3, obstacle=(*seen, "unknown"))
     cancels = [o for o in w.out if isinstance(o, CancelCmd)]
     assert [c.goal_id for c in cancels] == [line.goal_id]
     nav = w.moves("nav_goal")
@@ -339,7 +340,7 @@ def test_without_an_obstacle_point_looks_half_a_metre_ahead():
     k, a, b, line = w.to_line()
     p = w.params
     w.pos[CLEANER_NAME] = w.at(a, b, 0.05)
-    _blocked(w, 2.3)
+    _blocked(w, w.params.clean_blocked_s + 0.3)
     nav = w.moves("nav_goal")
     if math.dist(a, b) < 0.05 + p.clean_block_look_m + p.footprint_radius_m + p.clean_detour_margin_m:
         assert w.events("CLEAN_DETOUR_FAILED")
@@ -355,7 +356,7 @@ def test_no_return_point_defers_the_line():
     k, a, b, line = w.to_line()
     span = math.dist(a, b)
     w.pos[CLEANER_NAME] = w.at(a, b, span - 0.1)
-    _blocked(w, 2.3, obstacle=(*w.at(a, b, span - 0.02), "unknown"))
+    _blocked(w, w.params.clean_blocked_s + 0.3, obstacle=(*w.at(a, b, span - 0.02), "unknown"))
     failed = w.events("CLEAN_DETOUR_FAILED")
     assert failed and "no free return point" in failed[0].detail
     assert w.events("CLEAN_LINE_DEFERRED") and not w.moves("nav_goal")
@@ -366,7 +367,7 @@ def test_failed_detour_goal_defers_the_line():
     w = World()
     k, a, b, line = w.to_line()
     w.pos[CLEANER_NAME] = w.at(a, b, 0.1)
-    _blocked(w, 2.3, obstacle=(*w.at(a, b, 0.2), "unknown"))
+    _blocked(w, w.params.clean_blocked_s + 0.3, obstacle=(*w.at(a, b, 0.2), "unknown"))
     nav = w.moves("nav_goal")[0]
     w.finish(nav.goal_id, False, "NAV_ABORTED")
     assert w.events("CLEAN_DETOUR_FAILED") and w.events("CLEAN_LINE_DEFERRED")
@@ -377,11 +378,11 @@ def test_blocked_again_moves_the_return_point_once_then_defers():
     w = World()
     k, a, b, line = w.to_line()
     w.pos[CLEANER_NAME] = w.at(a, b, 0.1)
-    _blocked(w, 2.3, obstacle=(*w.at(a, b, 0.2), "unknown"))
+    _blocked(w, w.params.clean_blocked_s + 0.3, obstacle=(*w.at(a, b, 0.2), "unknown"))
     first = w.moves("nav_goal")[-1]
     w.state[CLEANER_NAME] = "MOVING"
     w.step()
-    _blocked(w, 2.3)
+    _blocked(w, w.params.clean_blocked_s + 0.3)
     second = w.moves("nav_goal")
     if len(second) == 1:  # 줄이 짧아 더 옮길 곳이 없다
         assert w.events("CLEAN_DETOUR_FAILED")
@@ -390,10 +391,26 @@ def test_blocked_again_moves_the_return_point_once_then_defers():
     assert first.goal_id in [c.goal_id for c in w.out if isinstance(c, CancelCmd)]
     w.state[CLEANER_NAME] = "MOVING"
     w.step()
-    _blocked(w, 2.3)
+    _blocked(w, w.params.clean_blocked_s + 0.3)
     assert len(w.moves("nav_goal")) == 2
     assert "again" in w.events("CLEAN_DETOUR_FAILED")[-1].detail
     assert k in w.job.waiting and w.job.detour is None
+
+
+def test_a_person_stop_does_not_cancel_the_detour():
+    """사람 앞에서 최대 3초 서는 동안 우회를 취소하면 로봇이 돌아가기 전에 끊긴다(12-24 실물)."""
+    w = World()
+    k, a, b, line = w.to_line()
+    w.pos[CLEANER_NAME] = w.at(a, b, 0.1)
+    _blocked(w, w.params.clean_blocked_s + 0.3, obstacle=(*w.at(a, b, 0.2), "unknown"))
+    detour = w.moves("nav_goal")[-1]
+    w.state[CLEANER_NAME] = "MOVING"
+    w.step()
+    _blocked(w, 3.4)  # 정지 3초 + 상태 보고 지연
+    w.state[CLEANER_NAME] = "MOVING"
+    w.step()
+    assert detour.goal_id not in [c.goal_id for c in w.out if isinstance(c, CancelCmd)]
+    assert not w.events("CLEAN_DETOUR_FAILED") and w.moves("nav_goal")[-1] is detour
 
 
 def test_a_transport_in_the_way_is_not_detoured():
@@ -402,9 +419,9 @@ def test_a_transport_in_the_way_is_not_detoured():
     w.pos[CLEANER_NAME] = w.at(a, b, 0.1)
     w.pos["pode1"] = w.at(a, b, 0.3)
     w.state["pode1"] = "MOVING"
-    _blocked(w, 2.3, obstacle=(*w.at(a, b, 0.2), "unknown"))
+    _blocked(w, w.params.clean_blocked_s + 0.3, obstacle=(*w.at(a, b, 0.2), "unknown"))
     assert not w.moves("nav_goal") and not w.events("CLEAN_DETOUR")
-    assert any(f"line {k} (1): blocked for 2 s by pode1" in e.detail
+    assert any(f"line {k} (1): blocked for 4 s by pode1" in e.detail
                for e in w.events("CLEAN_LINE_DEFERRED"))
 
 
@@ -444,7 +461,7 @@ def _leg_of(w, kind):
         return line.goal_id, b, w.finish
     if kind == "detour":
         w.pos[CLEANER_NAME] = w.at(a, b, 0.1)
-        _blocked(w, 2.3, obstacle=(*w.at(a, b, 0.2), "unknown"))
+        _blocked(w, w.params.clean_blocked_s + 0.3, obstacle=(*w.at(a, b, 0.2), "unknown"))
         nav = w.moves("nav_goal")[-1]
         w.state[CLEANER_NAME] = "MOVING"
         return nav.goal_id, (nav.x, nav.y), w.finish
@@ -659,6 +676,40 @@ def test_the_first_order_does_not_start_a_lap_under_stop():
     w.step()
     assert not w.events("CLEAN_LAP_START")
     w.t.on_run_mode("RUN")
+    w.step()
+    assert len(w.events("CLEAN_LAP_START")) == 1
+
+
+def test_with_clean_order_delay_the_lap_starts_that_long_after_the_first_order():
+    """운반 로봇과 함께 나오지 않게 첫 주문을 본 뒤 clean_order_delay_s를 기다린다. 뒤 주문은 다시 세지 않는다."""
+    from dataclasses import replace
+    w = World(params=replace(load_params(), clean_wait_first_order=True, clean_order_delay_s=5.0))
+    w.step()
+    w.t.on_work_seen(True)
+    seen = w.t._clock()
+    while w.t._clock() < seen + 4.5:
+        w.step()
+        w.t.on_work_seen(True)
+        assert not w.events("CLEAN_LAP_START") and not w.moves()
+    while w.t._clock() < seen + 5.5:
+        w.step()
+    assert len(w.events("CLEAN_LAP_START")) == 1 and w.moves()
+
+
+@pytest.mark.parametrize("delay", [0.0, 5.0])
+def test_a_clock_that_jumps_back_does_not_hold_the_lap(delay):
+    from dataclasses import replace
+    w = World(params=replace(load_params(), clean_wait_first_order=True, clean_order_delay_s=delay))
+    w.now += 1000.0
+    w.t.on_work_seen(True)
+    w.now -= 900.0
+    w.step()
+    assert len(w.events("CLEAN_LAP_START")) == 1
+
+
+def test_clean_order_delay_alone_does_not_hold_the_lap():
+    from dataclasses import replace
+    w = World(params=replace(load_params(), clean_order_delay_s=5.0))
     w.step()
     assert len(w.events("CLEAN_LAP_START")) == 1
 

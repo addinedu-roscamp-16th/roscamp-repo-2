@@ -1,0 +1,32 @@
+name: iponic-bridge              # 프로젝트 이름 고정: 어느 폴더에서 불러도 같은 컨테이너
+services:
+  bridge:
+    build:
+      context: ../..
+      dockerfile: docker/bridge/Dockerfile
+      args: { IPONIC_GIT_REV: "${IPONIC_GIT_REV:-unknown}" }
+    image: iponic/bridge:dev
+    network_mode: host           # 호스트 노드 · DB(127.0.0.1:55432) · 웹 포트
+    ipc: host                    # Fast DDS 공유 메모리 전송을 호스트 노드와 함께
+    init: true                   # 켜기 전 대기(check_db) 중에 끌 때도 신호가 닿게
+    user: "${IPONIC_UID:?}:${IPONIC_GID:?}"   # bridge_docker.sh가 늘 넣음(down · logs 포함)
+    environment:
+      IPONIC_NET: ${IPONIC_NET:-}                       # local | real. 비면 entrypoint가 끝냄
+      IPONIC_MY_DOMAIN: ${IPONIC_MY_DOMAIN:-}
+      IPONIC_FLEET_DS: ${IPONIC_FLEET_DS:-}             # real: 호출한 셸의 FLEET_DS (비면 넘기지 않음)
+      IPONIC_FLEET_DOMAIN_ID: ${IPONIC_FLEET_DOMAIN_ID:-} # real: 호출한 셸의 FLEET_DOMAIN_ID (같음)
+      IPONIC_MODE: ${IPONIC_MODE:-NORMAL}               # -p mode:= 로 넘김
+      IPONIC_DB_DSN: ${IPONIC_DB_DSN:-}                 # service=이름 만 (스크립트가 검사)
+      IPONIC_DB_DSN_TEST: ${IPONIC_DB_DSN_TEST:-}
+      IPONIC_WEB_HOST: ${IPONIC_WEB_HOST:-0.0.0.0}      # 호스트 실행과 같음 (인증 없음, 같은 망에 열림)
+      IPONIC_WEB_PORT: ${IPONIC_WEB_PORT:-8000}
+      IPONIC_BRIDGE_ARGS: ${IPONIC_BRIDGE_ARGS:-}       # 브리지 ROS 매개변수 (예 -p estop_url:=…)
+      PGSERVICEFILE: /run/pg/pg_service.conf
+      PGPASSFILE: /run/pg/pgpass
+      HOME: /tmp/home
+      ROS_LOG_DIR: /tmp/ros_log
+    volumes:
+      - ${IPONIC_PG_DIR:?}:/run/pg:ro                   # 스크립트가 뽑아 쓴 접속 파일
+      - ${HOME}/iponic_logs/comm:/run/iponic_logs/comm  # comm_log
+    stop_grace_period: 15s       # 호스트 끄기 도구(stop_1cha.sh)와 같은 15초
+    # restart 없음 (비목표). depends_on 없음(DB는 따로 켬)

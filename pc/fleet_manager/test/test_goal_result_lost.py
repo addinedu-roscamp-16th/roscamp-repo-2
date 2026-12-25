@@ -37,6 +37,7 @@ def test_a_lost_result_of_a_robot_goal_is_no_rejection():
             goals.cancel(key, 0.0)
         lost = []
         node = SimpleNamespace(_goals=goals, _robot_rejected=robot_rejected,
+                               _stand_rejected=None,
                                core=SimpleNamespace(on_goal_lost=lambda *k: lost.append(k)),
                                get_logger=lambda: SimpleNamespace(error=lambda msg: None))
         rejected = []

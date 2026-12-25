@@ -3,6 +3,7 @@
 # 도킹은 PC 대역이 세 대 모두 받는다(로봇은 모두 DOCK_STUB=1. 청소 로봇도 도킹 서버가 보여야 관제가 보고를 받는다)
 #   TAG=1204_tc_1 fleet.sh      # robots.sh start로 로봇 셋이 뜬 뒤. Ctrl+C로 끝낸다
 # 설정(conf.sh가 읽는다): HOSTS 또는 ROBOTS(로봇 셋 또는 둘), CLEANER(기본 pode2), CLEAN_MAX_LAPS(기본 1), OUT, NAV2FLEET_WS_SETUP
+#   VISION_LINK=1이면 로봇마다 카메라 받기 + 검출 노드 + 사람 속도 계산도 띄운다(vision.sh, 기록 vision_<TAG>.log). 관제가 끝나면 같이 끝난다. VISION_TRACKS=0이면 속도 계산만 뺀다
 #   시연 스위치(비면 지금 동작, 뜻은 fleet_params.sh): DOCK_FRONT, DOCK_MODE, ALLOW_DOCK_NODE, CLEAN_CORNER_R, FAKE_ARMS
 set -o pipefail
 here=$(dirname "$(readlink -f "$0")")
@@ -23,6 +24,10 @@ cleaner=${CLEANER:-pode2}
 [[ $names =~ ^pode[0-9]+\ pode[0-9]+(\ pode[0-9]+)?$ ]] || die "로봇 둘 또는 셋이 필요하다(HOSTS 또는 ROBOTS): '$names'"
 [ "$(tr ' ' '\n' <<< "$names" | sort -u | wc -l)" = "$(wc -w <<< "$names")" ] || die "같은 로봇 이름이 두 번 있다: '$names'"
 [[ " $names " == *" $cleaner "* ]] || die "CLEANER($cleaner)가 로봇 목록($names)에 없다"
+[[ ${JOIN_GAP_S:-0} =~ ^[0-9]+$ ]] || die "bad JOIN_GAP_S: $JOIN_GAP_S (0 이상의 정수, 초)"
+case ${VISION_LINK:-} in ''|0|1) ;; *) die "bad VISION_LINK: $VISION_LINK (0|1)" ;; esac
+case ${ESTOP_STUB:-} in ''|0|1) ;; *) die "bad ESTOP_STUB: $ESTOP_STUB (0|1)" ;; esac
+[ "${VISION_LINK:-}" != 1 ] || [[ ${VISION_TRACKS:-} =~ ^[01]?$ ]] || die "bad VISION_TRACKS: $VISION_TRACKS (0|1)"
 src="$REPO/pc/fleet_core/fleet_core/data/fleet_params.yaml"
 params="$runs/fleet_params_$TAG.yaml"
 # 기본 파일에서 정한 키의 줄만 바꾼 사본을 임시로 만들고 모든 확인을 지난 뒤에만 기록 파일 · params를 만든다
@@ -30,6 +35,10 @@ params="$runs/fleet_params_$TAG.yaml"
 tmp=$(mktemp "$runs/.fleet_params_$TAG.XXXXXX") || die "임시 파일을 못 만듦"
 make_params "$src" "$tmp" || { rm -f "$tmp"; die "params 거절 또는 만들기 실패(위 이유)"; }
 source "$REPO/tools/real_pode/pc_env.sh" || { rm -f "$tmp"; die "pc_env.sh"; }
+if [ "${VISION_LINK:-}" = 1 ]; then
+  export VISION_PYTHON VISION_TRACKS   # 설정 파일에서 읽은 값도 vision.sh에 넘긴다
+  "$here/vision.sh" check $names || { rm -f "$tmp"; die "VISION_LINK=1인데 검출을 띄울 수 없다(위 이유)"; }
+fi
 # 읽어서 확인: 팀 기본값과 다른 키는 바꾼 키뿐이고, 바꾼 키는 요청한 값이다
 python3 - "$tmp" $PARAM_KEYS <<'PY' || { rm -f "$tmp"; die "params 확인 실패(위 이유)"; }
 import sys
@@ -49,8 +58,21 @@ PY
 mv -f "$tmp" "$params" || { rm -f "$tmp" "$runs/fleet_$TAG.jsonl"; die "params 옮기기 실패: $params"; }
 arms=()
 [ -n "$ARMS_ARG" ] && arms=(fake_arms:="$ARMS_ARG")
+# 관제는 /safety/estop 값을 받기 전에는 로봇에 goal을 보내지 않는다. 진짜 estop 노드를 안 띄우는 판은 ESTOP_STUB=1로 대역을 함께 띄운다
+estop=()
+[ "${ESTOP_STUB:-}" = 1 ] && estop=(estop_stub:=true)
 say "== $TAG 관제 시작 (commit $(git -C "$REPO" rev-parse --short HEAD), 로봇 $names, 청소 $cleaner, params $params, domain $ROS_DOMAIN_ID, $PARAM_NOTE)"
+if [ "${ESTOP_STUB:-}" = 1 ]; then
+  say "비상정지 대역을 띄운다(ESTOP_STUB=1): 관제 화면의 비상정지는 이 판에서 듣지 않는다. 멈출 때는 robots.sh stop"
+else
+  say "비상정지 노드(estop_node)가 떠 있어야 로봇이 출발한다. 안 띄우는 판이면 ESTOP_STUB=1"
+fi
+if [ "${VISION_LINK:-}" = 1 ]; then
+  say "검출 노드도 띄운다: $runs/vision_$TAG.log (로봇마다 camera_tx.sh 송출이 켜져 있어야 한다)"
+  WATCH_PID=$$ setsid "$here/vision.sh" run $names > "$runs/vision_$TAG.log" 2>&1 < /dev/null &
+  sleep "${JOIN_GAP_S:-0}"   # 검출이 로봇에 붙는 동안 관제까지 한꺼번에 붙지 않게
+fi
 exec ros2 launch iponic_bringup pc.launch.py use_fake:=true use_sim_clock:=false fake_robots:=none \
   robots:="$names" cleaners:="$cleaner" map_file:=v7 scenario:=real_three_orders monitor:=false \
   "$DOCK_ARG":="$names" params_file:="$params" record:="$runs/fleet_$TAG.jsonl" \
-  result_dir:="$runs/result_$TAG" "${arms[@]}"
+  result_dir:="$runs/result_$TAG" "${arms[@]}" "${estop[@]}"

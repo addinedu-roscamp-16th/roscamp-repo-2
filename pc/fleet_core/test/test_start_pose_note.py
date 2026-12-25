@@ -33,3 +33,11 @@ def test_a_recovered_note_is_a_warning():
         EventOut("WARN", "START_POSE_RECOVERED",
                  "START_POSE_RECOVERED score=0.95 at (0.38, 0.10, 90 deg)", "pode1")]
 
+
+def test_a_restarted_fsm_note_is_a_warning():
+    """로봇이 교착으로 멈춘 pode_fsm을 스스로 다시 띄웠다(감시 켬일 때만)."""
+    core = _core()
+    note = "FSM_RESTARTED pode_fsm 4827 got no heartbeat for 5.2 s while the watcher did"
+    core.on_robot_note("pode1", note)
+    assert _events(core.tick(), "FSM_RESTARTED") == [
+        EventOut("WARN", "FSM_RESTARTED", note, "pode1")]

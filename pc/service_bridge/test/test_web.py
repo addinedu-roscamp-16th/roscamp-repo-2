@@ -651,12 +651,21 @@ def test_admin_manual_ship_replay_same_answer_wakes_once(client, conn, seeded):
     assert _admin_actions(conn) == 1
 
 
+def test_admin_rl_basket_ready_202(client, conn, seeded):
+    r = _cmd(client, seeded, command="rl_basket_ready", robot_id="arm_ship")
+    assert r.status_code == 202
+    assert (r.json()["command"], r.json()["target"]) == ("rl_basket_ready", "arm_ship")
+    assert client.wake_cmd.count == 1
+    assert _admin_actions(conn) == 1
+
+
 @pytest.mark.parametrize("case, status, code", [
     ("no_key", 400, "BAD_REQUEST"), ("not_uuid", 400, "BAD_REQUEST"),
     ("no_trip_id", 400, "BAD_REQUEST"), ("extra_field", 400, "BAD_REQUEST"),
     ("unknown_command", 404, "UNKNOWN_COMMAND"),
     ("unknown_account", 404, "UNKNOWN_ACCOUNT"), ("user_account", 403, "NOT_ADMIN"),
     ("unknown_trip", 404, "UNKNOWN_TRIP"), ("pode_for_fault_resolved", 404, "UNKNOWN_ROBOT"),
+    ("pode_for_rl_basket_ready", 404, "UNKNOWN_ROBOT"),
     ("same_key_other_trip", 409, "IDEMPOTENCY_CONFLICT"),
 ])
 def test_admin_command_errors(client, conn, seeded, case, status, code):
@@ -674,7 +683,7 @@ def test_admin_command_errors(client, conn, seeded, case, status, code):
     elif case == "extra_field":
         body["bogus"] = 1
     elif case == "unknown_command":
-        command = "resume_arm"
+        command = "resume_held"   # 열지 않은 명령(resume_arm은 12-25 [복구]로 엶)
     elif case == "unknown_account":
         body["account_id"] = 999999
     elif case == "user_account":
@@ -683,6 +692,8 @@ def test_admin_command_errors(client, conn, seeded, case, status, code):
         body["trip_id"] = "T-nope"
     elif case == "pode_for_fault_resolved":
         command, body = "fault_resolved", {"account_id": admin, "robot_id": "pode2"}
+    elif case == "pode_for_rl_basket_ready":
+        command, body = "rl_basket_ready", {"account_id": admin, "robot_id": "pode2"}
     elif case == "same_key_other_trip":
         assert _cmd(client, seeded, key=key, trip_id=trip).status_code == 202
         client.wake_cmd.count = 0

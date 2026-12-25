@@ -51,8 +51,9 @@ class ZoneWorld(Commands, Link):
                  orders=None, injections=(), imperfect=None, manager_factory=default_manager,
                  stock=None, arm_s_per_item=2.0, swap_step_s=2.0, dock_s=2.0, run_mode="RUN",
                  avoid_mode=PERFECT, avoid_settings=None, local_yield=False,
-                 rng_per_robot=False):
+                 rng_per_robot=False, keepout_start=False):
         self.site = load_fleet_map(layout) if isinstance(layout, str) else layout
+        self.keepout_start = keepout_start  # 켜면 금지 구역 안에서 출발하는 Nav2 goal은 길이 없다
         params = params or load_params()
         self.params = replace(params, traffic_mode="zones", **(overrides or {}))
         self.seed = seed

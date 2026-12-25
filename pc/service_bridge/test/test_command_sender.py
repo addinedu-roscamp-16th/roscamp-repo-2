@@ -57,7 +57,7 @@ def spin(ros):
 
 class FakeFleet:
     """가짜 fleet: /fleet/force_partial · /fleet/resume_fill · /fleet/force_ship · /fleet/requeue_trip(TripCommand)
-    · /fleet/fault_resolved · /fleet/charge_end(RobotCommand) · /fleet/reinstate(Reinstate)
+    · /fleet/fault_resolved · /fleet/rl_basket_ready · /fleet/charge_end(RobotCommand) · /fleet/reinstate(Reinstate)
     · /fleet/force_input(ForceInput) 서버.
 
     answer: 받은 순번(0부터) -> (accepted, reason, detail). serve=False면 서버 없음.
@@ -95,6 +95,16 @@ class FakeFleet:
                                      callback_group=group)
             self.node.create_service(RobotCommand, "/fleet/fault_resolved",
                                      lambda q, r: self._on("fault_resolved", q.request_id,
+                                                           q.robot_id, q, r),
+                                     callback_group=group)
+            # [RL 바구니 준비](RL 계획 2): 대상은 arm_ship
+            self.node.create_service(RobotCommand, "/fleet/rl_basket_ready",
+                                     lambda q, r: self._on("rl_basket_ready", q.request_id,
+                                                           q.robot_id, q, r),
+                                     callback_group=group)
+            # [복구](TT-124 설계 5-6 K-2): 작업대 팔
+            self.node.create_service(RobotCommand, "/fleet/resume_arm",
+                                     lambda q, r: self._on("resume_arm", q.request_id,
                                                            q.robot_id, q, r),
                                      callback_group=group)
             # 시험 명령(TM-13): 강제 입력 · 충전 끝내기
@@ -306,6 +316,29 @@ def test_fault_resolved_goes_to_its_own_service(spin, pool, conn, seeded):
     spin(fleet.node, bridge)
     assert _until(lambda: _state(conn, key)[0] == "ACCEPTED", 8)
     assert fleet.received == [("fault_resolved", key, "arm_left")]
+
+
+def test_rl_basket_ready_goes_to_its_own_service(spin, pool, conn, seeded):
+    key, _ = _place(conn, seeded, "rl_basket_ready", "arm_ship")
+    fleet = FakeFleet()
+    bridge = _bridge(pool)
+    spin(fleet.node, bridge)
+    assert _until(lambda: _state(conn, key)[0] == "ACCEPTED", 8)
+    assert fleet.received == [("rl_basket_ready", key, "arm_ship")]
+
+
+def test_resume_arm_goes_to_its_own_service(spin, pool, conn, seeded):
+    # 접수 조건(담기가 [복구]를 기다림)을 채운 뒤 넣음: 담는 중 운반 건 + 그 담기 시작 뒤에 열린 기다림 알림
+    trip = _trip(conn, seeded)
+    conn.execute("UPDATE trip SET status='FILLING', robot_id='pode3' WHERE trip_id=%s", (trip,))
+    conn.execute("INSERT INTO alert (level, code, event_id, source, robot_id, message) "
+                 "VALUES ('WARN', 'ARM_RESTARTED', 'E-R', 'fleet', 'arm_left', 'm')")
+    key, _ = _place(conn, seeded, "resume_arm", "arm_left")
+    fleet = FakeFleet()
+    bridge = _bridge(pool)
+    spin(fleet.node, bridge)
+    assert _until(lambda: _state(conn, key)[0] == "ACCEPTED", 8)
+    assert fleet.received == [("resume_arm", key, "arm_left")]
 
 
 def test_reinstate_carries_the_basket(spin, pool, conn, seeded):

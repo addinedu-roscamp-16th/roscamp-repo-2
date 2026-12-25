@@ -69,7 +69,7 @@ def test_a_docked_robot_is_measured_from_the_dock_without_the_margin():
 
 
 def stopped_short_of_o_out(params=P):
-    """출고를 마친 pode1이 O_OUT에 0.04 m 못 미쳐 서고, 다음 goal을 받아 제자리에서 돈다(다음 edge 허락받음)."""
+    """출고를 마친 pode1이 O_OUT에 0.048 m 못 미쳐 서고, 다음 goal을 받아 제자리에서 돈다(다음 edge 허락받음)."""
     world = Harness(layout="v7", starts={"pode1": "O", "pode2": "P-2", "pode3": "P-3"},
                     params=params)
     world.report()
@@ -84,8 +84,8 @@ def stopped_short_of_o_out(params=P):
         bot.run.finish_segment()  # order: 로봇은 O_OUT 조각을 끝냈다고 본다
     bot.points = []
     world.speed = 0.0
-    # 멈춘 자리는 O_OUT에서 0.04 못 미친 곳(구역에서 0.105)에 둔다
-    bot.y = world.site.node_pose("O_OUT")[1] + 0.04
+    # 멈춘 자리는 O_OUT에서 0.048 못 미친 곳(구역에서 0.107)에 둔다
+    bot.y = world.site.node_pose("O_OUT")[1] + 0.048
     world.run(1.0)
     assert world.view("pode1")["node"] == "O_OUT"
     assert bot.cmd is not None or bot.run is not None, "it has the next goal"
@@ -103,7 +103,7 @@ def held_standing(world):
 
 @pytest.mark.parametrize("order", [False, True], ids=["order_off", "order_on"])
 def test_a_robot_leaving_its_node_is_measured_from_its_report_even_within_the_margin(order):
-    """O_OUT 0.04 m 앞이라도 다음 edge를 허락받아 떠나는 중이면 보고 위치(구역에서 0.105 m)로 잰다."""
+    """O_OUT 0.048 m 앞이라도 다음 edge를 허락받아 떠나는 중이면 보고 위치(구역에서 0.107 m)로 잰다."""
     world = stopped_short_of_o_out(replace(P, use_order_model=order))
     m = world.traffic._robots["pode1"]
     assert m.route.done < m.route.granted
@@ -113,7 +113,7 @@ def test_a_robot_leaving_its_node_is_measured_from_its_report_even_within_the_ma
 
 @pytest.mark.parametrize("order", [False, True], ids=["order_off", "order_on"])
 def test_a_robot_standing_within_the_margin_of_its_node_is_measured_from_the_node(order):
-    """O_OUT에 0.04 m 못 미쳐 서서 허락을 기다리는 로봇은 지점 좌표로 재어 출고 구역을 놓는다(지점이 구역에서 0.135 m 넘게 떨어져 있다)."""
+    """O_OUT에 0.048 m 못 미쳐 서서 허락을 기다리는 로봇은 지점 좌표로 재어 출고 구역을 놓는다(지점이 구역에서 0.135 m 넘게 떨어져 있다)."""
     world = stopped_short_of_o_out(replace(P, use_order_model=order))
     assert "OUT_DOCK" not in held_standing(world)
 
@@ -121,7 +121,7 @@ def test_a_robot_standing_within_the_margin_of_its_node_is_measured_from_the_nod
 @pytest.mark.parametrize("order", [False, True], ids=["order_off", "order_on"])
 def test_a_robot_farther_than_the_margin_from_its_node_is_measured_from_its_report(order):
     world = stopped_short_of_o_out(replace(P, release_margin_m=0.03, use_order_model=order))
-    assert "OUT_DOCK" in held_standing(world), "0.04 m from the node, 0.105 m from the zone"
+    assert "OUT_DOCK" in held_standing(world), "0.048 m from the node, 0.107 m from the zone"
 
 
 def test_a_record_made_with_zone_clear_m_measures_a_standing_robot_from_its_report():

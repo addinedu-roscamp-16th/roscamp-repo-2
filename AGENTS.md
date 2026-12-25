@@ -21,7 +21,9 @@
 | 실물 망 통신 설정 · 디스커버리 서버 · 도메인 | `docs/설계/디스커버리_서버_안내.md` (설정은 `tools/net/net_ds.sh` 한 곳) |
 | 빌드 · 실행 · ROS 도메인 | `docs/개발_규칙.md` |
 | 시험 모드 실행 · 시험 DB 준비 | `docs/시험_모드_실행_안내.md` |
-| 서비스 브리지 코드 · 시험 도구 (실행 · 시험 명령) | `pc/service_bridge/README.md` |
+| 서비스 브리지 코드 · 시험 도구 (실행 · 시험 명령) | `pc/service_bridge/README.md`, 컨테이너로 띄우기는 `docker/bridge/README.md` |
+| 주행 관제 · central 컨테이너 띄우기 · 셸 시험 | `docker/fleet/README.md` (평소에는 운영 화면, 설명은 `tools/ops/README.md`) |
+| 운영 화면(관제 PC에서 DB · 브리지 · 주문 처리(central) · 주행 관제 컨테이너 켜고 끄기 · 상태 · 이력) 띄우기 · 원격 접속 | 쓰는 법은 `docs/운영_화면_사용_안내.md`, 검사 목록 · 시험은 `tools/ops/README.md` |
 | 화면 · 다이어그램 · 스토리보드 | `design/README.md` |
 | 주문 DB | `docs/superpowers/specs/2026-11-18-order-db-design.md`, `design/db/README.md` |
 | DB 접속 · 비밀번호 · DBeaver | `design/db/DB_접속_안내.md` |

@@ -11,12 +11,17 @@ ros2 launch iponic_bringup estop_it.launch.py estop_state_file:=/tmp/it/estop_st
 - estop 노드가 죽으면 실행 전체를 끝낸다(정지 길이 없는 채로 로봇만 도는 일이 없게).
 - 이 실행은 실제 노드가 있는 연동 시험용이라 estop_required는 true여야 한다(아니면 거절).
   (가짜 로봇(fake-arm) · core-fleet PR 병합 전에는 로봇 쪽이 estop_required를 아직 읽지 않아 효과가 없다.)
-  대역(estop_stub) · 가짜 central · 브리지 대역 · 실물 pode_dock은 띄우지 않는다.
+  대역(estop_stub) · 가짜 central · 브리지 대역은 띄우지 않는다.
+- dock_node_robots(띄어 쓴 실물 Pode 이름, 기본 빈 값)를 주면 그 로봇마다 PC 도킹 노드(pode_dock, pc.launch.py가
+  띄움)와 영상 받기(pode_vision vision.launch.py robot:=podeN, with_dock 꺼짐)를 함께 띄운다. 실물 도킹에는 둘이
+  다 있어야 한다(영상이 없으면 CAMERA_LOST). 로봇은 DOCK_STUB=1로 시작하고 camera_tx.sh <이 PC 주소>로 영상을 보낸다.
+  영상 받기는 config/robots.yaml을 robots_file 인자 또는 $IPONIC_REPO에서 찾는다.
 - estop_state_file을 비우면 노드 기본값(~/.ros/estop_state.json)을 쓴다. 시험 실행은 임시 경로를 명시한다.
 """
 from launch import LaunchDescription
 from launch.actions import (
     DeclareLaunchArgument,
+    GroupAction,
     IncludeLaunchDescription,
     OpaqueFunction,
     RegisterEventHandler,
@@ -39,6 +44,7 @@ DEFAULTS = {
     "fake_arms": "arm_left arm_right arm_ship",  # none이면 가짜 팔 없음
     "params_file": "",
     "contract_file": "",
+    "dock_node_robots": "",  # 실물 Pode: PC 도킹 노드 + 영상 받기. fake_robots와 겹치면 pc.launch.py가 거절
 }
 
 
@@ -60,7 +66,7 @@ def include_arguments(get) -> dict[str, str]:
         "fake_central": "false",
         "monitor": "false",
         "bridge_stub": "false",
-        "dock_node_robots": "",
+        "dock_node_robots": get("dock_node_robots"),
         "dock_wait_robots": "",
         "estop_stub": "false",
         "estop_required": get("estop_required"),
@@ -73,8 +79,23 @@ def include_arguments(get) -> dict[str, str]:
     }
 
 
+def vision_includes(get) -> list:
+    """dock_node_robots의 로봇마다 영상 받기(vision.launch.py). 도킹 노드는 pc.launch.py가 띄우므로 with_dock은 끔.
+
+    포함마다 GroupAction(scoped)으로 감싸 robot · with_dock 설정이 다음 포함으로 새지 않게 한다.
+    """
+    return [
+        GroupAction(scoped=True, actions=[IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(PathJoinSubstitution(
+                [FindPackageShare("pode_vision"), "launch", "vision.launch.py"])),
+            launch_arguments={"robot": robot, "with_dock": "false"}.items(),
+        )])
+        for robot in get("dock_node_robots").split()
+    ]
+
+
 def build_actions(get) -> list:
-    """estop 노드 -> (시작 뒤) pc.launch.py 포함, estop 노드가 죽으면 전체 종료."""
+    """estop 노드 -> (시작 뒤) pc.launch.py · 영상 받기 포함, estop 노드가 죽으면 전체 종료."""
     params = {
         "http_host": get("estop_http_host"),
         "http_port": int(get("estop_http_port")),
@@ -95,7 +116,8 @@ def build_actions(get) -> list:
     )
     return [
         estop_node,
-        RegisterEventHandler(OnProcessStart(target_action=estop_node, on_start=[pc])),
+        RegisterEventHandler(OnProcessStart(target_action=estop_node,
+                                             on_start=[pc, *vision_includes(get)])),
         RegisterEventHandler(OnProcessExit(target_action=estop_node, on_exit=[Shutdown()])),
     ]
 

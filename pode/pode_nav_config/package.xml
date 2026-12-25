@@ -24,6 +24,7 @@
   <exec_depend>rclcpp_components</exec_depend>
   <exec_depend>nav2_costmap_2d</exec_depend>
   <exec_depend>pode_scan_filter</exec_depend>
+  <exec_depend>pode_tray_filter</exec_depend>
   <exec_depend>pode_plan_keep</exec_depend>
   <exec_depend>pode_aisle_first</exec_depend>
   <exec_depend>pode_rpp_center</exec_depend>

@@ -6,6 +6,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
+from service_bridge.core.resume_arm import WORKCELL_TARGETS, close_resume_alerts
 from service_bridge.core.retry import run_tx_guarded
 from service_bridge.core.types import CommandIn, CommandOut
 
@@ -48,6 +49,13 @@ def _apply(conn: psycopg.Connection, rep: CommandIn) -> CommandOut:
         "SELECT action_id, robot_id, final_result, action, created_at FROM admin_action "
         "WHERE request_id = %s FOR UPDATE", (rep.request_id,)).fetchone()
     if row is None:
+        # 터미널로 보낸 [복구](브리지에 행 없음)가 받아들여져도 [복구] 기다림 알림을 닫는다. 남겨 두면 같은 담기
+        # 중 팔이 일시정지됐을 때 화면 [복구]가 다시 열려 일시정지만 풀린다(TT-124 설계 5-6, 사용자 12-25 (나))
+        if (rep.result == "ACCEPTED" and rep.command == "resume_arm"
+                and rep.target in WORKCELL_TARGETS):
+            n = close_resume_alerts(conn)
+            if n:
+                log.info("행 없는 resume_arm %s ACCEPTED: ARM_RESTARTED %d건 닫음", rep.target, n)
         return _late(conn, rep, rep.target or None, "NOT_FOUND")
     action_id, row_robot, cur, row_action, row_at = row
 
@@ -61,6 +69,11 @@ def _apply(conn: psycopg.Connection, rep: CommandIn) -> CommandOut:
             n = close_swap_failed(conn, row_robot, row_at)
             if n:
                 log.info("manual_ship %s ACCEPTED: SWAP_FAILED %d건 닫음", row_robot, n)
+        # [복구]가 받아들여지면 그 전에 열린 [복구] 기다림 알림을 닫는다(core/resume_arm.py)
+        if rep.result == "ACCEPTED" and row_action == "RESUME_ARM" and rep.command == "resume_arm":
+            n = close_resume_alerts(conn, row_at)
+            if n:
+                log.info("resume_arm %s ACCEPTED: ARM_RESTARTED %d건 닫음", row_robot, n)
         # TIMEOUT 알림은 fleet 몫(W-31)이라 여기서 내지 않음
         return CommandOut(True, "APPLIED")
 

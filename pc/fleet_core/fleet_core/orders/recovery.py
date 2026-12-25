@@ -30,6 +30,8 @@ from fleet_core.common.commands import (
 
 # 브리지 ReportTrip 답 가운데 보고가 DB에 들어간 것(DUPLICATE는 답을 잃고 다시 보낸 경우). 설계 5-1
 _TAKEN = ("APPLIED", "DUPLICATE")
+# RL 세우기 건의 보고 robot과 RL 보류(`_DetachedHold.robot`)의 이름: 출고 팔(RL 계획 2)
+RL_ARM = "arm_ship"
 
 
 @dataclass
@@ -54,7 +56,8 @@ class OrderRecovery:
 
     쓰는 OrderOrchestrator 칸: `_detached` · `_revived` · `_final` · `_carry_missing` · `_holds` ·
     `_parked` · `_lost` · `_last_final` · `_board` · `_robots` · `_out` · `shipped`, 함수
-    `_remaining_of` · `_report_received` · `_match_calls`.
+    `_remaining_of` · `_report_received` · `_match_calls`, RL 세우기 `_stand` · `_stand_items` ·
+    `_stand_paused`.
     """
 
     # ---- 재시작 · 모드 전환 복구 입력 (설계 4-1, 5-2 2 · 3번) ----
@@ -114,6 +117,8 @@ class OrderRecovery:
           Pode는 리셋 뒤 팔이 교환을 다시 시도한다.
         - 교환 중(asked swap): asked를 그대로 두어 교환 결과를 기다린다. 지우고 다시 물으면 팔이 이미
           교환 중이라 ArmDeclined가 되풀이된다.
+        RL 세우기도 비운다(작업 · 다시 보내기 · 멈춘 건, 바구니는 "모름"). 리셋 전 작업의 늦은 결과는
+        시도 번호가 달라 버려진다.
         낼 수 있는 출력: ArmDropCmd, ArmResetCmd, DispatchCmd, CancelDispatchCmd(_match_calls).
         """
         from fleet_core.orders.orchestrator import ASK_SWAP, FILLING
@@ -126,6 +131,9 @@ class OrderRecovery:
         self._last_final.clear()
         self._carry_missing.clear()
         self._lost.clear()
+        self._stand.reset()
+        self._stand_items.clear()
+        self._stand_paused.clear()
         for robot, rec in self._robots.items():
             drop = rec.asked not in ("", ASK_SWAP)
             if drop:
@@ -143,13 +151,18 @@ class OrderRecovery:
         self._match_calls()
 
     def _like_revived(self, order_id: str) -> bool:
-        """되살린 보류처럼 다루는 떨어진 보류인지: 되살린 보류(`_revived`)거나 ESTOP 보류(R2-09).
+        """되살린 보류처럼 다루는 떨어진 보류인지: 되살린 보류(`_revived`)거나 ESTOP 보류(R2-09)거나
+        RL 보류(robot `RL_ARM`, RL 계획 2).
 
         쓰는 곳은 셋뿐이다: `has_revived_hold`, `_detached_applied`의 LATE_REPORT 규칙(보류 유지),
         `on_order_board`의 정리 제외(keep). 그 밖에 `_revived`를 보는 곳은 되살린 보류만의 규칙이다.
+        RL 보류를 넣는 까닭: 답이 승인되기 전에 풀거나 주문판이 한 번 비어 와서 지우면, 브리지 DB는 아직
+        보류인데 다음 RL 건(S-7)이나 같은 건이 출고 팔에 다시 실린다. `has_revived_hold`는 Pode 이름으로만
+        불리므로 RL 보류(robot `RL_ARM`)에는 영향이 없다.
         """
         h = self._detached.get(order_id)
-        return order_id in self._revived or (h is not None and h.reason == HOLD_ESTOP)
+        return order_id in self._revived or (h is not None and h.reason == HOLD_ESTOP) or (
+            h is not None and h.robot == RL_ARM)
 
     def has_revived_hold(self, robot: str) -> bool:
         """robot이 원래 Pode인 되살린 보류 · ESTOP 보류가 남아 있는지(조회, 기록하지 않음). [다시 투입] 검사용.
