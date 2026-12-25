@@ -2067,7 +2067,7 @@ test("estop: 출고 팔 고장 안내 줄 · 판의 로봇 줄 · 장애 처리 
                   { robot_id: "pode2", kind: "POD", fsm_state: "MOVING", fault: "NONE", lock: true },
                   { robot_id: "pode3", kind: "POD", fsm_state: "ESTOP", fault: "COMM_LOST", lock: true }];
   const s = applyMessage(applyMessage(initialState(), snap({ work_state: { ...ws(), estop: ACTIVE } })), { type: "robots", data: { robots } });
-  eq(robotCards(s).find(r => r.robotId === "arm_ship").note, "바구니를 정리한 뒤 출고 팔 락을 풀었다가 다시 잠그면 대기로 돌아옵니다.");
+  eq(robotCards(s).find(r => r.robotId === "arm_ship").note, "바구니를 정리하고 출고 팔이 HOME인지 확인한 뒤 대기로 돌립니다. 고래밥을 싣는 출고 팔이면 [RL 바구니 준비]를 누르고, 아니면 출고 팔 락을 풀었다가 다시 잠급니다.");
   for (const st of ["IDLE", "ESTOP"]) eq(robotCards({ ...s, robots: [{ ...robots[0], fsm_state: st }] })[0].note, undefined);
   const p = estopPanel(s), row = id => p.robots.find(r => r.robotId === id);
   eq([row("pode1").text, row("pode1").lock], ["비상정지", "락 풀림"]);
@@ -2152,7 +2152,7 @@ test("estop: 낡은 해제 결과 칸 지움(해제 뒤 작업 시작 · 해제 
 
 test("estop: 데모 장면에 고장 난 출고 팔 · 장애 처리 완료가 꺼진 팔", () => {
   const s = applyMessage(initialState(), { type: "snapshot", data: SCENES.estop_off_first.init("admin").data });
-  eq(robotCards(s).find(r => r.robotId === "arm_ship").note, "바구니를 정리한 뒤 출고 팔 락을 풀었다가 다시 잠그면 대기로 돌아옵니다.");
+  eq(robotCards(s).find(r => r.robotId === "arm_ship").note, "바구니를 정리하고 출고 팔이 HOME인지 확인한 뒤 대기로 돌립니다. 고래밥을 싣는 출고 팔이면 [RL 바구니 준비]를 누르고, 아니면 출고 팔 락을 풀었다가 다시 잠급니다.");
   const v = commandView(s, "arm_right", "robot", "ERROR");
   eq(v.buttons[0].disabled, true);
   eq(v.buttonNotes, ["비상정지 중에는 누를 수 없습니다. 해제한 뒤 누르세요."]);

@@ -69,6 +69,13 @@ def _apply(conn: psycopg.Connection, rep: CommandIn) -> CommandOut:
             n = close_swap_failed(conn, row_robot, row_at)
             if n:
                 log.info("manual_ship %s ACCEPTED: SWAP_FAILED %d건 닫음", row_robot, n)
+        # [RL 바구니 준비]가 받아들여지면 그 전에 열린 출고 팔 HOME 밖 멈춤(ARM_ERROR) 알림을 닫는다(N-2, 12-25).
+        # 사람이 팔을 HOME에 두고 바구니를 비웠다는 확인이므로 남겨 둘 까닭이 없다. 행 · 보고 둘 다 맞아야 한다
+        if (rep.result == "ACCEPTED" and row_action == "RL_BASKET_READY"
+                and rep.command == "rl_basket_ready" and rep.target == row_robot):
+            n = close_arm_error(conn, row_robot, row_at)
+            if n:
+                log.info("rl_basket_ready %s ACCEPTED: ARM_ERROR %d건 닫음", row_robot, n)
         # [복구]가 받아들여지면 그 전에 열린 [복구] 기다림 알림을 닫는다(core/resume_arm.py)
         if rep.result == "ACCEPTED" and row_action == "RESUME_ARM" and rep.command == "resume_arm":
             n = close_resume_alerts(conn, row_at)
@@ -102,15 +109,26 @@ def write_final(conn: psycopg.Connection, action_id: int, rep: CommandIn) -> Non
                 "result": rep.result, "reason": rep.reason, "detail": rep.detail}),))
 
 
+def _close_before(conn: psycopg.Connection, code: str, robot_id: str, before) -> int:
+    """그 로봇의 열린 code 알림 가운데 before(명령 행이 생긴 시각)까지 열린 것을 닫고 닫은 행 수를 돌려준다.
+    resolved_by는 NULL(자동 해결). alert_resolved 사건은 DB 트리거가 낸다."""
+    return conn.execute(
+        "UPDATE alert SET status='RESOLVED', resolved_at=now() "
+        "WHERE code=%s AND robot_id=%s AND status='OPEN' AND created_at <= %s",
+        (code, robot_id, before)).rowcount
+
+
+def close_arm_error(conn: psycopg.Connection, robot_id: str, before) -> int:
+    """[RL 바구니 준비] 받아들임: 그 팔의 명령 전 ARM_ERROR를 닫는다. 명령 뒤에 열린 것은 새 멈춤이라 둔다(N-2)."""
+    return _close_before(conn, "ARM_ERROR", robot_id, before)
+
+
 def close_swap_failed(conn: psycopg.Connection, robot_id: str, before) -> int:
     """그 로봇의 열린 SWAP_FAILED 알림 가운데 명령 행이 생긴 시각(before)까지 열린 것을 닫고 닫은 행 수를
     돌려준다. resolved_by는 NULL(자동 해결). 명령 뒤에 열린 교환 실패는 새 실패라 열어 둔다(설계 4-2,
     검토 12-18 경미 1: 결과 모름 뒤 늦은 ACCEPTED). alert_resolved 사건은 DB 트리거가 낸다.
     """
-    return conn.execute(
-        "UPDATE alert SET status='RESOLVED', resolved_at=now() "
-        "WHERE code='SWAP_FAILED' AND robot_id=%s AND status='OPEN' AND created_at <= %s",
-        (robot_id, before)).rowcount
+    return _close_before(conn, "SWAP_FAILED", robot_id, before)
 
 
 # ---- 늦은 결과 알림 ----

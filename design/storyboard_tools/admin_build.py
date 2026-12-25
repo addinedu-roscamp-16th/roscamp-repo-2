@@ -20,7 +20,7 @@ from admin_screen import screen  # noqa: E402
 from sb_core import build_tab, write  # noqa: E402
 
 OUT = os.path.join(HERE, '..', 'diagrams', '관리자_스토리보드.drawio')
-VER = 'v1.7 · 2026-12-24'
+VER = 'v1.8 · 2026-12-25'
 HAND_EDITED = ('2.', '3.', '4.')  # 탭 이름 앞부분
 # 손 배치 탭에도 장면 명세와 같은 용어 바꿈을 건다 (v1.5, 5회차 용어). 차례대로 바꿈.
 # v1.6: 글은 장면 명세에서 오므로(copy_text) 옛 용어가 남지 않는다. 명세 글 안의 '재시작'(관제 재시작 등)을 바꾸지 않게
