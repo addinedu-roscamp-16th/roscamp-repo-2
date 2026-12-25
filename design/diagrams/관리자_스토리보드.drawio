@@ -2047,7 +2047,7 @@
         <mxCell id="sb5_c37" value="로봇 · 상태 · 맡은 주문 · 오류 · 락" style="text;html=1;fontSize=9;align=left;verticalAlign=middle;whiteSpace=wrap;fontColor=#333333;spacingLeft=2;" vertex="1" parent="1">
           <mxGeometry x="1316" y="168" width="508" height="16" as="geometry" />
         </mxCell>
-        <mxCell id="sb5_c38" value="Phony 오류 · 바구니를 정리하고 HOME 확인 뒤 출고 팔 락을 풀었다가 다시 잠그면 대기로" style="rounded=0;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=9;align=left;spacingLeft=4;whiteSpace=wrap;fontColor=#5c4700;verticalAlign=top;spacingTop=-1;" vertex="1" parent="1">
+        <mxCell id="sb5_c38" value="Phony 오류 · 바구니를 정리한 뒤 출고 팔 락을 풀었다가 다시 잠그면 대기로" style="rounded=0;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=9;align=left;spacingLeft=4;whiteSpace=wrap;fontColor=#5c4700;verticalAlign=top;spacingTop=-1;" vertex="1" parent="1">
           <mxGeometry x="1316" y="188" width="508" height="32" as="geometry" />
         </mxCell>
         <mxCell id="sb5_c39" value="수동 출고 완료" style="rounded=1;html=1;fillColor=#ffffff;strokeColor=#666666;fontSize=9;whiteSpace=wrap;" vertex="1" parent="1">
@@ -2059,7 +2059,7 @@
         <mxCell id="sb5_c41" value="Pode 2  출고 구역으로" style="rounded=0;html=1;fillColor=#ffffff;strokeColor=#cccccc;fontSize=9;align=left;spacingLeft=4;whiteSpace=wrap;fontColor=#333333;" vertex="1" parent="1">
           <mxGeometry x="1316" y="246" width="508" height="20" as="geometry" />
         </mxCell>
-        <mxCell id="desc3" value="관리자: 바구니 정리 · 출고 팔 HOME 확인 뒤 현장에서 락을 풀었다가 다시 잠금 (카드 안내 글, 화면 버튼 아님. 고래밥 출고 팔이면 [RL 바구니 준비])&lt;br&gt;시스템: Phony 오류 → 대기(IDLE), 뒤따르던 Pode가 출고 구역으로 들어감. [수동 출고 완료] 전에는 Pode가 상품을 실은 채 떠나지 않음&lt;br&gt;근거: 6-7 #14 · #18 · #19 · R-10" style="text;html=1;fontSize=11;align=left;verticalAlign=top;whiteSpace=wrap;spacingLeft=8;spacingTop=4;fontColor=#222222;fillColor=#f5f5f5;strokeColor=#dddddd;" vertex="1" parent="1">
+        <mxCell id="desc3" value="관리자: 바구니를 정리한 뒤 현장에서 출고 팔 락을 풀었다가 다시 잠금 (카드 안내 글, 화면 버튼 아님. 고래밥 출고 팔이면 [RL 바구니 준비])&lt;br&gt;시스템: Phony 오류 → 대기(IDLE), 뒤따르던 Pode가 출고 구역으로 들어감. [수동 출고 완료] 전에는 Pode가 상품을 실은 채 떠나지 않음&lt;br&gt;근거: 6-7 #14 · #18 · #19 · R-10" style="text;html=1;fontSize=11;align=left;verticalAlign=top;whiteSpace=wrap;spacingLeft=8;spacingTop=4;fontColor=#222222;fillColor=#f5f5f5;strokeColor=#dddddd;" vertex="1" parent="1">
           <mxGeometry x="1310" y="386" width="520" height="91" as="geometry" />
         </mxCell>
         <mxCell id="sc4" value="장면 4 · 간편 처리 패널" style="rounded=1;arcSize=2;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#666666;verticalAlign=top;align=left;spacingLeft=8;fontSize=12;fontStyle=1;" vertex="1" parent="1">
@@ -2125,13 +2125,13 @@
         <mxCell id="sb5_e60" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeWidth=2;strokeColor=#555555;fontSize=11;labelBackgroundColor=#ffffff;fontStyle=1;" edge="1" parent="1" source="sc2" target="sc3">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="sb5_note61" value="&lt;b&gt;판단&lt;/b&gt;&lt;br&gt;Phony 장애는 관리자 수동 처리입니다. 손으로 바구니를 교환 · 정리한 뒤 [수동 출고 완료](Pode 고르기)만 입력하고, 출고 팔은 락을 풀었다 다시 잠가 대기로 돌립니다.&lt;br&gt;주문은 보류(HELD)로 두지 않고 운반 중 그대로 수동 출고로 끝냅니다 (R-07, C-05로 정함). 간편 처리 패널(장면 4)은 장면 2 · 3을 한 패널에서 하는 길입니다.&lt;br&gt;출고 구역 배정 중지는 구현하지 않습니다. 뒤따르는 Pode는 출고 구역 앞에서 이동 중 대기합니다." style="shape=note;size=14;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=11;align=left;spacingLeft=6;verticalAlign=top;" vertex="1" parent="1">
+        <mxCell id="sb5_note61" value="&lt;b&gt;판단&lt;/b&gt;&lt;br&gt;Phony 장애는 관리자 수동 처리입니다. 손으로 바구니를 교환 · 정리한 뒤 [수동 출고 완료](Pode 고르기)만 입력하고, 출고 팔은 락을 풀었다 다시 잠가 대기로 돌립니다(고래밥 출고 팔이면 [RL 바구니 준비]).&lt;br&gt;주문은 보류(HELD)로 두지 않고 운반 중 그대로 수동 출고로 끝냅니다 (R-07, C-05로 정함). 간편 처리 패널(장면 4)은 장면 2 · 3을 한 패널에서 하는 길입니다.&lt;br&gt;출고 구역 배정 중지는 구현하지 않습니다. 뒤따르는 Pode는 출고 구역 앞에서 이동 중 대기합니다." style="shape=note;size=14;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=11;align=left;spacingLeft=6;verticalAlign=top;" vertex="1" parent="1">
           <mxGeometry x="40" y="1022" width="540" height="121" as="geometry" />
         </mxCell>
         <mxCell id="sb5_note62" value="&lt;b&gt;결정 필요&lt;/b&gt;&lt;br&gt;D-06 관리자 알림 방식 (장면 1 · 3) — 7회차는 알림 목록(C-09a)&lt;br&gt;출고 팔 락을 풀었다 잠그는 조작을 어디서 하는지 (화면 버튼 없음, 팀 확인). 버튼 순서 조건 R-10은 [수동 출고 완료]가 먼저" style="shape=note;size=14;whiteSpace=wrap;html=1;dashed=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=11;align=left;spacingLeft=6;verticalAlign=top;" vertex="1" parent="1">
           <mxGeometry x="600" y="1022" width="540" height="76" as="geometry" />
         </mxCell>
-        <mxCell id="sb5_note63" value="&lt;b&gt;7회차 구현과 다른 점 (2026-12-24)&lt;/b&gt;&lt;br&gt;지금 화면의 메뉴는 현황 · 주문 관리 · 로봇 · 재고(시험 모드의 개발자는 시험도)이고 이력은 꺼짐. 조치 버튼은 로봇 화면의 로봇 카드 · 주문 관리 화면의 운반 건 카드에 있음 (현황은 요약과 이동). [수동 출고 완료]는 로봇 화면의 출고 팔(arm_ship) 카드에 상태와 상관없이 늘 보임. 알림 &quot;바구니 교환 실패&quot;에는 처리 버튼 없이 이동 버튼만&lt;br&gt;[수동 출고 완료] 창: Pode 고르기 + &quot;실은 건: X · 운반 중 → 출고(SHIPPED) 예정&quot;(없으면 &quot;실은 건 없음 — Pode만 풂&quot;), 확인 상자 없음. 진행 줄 &quot;pode1 수동 출고 처리 중&quot; → &quot;pode1 출고 반영됨, Pode 풀림은 현장 확인&quot;&lt;br&gt;출고 팔이 고장이면 카드에 &quot;바구니를 정리하고 출고 팔이 HOME인지 확인한 뒤 대기로 돌립니다. 고래밥을 싣는 출고 팔이면 [RL 바구니 준비]를 누르고, 아니면 출고 팔 락을 풀었다가 다시 잠급니다.&quot; 이 락 조작은 화면 버튼이 아님 (어디서 하는지 팀 확인)&lt;br&gt;아직 없는 것: 간편 처리(장면 4). 근거: words.js CONFIRM_TEXT.manual_ship · manualShipText, state.js manualShipForm · C-05" style="shape=note;size=14;whiteSpace=wrap;html=1;dashed=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=11;align=left;spacingLeft=6;verticalAlign=top;" vertex="1" parent="1">
+        <mxCell id="sb5_note63" value="&lt;b&gt;7회차 구현과 다른 점 (2026-12-24)&lt;/b&gt;&lt;br&gt;지금 화면의 메뉴는 현황 · 주문 관리 · 로봇 · 재고(시험 모드의 개발자는 시험도)이고 이력은 꺼짐. 조치 버튼은 로봇 화면의 로봇 카드 · 주문 관리 화면의 운반 건 카드에 있음 (현황은 요약과 이동). [수동 출고 완료]는 로봇 화면의 출고 팔(arm_ship) 카드에 상태와 상관없이 늘 보임. 알림 &quot;바구니 교환 실패&quot;에는 처리 버튼 없이 이동 버튼만&lt;br&gt;[수동 출고 완료] 창: Pode 고르기 + &quot;실은 건: X · 운반 중 → 출고(SHIPPED) 예정&quot;(없으면 &quot;실은 건 없음 — Pode만 풂&quot;), 확인 상자 없음. 진행 줄 &quot;pode1 수동 출고 처리 중&quot; → &quot;pode1 출고 반영됨, Pode 풀림은 현장 확인&quot;&lt;br&gt;출고 팔이 고장이면 카드에 &quot;바구니를 정리한 뒤 출고 팔 락을 풀었다가 다시 잠그면 대기로 돌아옵니다. 고래밥을 싣는 출고 팔이면 HOME인지 확인하고 [RL 바구니 준비]를 누릅니다.&quot; 이 락 조작은 화면 버튼이 아님 (어디서 하는지 팀 확인)&lt;br&gt;아직 없는 것: 간편 처리(장면 4). 근거: words.js CONFIRM_TEXT.manual_ship · manualShipText, state.js manualShipForm · C-05" style="shape=note;size=14;whiteSpace=wrap;html=1;dashed=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=11;align=left;spacingLeft=6;verticalAlign=top;" vertex="1" parent="1">
           <mxGeometry x="1160" y="1022" width="540" height="196" as="geometry" />
         </mxCell>
       </root>

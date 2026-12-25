@@ -69,7 +69,7 @@ def _apply(conn: psycopg.Connection, rep: CommandIn) -> CommandOut:
             n = close_swap_failed(conn, row_robot, row_at)
             if n:
                 log.info("manual_ship %s ACCEPTED: SWAP_FAILED %d건 닫음", row_robot, n)
-        # [RL 바구니 준비]가 받아들여지면 그 전에 열린 출고 팔 HOME 밖 멈춤(ARM_ERROR) 알림을 닫는다(N-2, 12-25).
+        # [RL 바구니 준비]가 받아들여지면 그 전에 열린 고래밥 HOME 밖 멈춤(ARM_ERROR) 알림을 닫는다(N-2, 12-25).
         # 사람이 팔을 HOME에 두고 바구니를 비웠다는 확인이므로 남겨 둘 까닭이 없다. 행 · 보고 둘 다 맞아야 한다
         if (rep.result == "ACCEPTED" and row_action == "RL_BASKET_READY"
                 and rep.command == "rl_basket_ready" and rep.target == row_robot):
@@ -109,18 +109,21 @@ def write_final(conn: psycopg.Connection, action_id: int, rep: CommandIn) -> Non
                 "result": rep.result, "reason": rep.reason, "detail": rep.detail}),))
 
 
-def _close_before(conn: psycopg.Connection, code: str, robot_id: str, before) -> int:
+def _close_before(conn: psycopg.Connection, code: str, robot_id: str, before, trip_only: bool = False) -> int:
     """그 로봇의 열린 code 알림 가운데 before(명령 행이 생긴 시각)까지 열린 것을 닫고 닫은 행 수를 돌려준다.
-    resolved_by는 NULL(자동 해결). alert_resolved 사건은 DB 트리거가 낸다."""
+    trip_only면 운반 건 번호가 있는 알림만. resolved_by는 NULL(자동 해결). alert_resolved 사건은 DB 트리거가 낸다."""
     return conn.execute(
         "UPDATE alert SET status='RESOLVED', resolved_at=now() "
-        "WHERE code=%s AND robot_id=%s AND status='OPEN' AND created_at <= %s",
+        "WHERE code=%s AND robot_id=%s AND status='OPEN' AND created_at <= %s"
+        + (" AND trip_id IS NOT NULL" if trip_only else ""),
         (code, robot_id, before)).rowcount
 
 
 def close_arm_error(conn: psycopg.Connection, robot_id: str, before) -> int:
-    """[RL 바구니 준비] 받아들임: 그 팔의 명령 전 ARM_ERROR를 닫는다. 명령 뒤에 열린 것은 새 멈춤이라 둔다(N-2)."""
-    return _close_before(conn, "ARM_ERROR", robot_id, before)
+    """[RL 바구니 준비] 받아들임: 그 팔의 명령 전 고래밥 ARM_ERROR를 닫는다(N-2). 명령 뒤에 열린 것은 새 멈춤이라 둔다.
+    고래밥 알림만(운반 건 번호 있음, orchestrator._stand_arm_error). 일반 운영의 출고 팔 고장(arm/jobs.py, 번호 없음)은
+    잘못 누른 [RL 바구니 준비]로 닫히지 않게 둔다. 화면도 같은 기준으로 고래밥 알림을 가린다(words.js alertBody)."""
+    return _close_before(conn, "ARM_ERROR", robot_id, before, trip_only=True)
 
 
 def close_swap_failed(conn: psycopg.Connection, robot_id: str, before) -> int:

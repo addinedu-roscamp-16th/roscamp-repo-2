@@ -1,10 +1,12 @@
 """apply_command (ReportCommand 수신, 설계 4장) 시험: 실제 PostgreSQL 시험 DB."""
 import time
+import uuid
 
 import pytest
+from service_bridge.core import intake
 from service_bridge.core.commands import apply_command
 from service_bridge.core.db import make_pool
-from service_bridge.core.types import CommandIn, CommandOut
+from service_bridge.core.types import CommandIn, CommandOut, OrderLine, OrderRequest
 
 
 def D() -> float:
@@ -282,7 +284,9 @@ def test_other_code_and_already_resolved_untouched(pool, conn, ms_row):
     assert conn.execute("select status from alert where event_id='E-9'").fetchone()[0] == "OPEN"
 
 
-# ---- N-2(12-25): [RL 바구니 준비] 받아들임이 출고 팔의 열린 ARM_ERROR(HOME 밖 멈춤) 알림을 닫는다 ----
+# ---- N-2(12-25): [RL 바구니 준비] 받아들임이 출고 팔의 열린 고래밥 ARM_ERROR(HOME 밖 멈춤) 알림을 닫는다 ----
+# 고래밥 알림은 운반 건 번호가 있고(orchestrator._stand_arm_error), 일반 팔 고장(arm/jobs.py)은 없다.
+# 화면도 같은 기준(arm_ship · trip_id)으로 고래밥 알림을 가린다(words.js alertBody). 교차 검토 경미 1(12-25)
 @pytest.fixture
 def rl_row(conn, seeded):
     conn.execute(
@@ -290,16 +294,25 @@ def rl_row(conn, seeded):
         "VALUES (%s, 'RL_BASKET_READY', 'arm_ship', 'R-1', 'SENT')", (seeded["account_id"],))
 
 
-def rl(result, request_id="R-1", target="arm_ship", reason=""):
-    return cmd(result, request_id, reason, command="rl_basket_ready", target=target)
+@pytest.fixture
+def rl_trip(conn, seeded):
+    """알림 trip_id(FK)에 쓸 운반 건 하나."""
+    ok = intake.place_order(
+        conn, OrderRequest(seeded["account_id"], (OrderLine(seeded["products"]["mentos"], 1),)),
+        str(uuid.uuid4()))
+    return ok.trip_ids[0]
 
 
-def arm_alert(conn, robot, event_id, after=False, code="ARM_ERROR"):
-    """팔 알림. 보통은 [RL 바구니 준비] 명령보다 먼저 열린 것(1분 앞), after면 지금 시각."""
+def rl(result, request_id="R-1", target="arm_ship", reason="", command="rl_basket_ready"):
+    return cmd(result, request_id, reason, command=command, target=target)
+
+
+def arm_alert(conn, robot, event_id, trip=None, after=False, code="ARM_ERROR"):
+    """팔 알림. trip이 있으면 고래밥 알림 모양. 보통은 명령보다 먼저 열린 것(1분 앞), after면 지금 시각."""
     when = "now()" if after else "now() - interval '1 minute'"
     conn.execute(
-        "INSERT INTO alert (level, code, event_id, source, robot_id, message, created_at) "
-        f"VALUES ('ERROR', %s, %s, 'fleet', %s, 'm', {when})", (code, event_id, robot))
+        "INSERT INTO alert (level, code, event_id, source, robot_id, trip_id, message, created_at) "
+        f"VALUES ('ERROR', %s, %s, 'fleet', %s, %s, 'm', {when})", (code, event_id, robot, trip))
 
 
 def arm_status(conn, robot="arm_ship", code="ARM_ERROR"):
@@ -308,39 +321,84 @@ def arm_status(conn, robot="arm_ship", code="ARM_ERROR"):
         "where code=%s and robot_id=%s order by event_id", (code, robot)).fetchall()
 
 
-def test_rl_basket_ready_accepted_closes_open_arm_error(pool, conn, rl_row):
-    arm_alert(conn, "arm_ship", "E-1")
-    arm_alert(conn, "arm_ship", "E-2")
+def test_rl_basket_ready_accepted_closes_open_rl_arm_error(pool, conn, rl_row, rl_trip):
+    arm_alert(conn, "arm_ship", "E-1", rl_trip)
+    arm_alert(conn, "arm_ship", "E-2", rl_trip)
     assert apply_command(pool, rl("ACCEPTED"), D()) == CommandOut(True, "APPLIED")
     assert arm_status(conn) == [("E-1", "RESOLVED", None), ("E-2", "RESOLVED", None)]
 
 
-def test_rl_basket_ready_rejected_or_unconfirmed_keeps_open(pool, conn, rl_row):
+def test_rl_basket_ready_keeps_arm_error_without_trip(pool, conn, rl_row, rl_trip):
+    """일반 운영의 출고 팔 고장(운반 건 번호 없음)은 잘못 누른 [RL 바구니 준비]로 닫히지 않는다."""
     arm_alert(conn, "arm_ship", "E-1")
+    arm_alert(conn, "arm_ship", "E-2", rl_trip)
+    apply_command(pool, rl("ACCEPTED"), D())
+    assert arm_status(conn) == [("E-1", "OPEN", None), ("E-2", "RESOLVED", None)]
+
+
+def test_rl_basket_ready_rejected_or_unconfirmed_keeps_open(pool, conn, rl_row, rl_trip):
+    arm_alert(conn, "arm_ship", "E-1", rl_trip)
     apply_command(pool, rl("UNCONFIRMED", reason="ROBOT_TIMEOUT"), D())
     assert arm_status(conn) == [("E-1", "OPEN", None)]
     apply_command(pool, rl("REJECTED", reason="ROBOT_REJECTED"), D())
     assert arm_status(conn) == [("E-1", "OPEN", None)]
 
 
-def test_rl_basket_ready_keeps_arm_error_opened_after_the_command(pool, conn, rl_row):
+def test_rl_basket_ready_keeps_arm_error_opened_after_the_command(pool, conn, rl_row, rl_trip):
     """명령 전 알림만 닫고, 명령 뒤에 열린 새 HOME 밖 멈춤은 열어 둔다(close_swap_failed와 같은 모양)."""
-    arm_alert(conn, "arm_ship", "E-1")
+    arm_alert(conn, "arm_ship", "E-1", rl_trip)
     apply_command(pool, rl("UNCONFIRMED", reason="ROBOT_TIMEOUT"), D())
-    arm_alert(conn, "arm_ship", "E-2", after=True)
+    arm_alert(conn, "arm_ship", "E-2", rl_trip, after=True)
     assert apply_command(pool, rl("ACCEPTED"), D()) == CommandOut(True, "APPLIED")
     assert arm_status(conn) == [("E-1", "RESOLVED", None), ("E-2", "OPEN", None)]
 
 
-def test_rl_basket_ready_leaves_other_arms_and_codes(pool, conn, rl_row):
-    arm_alert(conn, "arm_left", "E-1")
-    arm_alert(conn, "arm_ship", "E-2", code="FILL_FAILED")
+def test_rl_basket_ready_duplicate_does_not_touch_later_alert(pool, conn, rl_row, rl_trip):
+    apply_command(pool, rl("ACCEPTED"), D())
+    arm_alert(conn, "arm_ship", "E-3", rl_trip, after=True)
+    assert apply_command(pool, rl("ACCEPTED"), D()) == CommandOut(True, "DUPLICATE")
+    assert arm_status(conn) == [("E-3", "OPEN", None)]
+
+
+@pytest.mark.parametrize("report", [
+    {"target": "arm_left"},                # 보고 대상이 행의 로봇과 다름
+    {"command": "manual_ship"},            # 보고 명령이 행의 action과 다름
+])
+def test_rl_basket_ready_mismatch_keeps_open(pool, conn, rl_row, rl_trip, report):
+    arm_alert(conn, "arm_ship", "E-1", rl_trip)
+    apply_command(pool, rl("ACCEPTED", **report), D())
+    assert arm_status(conn) == [("E-1", "OPEN", None)]
+
+
+def test_rl_basket_ready_leaves_other_arms_and_codes(pool, conn, rl_row, rl_trip):
+    arm_alert(conn, "arm_left", "E-1", rl_trip)
+    arm_alert(conn, "arm_ship", "E-2", rl_trip, code="FILL_FAILED")
     apply_command(pool, rl("ACCEPTED"), D())
     assert arm_status(conn, "arm_left") == [("E-1", "OPEN", None)]
     assert arm_status(conn, code="FILL_FAILED") == [("E-2", "OPEN", None)]
 
 
-def test_other_command_accepted_keeps_arm_error_open(pool, conn, ms_row):
-    arm_alert(conn, "arm_ship", "E-1")
+def test_other_command_accepted_keeps_arm_error_open(pool, conn, ms_row, rl_trip):
+    """행 action이 MANUAL_SHIP이면 rl_basket_ready 보고가 와도(행과 어긋남) 닫지 않는다."""
+    arm_alert(conn, "arm_ship", "E-1", rl_trip)
     apply_command(pool, ms("ACCEPTED"), D())
+    apply_command(pool, rl("ACCEPTED"), D())
     assert arm_status(conn) == [("E-1", "OPEN", None)]
+
+
+def test_rl_basket_ready_close_emits_alert_resolved_and_keeps_resolved_rows(pool, conn, rl_row, rl_trip):
+    arm_alert(conn, "arm_ship", "E-1", rl_trip)
+    arm_alert(conn, "arm_ship", "E-2", rl_trip)
+    conn.execute("UPDATE alert SET status='RESOLVED', resolved_at=now() - interval '30 seconds' "
+                 "WHERE event_id='E-2'")
+    before = conn.execute("select resolved_at from alert where event_id='E-2'").fetchone()[0]
+    ids = dict(conn.execute("select event_id, alert_id from alert where code='ARM_ERROR'").fetchall())
+
+    def resolved_events(aid):
+        return conn.execute("select count(*) from ws_event where type='alert_resolved' "
+                            "and (data->>'alert_id')::bigint = %s", (aid,)).fetchone()[0]
+    e2_before = resolved_events(ids["E-2"])
+    apply_command(pool, rl("ACCEPTED"), D())
+    assert resolved_events(ids["E-1"]) == 1
+    assert resolved_events(ids["E-2"]) == e2_before      # 이미 닫힌 줄은 다시 건드리지 않음
+    assert conn.execute("select resolved_at from alert where event_id='E-2'").fetchone()[0] == before
