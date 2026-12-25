@@ -159,8 +159,8 @@ def test_releasing_the_lock_stops_the_arm(make, tmp_path):
     assert goal.result.home_pending and goal.result.box_at == "UNKNOWN"
 
 
-def test_pick_and_load_are_not_ready_yet(make, tmp_path):
-    """stand_only가 아니면(기본) 집기 · 적재가 없으므로 팔을 움직이지 않고 NOT_READY로 끝낸다."""
+def test_pick_and_load_without_their_settings_are_not_ready(make, tmp_path):
+    """stand_only가 아니면(기본) 집기까지 한다. 설정 [pick](영점 · 녹화 자세)이 없으면 팔을 움직이지 않고 NOT_READY."""
     bench = make(stand_only=False)
     goal = bench.stand()
     assert goal.answer() == ("ABORTED", False, "NOT_READY")

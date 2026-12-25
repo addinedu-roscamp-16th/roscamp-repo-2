@@ -124,6 +124,10 @@ class StereoBox:
         self.pair = _Pair(params)
         self.error = None
         self._latest = None
+        # 바닥을 잡은 뒤 처리를 끝낸 장면 수 · 마지막 장면 시각(상자가 보였든 안 보였든). 적재 판정(pick_load)이
+        # "안 보임"과 "카메라가 못 봄"을 가르는 데만 쓴다. 인식 계산과는 관계없다
+        self.frames = 0
+        self.last_frame = None
         self._running = True
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
@@ -145,6 +149,8 @@ class StereoBox:
                 pose = self.tracker.update(seen)
                 if pose is not None:
                     self._latest = BoxPose(*pose, received=min(pair[0][1], pair[1][1]))
+                self.frames += 1
+                self.last_frame = min(pair[0][1], pair[1][1])
         except Exception as exc:
             self.error = str(exc)
 

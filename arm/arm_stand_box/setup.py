@@ -18,5 +18,6 @@ setup(
     zip_safe=False,
     entry_points={'console_scripts': [
         'stand_box_node = arm_stand_box.node:main',
+        'record_pick_poses = arm_stand_box.record_poses:main',
     ]},
 )

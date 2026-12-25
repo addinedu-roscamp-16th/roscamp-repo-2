@@ -23,3 +23,10 @@ fourcc = "MJPG"
 driver_buffers = 2
 max_pair_skew_ms = 30.0
 max_frame_age_ms = 250.0
+
+[pick]
+# 세운 뒤 집기 · 운반 · 적재 · HOME 복귀(설계 N-3 ~ N-5). 아래 두 값이 없으면 집기를 시작하지 않는다(NOT_READY).
+#   zero_offset_deg: 모델 각 = 서보 각 + 이 값. 12-20 box_lay가 쓴 값은 [-0.46, -4.86, 1.68, -0.06, 0, 0](k2f_frame v3, 사진 확인 대기).
+#                    12-18 사용자 확정 OFF_NEW와 다르므로 현장(F-8)에서 정한 뒤 넣는다
+#   poses_file:      새 팔에서 녹화한 운반 · 놓기 · 이탈 · HOME 길(서보 각). 예: pick_poses.example.json(값은 틀이므로 실물에 쓰지 않음)
+# 나머지 값은 settings.PickParams 기본값(12-20 새 팔 실물 집기 값)을 쓴다. 바꿀 것만 적는다.

@@ -20,7 +20,13 @@ from arm_stand_box.motion.compensation import make_compensation
 from arm_stand_box.motion.step_plan import StepParams
 from arm_stand_box.policy.actor import load_actor
 from arm_stand_box.robot import Robot, RobotError
-from arm_stand_box.settings import load_config, load_profile, load_replay
+from arm_stand_box.settings import (
+    load_config,
+    load_pick_poses,
+    load_profile,
+    load_replay,
+    pick_not_ready,
+)
 from arm_stand_box.vision.replay import ReplayBox
 
 NOT_STOPPED = {"stopped": False, "stop_sent": False, "stop_confirmed": None}
@@ -75,6 +81,12 @@ def run(args, stop, emit) -> dict:
         profile = load_profile(args.profile or config.profile)
         params = StepParams(**profile.step)
         compensate, two_stage = make_compensation(profile.compensation)
+        poses = None
+        if args.pick_load or args.pick_only:               # 집기 준비(영점 · 녹화 자세)가 없으면 움직이기 전에 끝낸다
+            problem = pick_not_ready(config.pick)
+            if problem:
+                raise Refused(f"pick_load_not_ready: {problem}")
+            poses = load_pick_poses(config.pick)
         actor = load_actor(profile.policy)
         link, session = config.robot, None
         if args.relay:
@@ -102,8 +114,17 @@ def run(args, stop, emit) -> dict:
         log("start", profile=profile.name, dry_run=dry_run, policy=profile.policy,
             policy_sha256=assets.MANIFEST[profile.policy]["sha256"], params=vars(params),
             run=vars(profile.run), compensation=vars(profile.compensation))
-        return Episode(robot, box, actor, profile, params, compensate, two_stage, stop, on_event,
-                       log, args.return_home).run()
+        episode = Episode(robot, box, actor, profile, params, compensate, two_stage, stop, on_event,
+                          log, args.return_home and not args.pick_load)
+        if args.pick_only:                                 # 현장 시험용: 세우기 없이 선 상자를 집는다
+            from arm_stand_box.pick_load import run_pick_only
+            return run_pick_only(episode, config.pick, poses, args.from_current)
+        result = episode.run()
+        result["picked"] = False
+        if args.pick_load and result["success"]:          # 섰을 때만 이어서 집는다(HOME을 거치지 않음, N-5)
+            from arm_stand_box.pick_load import PickLoad
+            result.update(PickLoad(episode, config.pick, poses).run(), picked=True)
+        return result
     except Refused as exc:
         return {"success": False, "reason": NOT_READY, "code": str(exc), "steps": 0,
                 "moved": False, **NOT_STOPPED}
@@ -124,6 +145,12 @@ def main():
                     help="설정 파일의 로봇 주소 대신 붙을 중계(node.py가 켠 것)")
     ap.add_argument("--return-home", action="store_true",
                     help="섰으면 HOME으로 돌아가 확인한 뒤 끝낸다. 다른 끝에서는 돌아가지 않는다")
+    ap.add_argument("--pick-load", action="store_true",
+                    help="섰으면 HOME을 거치지 않고 집어 Pode 바구니에 싣고 HOME으로 돌아온다(설정 [pick] 필요)")
+    ap.add_argument("--pick-only", action="store_true",
+                    help="현장 시험용: 세우기 없이 이미 선 상자를 집어 싣는다(노드 · 관제는 쓰지 않음)")
+    ap.add_argument("--from-current", action="store_true",
+                    help="--pick-only에서 HOME이 아닌 지금 자세(예: 세우고 끝난 자세)에서 시작")
     args = ap.parse_args()
     # 표준 출력에는 JSON만 나가야 한다. 라이브러리가 찍는 글은 표준 오류로 돌린다.
     out = os.fdopen(os.dup(1), "w", buffering=1, encoding="utf-8")
