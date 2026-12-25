@@ -383,7 +383,8 @@ def test_narrow_strips_start_the_filter_and_only_the_costmaps_read_its_scan(comp
     [scan_filter] = [n for n in nodes if n.node_name == "/pode1/scan_filter"]
     assert scan_filter.node_package == "pode_scan_filter"
     assert scan_filter.node_executable == "scan_filter"
-    assert scan_filter.expanded_remapping_rules == [("/tf", "tf"), ("/tf_static", "tf_static")]
+    assert scan_filter.expanded_remapping_rules == [
+        ("/tf", "tf"), ("/tf_static", "tf_static"), ("scan", "scan")]
     given = "".join(Path(path).read_text(encoding="utf-8")
                     for path, is_file in scan_filter._Node__expanded_parameter_arguments if is_file)
     assert "wall_band_m: 0.05" in given and STRIPS in given
@@ -1085,6 +1086,32 @@ def test_the_aisle_first_node_gets_the_robot_namespace_and_use_sim_time(sim_time
     assert params == {"use_sim_time": sim_time}
 
 
+# ---- 금지 구역 탈출(keepout_escape): 기본 끔. 켜면 keepout 필터에 키 하나만 더한다 ----
+def _costmap_with_escape(found):
+    server = [n for n, _ in found][NAMES.index("planner_server")]
+    return _param_files(server)["pode1"]["global_costmap"]["global_costmap"]["ros__parameters"]
+
+
+def test_keepout_escape_adds_one_key_to_the_filter_and_is_off_by_default():
+    plain = _costmap_with_escape(_expand("false", keepout_mask=MASK)[1])
+    assert "override_lethal_cost" not in plain["keepout_filter"]
+    assert _costmap_with_escape(_expand("false", keepout_mask=MASK, keepout_escape="false")[1]) == plain
+    found = _costmap_with_escape(_expand("false", keepout_mask=MASK, keepout_escape="true")[1])
+    assert found["keepout_filter"].pop("override_lethal_cost") is True
+    assert found == plain
+
+
+def test_keepout_escape_without_a_mask_changes_nothing():
+    assert "keepout_filter" not in _costmap_with_escape(_expand("false", keepout_escape="true")[1])
+
+
+@pytest.mark.parametrize("mask", [None, MASK])
+def test_a_keepout_escape_switch_that_is_not_true_or_false_stops_the_launch(mask):
+    from launch.substitutions.substitution_failure import SubstitutionFailure
+    with pytest.raises((ValueError, SubstitutionFailure), match="keepout_escape must be true or false"):
+        _expand("false", keepout_mask=mask, keepout_escape="yes")
+
+
 # ---- 통로 가운데 맞추기(rpp_center): 기본 끔. 켜면 앞으로 가는 고정 경로 RPP 둘만 감싼다 ----
 RPP = "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
 
@@ -1169,6 +1196,56 @@ def test_a_pose_relay_switch_that_is_not_true_or_false_stops_the_launch(composit
     from launch.substitutions.substitution_failure import SubstitutionFailure
     with pytest.raises((ValueError, SubstitutionFailure), match="pose_relay must be true or false"):
         _expand(composition, pose_relay="yes")
+
+
+# ---- 트레이 기둥 지우기(tray_filter): 기본 끔. 켜면 두 costmap만 기둥을 지운 스캔을 읽는다 ----
+def _scan_topics(found):
+    data = _param_files(found[0][0])["pode1"]
+    return [data[c][c]["ros__parameters"]["obstacle_layer"]["scan"]["topic"]
+            for c in ("local_costmap", "global_costmap")]
+
+
+@pytest.mark.parametrize("value", [None, "false"])
+def test_tray_filter_off_leaves_the_nodes_and_topics_as_they_are(value):
+    more = {} if value is None else {"tray_filter": value}
+    _, found = _expand("true", **more)
+    assert _names(found) == [("/pode1/nav2_container", NAMES)]
+    assert _scan_topics(found) == ["/pode1/scan"] * 2
+
+
+def test_tray_filter_adds_one_component_and_only_the_costmaps_read_its_scan():
+    _, found = _expand("true", tray_filter="true")
+    assert _names(found) == [("/pode1/nav2_container", NAMES + ["tray_filter"])]
+    tray = found[0][1][-1]
+    assert (tray.package_name, tray.plugin_name) == (
+        "pode_tray_filter", "pode_tray_filter::TrayFilterNode")
+    assert list(tray.remap_rules) == ["/tf:=tf", "/tf_static:=tf_static"]
+    assert _scan_topics(found) == ["/pode1/scan_no_tray"] * 2
+    amcl = _param_files(found[0][0])["pode1"]["amcl"]["ros__parameters"]
+    assert amcl["scan_topic"] == "scan", "AMCL keeps the raw scan"
+
+
+def test_a_costmap_that_reads_the_filter_goes_stale_when_its_scan_stops():
+    # 0이면 필터가 안 뜨거나 멈춰도 최신 지도로 보고 계속 달린다
+    for value, rate in (("true", 1.0), ("false", None)):
+        data = _param_files(_expand("true", tray_filter=value)[1][0][0])["pode1"]
+        for c in ("local_costmap", "global_costmap"):
+            scan = data[c][c]["ros__parameters"]["obstacle_layer"]["scan"]
+            assert scan.get("expected_update_rate") == rate, (value, c)
+
+
+def test_tray_filter_without_composition_starts_one_process():
+    _, found = _expand("false", tray_filter="true")
+    assert _names(found) == [(f"/pode1/{n}", []) for n in NAMES + ["tray_filter"]]
+    tray = found[len(NAMES)][0]
+    assert (tray.node_package, tray.node_executable) == ("pode_tray_filter", "tray_filter")
+
+
+def test_the_strip_filter_reads_the_scan_without_the_tray():
+    _, found = _expand("true", tray_filter="true", narrow_strips=STRIPS)
+    [strips] = [n for n, _ in found if n.node_name == "/pode1/scan_filter"]
+    assert ("scan", "scan_no_tray") in strips.expanded_remapping_rules
+    assert _scan_topics(found) == ["/pode1/scan_filtered"] * 2
 
 
 # ---- bond 줄이기(nav_lean): 기본 끔. 켜면 manager마다 bond 토픽을 나누고 노드 박동을 늘린다 ----

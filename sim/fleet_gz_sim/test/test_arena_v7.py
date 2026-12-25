@@ -534,7 +534,7 @@ def test_v7_corridor_box_keeps_one_box_in_the_middle_corridor_for_the_whole_run(
     [box] = schedule.obstacles
     assert box.edge == ("O_IN", "M_E") and box.fraction == 0.4
     assert site.edge(*box.edge).mode == NAV_GOAL
-    assert (box.x, box.y) == pytest.approx((0.904, 0.604))  # 12-14 O_IN (0.41, 0.64)에서 40 %(전 (0.952, 0.595))
+    assert (box.x, box.y) == pytest.approx((0.934, 0.592))  # O_IN (0.46, 0.62)에서 40 %
     assert (box.x, box.y) == pytest.approx((mix.obstacles[3].x, mix.obstacles[3].y))
     assert schedule.size_m == mix.size_m
     # at_s는 시뮬 절대 시각이고 노드가 뜨기 전 항목은 건너뛴다

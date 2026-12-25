@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import math
 
+from fleet_core.fleet_map.keepout import in_keepout
+
 from .avoid import Avoidance
 from .geom import heading
 from .planner import plan
@@ -51,6 +53,9 @@ class NavGoalRun(Run):
         self.started = True
         self.target = end_offset(ctx.rng, ctx.imperfect.arrival_error_m, self.target)
         self.mark, self.mark_t = robot.pose, ctx.t
+        if ctx.keepout_start and in_keepout(ctx.site, *robot.pose):
+            self.no_way_at = ctx.t  # 금지 구역 안에서는 출발 칸이 막혀 길을 못 만든다(D44)
+            return
         static = plan(ctx.space, ctx.space.static, robot.pose, self.target)
         if static is None:
             self.no_way_at = ctx.t

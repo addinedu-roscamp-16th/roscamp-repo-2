@@ -87,11 +87,20 @@ def test_another_way_to_the_same_goal_is_another_route():
     assert first_look(EAST_THEN_NORTH, GOAL, NORTH_THEN_EAST, GOAL) == (OTHER, 0)
 
 
-def test_a_robot_more_than_30_cm_off_the_kept_route_takes_the_new_plan():
-    new = line((0.5, 0.35), GOAL)
-    assert first_look(EAST_THEN_NORTH, GOAL, new, GOAL)[0] == OFF
-    new = line((0.5, 0.25), (1.0, 0.25), GOAL)  # 25 cm 옆: 벗어난 것은 아니고 다른 길이다
-    assert first_look(EAST_THEN_NORTH, GOAL, new, GOAL)[0] == OTHER
+@pytest.mark.parametrize("off_m, verdict", [(0.05, OTHER), (0.11, OTHER), (0.13, OFF), (0.35, OFF)])
+def test_a_robot_more_than_12_cm_off_the_kept_route_takes_the_new_plan(off_m, verdict):
+    # 실물 길 요청 1001번: 95 %가 길에서 4.7 cm 안, 12 cm를 넘은 14번 중 13번이 12-24 pode1 막힘
+    new = [(0.5, off_m), *line((0.5, 0.5), (0.0, 1.0), GOAL)]
+    assert first_look(EAST_THEN_NORTH, GOAL, new, GOAL)[0] == verdict
+
+
+@pytest.mark.parametrize("robot", [(0.75, 0.50), (0.96, 0.52), (1.14, 0.50), (1.22, 0.47)])
+def test_a_route_across_the_shelf_is_not_kept(robot):
+    """12-24 실물 pode1: 가운데 통로에 들어간 뒤에도 진열대 건너 아래 통로의 옛 길을 받아 블록 앞에서 멈췄다."""
+    goal = (1.66, 0.16)
+    kept = line((0.61, 0.46), (0.60, 0.22), (1.05, 0.25), (1.30, 0.14), goal)
+    new = line(robot, (1.13, 0.48), (1.13, 0.25), (1.30, 0.13), goal)
+    assert first_look(kept, goal, new, goal)[0] == OFF
 
 
 def test_a_kept_route_with_one_point_left_is_not_kept():

@@ -240,7 +240,8 @@ export function commandView(s, key, kind, status) {
     : confirmClearable(s, key) ? [{ ...button("confirm_clear"), disabled: zones === null }]
     : FAULT_RESOLVED_ARMS.includes(key) && status === "ERROR"
       ? [s.estop && s.estop.active === true ? { ...button("fault_resolved"), disabled: true, note: ESTOP_TEXT.faultBlocked } : button("fault_resolved")]
-    : key === MANUAL_SHIP_ARM ? [button("manual_ship")] : [];   // 출고 팔 카드는 상태와 상관없이 늘 [수동 출고 완료]
+    // 출고 팔 카드는 상태와 상관없이 늘 [수동 출고 완료] · [RL 바구니 준비](RL 계획 2)
+    : key === MANUAL_SHIP_ARM ? [button("manual_ship"), button("rl_basket_ready")] : [];
   const c = s.commands[key];
   return {
     show: buttons.length > 0, buttons,
@@ -323,6 +324,8 @@ export function holdButtons(t) {
 // FILLING_PAUSE → [담기 재개] · [보충 불가], 그 밖은 없음
 export function tripButtons(s, card) {
   if (!card || !card.tripId) return [];
+  // RL 운반 건 보류는 [접수됨으로 되돌림]만(RL 계획 판단 5: holdButtons · 사례 파일은 그대로, 화면만의 갈래)
+  if (card.status === "HELD" && isRlTrip(s.trips[card.tripId], s.products)) return [button("requeue_trip")];
   if (card.status === "HELD") {
     const names = holdButtons(s.trips[card.tripId]);
     // 떨어진 보류의 force_partial은 창 글이 다르다(detached_partial). 로봇에 묶인 보류는 지금 그대로
@@ -331,6 +334,14 @@ export function tripButtons(s, card) {
   if (card.status === "FILLING_PAUSE") return [button("resume_fill"), button("mark_missing")];
   if (card.status === "FILLING" && armUnknown(s, card.tripId)) return [button("force_partial")];
   return [];
+}
+
+// RL 운반 건(출고 팔이 RL 적재대에서 싣는 건): 상품이 있고 모두 RL 상품(handling STAND_LOAD).
+// products = 받은 상품 목록(상품 구분은 상품 쪽에만 있음). 버튼 · 카드 · 확인 창이 이 함수 하나를 쓴다
+export function isRlTrip(t, products = []) {
+  const items = (t && t.items) || [];
+  const handlingOf = (id) => { const p = products.find(x => x.product_id === id); return p && p.handling; };
+  return items.length > 0 && items.every(it => handlingOf(it.product_id) === "STAND_LOAD");
 }
 
 // 남은 수 = 주문 − 담음 − 못 담음. 0 이하인 상품은 뺌(입력 칸 없음)
@@ -388,8 +399,13 @@ export function reinstateSendBlocked(s, d) {
   return !resend;
 }
 
-// holdBlocked: [다시 투입] 창에서만 쓰는 뜻(보류 건 안내 줄을 덧붙임)
+// holdBlocked: [다시 투입] 창에서만 쓰는 뜻(보류 건 안내 줄을 덧붙임).
+// RL 운반 건 카드(card.rl)의 requeue_trip · resume_fill · mark_missing은 RL 창 글(rl_*)을 고른다(명령 이름은 같음)
 export function confirmOf(kind, card, holdBlocked = false) {
+  if (card && card.rl && (kind === "requeue_trip" || kind === "resume_fill" || kind === "mark_missing")) {
+    const r = CONFIRM_TEXT[`rl_${kind}`];
+    return { lines: [...r.lines], check: r.check };
+  }
   if (kind === "resume_fill") {
     const lines = [RESUME_FILL_TEXT.base];
     if (card && !card.robotId) lines.push(RESUME_FILL_TEXT.reassign);
@@ -925,12 +941,12 @@ export function columns(s) {
     const paused = t.status === "FILLING_PAUSE";
     const statusText = adminStatusText(t.status);
     // 담기 일시 중지: 로봇이 비면 재배정 대기, 있으면 작업대 대기. 오른쪽 글은 pause 사유 · 팔 상태 모름
-    const headText = !paused ? statusText : t.robot_id ? PAUSE_HEAD_TEXT.bench(t.robot_id) : PAUSE_HEAD_TEXT.reassign;
+    // RL 상품(적재대에서 받는 상품)만 든 운반 건이면 끝에 받는 곳 표시, 일시 중지 머리는 RL 적재대
+    const rlTrip = isRlTrip(t, s.products);
+    const headText = !paused ? statusText : rlTrip ? PAUSE_HEAD_TEXT.rl
+      : t.robot_id ? PAUSE_HEAD_TEXT.bench(t.robot_id) : PAUSE_HEAD_TEXT.reassign;
     const sideText = paused ? (pauseReasonText(t.pause_reason) || null)
       : t.status === "FILLING" && armUnknown(s, t.trip_id) ? ARM_UNKNOWN_TEXT : null;
-    // RL 상품(적재대에서 받는 상품)만 든 운반 건이면 끝에 받는 곳 표시
-    const handlingOf = (id) => { const p = s.products.find(x => x.product_id === id); return p && p.handling; };
-    const rlTrip = (t.items || []).length > 0 && t.items.every(it => handlingOf(it.product_id) === "STAND_LOAD");
     const placed = (t.items || []).reduce((a, it) => a + (it.qty_placed || 0), 0);
     rows.push({
       at: (o && o.created_at) || "", key: t.trip_id,
@@ -939,7 +955,7 @@ export function columns(s) {
         holdText: t.status === "HELD" ? holdReasonText(t.hold_reason) : null,
         holdReason: t.status === "HELD" ? t.hold_reason || null : null, placed,
         headText, sideText, pauseReason: paused ? t.pause_reason || null : null, placedText: paused ? `담음 ${placed}` : null,
-        label: rlTrip ? RL_PLACE_LABEL : "" },
+        label: rlTrip ? RL_PLACE_LABEL : "", rl: rlTrip },
     });
   }
   for (const o of Object.values(s.orders)) {
@@ -947,7 +963,7 @@ export function columns(s) {
     rows.push({
       at: o.created_at || "", key: o.order_id, status: o.status,
       card: { tripId: null, status: o.status, orderId: o.order_id, statusText: adminStatusText(o.status), robotId: null, itemsText: itemsText(s, o.items, "qty"), holdText: null, holdReason: null, placed: 0,
-        headText: adminStatusText(o.status), sideText: null, pauseReason: null, placedText: null, label: "" },
+        headText: adminStatusText(o.status), sideText: null, pauseReason: null, placedText: null, label: "", rl: false },
     });
   }
   rows.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.key < b.key ? -1 : a.key > b.key ? 1 : 0));

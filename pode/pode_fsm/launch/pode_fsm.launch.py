@@ -10,17 +10,123 @@ TF는 Nav2와 같이 namespace의 tf, tf_static을 쓴다.
   ros2 launch pode_fsm pode_fsm.launch.py namespace:=pode1 no_motion:=true
 """
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument
+from launch.actions import (
+    DeclareLaunchArgument,
+    ExecuteProcess,
+    LogInfo,
+    OpaqueFunction,
+    RegisterEventHandler,
+    SetLaunchConfiguration,
+)
+from launch.event_handlers import OnProcessExit
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 from pode_fsm.core import FsmParams
+from pode_fsm.hang import beat_file_of, drop_ticket, killed_by_watch
 from pode_fsm.loc_trust import TrustParams
 from pode_fsm.loc_trust_ros import V7_SLOTS
 
 
+# ---- pode_fsm 노드 ----
+def _fsm_node(namespace):
+    return Node(
+        package="pode_fsm", executable="pode_fsm_node", name="pode_fsm",
+        namespace=namespace, output="screen",
+        parameters=[{
+            "robot_id": namespace,
+            "use_sim_time": ParameterValue(LaunchConfiguration("use_sim_time"),
+                                           value_type=bool),
+            "heartbeat_timeout_s": ParameterValue(
+                LaunchConfiguration("heartbeat_timeout_s"), value_type=float),
+            "estop_required": ParameterValue(
+                LaunchConfiguration("estop_required"), value_type=bool),
+            "comm_loss_policy": ParameterValue(
+                LaunchConfiguration("comm_loss_policy"), value_type=str),
+            "through_controller_id": ParameterValue(
+                LaunchConfiguration("through_controller_id"), value_type=str),
+            "horizon_cap_mps": ParameterValue(
+                LaunchConfiguration("horizon_cap_mps"), value_type=float),
+            "battery_topic": ParameterValue(
+                LaunchConfiguration("battery_topic"), value_type=str),
+            "battery_type": ParameterValue(
+                LaunchConfiguration("battery_type"), value_type=str),
+            "move_plan_source_topic": ParameterValue(
+                LaunchConfiguration("move_plan_source_topic"), value_type=str),
+            "follow_lost_detect_s": ParameterValue(
+                LaunchConfiguration("follow_lost_detect_s"), value_type=float),
+            "follow_watch_s": ParameterValue(
+                LaunchConfiguration("follow_watch_s"), value_type=float),
+            "follow_resend_max": ParameterValue(
+                LaunchConfiguration("follow_resend_max"), value_type=int),
+            "loc_trust": ParameterValue(LaunchConfiguration("loc_trust"), value_type=bool),
+            "loc_trust_recover": ParameterValue(LaunchConfiguration("loc_trust_recover"), value_type=bool),
+            "loc_trust_slots": ParameterValue(LaunchConfiguration("loc_trust_slots"), value_type=str),
+            "loc_trust_threshold": ParameterValue(LaunchConfiguration("loc_trust_threshold"), value_type=float),
+            "pose_relay_topic": ParameterValue(
+                LaunchConfiguration("pose_relay_topic"), value_type=str),
+            "lean_timers": ParameterValue(LaunchConfiguration("lean_timers"), value_type=bool),
+            "plan_fail_retry": ParameterValue(LaunchConfiguration("plan_fail_retry"),
+                                              value_type=bool),
+            "early_yield": ParameterValue(LaunchConfiguration("early_yield"), value_type=bool),
+            "hold_last_pose": ParameterValue(LaunchConfiguration("hold_last_pose"),
+                                             value_type=bool),
+            "vision_link": ParameterValue(LaunchConfiguration("vision_link"), value_type=bool),
+            "amcl_refresh": ParameterValue(LaunchConfiguration("amcl_refresh"),
+                                           value_type=bool),
+            "no_motion": ParameterValue(LaunchConfiguration("no_motion"), value_type=bool),
+            "beat_file": ParameterValue(LaunchConfiguration("fsm_beat_file"), value_type=str),
+            "initial_x": ParameterValue(LaunchConfiguration("initial_x"), value_type=float),
+            "initial_y": ParameterValue(LaunchConfiguration("initial_y"), value_type=float),
+            "initial_yaw": ParameterValue(LaunchConfiguration("initial_yaw"),
+                                          value_type=float),
+        }],
+        remappings=[("/tf", "tf"), ("/tf_static", "tf_static")])
+
+
+# ---- 교착 감시(fsm_watch, 기본 끔): heartbeat 기록 파일 자리, 감시 프로그램, 다시 띄우기 ----
+def _on(context) -> bool:
+    return LaunchConfiguration("fsm_watch").perform(context).strip().lower() == "true"
+
+
+def _set_beat_file(context):
+    ns = LaunchConfiguration("namespace").perform(context)
+    return [SetLaunchConfiguration("fsm_beat_file", str(beat_file_of(ns)) if _on(context) else "")]
+
+
+def _again(beat_file: str):
+    """감시가 표를 남기고 끈(SIGKILL) pode_fsm만 같은 명령으로 다시 띄운다. 다른 이유로 꺼지면 그대로 둔다."""
+    def on_exit(event, context):
+        if context.is_shutdown or not killed_by_watch(beat_file, event.pid, event.returncode):
+            return None
+        return _watched(ExecuteProcess(cmd=event.cmd, cwd=event.cwd, env=event.env,
+                                       name="pode_fsm_node", output="screen"), beat_file)
+    return on_exit
+
+
+def _watched(fsm, beat_file: str) -> list:
+    return [RegisterEventHandler(OnProcessExit(target_action=fsm, on_exit=_again(beat_file))), fsm]
+
+
+def _start(context, fsm):
+    if not _on(context):
+        return [fsm]
+    beat_file = LaunchConfiguration("fsm_beat_file").perform(context)
+    drop_ticket(beat_file)  # 앞 실행이 남긴 표
+    watch = Node(
+        package="pode_fsm", executable="pode_fsm_watch", name="fsm_watch",
+        namespace=LaunchConfiguration("namespace"), output="screen",
+        parameters=[{
+            "robot_id": LaunchConfiguration("namespace"),
+            "beat_file": beat_file,
+            "dump_dir": ParameterValue(LaunchConfiguration("fsm_hang_dir"), value_type=str),
+            "no_motion": ParameterValue(LaunchConfiguration("no_motion"), value_type=bool)}])
+    return [LogInfo(msg=f"pode_fsm: hang watch on, {beat_file}"), *_watched(fsm, beat_file), watch]
+
+
 def generate_launch_description():
     namespace = LaunchConfiguration("namespace")
+    fsm = _fsm_node(namespace)
     return LaunchDescription([
         DeclareLaunchArgument("namespace", default_value="pode1"),
         DeclareLaunchArgument("use_sim_time", default_value="false"),
@@ -78,9 +184,19 @@ def generate_launch_description():
         DeclareLaunchArgument("plan_fail_retry", default_value="false",
                               description="true면 Nav2가 길을 못 만들 때 0.10 m 물러나거나(선 칸이"
                                           " 막힘) 3 s 기다렸다 다시 짠다(최대 3번)"),
+        DeclareLaunchArgument("early_yield", default_value="false",
+                              description="true면 다른 로봇이 앞길 가까이에서 다가올 때 우선순위가"
+                                          " 낮은 쪽(청소 로봇은 늘 낮음)이 닿기 전에 선다"),
         DeclareLaunchArgument("hold_last_pose", default_value="false",
                               description="true면 자세가 낡았을 때 빈 자세(0, 0, 0) 대신 마지막"
                                           " 자세를 그때 시각으로 보낸다(LOCALIZING은 그대로)"),
+        DeclareLaunchArgument("amcl_refresh", default_value="false",
+                              description="true면 서 있는 동안 AMCL에 움직임 없는 갱신"
+                                          "(request_nomotion_update)을 2 s마다 부른다"
+                                          "(1 s 서 있은 뒤부터)"),
+        DeclareLaunchArgument("vision_link", default_value="false",
+                              description="true면 팀 검출(vision/detections)을 받아 길 위 사람"
+                                          " 앞에서 3 s까지 기다리고, 막은 것의 종류를 알린다"),
         # TODO(no-motion): 실주행으로 돌아가면 no_motion은 기본(false) 그대로 둔다
         DeclareLaunchArgument("no_motion", default_value="false",
                               description="true면 주행하지 않고 정해진 시간 뒤 목표를 성공시키고"
@@ -91,51 +207,12 @@ def generate_launch_description():
                               description="no_motion일 때 시작 자세 y(m)"),
         DeclareLaunchArgument("initial_yaw", default_value="1.5708",
                               description="no_motion일 때 시작 방향(rad)"),
-        Node(
-            package="pode_fsm", executable="pode_fsm_node", name="pode_fsm",
-            namespace=namespace, output="screen",
-            parameters=[{
-                "robot_id": namespace,
-                "use_sim_time": ParameterValue(LaunchConfiguration("use_sim_time"),
-                                               value_type=bool),
-                "heartbeat_timeout_s": ParameterValue(
-                    LaunchConfiguration("heartbeat_timeout_s"), value_type=float),
-                "estop_required": ParameterValue(
-                    LaunchConfiguration("estop_required"), value_type=bool),
-                "comm_loss_policy": ParameterValue(
-                    LaunchConfiguration("comm_loss_policy"), value_type=str),
-                "through_controller_id": ParameterValue(
-                    LaunchConfiguration("through_controller_id"), value_type=str),
-                "horizon_cap_mps": ParameterValue(
-                    LaunchConfiguration("horizon_cap_mps"), value_type=float),
-                "battery_topic": ParameterValue(
-                    LaunchConfiguration("battery_topic"), value_type=str),
-                "battery_type": ParameterValue(
-                    LaunchConfiguration("battery_type"), value_type=str),
-                "move_plan_source_topic": ParameterValue(
-                    LaunchConfiguration("move_plan_source_topic"), value_type=str),
-                "follow_lost_detect_s": ParameterValue(
-                    LaunchConfiguration("follow_lost_detect_s"), value_type=float),
-                "follow_watch_s": ParameterValue(
-                    LaunchConfiguration("follow_watch_s"), value_type=float),
-                "follow_resend_max": ParameterValue(
-                    LaunchConfiguration("follow_resend_max"), value_type=int),
-                "loc_trust": ParameterValue(LaunchConfiguration("loc_trust"), value_type=bool),
-                "loc_trust_recover": ParameterValue(LaunchConfiguration("loc_trust_recover"), value_type=bool),
-                "loc_trust_slots": ParameterValue(LaunchConfiguration("loc_trust_slots"), value_type=str),
-                "loc_trust_threshold": ParameterValue(LaunchConfiguration("loc_trust_threshold"), value_type=float),
-                "pose_relay_topic": ParameterValue(
-                    LaunchConfiguration("pose_relay_topic"), value_type=str),
-                "lean_timers": ParameterValue(LaunchConfiguration("lean_timers"), value_type=bool),
-                "plan_fail_retry": ParameterValue(LaunchConfiguration("plan_fail_retry"),
-                                                  value_type=bool),
-                "hold_last_pose": ParameterValue(LaunchConfiguration("hold_last_pose"),
-                                                 value_type=bool),
-                "no_motion": ParameterValue(LaunchConfiguration("no_motion"), value_type=bool),
-                "initial_x": ParameterValue(LaunchConfiguration("initial_x"), value_type=float),
-                "initial_y": ParameterValue(LaunchConfiguration("initial_y"), value_type=float),
-                "initial_yaw": ParameterValue(LaunchConfiguration("initial_yaw"),
-                                              value_type=float),
-            }],
-            remappings=[("/tf", "tf"), ("/tf_static", "tf_static")]),
+        DeclareLaunchArgument("fsm_watch", default_value="false",
+                              description="true면 교착 감시(pode_fsm_watch)를 같이 띄운다: 감시에는 heartbeat가"
+                                          " 오는데 pode_fsm만 못 받으면 로봇이 선 뒤 스레드 위치를 남기고"
+                                          " pode_fsm만 다시 띄운다"),
+        DeclareLaunchArgument("fsm_hang_dir", default_value="",
+                              description="fsm_watch일 때 스레드 위치를 남길 폴더. 비면 ~/.ros/fsm_hang"),
+        OpaqueFunction(function=_set_beat_file),
+        OpaqueFunction(function=_start, args=[fsm]),
     ])

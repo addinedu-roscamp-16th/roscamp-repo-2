@@ -415,6 +415,39 @@ def test_migration_adds_requeue_trip_and_keeps_rows(conn):
         conn.execute(insert, (acc, "DELETE_ALL"))
 
 
+# 이미 있는 DB의 admin_action CHECK에 RL_BASKET_READY를 더하는 마이그레이션 (RL 계획 2, 주문 DB v1.6).
+# 옛 CHECK = c13 목록(2026-12-16-c13-close.sql). 줄은 그대로 남고, 두 번 돌려도 오류가 없어야 한다
+MIGRATE_RL_BASKET_READY = (Path(__file__).resolve().parents[1] / "migrate"
+                           / "2026-12-23-admin-action-rl-basket-ready.sql")
+C13_ACTIONS = OLD_ACTIONS.replace(
+    "'FORCE_PARTIAL',", "'FORCE_PARTIAL', 'ABORT_TRIP', 'REQUEUE_TRIP', 'MANUAL_SHIP',").replace(
+    "'CLOSE_START',", "'CLOSE_START', 'CLOSE_COUNTING', 'ALERT_RESOLVE',")
+
+
+def test_migration_adds_rl_basket_ready_and_keeps_rows(conn):
+    acc = make_account(conn)
+    insert = "insert into admin_action (account_id, action, result) values (%s, %s, 'LOCAL')"
+    conn.execute("alter table admin_action drop constraint ck_admin_action_action, "
+                 f"add constraint ck_admin_action_action check (action in ({C13_ACTIONS}))")
+    conn.execute(insert, (acc, "MANUAL_SHIP"))
+    conn.execute(insert, (acc, "ALERT_RESOLVE"))
+    with pytest.raises(errors.CheckViolation):
+        conn.execute(insert, (acc, "RL_BASKET_READY"))
+    conn.execute(MIGRATE_RL_BASKET_READY.read_text(encoding="utf-8"))
+    conn.execute(MIGRATE_RL_BASKET_READY.read_text(encoding="utf-8"))   # 두 번 돌려도 된다
+    assert conn.execute("select count(*) from admin_action where action in ('MANUAL_SHIP', 'ALERT_RESOLVE')"
+                        ).fetchone()[0] == 2
+    conn.execute(insert, (acc, "RL_BASKET_READY"))
+    with pytest.raises(errors.CheckViolation):
+        conn.execute(insert, (acc, "DELETE_ALL"))
+
+
+def test_new_db_accepts_rl_basket_ready(conn):
+    acc = make_account(conn)
+    conn.execute("insert into admin_action (account_id, action, result) values (%s, 'RL_BASKET_READY', 'LOCAL')",
+                 (acc,))
+
+
 # 계정 없는 비상정지 기록 줄 (7회차 ES-04 D-02, ck_admin_action_account). 새 DB 시험과 es04 마이그레이션 시험이 같이 쓴다
 NO_ACCOUNT_ALLOWED = [
     ("ESTOP", None, "LOCAL", {"source": "ADMIN", "stamp": {"sec": 1, "nanosec": 2}}),

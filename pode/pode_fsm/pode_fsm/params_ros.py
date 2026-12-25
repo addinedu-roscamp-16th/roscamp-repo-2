@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pode_fsm.order_fsm import OrderParams
 from pode_fsm.params import FsmParams
+from pode_fsm.person_watch import PersonParams
 
 # ---- ROS 파라미터 이름 목록 ----
 _FLOAT_PARAMS = (
@@ -19,6 +20,8 @@ _FLOAT_PARAMS = (
     "blocked_after_s", "nav_progress_m", "nav_turn_progress_rad", "nav_turn_window_s",
     "nav_turn_one_way_step_rad",
     "local_wait_s", "local_backup_m", "local_peer_near_m", "peers_timeout_s",
+    "early_yield_ahead_m", "early_yield_corridor_m", "early_yield_window_s",
+    "early_yield_close_m", "early_yield_wait_s", "early_yield_clear_s",
     "follow_lost_detect_s", "follow_watch_s", "plan_fail_backup_m", "plan_fail_wait_s")
 _INT_PARAMS = ("recovery_attempts", "follow_resend_max", "plan_fail_count", "plan_fail_max")
 _ORDER_PARAMS = ("join_m", "pass_m")
@@ -37,6 +40,7 @@ def declare_fsm_params(node) -> tuple[FsmParams, OrderParams]:
         declare(name, int(getattr(d, name)))
     declare("comm_loss_policy", d.comm_loss_policy)
     declare("local_yield", d.local_yield)
+    declare("early_yield", d.early_yield)
     declare("nav_turn_one_way", d.nav_turn_one_way)
     declare("plan_fail_retry", d.plan_fail_retry)
     get = node.get_parameter
@@ -45,7 +49,25 @@ def declare_fsm_params(node) -> tuple[FsmParams, OrderParams]:
                   **{name: int(get(name).value) for name in _INT_PARAMS},
                   comm_loss_policy=str(get("comm_loss_policy").value),
                   local_yield=bool(get("local_yield").value),
+                  early_yield=bool(get("early_yield").value),
                   nav_turn_one_way=bool(get("nav_turn_one_way").value),
                   plan_fail_retry=bool(get("plan_fail_retry").value)),
         OrderParams(**{name: float(get(f"order_{name}").value) for name in _ORDER_PARAMS}),
     )
+
+
+# ---- 비전 연결(사람 앞 기다리기) 파라미터. vision_link가 거짓이면 아무것도 구독하지 않는다 ----
+_PERSON_PARAMS = {
+    "person_stop_m": "stop_m", "person_wait_s": "wait_s", "person_corridor_m": "corridor_m",
+    "person_plan_bend_m": "plan_bend_m", "person_clear_s": "clear_s",
+    "person_forget_s": "forget_s", "person_near_m": "near_m", "vision_stale_s": "stale_s",
+    "vision_score_min": "score_min", "vision_match_m": "match_m"}
+
+
+def declare_person_params(node) -> PersonParams:
+    d = PersonParams()
+    on = bool(node.declare_parameter("vision_link", d.enabled).value)
+    node.declare_parameter("vision_topic", "vision/detections")
+    return PersonParams(enabled=on, **{
+        field: float(node.declare_parameter(name, float(getattr(d, field))).value)
+        for name, field in _PERSON_PARAMS.items()})

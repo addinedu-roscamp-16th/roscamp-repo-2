@@ -378,6 +378,20 @@ test("words: 재고 이력 글에 DB · central 없음", () => {
   ok(strs.length > 20);
   for (const t of strs) ok(!/DB|central/.test(t), t);
 });
+
+test("words: [RL 바구니 준비] · RL 확인 창 글에 내부 이름 없음", () => {
+  eq(COMMAND_LABEL.rl_basket_ready, "RL 바구니 준비");
+  eq(words.PAUSE_HEAD_TEXT.rl, "담기 일시 중지 · RL 적재대");
+  eq(words.RL_RECOVER_LINE, "팔이 HOME 밖에 있으면 먼저 팔이 멈췄는지와 주변을 확인하고, 팔을 HOME으로 옮겨 확인합니다.");
+  for (const k of ["rl_basket_ready", "rl_requeue_trip", "rl_resume_fill", "rl_mark_missing"]) {
+    const c = CONFIRM_TEXT[k];
+    ok(c && c.lines.length === 3 && c.check, k);
+    const all = [...c.lines, c.check, COMMAND_LABEL.rl_basket_ready, words.PAUSE_HEAD_TEXT.rl].join(" ");
+    for (const bad of ["fleet", "arm_ship", "box_blue", "HOME_PENDING", "arm_home"]) ok(!all.includes(bad), `${k}: ${bad}`);
+  }
+  for (const k of ["rl_requeue_trip", "rl_resume_fill", "rl_mark_missing"]) eq(CONFIRM_TEXT[k].lines[1], words.RL_RECOVER_LINE);
+});
+
 test("words: 지도 글", () => {
   eq(MAP_TEXT.missing(["pode1", "pode3"]), "지도에 없는 Pode: pode1, pode3 (위치 모름)");
 });

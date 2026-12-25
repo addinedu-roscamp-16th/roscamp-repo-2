@@ -11,8 +11,10 @@ from fleet_core.fleet_map import DOCK_IN, load_fleet_map
 from zone_harness import Harness
 
 ORDER_MODEL = pytest.mark.parametrize("order_model", [False, True])
+# O_F(0.30, 0.78)에서 북쪽 벽 마커 중심(0.25, 0.98)을 보는 방향
+O_F_DEG = math.degrees(math.atan2(0.98 - 0.78, 0.25 - 0.30))
 STATIONS = pytest.mark.parametrize("station, dock, front, yaw_deg", [
-    ("WORK", "W", "W_F", 0.0), ("OUTBOUND", "O", "O_F", 180.0)])
+    ("WORK", "W", "W_F", 0.0), ("OUTBOUND", "O", "O_F", O_F_DEG)])
 
 
 def front_world(order_model=False, starts=None, dock_front=True):
@@ -43,9 +45,9 @@ def test_the_v7_map_gives_each_marker_dock_a_front_and_a_dock_id():
     for dock, edge in site.dock_ins.items():
         assert (edge.a, edge.b, edge.mode) == (site.fronts[dock].node, dock, DOCK_IN)
         assert edge not in list(site.edges()), "도킹 구간은 지도의 길이 아니다"
-    # 작업대는 앞 자리에서 오른쪽으로 돌면 측면 마커(동쪽)를 본다. 출고는 서쪽 벽 정면 마커(ID 3)를 바로 본다
+    # 작업대는 앞 자리에서 오른쪽으로 돌면 측면 마커(동쪽)를 본다. 출고는 북쪽 벽 측면 마커(ID 1)를 왼쪽으로 비스듬히 본다
     assert math.degrees(site.fronts["W"].yaw) == pytest.approx(0.0)
-    assert abs(math.degrees(site.fronts["O"].yaw)) == pytest.approx(180.0)
+    assert math.degrees(site.fronts["O"].yaw) == pytest.approx(O_F_DEG)
     for spot in site.parking:
         assert math.degrees(site.fronts[spot].yaw) == pytest.approx(-90.0), "주차 마커는 남쪽 벽"
 

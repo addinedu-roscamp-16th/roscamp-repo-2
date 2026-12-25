@@ -309,7 +309,7 @@ def test_the_rule_values_are_parameters(ros):
     keeper, _, _ = ros(Parameter("same_route_m", value=0.1), Parameter("blocked_cost", value=100))
     assert keeper.rules.same_route_m == 0.1 and keeper.blocked_cost == 100
     assert keeper.costmap_timeout_s == 3.0
-    assert keeper.rules.off_route_m == 0.30 and keeper.keep is True
+    assert keeper.rules.off_route_m == 0.12 and keeper.keep is True
     assert keeper.timed is None  # 시간 조건은 기본 꺼짐
 
 

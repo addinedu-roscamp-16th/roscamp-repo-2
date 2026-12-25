@@ -11,6 +11,7 @@ from fleet_core.common.commands import (
     FillCmd,
     MoveCmd,
     MoveOrderCmd,
+    PaceCmd,
     ReportOrderCmd,
     ReportTripCmd,
     RetreatCmd,
@@ -57,6 +58,8 @@ class Commands:
             self._start(item)
         elif isinstance(item, MoveOrderCmd):
             self._order(item)
+        elif isinstance(item, PaceCmd):
+            self._pace(item)
         elif isinstance(item, CheckClearCmd):
             self._check_clear(item, r)
         else:
@@ -102,6 +105,7 @@ class Commands:
             self._check_segments(r, cmd)
             self._preempt(r)
             r.docked_at = ""
+            r.speed_cap = 0.0
             r.run = OrderRun(cmd, lambda segment, final, goal_id: self._segment_run(
                 r, segment, final, goal_id))
             self.order_metrics.run_started(r.name, r.run, r)
@@ -130,16 +134,29 @@ class Commands:
             self.invariants.check_command(self.t, grants, shaped, mode, start)
             start = (segment.x, segment.y, segment.yaw)
 
+    # ---- 합류 감속: 지금 주문의 속도 상한. 달리는 조각에도 바로 듣는다(물러나기는 빼고) ----
+    def _pace(self, cmd) -> None:
+        r = self.robots[cmd.robot]
+        if not self._reachable(cmd.robot) or not isinstance(r.run, OrderRun) or (
+                r.run.goal_id != cmd.goal_id):
+            return
+        r.speed_cap = cmd.speed_mps
+        if isinstance(r.run.sub, (FollowRun, NavGoalRun)):
+            r.run.sub.speed = self._order_speed(r)
+
+    def _order_speed(self, r) -> float:
+        full = self.top_speed_mps * r.profile.speed_factor
+        return min(full, r.speed_cap) if r.speed_cap > 0.0 else full
+
     def _segment_run(self, r, segment, final: bool, goal_id: int):
-        speed_factor = r.profile.speed_factor
         if segment.mode == "nav_goal":
             return NavGoalRun(goal_id, (segment.x, segment.y), segment.yaw,
-                              self.top_speed_mps * speed_factor, self.blocked_after_s)
+                              self._order_speed(r), self.blocked_after_s)
         if segment.mode == "retreat":
             return RetreatRun(goal_id, segment.path, 0.0, self.params.retreat_speed_mps,
                               self.params.lane_error_warn_m)
         return FollowRun(goal_id, segment.path, (segment.x, segment.y), segment.yaw,
-                         self.top_speed_mps * speed_factor,
+                         self._order_speed(r),
                          self.params.lane_error_warn_m, turn_at_end=final)
 
     def _start(self, cmd) -> None:
