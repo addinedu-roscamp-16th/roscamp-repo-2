@@ -11,10 +11,12 @@ OPEN, UNKNOWN = "open", "unknown"
 @dataclass(frozen=True)
 class Rules:
     same_route_m: float = 0.20
-    off_route_m: float = 0.30
+    # 실물 길 요청의 95 %는 4.7 cm 안. 이보다 멀면 옛 길과 로봇 사이에 진열대가 있을 수 있다
+    off_route_m: float = 0.12
     shorter_m: float = 0.30
     shorter_ratio: float = 0.2
     same_goal_m: float = 0.05
+    near_m: float = 0.30  # 되돌아감을 볼 때 로봇에서 이만큼 안의 점은 뺀다
 
 
 DEFAULT = Rules()
@@ -173,7 +175,7 @@ class Timed:
         return line[_nearest(line, robot):]
 
     def _returning(self, new, left) -> bool:
-        far = [p for p in new if math.dist(p, new[0]) > self.rules.off_route_m]
+        far = [p for p in new if math.dist(p, new[0]) > self.rules.near_m]
         return bool(far) and max(distance_to(left, p) for p in far) < self.rules.same_route_m
 
     # ---- ③ 막혔던 자리 ----

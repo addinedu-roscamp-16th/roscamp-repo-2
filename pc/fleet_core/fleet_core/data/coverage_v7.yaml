@@ -11,13 +11,13 @@ home:
   pose: [0.12, 0.103]
   start: [0.1375, 0.2875]
   moved_to_nearest_free: true
-summary: {regions: 3, cells: 4, lines: 14, line_length_m: 6.9, transit_length_m: 3.262, lap_time_s: 84.7,
-  coverage_hall_floor: 0.5849, coverage_clean_grid: 0.9988, unreachable_free_cells: 1, edge_legs: 4, edge_length_m: 1.887,
-  edge_transit_length_m: 2.569, lap_time_with_edge_s: 110.1, coverage_hall_floor_with_edge: 0.6359}
+summary: {regions: 3, cells: 4, lines: 14, line_length_m: 6.9, transit_length_m: 3.205, lap_time_s: 84.2,
+  coverage_hall_floor: 0.5755, coverage_clean_grid: 0.9988, unreachable_free_cells: 1, edge_legs: 4, edge_length_m: 1.865,
+  edge_transit_length_m: 2.572, lap_time_with_edge_s: 109.5, coverage_hall_floor_with_edge: 0.6269}
 cells:
 - id: 0
   region: 0
-  box: [0.1375, 0.3125, 0.6375, 0.6875]
+  box: [0.1375, 0.3125, 0.6375, 0.6625]
   lines: 5
 - id: 1
   region: 1
@@ -39,14 +39,14 @@ lines:
   start: [0.5875, 0.4125]
   end: [0.1375, 0.4125]
 - cell: 0
-  start: [0.1375, 0.5125]
-  end: [0.6375, 0.5125]
+  start: [0.1375, 0.4875]
+  end: [0.6125, 0.4875]
 - cell: 0
   start: [0.6375, 0.5875]
   end: [0.1375, 0.5875]
 - cell: 0
-  start: [0.1375, 0.6875]
-  end: [0.5625, 0.6875]
+  start: [0.1375, 0.6625]
+  end: [0.5875, 0.6625]
 - cell: 1
   start: [0.6625, 0.6375]
   end: [1.1625, 0.6375]
@@ -92,27 +92,27 @@ transits:
   to: line 2
   points:
   - [0.1375, 0.4125]
-  - [0.1375, 0.5125]
-  length_m: 0.1
+  - [0.1375, 0.4875]
+  length_m: 0.075
 - from: line 2
   to: line 3
   points:
-  - [0.6375, 0.5125]
+  - [0.6125, 0.4875]
   - [0.6375, 0.5875]
-  length_m: 0.075
+  length_m: 0.103
 - from: line 3
   to: line 4
   points:
   - [0.1375, 0.5875]
-  - [0.1375, 0.6875]
-  length_m: 0.1
+  - [0.1375, 0.6625]
+  length_m: 0.075
 - from: line 4
   to: line 5
   points:
-  - [0.5625, 0.6875]
-  - [0.6125, 0.6125]
+  - [0.5875, 0.6625]
+  - [0.6375, 0.6125]
   - [0.6625, 0.6375]
-  length_m: 0.146
+  length_m: 0.106
 - from: line 5
   to: line 6
   points:
@@ -196,11 +196,11 @@ edges:
   - [1.8625, 0.2875]
   length_m: 0.629
 - points:
-  - [0.1375, 0.6875]
-  - [0.086, 0.612]
-  - [0.086, 0.347]
+  - [0.1375, 0.6625]
+  - [0.086, 0.602]
+  - [0.086, 0.337]
   - [0.1375, 0.2875]
-  length_m: 0.435
+  length_m: 0.416
 edge_transits:
 - from: lines
   to: edge 0
@@ -224,12 +224,12 @@ edge_transits:
   points:
   - [1.8625, 0.2875]
   - [1.5125, 0.2125]
-  - [1.2375, 0.2125]
+  - [1.2125, 0.2125]
   - [1.1375, 0.2875]
   - [1.1375, 0.4875]
   - [1.0625, 0.5375]
-  - [0.1375, 0.6875]
-  length_m: 1.985
+  - [0.1375, 0.6625]
+  length_m: 1.988
 - from: edge 3
   to: home
   points:

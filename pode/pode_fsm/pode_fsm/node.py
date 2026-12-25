@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
+import os
 import threading
 import time
 import uuid
@@ -30,11 +31,13 @@ from rclpy.qos import (
 from rclpy.time import Time
 from sensor_msgs.msg import BatteryState
 from std_msgs.msg import Float32, Header
-from std_srvs.srv import Trigger
+from std_srvs.srv import Empty, Trigger
 from tf2_msgs.msg import TFMessage
 from tf2_ros import Buffer, TransformException, TransformListener
 
+from pode_fsm import vision_msg
 from pode_fsm.admin import BOOT_MODE, AdminState
+from pode_fsm.amcl_refresh import CALL_STALE_S, AmclRefresh, RefreshParams
 from pode_fsm.backup import BackUp, CancelBackUp, reason_of
 from pode_fsm.backup_ros import BackUpRunner
 from pode_fsm.commands import CancelNav, ClearCostmap, LimitSpeed, SendPath
@@ -43,6 +46,7 @@ from pode_fsm.costmap import INSCRIBED, Grid, obstacle_on, to_frame
 from pode_fsm.follow_ros import FollowPathRunner
 from pode_fsm.follow_watch import DETAIL_S, H2, FollowWatch, lost_detail, lost_log
 from pode_fsm.geometry import pose_here, quaternion_yaw
+from pode_fsm.hang import BeatFile, allow_dump, restart_note, take_ticket
 from pode_fsm.local_yield import peers_from
 from pode_fsm.loc_trust import START_RECOVERED, Log
 from pode_fsm.loc_trust_ros import StartWatch, declare_loc_trust
@@ -62,7 +66,7 @@ from pode_fsm.nav_goal_ros import NavGoalRunner
 from pode_fsm.obstacle_report import CLEAR, UNKNOWN, clear_answer, nearest_ahead
 from pode_fsm.order_fsm import OrderFsm
 from pode_fsm.order_ros import OrderMaps, OrderMarkers
-from pode_fsm.params_ros import declare_fsm_params
+from pode_fsm.params_ros import declare_fsm_params, declare_person_params
 from pode_fsm.plan_report import PlanParams, PlanReport, reduce_path
 from pode_fsm.plan_retry import OwnCell, PlanStatus
 from pode_fsm.results import RECOVERING, Finish
@@ -76,6 +80,7 @@ UNKNOWN_BATTERY = -1.0
 MARKER_PERIOD_S = 0.5
 START_CHECK_PERIOD_S = 0.5
 STALE_POSE_LOG_S = 5.0  # 낡은 자세 경고 간격
+RESTART_NOTE_SENDS = 20  # 교착으로 다시 뜬 글을, heartbeat를 받은 뒤(관제와 이어진 뒤) 싣는 횟수
 ESTOP_CANCEL_PERIOD_S = 0.2
 
 
@@ -143,7 +148,15 @@ class PodeFsmNode(Node):
         declare("pose_timeout_s", 1.0)
         # true면 자세가 낡았을 때 빈 자세 대신 마지막 자세를 그때 시각으로 보낸다(LOCALIZING은 그대로)
         declare("hold_last_pose", False)
+        # true면 서 있는 동안 AMCL에 움직임 없는 갱신을 주기적으로 부른다(기본 끔, amcl_refresh.py)
+        refresh_defaults = RefreshParams()
+        declare("amcl_refresh", False)
+        declare("amcl_refresh_period_s", refresh_defaults.period_s)
+        declare("amcl_refresh_still_s", refresh_defaults.still_s)
+        declare("amcl_refresh_service", "request_nomotion_update")
         declare("obstacle_look_m", 0.30)
+        # 교착 감시(hang_watch)에 heartbeat 받은 때를 넘기는 로컬 파일. 비면 끔
+        declare("beat_file", "")
         declare("map_topic", "map")
         declare("keepout_mask_topic", "keepout_filter_mask")
         declare("order_markers_topic", "order_markers")
@@ -158,11 +171,13 @@ class PodeFsmNode(Node):
         # 비상정지 확인(contract 1.10): 켜면 /safety/estop의 active=false를 받기 전까지 선다
         estop_required = bool(declare("estop_required", False).value)
         fsm_params, order_params = declare_fsm_params(self)
+        person_params = declare_person_params(self)
         start_cfg = declare_loc_trust(self)
         if no_motion:
-            # 바퀴가 없으니 로봇단 교착 처리(후진 양보)는 끈다
+            # 바퀴가 없으니 로봇단 교착 처리(후진 양보 · 닿기 전 양보)는 끈다
             fsm_params = dataclasses.replace(fsm_params, local_yield=False,
-                                             plan_fail_retry=False)
+                                             plan_fail_retry=False, early_yield=False)
+            person_params = dataclasses.replace(person_params, enabled=False)
             start_cfg = None  # 라이다 · AMCL이 없어 시작 자리 확인도 끈다
         # ---- 파라미터 읽기와 상태 기계, 주문 지도, 마커 만들기 ----
         get = self.get_parameter
@@ -171,6 +186,16 @@ class PodeFsmNode(Node):
         self._base_frame = get("base_frame").value
         self._pose_timeout = float(get("pose_timeout_s").value)
         self._hold_pose = bool(get("hold_last_pose").value)
+        # 동작 없음은 AMCL이 없어 끈다. 값이 틀리면 여기서 멈춘다(RefreshParams가 거절)
+        self._refresh = (AmclRefresh(RefreshParams(
+            period_s=float(get("amcl_refresh_period_s").value),
+            still_s=float(get("amcl_refresh_still_s").value)))
+            if get("amcl_refresh").value and not no_motion else None)
+        self._refresh_lock = threading.Lock()
+        self._refresh_cli = None  # 입력 보조 노드에 단다(odom을 받는 그 스레드에서 부른다)
+        self._refresh_call, self._refresh_call_at = None, 0.0
+        # 시작 자리 확인이 AMCL을 놓고 판정하는 동안은 부르지 않는다(_check_start가 푼다)
+        self._refresh_gate = start_cfg is not None
         self._last_pose = None  # 마지막으로 얻은 (x, y, yaw, stamp)
         self._look_m = float(get("obstacle_look_m").value)
         self._nav_ids = (get("controller_id").value, get("goal_checker_id").value,
@@ -184,7 +209,7 @@ class PodeFsmNode(Node):
         self._admin = AdminState(self.robot_id, str(uuid.uuid4()), estop_required)
         self._fsm = OrderFsm(
             fsm_params, order_params,
-            horizon_check=self._maps.check, robot_id=self.robot_id,
+            horizon_check=self._maps.check, robot_id=self.robot_id, person=person_params,
             take_nav_fail=self._admin.take_nav_fail)
         self._nav_ready = False
         self._fsm.set_nav_ready(False)
@@ -212,6 +237,18 @@ class PodeFsmNode(Node):
         self._detail = ("", -math.inf)
         self._start_note = ""  # 시작 자리 의심 중 detail에 계속 싣는 글
         self._peer_xy: list[tuple[float, float]] = []
+        # 교착 감시용 heartbeat 기록. 교착으로 다시 떴으면 detail로 관제에 알린다
+        beat_file = str(get("beat_file").value)
+        self._beat_file = BeatFile(beat_file) if beat_file else None
+        if beat_file:
+            allow_dump(os.getppid())
+        ticket = take_ticket(beat_file) if beat_file else None
+        self._restart_note = restart_note(ticket) if ticket is not None else ""
+        self._restart_sends = RESTART_NOTE_SENDS
+        if self._restart_note:
+            self.get_logger().warn(self._restart_note)
+            if start_cfg is not None:  # 길 위에서 다시 떴으니 AMCL을 주차 자리로 옮기지 않는다
+                start_cfg["recover"] = False
 
         # ---- TF, 발행자, 구독자 만들기 ----
         self._tf = Buffer()
@@ -223,7 +260,9 @@ class PodeFsmNode(Node):
             to_ros_qos(contract.qos("robot_state")))
         # nav_goal 구간 길 보고: 길은 보조 노드(FrequentInputs)가 받는다
         self._plan: PlanReport | None = None
-        plan_input = None
+        self._vision_link = person_params.enabled
+        # 사람 앞 기다리기와 닿기 전 양보는 Nav2 길 위의 상대를 본다
+        self._nav_path_wanted = self._vision_link or fsm_params.early_yield
         if get("move_plan_report").value:
             self._plan = PlanReport(PlanParams(
                 tolerance_m=float(get("move_plan_tolerance_m").value),
@@ -234,7 +273,9 @@ class PodeFsmNode(Node):
             self._plan_pub = self.create_publisher(
                 MovePlan, contract.name("move_plan", pode=self.robot_id),
                 to_ros_qos(contract.qos("move_plan")))
-            plan_input = (get("move_plan_source_topic").value, self._on_plan)
+        # 비전 연결도 쓴다: 사람이 Nav2 길 위에 있는지 본다
+        plan_input = ((get("move_plan_source_topic").value, self._on_plan)
+                      if self._plan is not None or self._nav_path_wanted else None)
         self.create_subscription(Header, contract.name("heartbeat"), self._on_heartbeat,
                                  to_ros_qos(contract.qos("heartbeat")), callback_group=group)
         self.create_subscription(RobotStatusArray, contract.name("robots"), self._on_fleet_robots,
@@ -263,6 +304,8 @@ class PodeFsmNode(Node):
             self._start_no_motion()
         else:
             self._start_runners(group)
+        if self._vision_link:
+            self._watch_vision(person_params)
         self._clear = self.create_client(ClearEntireCostmap, get("clear_costmap_service").value,
                                          callback_group=group)
         self.create_service(CheckClear, contract.name("check_clear", pode=self.robot_id),
@@ -298,8 +341,16 @@ class PodeFsmNode(Node):
                                                   callback_group=group, clock=steady)
         # 보조 스레드는 맨 끝에 띄운다: 앞에서 초기화가 실패하면 스레드가 남지 않는다
         relay = get("pose_relay_topic").value
-        self._inputs = FrequentInputs(self, self._tf, get("odom_topic").value, self._on_odom,
-                                      plan_input, (relay, self._on_twist) if relay else None)
+        refresh_name = self.resolve_service_name(get("amcl_refresh_service").value)
+        self._inputs = FrequentInputs(
+            self, self._tf, get("odom_topic").value, self._on_odom, plan_input,
+            (relay, self._on_twist) if relay else None,
+            setup=(lambda node: setattr(self, "_refresh_cli", node.create_client(Empty, refresh_name)))
+            if self._refresh is not None else None)
+        if self._refresh is not None:
+            p = self._refresh.params
+            self.get_logger().info(f"amcl refresh on: {refresh_name} every {p.period_s:.1f} s"
+                                   f" after {p.still_s:.1f} s standing")
         if self._actions is not None:
             self._actions.start()
         mode =" (NO MOTION: goals succeed after a wait, nothing drives)" if no_motion else ""
@@ -355,6 +406,31 @@ class PodeFsmNode(Node):
                                  self._on_planner_status, latched, event_callbacks=quiet)
         side.create_subscription(OccupancyGrid, costmap, self._on_global_costmap, latched,
                                  event_callbacks=quiet)
+
+    # ---- 비전 연결: 팀 검출을 보조 노드로 듣는다(vision_msgs는 켰을 때만 import) ----
+    def _watch_vision(self, params) -> None:
+        from vision_msgs.msg import Detection3DArray
+        topic = self.resolve_topic_name(self.get_parameter("vision_topic").value)
+        self._score_min = params.score_min
+        self._actions.node.create_subscription(
+            Detection3DArray, topic, self._on_vision,
+            QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE),
+            event_callbacks=SubscriptionEventCallbacks(use_default_callbacks=False))
+        self.get_logger().info(f"vision link: waits for a person or a robot seen on {topic}")
+
+    def _on_vision(self, msg) -> None:
+        if msg.header.frame_id != self._base_frame:
+            self.get_logger().warn(f"vision: frame '{msg.header.frame_id}' is not "
+                                   f"{self._base_frame}", throttle_duration_sec=5.0)
+            return
+        items = vision_msg.read(msg, self._score_min)
+        if items is None:
+            return  # 카메라 · 스캔 끊김: 검출이 온 것으로 치지 않는다
+        with self._lock:
+            # 자리는 최신 스캔에서 나오고 header.stamp는 영상 시각이라, 지금 자세로 옮긴다
+            pose = self._pose()
+            if pose is not None and self._alive:
+                self._fsm.see(time.monotonic(), vision_msg.to_map(items, pose))
 
     def _on_planner_status(self, msg: GoalStatusArray) -> None:
         results = self._plan_status.read(
@@ -443,7 +519,10 @@ class PodeFsmNode(Node):
     # ---- 하트비트, 상대 로봇, 속도, 코스트맵, 배터리 구독 콜백 ----
     def _on_heartbeat(self, _msg) -> None:
         with self._lock:
-            self._fsm.heartbeat(time.monotonic())
+            now = time.monotonic()
+            self._fsm.heartbeat(now)
+            if self._beat_file is not None:
+                self._beat_file.mark(now)
 
     # ---- 비상정지: tick을 기다리지 않고 그 자리에서 멈춘다 ----
     def _on_estop(self, msg: EStop) -> None:
@@ -510,19 +589,25 @@ class PodeFsmNode(Node):
         self._on_twist(msg.twist.twist)
 
     def _on_twist(self, t) -> None:
-        self._speed = (math.hypot(t.linear.x, t.linear.y), t.angular.z)
+        self._speed = speed = (math.hypot(t.linear.x, t.linear.y), t.angular.z)
+        if self._refresh is not None:
+            self._refresh_amcl(time.monotonic(), speed)
 
     # ---- 따라가는 길: 줄이기는 잠금 밖, 구간 확인과 보낼지 판단은 잠금 안 ----
     def _on_plan(self, msg: Path) -> None:
         if msg.header.frame_id and msg.header.frame_id != self._map_frame:
             return
         with self._lock:
-            segment = self._fsm.nav_goal_segment()
-        if segment is None:
+            segment = self._fsm.nav_goal_segment() if self._plan is not None else None
+        if segment is None and not self._nav_path_wanted:
             return
-        p = self._plan.p
-        points = reduce_path([(s.pose.position.x, s.pose.position.y) for s in msg.poses],
-                             p.tolerance_m, p.max_points)
+        raw = [(s.pose.position.x, s.pose.position.y) for s in msg.poses]
+        if self._nav_path_wanted:
+            with self._lock:
+                self._fsm.nav_path(raw)
+            if segment is None:
+                return
+        points = reduce_path(raw, self._plan.p.tolerance_m, self._plan.p.max_points)
         with self._lock:
             # 줄이는 사이 구간이 바뀌었으면 앞 구간의 길이다
             if self._fsm.nav_goal_segment() == segment:
@@ -827,6 +912,8 @@ class PodeFsmNode(Node):
                                            f"#{again[-1]}")
                 self._run(cmds)
             self._run(self._fsm.tick(now, here, self._speed, self._obstacle))
+            for text in self._fsm.take_person_logs() + self._fsm.take_peer_logs():
+                self.get_logger().info(text)
             if self._nm is not None:
                 # heartbeat 끊김을 먼저 본 뒤에 끝난 대역 일을 알린다
                 self._step_no_motion(now)
@@ -852,8 +939,26 @@ class PodeFsmNode(Node):
             for item in out:
                 if isinstance(item, Log) and item.text.startswith(START_RECOVERED):
                     self._detail = (item.text, time.monotonic() + DETAIL_S)
+        self._refresh_gate = hold
         if not hold:
             self._start_timer.cancel()
+
+    # ---- 서 있는 동안 AMCL 다시 맞추기(amcl_refresh): odom을 받는 입력 스레드에서, 주 실행기를 깨우지 않는다 ----
+    def _refresh_amcl(self, now: float, speed) -> None:
+        with self._refresh_lock:
+            self._refresh.see(now, *speed)
+            if self._refresh_gate or not self._alive or not self._refresh.due(now):
+                return
+            cli = self._refresh_cli
+            busy = self._refresh_call is not None and not self._refresh_call.done()
+            if busy and now - self._refresh_call_at > CALL_STALE_S:
+                cli.remove_pending_request(self._refresh_call)  # 답이 사라진 요청(AMCL이 다시 뜸)은 버린다
+                busy = False
+            if busy or cli is None or not cli.service_is_ready():
+                self._refresh.mark(now, called=False)  # 앞 요청이 안 끝났거나 AMCL이 없다: 쌓지 않고 다음 주기에
+                return
+            self._refresh.mark(now)
+            self._refresh_call, self._refresh_call_at = cli.call_async(Empty.Request()), now
 
     # ---- 복구 상태 변화 로그 ----
     def _log_state(self) -> None:
@@ -878,10 +983,10 @@ class PodeFsmNode(Node):
         with self._lock:
             state, goal = self._fsm.state(), self._fsm.current_goal()
             step = self._fsm.local_yield_step()
+            person = self._fsm.person_obstacle()
             pose = self._pose()
             self._note_pose(pose)
-            fresh = pose is not None  # 장애물은 신선한 자세로만 찾는다
-            pose = self._pose_to_send(pose, state)
+            sent = self._pose_to_send(pose, state)
             admin = self._admin
             msg = RobotState(robot_id=self.robot_id, battery=float(self._battery), state=state,
                              current_goal=goal, obstacle_x=math.nan, obstacle_y=math.nan,
@@ -893,18 +998,30 @@ class PodeFsmNode(Node):
                 msg.detail = text
             if self._start_note:
                 msg.detail = self._start_note
+            if self._restart_note:
+                msg.detail = self._restart_note
             if state == RobotState.STATE_ERROR:
                 msg.detail = f"FORCED {admin.error}"
             if state == RobotState.STATE_ESTOP and not self._fsm.located():
                 # 상태 칸은 ESTOP이 차지하므로 자세를 믿지 못함은 detail로 알린다
-                pose, msg.detail = None, RobotState.STATE_LOCALIZING
+                sent, msg.detail = None, RobotState.STATE_LOCALIZING
+            if (self._restart_note and msg.detail == self._restart_note
+                    and self._beat_file.fresh(time.monotonic())):
+                self._restart_sends -= 1
+                if self._restart_sends <= 0:
+                    self._restart_note = ""
         seen = self._obstacle_ahead(pose) if state == RobotState.STATE_BLOCKED else None
-        if seen is not None and fresh:
+        if person is not None and state == RobotState.STATE_BLOCKED:
+            seen, kind = person[:2], person[2]
+        elif seen is not None:
+            with self._lock:
+                kind = self._fsm.seen_kind(time.monotonic(), seen)
+        if seen is not None:
             msg.obstacle_x, msg.obstacle_y = float(seen[0]), float(seen[1])
-            msg.obstacle_kind = RobotState.OBSTACLE_UNKNOWN
-        if pose is not None:
-            msg.pose = Pose2D(x=float(pose[0]), y=float(pose[1]), theta=float(pose[2]))
-            msg.stamp = pose[3]
+            msg.obstacle_kind = kind  # 검출이 없거나 끊기면 unknown
+        if sent is not None:
+            msg.pose = Pose2D(x=float(sent[0]), y=float(sent[1]), theta=float(sent[2]))
+            msg.stamp = sent[3]
         else:
             msg.stamp = self.get_clock().now().to_msg()
         self._state_pub.publish(msg)
@@ -974,7 +1091,7 @@ class FrequentInputs:
     relay(토픽, 속도 콜백)를 주면 /tf, odom 대신 자세 중계 하나를 받아 같은 buffer에 넣는다."""
 
     def __init__(self, owner: Node, buffer: Buffer, odom_topic: str, on_odom, plan=None,
-                 relay=None):
+                 relay=None, setup=None):
         # 주 노드가 쓰던 이름(이름공간, 다시 잇기 포함) 그대로 받는다
         tf_name = owner.resolve_topic_name("/tf")
         static_name = owner.resolve_topic_name("/tf_static")
@@ -996,6 +1113,8 @@ class FrequentInputs:
                 Path, owner.resolve_topic_name(topic), on_plan,
                 QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE),
                 event_callbacks=SubscriptionEventCallbacks(use_default_callbacks=False))
+        if setup is not None:  # 스레드를 띄우기 전에 더 달 것(예: amcl_refresh의 서비스 클라이언트)
+            setup(self.node)
         self._side.start()
 
     def _take_relay(self, topic: str, static_name: str, buffer: Buffer, on_twist) -> None:

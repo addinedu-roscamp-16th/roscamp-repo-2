@@ -180,9 +180,10 @@ def test_robot_lost_note_passes_only_the_command_loss_code():
 
 
 def test_robot_note_also_passes_the_start_pose_codes():
-    """시작 자리 확인(G11)의 의심 · 복구 글도 코어에 넘긴다."""
+    """시작 자리 확인(G11)의 의심 · 복구 글과 교착으로 다시 뜬 글도 코어에 넘긴다."""
     for detail in ("START_POSE_SUSPECT score=0.31<0.60 at (0.12, 0.10, 90 deg)",
-                   "START_POSE_RECOVERED score=0.95 at (0.38, 0.10, 90 deg)"):
+                   "START_POSE_RECOVERED score=0.95 at (0.38, 0.10, 90 deg)",
+                   "FSM_RESTARTED pode_fsm 4827 got no heartbeat for 5.2 s"):
         assert adapters.robot_lost_note(RobotState(detail=detail)) == detail
 
 

@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>운영 화면</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/ops.css">
+</head>
+<body>
+<header>
+  <h1>운영 화면</h1>
+  <span id="read-at" class="muted">상태를 읽는 중…</span>
+</header>
+
+<main>
+  <section class="cards">
+    <article class="card" id="card-db">
+      <h2>주문 DB</h2>
+      <p class="health" data-field="health">-</p>
+      <dl data-field="detail"></dl>
+      <div class="buttons">
+        <button data-action="db:start">켜기</button>
+        <button data-action="db:stop">끄기</button>
+        <button class="log" data-log="db">로그</button>
+      </div>
+    </article>
+
+    <article class="card" id="card-bridge">
+      <h2>서비스 브리지</h2>
+      <p class="health" data-field="health">-</p>
+      <dl data-field="detail"></dl>
+      <div class="buttons">
+        <label>망
+          <select id="bridge-net">
+            <option value="local">개인 망(local)</option>
+            <option value="real">실물 망(real)</option>
+          </select>
+        </label>
+        <button data-action="bridge:start">켜기</button>
+        <button data-action="bridge:stop">끄기</button>
+        <button class="log" data-log="bridge">로그</button>
+      </div>
+    </article>
+
+    <article class="card" id="card-central">
+      <h2>주문 처리(central)</h2>
+      <p class="health" data-field="health">-</p>
+      <p class="note">단계는 브리지가 알려 주는 값입니다.</p>
+      <dl data-field="detail"></dl>
+      <div class="buttons">
+        <label>망
+          <select id="central-net">
+            <option value="local">개인 망(local)</option>
+            <option value="real">실물 망(real)</option>
+          </select>
+        </label>
+      </div>
+      <div class="buttons">
+        <button data-action="central:start">실행</button>
+        <button data-action="central:stop">정지</button>
+        <button class="log" data-log="central">로그</button>
+      </div>
+    </article>
+
+    <article class="card" id="card-fleet">
+      <h2>주행 관제</h2>
+      <p class="health" data-field="health">-</p>
+      <dl data-field="detail"></dl>
+      <p class="note">호스트에서 직접 띄울 때는 주행 관제 실행 창(<code>python3 tools/run/fleet_launcher.py</code>)을 씁니다.</p>
+      <p class="warn" data-field="warn" hidden>주행 관제가 꺼져 있는 동안 비상정지 장치도 꺼져, 관리자 화면에서 [작업 시작]이 막힙니다.</p>
+      <div class="buttons">
+        <label>망
+          <select id="fleet-net">
+            <option value="local">개인 망(local)</option>
+            <option value="real">실물 망(real)</option>
+          </select>
+        </label>
+      </div>
+      <div class="devices">
+        <label>Pode1 <select id="dev-pode1" class="dev"><option value="mock">목업</option><option value="real">실물</option></select></label>
+        <label>Pode2 <select id="dev-pode2" class="dev"><option value="mock">목업</option><option value="real">실물</option></select></label>
+        <label>Pode3 <select id="dev-pode3" class="dev"><option value="mock">목업</option><option value="real">실물</option></select></label>
+        <label>작업셀 팔(Phody) <select id="dev-phody" class="dev"><option value="mock">목업</option><option value="real">실물</option></select></label>
+        <label>출고 팔(Phony) <select id="dev-phony" class="dev"><option value="mock">목업</option><option value="real">실물</option></select></label>
+      </div>
+      <div class="buttons">
+        <button data-action="fleet:start">실행</button>
+        <button data-action="fleet:stop">정지</button>
+        <button class="log" data-log="fleet">로그</button>
+      </div>
+      <p class="running" id="fleet-running" hidden></p>
+    </article>
+
+    <article class="card" id="card-ds">
+      <h2>디스커버리 서버</h2>
+      <p class="health" data-field="health">-</p>
+      <dl data-field="detail"></dl>
+      <label class="addr">주소 <input id="ds-addr" type="text" size="24" spellcheck="false" autocomplete="off"></label>
+      <p class="note">브리지 · 주문 처리(central) · 주행 관제가 함께 씁니다. 실물 망으로 켤 때 이 주소로 붙습니다.</p>
+    </article>
+  </section>
+
+  <section id="message" class="message" hidden></section>
+  <section id="busy" class="busy" hidden></section>
+
+  <section class="logs" id="logs" hidden>
+    <h2><span id="logs-title">로그</span> <button id="logs-close">닫기</button></h2>
+    <pre id="logs-text"></pre>
+  </section>
+
+  <section class="history">
+    <h2>최근 조작</h2>
+    <table>
+      <thead><tr><th>시각</th><th>계정</th><th>조작</th><th>결과</th><th>출력</th></tr></thead>
+      <tbody id="history"></tbody>
+    </table>
+  </section>
+</main>
+<script src="/static/ops.js"></script>
+</body>
+</html>

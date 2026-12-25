@@ -113,10 +113,10 @@ def test_order_report_keeps_the_team_0_6_text():
 
 
 # ---- 계약 0.9: 인터페이스 명세 v0.2 ----
-def test_the_contract_is_version_1_11():
+def test_the_contract_is_version_1_12():
     import yaml
-    # 따옴표로 써야 글자 "1.11"로 읽힌다
-    assert yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))["version"] == "1.11"
+    # 따옴표로 써야 글자 "1.12"로 읽힌다
+    assert yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))["version"] == "1.12"
 
 
 # ---- 계약 1.7: 개발자 강제 종료 · 수동 출고 완료 명령, 사건 코드 ----
@@ -136,7 +136,7 @@ def test_contract_1_7_lists_the_new_event_codes(contract):
 def test_contract_1_9_lists_the_alert_codes_and_the_bridge_replies(contract):
     assert contract.reason_codes["event"][4:] == [
         "SWAP_FAILED", "FILL_FAILED", "ROBOT_ISOLATED", "ARM_STATE_LOST", "COMM_LOST", "ARM_ERROR",
-        "ROBOT_MODE_MISMATCH", "RECOVERY_BLOCKED"]
+        "ROBOT_MODE_MISMATCH", "RECOVERY_BLOCKED", "ARM_RESTARTED"]  # ARM_RESTARTED는 1.12
     assert contract.reason_codes["bridge_reply"] == ["DB_ERROR", "UNKNOWN_NODE"]
 
 
@@ -314,7 +314,7 @@ def test_reason_code_table_has_the_spec_codes(contract):
             "FORCED_PARTIAL", "LATE_REPORT", "NOT_IMPLEMENTED", "NAV_UNAVAILABLE",
             "HEARTBEAT_LOST", "OPERATOR_ABORT", "INVALID_REQUEST", "STALE_EPOCH",
             "BASKET_CHECK", "RECOVERY_BLOCKED", "DB_ERROR"} <= codes
-    assert len(codes) == 55
+    assert len(codes) == 56  # 1.12 ARM_RESTARTED
 
 
 def test_entries_no_fake_node_opens_are_left_out_of_the_fake_check(contract):

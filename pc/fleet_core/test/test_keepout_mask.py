@@ -119,9 +119,9 @@ def test_a_dock_left_by_nav_goal_is_open_along_its_way_out():
     (x0, y0, x1, y1), = keepout_openings(site)
     # 곧은 선이 덧댄 keepout(x 1.72)을 나서는 y까지의 상자에 몸 반폭 0.06을 두르고 덧댄 도크 상자 안으로 자른다
     # W는 측면 도킹이 끝나는 자리(x 1.887, S7-3)다
-    assert (x0, y0, x1, y1) == pytest.approx((1.72, 0.435, 1.947, 0.5930), abs=1e-3)
+    assert (x0, y0, x1, y1) == pytest.approx((1.72, 0.445, 1.947, 0.5961), abs=1e-3)
     grid = mask(site, *SIZE, RESOLUTION, ORIGIN)
-    for x, y in ((1.88, 0.495), (1.80, 0.51), (1.73, 0.53), (1.88, 0.45), (1.88, 0.58)):
+    for x, y in ((1.88, 0.505), (1.80, 0.52), (1.73, 0.53), (1.88, 0.46), (1.88, 0.58)):
         assert not cell(grid, x, y), (x, y)
     for x, y in ((1.88, 0.62), (1.88, 0.40), (1.96, 0.495), (1.75, 0.65), (1.75, 0.36)):
         assert cell(grid, x, y), (x, y)

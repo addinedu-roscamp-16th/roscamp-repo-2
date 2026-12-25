@@ -44,31 +44,45 @@ def test_a_front_dock_ends_straight_out_of_the_marker_facing_it():
 
 
 def test_the_v7_docks_are_where_docking_ends():
-    # 12-14 사용자: 출고(O)는 서쪽 벽 정면 마커 ID 3. 급행에서 서쪽으로 와 앞 자리에서 돌지 않고 도킹한다
-    for name, pose, yaw in (("W", (1.887, 0.495), 90.0), ("O", (0.213, 0.887), 180.0),
+    # 출고(O)는 북쪽 벽 마커 ID 1에 측면으로 붙어 서쪽을 보고 끝난다
+    for name, pose, yaw in (("W", (1.887, 0.505), 90.0), ("O", (0.22, 0.887), 180.0),
                             ("P-1", (0.12, 0.103), 90.0), ("P-3", (0.64, 0.103), 90.0)):
         assert V7.node_pose(name) == pytest.approx(pose), name
         assert abs(math.remainder(math.radians(yaw) - V7.nodes[name].yaw, math.tau)) < 1e-9
 
 
-def test_made_fronts_stand_on_the_marker_line_at_front_m():
-    assert V7.node_pose("W_F") == pytest.approx((1.98 - 0.15, 0.465))
-    assert V7.node_pose("O_F") == pytest.approx((0.285, 0.887))
-    assert abs(math.remainder(V7.nodes["O_F"].yaw - math.pi, math.tau)) < 1e-9
+def test_made_fronts_stand_at_front_m_and_face_the_marker():
+    assert V7.node_pose("W_F") == pytest.approx((1.98 - 0.16, 0.475))
+    assert V7.node_pose("O_F") == pytest.approx((0.30, 0.78))
+    # O_F는 마커(x 0.25)보다 5 cm 동쪽에서 마커 중심을 본다: 북쪽에서 왼쪽으로 약 14도
+    assert math.degrees(V7.fronts["O"].yaw) == pytest.approx(90 + math.degrees(math.atan2(0.05, 0.20)))
+    assert V7.nodes["O_F"].yaw == pytest.approx(V7.fronts["O"].yaw)
     assert V7.nodes["W_F"].zone == "WORK_DOCK" and V7.nodes["O_F"].zone == "OUT_DOCK"
 
 
 def test_moving_a_marker_moves_its_dock_and_front():
     def move(markers):
-        markers["docks"]["W"]["at"] = 0.475
+        markers["docks"]["W"]["at"] = 0.465
     site = FleetMap(with_markers(move))
-    assert site.node_pose("W") == pytest.approx((1.887, 0.505))
-    assert site.node_pose("W_F") == pytest.approx((1.83, 0.475))
+    assert site.node_pose("W") == pytest.approx((1.887, 0.495))
+    assert site.node_pose("W_F") == pytest.approx((1.82, 0.465))
+
+
+def test_without_front_at_the_front_is_straight_out_of_the_marker():
+    site = FleetMap(with_markers(lambda m: m["docks"]["O"].pop("front_at")))
+    assert site.node_pose("O_F") == pytest.approx((0.25, 0.78))
+    assert math.degrees(site.fronts["O"].yaw) == pytest.approx(90.0)
 
 
 @pytest.mark.parametrize("change, match", [
     (lambda m: m["docks"]["W"].update(id=4), "id must be"),
-    (lambda m: m["docks"]["O"].update(front_m=0.20), "closer than the docking start"),
+    (lambda m: m["docks"]["O"].update(front_m=0.13), "closer than the docking start"),
+    (lambda m: m["docks"]["O"].update(front_at="x"), "front_at must be"),
+    (lambda m: m["docks"]["O"].update(front_at=True), "front_at must be"),
+    (lambda m: m["docks"]["O"].update(front_at=0.40), "more than 30 deg"),
+    # 마커 서쪽에 서면 도킹 노드가 오른쪽으로 돌아 지도의 끝 자세와 달라진다
+    (lambda m: m["docks"]["O"].update(front_at=0.20), "wrong side"),
+    (lambda m: m["docks"]["P-1"].update(front_at=0.12), "front_at needs front_m"),
     (lambda m: m["docks"]["W"].update(wall="up"), "wall must be"),
     (lambda m: m["docks"]["W"].update(kind="fork"), "kind must be"),
     (lambda m: m["docks"]["W"].update(at="x"), "at must be"),
@@ -97,4 +111,4 @@ def test_a_made_front_may_not_reuse_a_node_name():
 def test_an_id_3_dock_needs_the_front_distance():
     """front 거리는 ID 3 도크가 있을 때만 요구한다(front가 없는 예전 지도 재생은 test_world_clean_route_legs가 본다)."""
     with pytest.raises(FleetMapError, match="ID 3"):
-        FleetMap(with_markers(lambda m: m.pop("front")))
+        FleetMap(with_markers(lambda m: (m["docks"]["O"].update(id=3), m.pop("front"))))

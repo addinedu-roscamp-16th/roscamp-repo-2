@@ -118,7 +118,7 @@ float32 error_yaw_deg
 string phase            # feedback: 지금 단계 이름
 ```
 
-- **마커 고르기:** `dock_markers`(예: `["WORK:1", "OUTBOUND:3"]`)에 있는 `dock_id`면 그 마커를 씁니다.
+- **마커 고르기:** `dock_markers`(예: `["WORK:1", "OUTBOUND:1"]`)에 있는 `dock_id`면 그 마커를 씁니다.
   - 비어 있거나 목록에 없으면 ID 1 · 2 · 3 중 **가장 정면의 마커**를 씁니다(R3). 기본값은 비어 있습니다.
 - **동시 목표:** 한 번에 하나만 받습니다. 실행 중에 온 목표는 거절합니다(R1).
 - **취소:** 받아들입니다(R10). 0 속도를 3번 내고 `canceled` 결과(`success=false`)를 돌려줍니다.
@@ -223,8 +223,8 @@ ros2 action send_goal /pode3/dock fleet_interfaces/action/Dock "{dock_id: WORK}"
 
   | 도크 | `dock_id`(goal) | 마커 | 종류 | 앞 자리 |
   |---|---|---|---|---|
-  | W | `WORK` | ID 1 | 측면 도킹, 동쪽 벽 | `W_F`(로봇 중심~벽 0.15 m) |
-  | O | `OUTBOUND` | ID 1 | 측면 도킹, 북쪽 벽 | `O_F`(0.15 m) |
+  | W | `WORK` | ID 1 | 측면 도킹, 동쪽 벽 | `W_F`(로봇 중심~벽 0.16 m) |
+  | O | `OUTBOUND` | ID 1 | 측면 도킹, 북쪽 벽 | `O_F`(0.20 m, 마커보다 5 cm 동쪽에서 마커를 비스듬히 봄) |
   | P-1 ~ P-3 | `P-1` ~ `P-3` | ID 2 | 주차, 남쪽 벽 | `E-1` ~ `E-3` |
 
   - 도크 자리와 앞 자리는 이 표와 이 패키지의 거리 기본값(`id1_wall_gap_m` 0.06, `target_forward_side_m` 0.10, `target_forward_park_m` 0.15, `reverse_distance_m` 0.08)으로 계산합니다.

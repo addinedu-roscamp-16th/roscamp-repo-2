@@ -5,13 +5,16 @@ from .backoff import Backoff
 from .base import ZoneBase
 from .blocked import Blocked
 from .calls import Calls
+from .clean_share import CleanShare
 from .cleaning import Cleaning
 from .dock_exit import DockExit
 from .drive import Drive
+from .eta_query import EtaQuery
 from .goal_life import GoalLife
 from .goals import Goals
 from .health import Health
 from .leg_eta import LegEta
+from .merge_pace import MergePace
 from .move_orders import MoveOrders
 from .order_answers import OrderAnswers
 from .placement import Placement
@@ -25,9 +28,9 @@ from .yard_retreat import YardRetreat
 
 
 # ---- ZoneTraffic 클래스와 틱 순서 ----
-class ZoneTraffic(Calls, Goals, Turns, SpotWaits, Drive, MoveOrders, LegEta, OrderAnswers,
+class ZoneTraffic(Calls, Goals, Turns, SpotWaits, Drive, MoveOrders, MergePace, LegEta, EtaQuery, OrderAnswers,
                   Results, Redock, Progress, Placement, Blocked, DockExit, YardRetreat, Health, Watch,
-                  Backoff, GoalLife, Cleaning, ZoneBase):
+                  Backoff, GoalLife, CleanShare, Cleaning, ZoneBase):
     # ---- 조회 위임 ----
     @property
     def everyone_placed(self) -> bool:
@@ -89,4 +92,8 @@ class ZoneTraffic(Calls, Goals, Turns, SpotWaits, Drive, MoveOrders, LegEta, Ord
             self._silent.watch_silent(m, now, self.running, self._estop_waits(m))
             self._spot_wait_watch(m)
         self._watch_near(now)
+        if self.params.merge_slowdown or self.params.clean_hold_eta:
+            self._watch_dock_uses(now)
+        if self.params.merge_slowdown:
+            self._merge_pace(now)
         return self._watch_deadlock(now)

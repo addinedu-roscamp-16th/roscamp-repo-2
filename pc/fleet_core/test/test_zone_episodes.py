@@ -18,7 +18,8 @@ USERS = {
     "wait": {"base.py", "goals.py", "silent.py", "spot_wait.py", "turns.py", "views.py"},
     "local_episode": {"blocked.py"},
     "redock": {"calls.py", "deadlock_watch.py", "drive.py", "redock.py"},
-    "blocked": {"blocked.py", "yard_retreat.py"},
+    # stand_wait.py: 막힘이 시작된 시각을 읽기만 한다(물체에 막혔을 때 판정까지 남은 시간)
+    "blocked": {"blocked.py", "stand_wait.py", "yard_retreat.py"},
 }
 
 

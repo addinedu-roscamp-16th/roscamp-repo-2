@@ -130,6 +130,7 @@ class Pode(Node):
         name = contract.name
         self.pose = dict(poses)
         self.state = {r: states.get(r, RobotState.STATE_IDLE) for r in ROBOTS}
+        self.unlocated = {(r, RobotState.STATE_ESTOP) for r in ROBOTS}
         self.mode = {r: "UNKNOWN" for r in ROBOTS}
         self.silent = set()  # 이 로봇들은 상태를 내지 않는다(첫 위치가 늦는 Pode)
         self._pubs = {r: self.create_publisher(RobotState, name("robot_state", pode=r),
@@ -152,6 +153,10 @@ class Pode(Node):
             if r in self.silent:
                 continue
             msg = RobotState(robot_id=r, state=self.state[r], mode=self.mode[r], boot_id=f"b-{r}")
+            if (r, self.state[r]) in self.unlocated:  # 정지 중 위치를 못 믿음: 자세를 비우고 detail로 알린다
+                msg.detail = RobotState.STATE_LOCALIZING
+                self._pubs[r].publish(msg)
+                continue
             msg.pose.x, msg.pose.y = self.pose[r]
             self._pubs[r].publish(msg)
 
@@ -406,6 +411,18 @@ def test_a_pode_on_its_spot_after_localizing_is_free(graph):
     assert wait_for(lambda: not recovering(graph)), graph.bridge.list_asked
     assert graph.checks == []
     assert graph.fms._first_pose["pode2"] == pytest.approx(graph.site.node_pose("P-2"))
+
+
+@pytest.mark.parametrize("graph", [{"states": {"pode2": RobotState.STATE_ESTOP}}], indirect=True)
+def test_an_unlocated_stopped_pode_gives_no_first_pose(graph):
+    assert wait_for(lambda: "pode2" in graph.fms._pode_states, 5.0)
+    time.sleep(0.5)
+    assert "pode2" not in graph.fms._first_pose
+    graph.pode.unlocated.clear()  # 정지한 채 대기 자리로 위치를 찾음
+    assert wait_for(lambda: "pode2" in graph.fms._first_pose, 5.0)
+    graph.bridge.board([])
+    assert wait_for(lambda: not recovering(graph)), graph.bridge.list_asked
+    assert graph.checks == []
 
 
 # ---- F-18 보완 (Codex 교차 확인): 첫 위치를 지키는지 · 빈 목록 · ROS [다시 투입] ----

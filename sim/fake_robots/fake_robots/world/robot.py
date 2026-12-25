@@ -49,6 +49,7 @@ class SimRobot:
     basket: dict = field(default_factory=dict)
     localizing_until: float = 0.0
     noise_m: float = 0.0  # 지금 보고 잡음. 주입으로 커질 수 있다
+    speed_cap: float = 0.0  # 관제가 준 지금 주문의 속도 상한(PaceCmd). 0이면 없음
     jump_m: float = 0.0  # 보고를 한쪽으로 미는 거리(위치가 크게 튐)
 
     @property

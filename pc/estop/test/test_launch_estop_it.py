@@ -8,7 +8,12 @@ pytest.importorskip("launch_ros")
 pytest.importorskip("ament_index_python")
 
 from ament_index_python.packages import PackageNotFoundError, get_package_share_directory  # noqa: E402
-from launch.actions import IncludeLaunchDescription, RegisterEventHandler, Shutdown  # noqa: E402
+from launch.actions import (  # noqa: E402
+    GroupAction,
+    IncludeLaunchDescription,
+    RegisterEventHandler,
+    Shutdown,
+)
 
 DEFAULTS = {
     "estop_state_file": "",
@@ -21,6 +26,7 @@ DEFAULTS = {
     "fake_arms": "arm_left arm_right arm_ship",
     "params_file": "",
     "contract_file": "",
+    "dock_node_robots": "",
 }
 
 
@@ -62,6 +68,72 @@ def test_include_arguments_are_the_fixed_it_set(mod):
     assert args["dock_node_robots"] == "" and args["dock_wait_robots"] == ""
     assert args["estop_required"] == "true" and args["estop_stub"] == "false"
     assert args["scenario"] == "real_three_orders"
+
+
+def test_dock_node_robots_pass_through(mod):
+    def get(n):
+        return "pode1 pode3" if n == "dock_node_robots" else defaults(n)
+
+    assert mod.include_arguments(get)["dock_node_robots"] == "pode1 pode3"
+    assert mod.include_arguments(get)["dock_wait_robots"] == ""
+
+
+def _on_start(actions):
+    """시작 핸들러가 띄우는 것들(공개 describe()의 두 번째 칸)."""
+    start = next(a for a in actions if isinstance(a, RegisterEventHandler)
+                 and type(a.event_handler).__name__ == "OnProcessStart")
+    return start.event_handler.describe()[1]
+
+
+def _includes(entities):
+    """포함(IncludeLaunchDescription)을 순서대로. GroupAction 안의 것도 펼침."""
+    out = []
+    for a in entities:
+        if isinstance(a, GroupAction):
+            out.extend(_includes(a.get_sub_entities()))
+        elif isinstance(a, IncludeLaunchDescription):
+            out.append(a)
+    return out
+
+
+def _location(include):
+    return str(include.launch_description_source.location)
+
+
+def _args(include):
+    return dict((k[0].text if isinstance(k, tuple) else str(k),
+                 v[0].text if isinstance(v, tuple) else str(v))
+                for k, v in include.launch_arguments)
+
+
+def _vision_robots(actions):
+    """시작 핸들러 안 pode_vision vision.launch.py 포함의 (robot, with_dock)들(순서대로)."""
+    return [(_args(i).get("robot"), _args(i).get("with_dock"))
+            for i in _includes(_on_start(actions))
+            if "pode_vision" in _location(i) and "vision.launch.py" in _location(i)]
+
+
+def test_pc_include_first_then_vision_scoped(mod):
+    def get(n):
+        return "pode2" if n == "dock_node_robots" else defaults(n)
+
+    on_start = _on_start(mod.build_actions(get))
+    first = on_start[0]
+    assert isinstance(first, IncludeLaunchDescription)
+    assert "iponic_bringup" in _location(first) and "pc.launch.py" in _location(first)
+    # 영상 받기는 로봇마다 scoped GroupAction으로 감쌈(robot 설정이 새지 않게)
+    assert all(isinstance(a, GroupAction) for a in on_start[1:]) and len(on_start) == 2
+
+
+def test_vision_per_dock_node_robot(mod):
+    def get(n):
+        return "pode1 pode3" if n == "dock_node_robots" else defaults(n)
+
+    assert _vision_robots(mod.build_actions(get)) == [("pode1", "false"), ("pode3", "false")]
+
+
+def test_no_vision_without_dock_node_robots(mod):
+    assert _vision_robots(mod.build_actions(defaults)) == []
 
 
 def test_estop_required_false_is_refused(mod):

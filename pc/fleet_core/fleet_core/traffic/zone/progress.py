@@ -19,9 +19,14 @@ from fleet_core.traffic.mission import (
 )
 
 from .routes import passed
+from .stand_wait import StandClock, leg_key
 
 # ---- 노드 키 접두사와 구역 놓는 거리 ----
 NODE_KEY = "node:"
+
+# ---- start_settle_s: 보고 간격이 이보다 길면 끊긴 것(보통 0.2 s), 이만큼 기다려도 이어지지 않으면 알리고 보낸다 ----
+START_GAP_S = 0.5
+START_SETTLE_MAX_S = 30.0
 
 
 def release_gap(p) -> float:
@@ -30,12 +35,33 @@ def release_gap(p) -> float:
 
 # ---- 상태 보고 받아 배치, 복구, 추적으로 나누기 ----
 class Progress:
+    # ---- 관제를 켠 뒤 자세 보고가 start_settle_s 동안 끊기지 않은 로봇부터 새 goal을 받는다 ----
+    # 켜는 순간에는 PC 프로그램이 한꺼번에 붙어 로봇의 자세가 1 s 넘게 끊기곤 했다(12-23 실물 3 · 4단계)
+    def _watch_start(self, m, state: str, now: float) -> None:
+        settle, start = self.params.start_settle_s, m.start
+        if settle <= 0.0 or start.done:
+            return
+        if start.since is None:
+            start.since = start.steady_from = now
+            start.waits = True
+            self._event("INFO", "START_SETTLE", f"no goal until its poses come for {settle:g} s without a break",
+                        m.name)
+        elif state == LOCALIZING or now - m.report.last_seen > START_GAP_S:
+            start.steady_from = now
+        steady = now - start.steady_from >= settle
+        if steady or now - start.since >= START_SETTLE_MAX_S:
+            start.waits, start.done = False, True
+            if not steady:
+                self._event("WARN", "START_NOT_STEADY", f"its poses still break after {START_SETTLE_MAX_S:g} s, "
+                            "goes on", m.name)
+
     def on_robot_state(self, robot, x, y, yaw, state, battery=0.0, obstacle=None,
                        local_yield="", detail="") -> None:
         m = self._robots.get(robot)
         if m is None:
             return
         now = self._clock()
+        self._watch_start(m, state, now)
         m.report.last_seen = now
         m.report.robot_state = state
         m.report.obstacle = obstacle
@@ -53,6 +79,9 @@ class Progress:
             m.health.pose_at = None
         self._pose_watch.watch(m, x, y, yaw, now)
         m.x, m.y, m.yaw = x, y, yaw
+        if m.stand is None:
+            m.stand = StandClock()
+        m.stand.see(leg_key(m), x, y, yaw, now)
         m.heard_since_success = True
         lost = m.result_lost_at is not None and not self._past_unknown(m, now)  # 좌표 반영 뒤 기한을 본다
         if lost and m.health.comm != COMM_LOST:
@@ -72,6 +101,7 @@ class Progress:
             self._clean_report(m, now)
         elif not m.health.fault and not m.health.comm:
             self._track(m)
+            self._note_along(m)
             if m.result_lost_at is None:  # 결과 모름이면 구역을 쥐고 막힘 처리도 하지 않는다
                 self._release_behind(m)
             self._watch_outside(m)

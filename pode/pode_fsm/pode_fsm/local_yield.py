@@ -2,14 +2,15 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
-from pode_fsm.geometry import Point
+from pode_fsm.geometry import Point, Polyline
 
 # ---- 우선순위와 양보 단계 상수, 상대 로봇(Peer) 자료형 ----
 NO_PRIORITY = -1
 ARM_KIND = "ARM"
+CLEAN_TASK = "CLEAN"  # 관제가 청소 로봇 줄에 넣는 task_type
 WAIT, BACKUP, RETRY = "wait", "backup", "retry"
 
 
@@ -19,12 +20,14 @@ class Peer:
     x: float
     y: float
     priority: int = NO_PRIORITY
+    cleaner: bool = False
 
 
 # ---- 앞을 막는 상대 로봇 찾기와 양보 여부 판정 ----
 def peers_from(rows) -> list[Peer]:
     return [Peer(str(r.robot_id), float(r.x), float(r.y),
-                 int(getattr(r, "priority", NO_PRIORITY))) for r in rows
+                 int(getattr(r, "priority", NO_PRIORITY)),
+                 getattr(r, "task_type", "") == CLEAN_TASK) for r in rows
             if getattr(r, "kind", "") != ARM_KIND]
 
 
@@ -43,6 +46,41 @@ def yields_to(me: str, my_priority: int, peer: Peer) -> bool:
     if my_priority < 0 or peer.priority < 0 or my_priority == peer.priority:
         return me < peer.name
     return my_priority < peer.priority
+
+
+def yields_to_role(me: str, my_priority: int, my_cleaner: bool, peer: Peer) -> bool:
+    """yields_to에 앞서 역할을 본다: 청소 로봇은 운반 로봇에게 늘 양보한다.
+
+    우선순위가 없거나(-1) 같으면 yields_to는 이름 순으로 정해 pode1 · pode2가 pode3(청소)에게
+    양보하게 된다. 역할이 다르면 우선순위 · 이름을 보지 않는다."""
+    if my_cleaner != peer.cleaner:
+        return my_cleaner
+    return yields_to(me, my_priority, peer)
+
+
+# ---- 닿기 전 양보(early_yield): 앞길 가까이에서 다가오는 상대 ----
+def approaching_peer(line: Polyline, here_s: float, here: Point, me: str, my_priority: int,
+                     my_cleaner: bool, peers: Iterable[Peer], earlier: Mapping[str, Point],
+                     corridor_m: float, ahead_m: float, close_m: float) -> Peer | None:
+    """내가 서서 양보할 상대. 없으면 None.
+
+    line은 지금 달리는 길이고 here_s는 그 위 내 자리다. 상대 중심이 here_s 앞 ahead_m 안(길 따라)에서
+    길 가운데 선으로부터 corridor_m 안에 있고, earlier[상대]에서 지금 자리로 오는 사이 내 자리(here)에
+    close_m 넘게 다가왔으며, 역할 · 우선순위로 내가 낮은 쪽이면 고른다. 둘 이상이면 길 따라 가까운 것.
+    내 옆이나 뒤(길 위로 내 자리에 붙는 점)는 앞이 아니다. 서 있는 상대는 다가오지 않으므로 고르지 않는다."""
+    found = []
+    for p in peers:
+        if p.name == me or p.name not in earlier:
+            continue
+        s, off = line.project((p.x, p.y), s_min=here_s)
+        along = s - here_s
+        if along <= 1e-3 or along > ahead_m or off > corridor_m:
+            continue
+        if math.dist(earlier[p.name], here) - math.dist((p.x, p.y), here) <= close_m:
+            continue
+        if yields_to_role(me, my_priority, my_cleaner, p):
+            found.append((along, p.name, p))
+    return min(found)[2] if found else None
 
 
 # ---- 지나온 궤적으로 곧게 후진할 거리 계산과 궤적 기록 ----

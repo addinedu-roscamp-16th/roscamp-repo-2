@@ -162,7 +162,10 @@ def test_a_held_arm_goal_does_not_time_out_and_its_clock_starts_when_it_is_sent(
     from fleet_core.common.params import load_params
     from stations import STATIONS
 
-    params, now = load_params(), [0.0]
+    from dataclasses import replace
+
+    # 시계 규칙만 본다: 팔마다 제한(기본 arm_ship 120 s)은 빼고 swap_timeout_s 하나로
+    params, now = replace(load_params(), swap_timeout_by_arm={}), [0.0]
     jobs = ArmJobs(STATIONS, params, ["r1"], lambda: now[0])
     jobs.on_command(ArmSwapCmd("r1", "OUTBOUND", "O-001", take_full=True, put_empty=True))
     [swap] = jobs.take_output()

@@ -10,6 +10,7 @@ SIDE, PARK, FRONT = 1, 2, 3  # 마커 ID: 1 측면 도킹, 2 주차(후진), 3 �
 WALLS = ("east", "west", "north", "south")
 DOCK_KINDS = (AT_DOCK, PARKING)
 ON_LINE_M = 0.005  # 있는 노드를 앞 자리로 쓸 때 마커 수직선에서 벗어나도 되는 거리
+ASIDE_MAX_RAD = math.radians(30.0)  # 앞 자리에서 마커를 비스듬히 볼 수 있는 한계(도킹 노드가 찾는 범위 안)
 
 
 # 도크 하나: 도킹이 끝나는 자리(dock)와 로봇이 서서 마커를 정면으로 보는 자리(node)
@@ -141,12 +142,29 @@ def read_dock_markers(raw, bounds, zone_of) -> tuple[dict, dict[str, Front]]:
         if "front_m" in entry:
             gap = _length(entry, "front_m", what)
             fx, fy = mx + gap * math.cos(normal), my + gap * math.sin(normal)
+            if "front_at" in entry:
+                # 마커 정면이 아닌 앞 자리: 벽을 따라 front_at인 곳에 서서 마커 중심을 본다
+                beside = entry["front_at"]
+                if isinstance(beside, bool) or not isinstance(beside, (int, float)):
+                    raise FleetMapError(f"{what}: front_at must be the front spot along the wall")
+                _, (ox, oy) = _wall(bounds, wall, float(beside))
+                fx, fy = ox + gap * math.cos(normal), oy + gap * math.sin(normal)
+                facing = math.atan2(my - fy, mx - fx)
+                if abs(_wrap(facing - normal - math.pi)) > ASIDE_MAX_RAD:
+                    raise FleetMapError(f"{what}: front_at {beside} turns the robot more than "
+                                        f"{math.degrees(ASIDE_MAX_RAD):.0f} deg off the marker normal")
+                # 측면 도킹은 늘 왼쪽으로 돈다: 앞 자리가 끝 자세 쪽에 있으면 도킹 노드가 반대로 돈다
+                if marker == SIDE and (fx - mx) * math.cos(yaw) + (fy - my) * math.sin(yaw) > 1e-9:
+                    raise FleetMapError(f"{what}: front_at {beside} is on the wrong side of the marker, "
+                                        "the side dock would turn the other way")
             zone, zone_kind = zone_of(fx, fy)
             if not zone:
                 raise FleetMapError(f"{what}: front {front} at ({fx:.3f}, {fy:.3f}) is in no zone")
             add[front] = {"x": round(fx, 4), "y": round(fy, 4),
                           "kind": FORK if zone_kind == SHARED else PASS,
                           "yaw_deg": _deg(facing)}
+        elif "front_at" in entry:
+            raise FleetMapError(f"{what}: front_at needs front_m")
         else:
             gap = None  # 있는 노드: nodes를 읽은 뒤 check_fronts가 자리를 본다
         if gap is not None and gap < start - 1e-9:

@@ -16,5 +16,6 @@ setup(
     zip_safe=True,
     entry_points={'console_scripts': [
         'pode_fsm_node = pode_fsm.node:main',
+        'pode_fsm_watch = pode_fsm.hang_watch:main',
     ]},
 )

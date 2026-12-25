@@ -189,10 +189,13 @@ class RobotCalls:
         if c is not None and c.future is future:
             c.future = None
 
-    def observe(self, target, view, now=None) -> list:
-        """결과 모름인 명령을 기한 안의 상태 관측으로 확정한다 (IR-62)."""
+    def observe(self, target, view, now=None, only=None, skip=()) -> list:
+        """결과 모름인 명령을 기한 안의 상태 관측으로 확정한다 (IR-62).
+        only · skip: 이 상태로 확정할 명령 이름을 고른다(RL 운영의 arm_ship 락은 stand_state로만, A-12)."""
         out = Step()
         for c in list(self._calls.values()):
+            if (only is not None and c.command not in only) or c.command in skip:
+                continue
             if (c.phase == _SENDING and c.confirm_accepted and c.sent and c.target == target
                     and c.observe is not None and not self._late(c, now) and c.observe(view)):
                 c.seen_ok = True  # 답이 오면 확정에 쓴다

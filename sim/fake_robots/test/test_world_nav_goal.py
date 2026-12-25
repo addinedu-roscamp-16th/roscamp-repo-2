@@ -143,3 +143,14 @@ def test_turning_at_the_end_keeps_the_blocked_report_until_the_goal_ends():
     robot.pose = (0.06, 0.0)
     assert run._drive(SimpleNamespace(t=10.1, dt=0.1), robot) is None  # 아직 도는 중
     assert run.blocked and not run.stuck
+
+
+def test_a_start_inside_the_keepout_has_no_way_only_when_asked():
+    """진짜 planner처럼 금지 구역 안에서 출발하는 goal은 길이 없다(keepout_start). 기본은 지금대로 간다."""
+    for keepout_start, ok in ((False, True), (True, False)):
+        world = quiet_world("v7", robots={"pode1": "Q2"}, keepout_start=keepout_start)
+        place(world, "pode1", 1.75, 0.37)
+        world.send(nav(world, "pode1", 1, "Q2"))
+        world.run(30.0)
+        done = [(success, reason) for _, _, success, reason in results(world, "on_move_result")]
+        assert done == [(ok, "" if ok else "NAV_ABORTED")]

@@ -9,6 +9,7 @@ from fleet_core.fleet_map.geometry import point_segment_distance
 
 from .robots import ORDER, LegLeft
 from .routes import PASS, STOP, _nearest, _pieces, eta_speed, nav_end_s, nav_stretch, travel_s
+from .stand_wait import wait_s
 
 
 class LegEta:
@@ -46,7 +47,14 @@ class LegEta:
 
     # ---- ETA: 켜면 nav_goal 첫 조각의 남은 거리를 보고받은 경로 길이로 잰다 ----
     # 끄면 _left_s 그대로다. 끊김 때 base 끝 시간(order_answers.py _hold_base)은 늘 _left_s를 쓴다.
+    # eta_expected_wait를 켜면 조각 중간에 선 동안 예상 기다림을 더한다(stand_wait.py)
     def _eta_left_s(self, m, route, end: int, ending: str = PASS) -> float:
+        p, eta = self.params, self._drive_left_s(m, route, end, ending)
+        if not p.eta_expected_wait or route is not m.route:
+            return eta
+        return eta + wait_s(m.stand, m, self._clock(), p.person_wait_s, p.blocked_mark_s)
+
+    def _drive_left_s(self, m, route, end: int, ending: str = PASS) -> float:
         base = self._left_s(m, route, end, ending)
         if not self.params.eta_from_plan or route is not m.route:
             return base

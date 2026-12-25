@@ -125,7 +125,9 @@ def test_a_goal_stopped_by_the_run_mode_is_no_failed_attempt():
 
 def timed_out(ask=ASK_FILL):
     jobs, now, goal = started(ask)
-    limit = jobs.params.fill_timeout_s if ask is ASK_FILL else jobs.params.swap_timeout_s
+    # swap은 팔마다 제한(swap_timeout_by_arm, 기본 arm_ship 120 s)이 있으면 그것
+    limit = (jobs.params.fill_timeout_s if ask is ASK_FILL
+             else jobs.params.swap_timeout_by_arm.get("arm_ship", jobs.params.swap_timeout_s))
     now[0] = limit + 0.5  # 이진수로 딱 떨어지는 시각
     jobs.check_timeouts(now[0])
     return jobs, now, goal, jobs.take_output()
@@ -436,9 +438,18 @@ def swap_times_out_at(params, at):
     return codes(jobs.take_output())
 
 
-def test_a_swap_uses_the_global_limit_when_no_arm_override_is_set():
+def test_the_default_file_gives_the_ship_arm_120_s():
+    # PR #95 실물 교환 실측 65 · 66 · 82 s: 기본 60 s면 정상 교환도 취소된다
     params = load_params()
-    assert params.swap_timeout_by_arm == {}
+    assert params.swap_timeout_by_arm == {"arm_ship": 120.0}
+    assert swap_times_out_at(params, 119.5) == []
+    assert swap_times_out_at(params, 120.5) == ["ROBOT_TIMEOUT"]
+
+
+def test_a_swap_uses_the_global_limit_when_no_arm_override_is_set():
+    from dataclasses import replace
+
+    params = replace(load_params(), swap_timeout_by_arm={})
     assert swap_times_out_at(params, params.swap_timeout_s - 0.5) == []
     assert swap_times_out_at(params, params.swap_timeout_s + 0.5) == ["ROBOT_TIMEOUT"]
 

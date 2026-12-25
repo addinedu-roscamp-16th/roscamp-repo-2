@@ -6,7 +6,7 @@ import { adminStatusText, adminColumn, manualShipText, robotWord, productName, c
   SWITCH_PHASE_OTHER_TEXT, SWITCH_CANCEL_ERROR_TEXT, SWITCH_CANCEL_CONFIRM_TEXT, SWITCHING_TEXT, SWITCH_ERROR_TEXT, SWITCH_UNAVAILABLE_TEXT,
   ABORT_STATEMENT, ABORT_ERROR_TEXT, ABORT_REJECT_TEXT,
   FORCE_KEYS, forceValueText, TEST_BUTTON_LABEL, TEST_REJECT_TEXT, TEST_ROBOT_REASON_TEXT, TEST_ERROR_TEXT, TEST_FORM_ERROR,
-  TEST_SCREEN_TEXT, forceKeyText, commandRejectText, CONFIRM_CLEAR_UNKNOWN, zoneText, parseHolds, ESTOP_TEXT, FSM_TEXT, RL_PLACE_LABEL } from "../common/words.js";
+  TEST_SCREEN_TEXT, forceKeyText, commandRejectText, CONFIRM_CLEAR_UNKNOWN, zoneText, parseHolds, parseKeeps, CONFIRM_CLEAR_COMM_LOST, ESTOP_TEXT, FSM_TEXT, RL_PLACE_LABEL, FOCUS_TEXT, robotName } from "../common/words.js";
 
 // ---- 처음 상태 ----
 export const COMMAND_WAIT_MS = 30000;               // 이 시간 뒤에도 waiting이면 GET으로 한 번 확인
@@ -234,13 +234,16 @@ export function applyCommandCheck(s, key, view) {
 // 버튼이 여럿이어도 명령 칸은 키 하나(commands[key])라 하나가 보내는 중이면 모두 꺼짐.
 // command · label은 첫 버튼(버튼 하나인 카드의 옛 모양)
 export function commandView(s, key, kind, status) {
-  const zones = kind === "robot" && confirmClearable(s, key) ? isolationZones(s, key) : undefined;
+  const zones = kind === "robot" && confirmClearable(s, key) ? clearZones(s, key) : undefined;
   const buttons = kind === "trip" ? tripButtons(s, { tripId: key, status })
     : reinstatable(s, key) ? reinstateButtons(s, key)
     : confirmClearable(s, key) ? [{ ...button("confirm_clear"), disabled: zones === null }]
     : FAULT_RESOLVED_ARMS.includes(key) && status === "ERROR"
       ? [s.estop && s.estop.active === true ? { ...button("fault_resolved"), disabled: true, note: ESTOP_TEXT.faultBlocked } : button("fault_resolved")]
-    : key === MANUAL_SHIP_ARM ? [button("manual_ship")] : [];   // 출고 팔 카드는 상태와 상관없이 늘 [수동 출고 완료]
+    : resumable(s, key)
+      ? [s.estop && s.estop.active === true ? { ...button("resume_arm"), disabled: true, note: ESTOP_TEXT.faultBlocked } : button("resume_arm")]
+    // 출고 팔 카드는 상태와 상관없이 늘 [수동 출고 완료] · [RL 바구니 준비](RL 계획 2)
+    : key === MANUAL_SHIP_ARM ? [button("manual_ship"), button("rl_basket_ready")] : [];
   const c = s.commands[key];
   return {
     show: buttons.length > 0, buttons,
@@ -252,24 +255,43 @@ export function commandView(s, key, kind, status) {
   };
 }
 
+// [복구](TT-124 설계 5-6 K-2): 그 작업대 팔의 "[복구] 기다림" 알림(ARM_RESTARTED · WARN)이 열려 있고 작업대 운반 건이
+// 담는 중일 때만. 일시 정지 팔은 보이지 않음(L-01 · 12-24 취소). 지난 담기의 알림인지는 브리지가 접수 때 다시 봄(core/resume_arm.py)
+export function resumable(s, key) {
+  return FAULT_RESOLVED_ARMS.includes(key)
+    && s.alerts.some(a => a.code === "ARM_RESTARTED" && a.level === "WARN" && a.robot_id === key)
+    && Object.values(s.trips).some(t => t.status === "FILLING" && t.robot_id !== "arm_ship");
+}
+
 // [다시 투입] 두 버튼. 되살린 보류가 남으면 fleet이 거절하므로 둘 다 끄고 까닭 한 줄(C-1)
 function reinstateButtons(s, key) {
   const blocked = reinstateBlockedByHold(s, key);
   return ["reinstate_empty", "reinstate_none"].map(k => blocked ? { ...button(k), disabled: true, note: REINSTATE_HOLD_NOTE } : button(k));
 }
 
-// [운행 복귀 확인] 대상: 오류(ERROR)로 격리된 Pode (서비스 제외 · 바구니 확인 대기는 위 reinstatable이 먼저)
+// [운행 복귀 확인] 대상: 오류(ERROR)로 격리됐거나 통신이 끊긴(COMM_LOST) Pode (서비스 제외 · 바구니 확인 대기는 위 reinstatable이 먼저)
 function confirmClearable(s, key) {
   const r = s.robots.find(x => x.robot_id === key);
-  return !!r && r.kind === "POD" && r.fault === "ERROR";
+  return !!r && r.kind === "POD" && (r.fault === "ERROR" || r.fault === "COMM_LOST");
 }
 
 // 그 Pode의 가장 늦은 열린 격리 알림(ROBOT_ISOLATED)이 쥔 구역 목록. 알림이 없거나 글을 못 읽으면 null
 export function isolationZones(s, robotId) {
-  const list = s.alerts.filter(a => a.code === "ROBOT_ISOLATED" && a.robot_id === robotId);
+  const last = lastAlert(s, "ROBOT_ISOLATED", robotId);
+  return last ? parseHolds(last.message) : null;
+}
+// [운행 복귀 확인]으로 풀 구역: 그 Pode의 fault에 맞는 알림에서 읽음 (설계 5-5). 대상이 아니거나 못 읽으면 null
+export function clearZones(s, robotId) {
+  const fault = s.robots.find(x => x.robot_id === robotId)?.fault;
+  if (fault === "ERROR") return isolationZones(s, robotId);
+  if (fault !== "COMM_LOST") return null;
+  const last = lastAlert(s, "COMM_LOST", robotId);
+  return last ? parseKeeps(last.message) : null;
+}
+function lastAlert(s, code, robotId) {
+  const list = s.alerts.filter(a => a.code === code && a.robot_id === robotId);
   if (!list.length) return null;
-  const last = list.reduce((a, b) => (b.created_at > a.created_at || (b.created_at === a.created_at && b.alert_id > a.alert_id)) ? b : a);
-  return parseHolds(last.message);
+  return list.reduce((a, b) => (b.created_at > a.created_at || (b.created_at === a.created_at && b.alert_id > a.alert_id)) ? b : a);
 }
 
 // [다시 투입] 대상: 서비스 제외 Pode, 또는 고장이 없는데 바구니 확인을 기다리는 Pode (R5: 다른 고장이 있으면 그 고장이 먼저)
@@ -323,6 +345,8 @@ export function holdButtons(t) {
 // FILLING_PAUSE → [담기 재개] · [보충 불가], 그 밖은 없음
 export function tripButtons(s, card) {
   if (!card || !card.tripId) return [];
+  // RL 운반 건 보류는 [접수됨으로 되돌림]만(RL 계획 판단 5: holdButtons · 사례 파일은 그대로, 화면만의 갈래)
+  if (card.status === "HELD" && isRlTrip(s.trips[card.tripId], s.products)) return [button("requeue_trip")];
   if (card.status === "HELD") {
     const names = holdButtons(s.trips[card.tripId]);
     // 떨어진 보류의 force_partial은 창 글이 다르다(detached_partial). 로봇에 묶인 보류는 지금 그대로
@@ -331,6 +355,14 @@ export function tripButtons(s, card) {
   if (card.status === "FILLING_PAUSE") return [button("resume_fill"), button("mark_missing")];
   if (card.status === "FILLING" && armUnknown(s, card.tripId)) return [button("force_partial")];
   return [];
+}
+
+// RL 운반 건(출고 팔이 RL 적재대에서 싣는 건): 상품이 있고 모두 RL 상품(handling STAND_LOAD).
+// products = 받은 상품 목록(상품 구분은 상품 쪽에만 있음). 버튼 · 카드 · 확인 창이 이 함수 하나를 쓴다
+export function isRlTrip(t, products = []) {
+  const items = (t && t.items) || [];
+  const handlingOf = (id) => { const p = products.find(x => x.product_id === id); return p && p.handling; };
+  return items.length > 0 && items.every(it => handlingOf(it.product_id) === "STAND_LOAD");
 }
 
 // 남은 수 = 주문 − 담음 − 못 담음. 0 이하인 상품은 뺌(입력 칸 없음)
@@ -388,8 +420,13 @@ export function reinstateSendBlocked(s, d) {
   return !resend;
 }
 
-// holdBlocked: [다시 투입] 창에서만 쓰는 뜻(보류 건 안내 줄을 덧붙임)
+// holdBlocked: [다시 투입] 창에서만 쓰는 뜻(보류 건 안내 줄을 덧붙임).
+// RL 운반 건 카드(card.rl)의 requeue_trip · resume_fill · mark_missing은 RL 창 글(rl_*)을 고른다(명령 이름은 같음)
 export function confirmOf(kind, card, holdBlocked = false) {
+  if (card && card.rl && (kind === "requeue_trip" || kind === "resume_fill" || kind === "mark_missing")) {
+    const r = CONFIRM_TEXT[`rl_${kind}`];
+    return { lines: [...r.lines], check: r.check };
+  }
   if (kind === "resume_fill") {
     const lines = [RESUME_FILL_TEXT.base];
     if (card && !card.robotId) lines.push(RESUME_FILL_TEXT.reassign);
@@ -397,10 +434,12 @@ export function confirmOf(kind, card, holdBlocked = false) {
     return { lines, check: null };
   }
   if (kind === "mark_missing") return { lines: [...MARK_MISSING_TEXT.lines], check: null };
-  if (kind === "confirm_clear") {   // card = {pode, zones}
-    const { pode, zones } = card;
-    return { lines: [zones.length ? `${pode} · 쥔 구역: ${zoneText(zones)}. 현장에서 이 구역이 비었는지 확인하세요. 확인하면 다른 Pode가 이 구역을 지나갑니다.`
-      : `${pode} · 쥔 구역 없음. 운행에서 빼고 [다시 투입]을 기다립니다.`], check: null };
+  if (kind === "confirm_clear") {   // card = {pode, zones, fault}
+    const { pode, zones, fault } = card;
+    const lines = [zones.length ? `${pode} · 쥔 구역: ${zoneText(zones)}. 현장에서 이 구역이 비었는지 확인하세요. 확인하면 다른 Pode가 이 구역을 지나갑니다.`
+      : `${pode} · 쥔 구역 없음. 운행에서 빼고 [다시 투입]을 기다립니다.`];
+    if (fault === "COMM_LOST") lines.push(CONFIRM_CLEAR_COMM_LOST);
+    return { lines, check: null };
   }
   const c = CONFIRM_TEXT[kind];
   if (c && (kind === "force_ship" || kind === "requeue_trip") && card && card.holdReason === "ESTOP" && card.placed === 0) {
@@ -582,11 +621,55 @@ export function closeRequestKey(prev, sig, newKey) {
 
 // ---- 열린 알림 (보기만): 최근 순, 같은 시각이면 번호 큰 것이 위 ----
 const ALERT_TONE = { ERROR: "bad", WARN: "warn", INFO: "ok" };
-export function alertItems(s, now = new Date(), products = s.products || []) {
+const hasValue = (v) => v !== null && v !== undefined && v !== "";
+
+// 알림이 가리키는 대상 버튼(로봇 → 운반 건 → 상품, 빈 값은 뺌). 상품 버튼은 withProduct일 때만
+function alertTargets(a, withProduct) {
+  return [["robot", a.robot_id, FOCUS_TEXT.toRobot], ["trip", a.trip_id, FOCUS_TEXT.toOrder],
+    ["product", withProduct ? a.product_id : null, FOCUS_TEXT.toStock]]
+    .filter(([, id]) => hasValue(id))
+    .map(([kind, id, label]) => ({ kind, id, label }));
+}
+
+// 제목: 대상 이름(로봇 → 운반 건 → 상품 가운데 처음 것) · 알림 말. 상품 버튼이 없어도 상품 이름은 붙임
+function alertTitle(s, a, products) {
+  let name = "";
+  let code = alertCodeText(a.code);
+  if (hasValue(a.robot_id)) {
+    const r = s.robots.find(x => x.robot_id === a.robot_id);
+    name = robotName(a.robot_id, r && r.kind);
+    const kindWord = name.slice(0, name.indexOf(" ") + 1);   // "Pode " · "팔 ": 코드 말 앞머리와 겹치면 뗌
+    if (code.startsWith(kindWord)) code = code.slice(kindWord.length);
+  } else if (hasValue(a.trip_id)) {
+    name = a.trip_id;
+  } else if (hasValue(a.product_id)) {
+    name = productName(products.find(x => x.product_id === a.product_id) || { product_id: a.product_id });
+  }
+  return name ? `${name} · ${code}` : code;
+}
+
+export function alertItems(s, now = new Date(), products = s.products || [], { withProduct = false } = {}) {
   return [...s.alerts]
     .sort((a, b) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : b.alert_id - a.alert_id))
-    .map(a => ({ alertId: a.alert_id, title: alertCodeText(a.code), text: alertBodyText(a, products), raw: a.message,
+    .map(a => ({ alertId: a.alert_id, title: alertTitle(s, a, products), targets: alertTargets(a, withProduct), text: alertBodyText(a, products), raw: a.message,
       tone: Object.hasOwn(ALERT_TONE, a.level) ? ALERT_TONE[a.level] : "warn", at: alertTimeText(a.created_at, now) }));
+}
+
+// ---- 옮겨 갈 대상 (TT-124): 알림 · 카드의 버튼이 가는 메뉴와 카드 ----
+export const FOCUS_PAGE = { robot: "robots", trip: "orders", product: "stock" };
+
+export function focusTarget(kind, id) {
+  return Object.hasOwn(FOCUS_PAGE, kind) ? { page: FOCUS_PAGE[kind], kind, id } : null;
+}
+
+// 대상이 지금 목록에 있으면 카드 키(문자열), 없으면 found: false
+export function findFocus(s, target) {
+  if (!target || !hasValue(target.id)) return { found: false };
+  const key = String(target.id);
+  const found = target.kind === "robot" ? s.robots.some(r => r.robot_id === key)
+    : target.kind === "trip" ? Object.hasOwn(s.trips, key)
+    : target.kind === "product" && s.products.some(p => String(p.product_id) === key);
+  return found ? { found: true, key } : { found: false };
 }
 
 // ---- central 표시 (모드 표시 옆). 값이 없으면 null = 숨김 ----
@@ -925,12 +1008,12 @@ export function columns(s) {
     const paused = t.status === "FILLING_PAUSE";
     const statusText = adminStatusText(t.status);
     // 담기 일시 중지: 로봇이 비면 재배정 대기, 있으면 작업대 대기. 오른쪽 글은 pause 사유 · 팔 상태 모름
-    const headText = !paused ? statusText : t.robot_id ? PAUSE_HEAD_TEXT.bench(t.robot_id) : PAUSE_HEAD_TEXT.reassign;
+    // RL 상품(적재대에서 받는 상품)만 든 운반 건이면 끝에 받는 곳 표시, 일시 중지 머리는 RL 적재대
+    const rlTrip = isRlTrip(t, s.products);
+    const headText = !paused ? statusText : rlTrip ? PAUSE_HEAD_TEXT.rl
+      : t.robot_id ? PAUSE_HEAD_TEXT.bench(t.robot_id) : PAUSE_HEAD_TEXT.reassign;
     const sideText = paused ? (pauseReasonText(t.pause_reason) || null)
       : t.status === "FILLING" && armUnknown(s, t.trip_id) ? ARM_UNKNOWN_TEXT : null;
-    // RL 상품(적재대에서 받는 상품)만 든 운반 건이면 끝에 받는 곳 표시
-    const handlingOf = (id) => { const p = s.products.find(x => x.product_id === id); return p && p.handling; };
-    const rlTrip = (t.items || []).length > 0 && t.items.every(it => handlingOf(it.product_id) === "STAND_LOAD");
     const placed = (t.items || []).reduce((a, it) => a + (it.qty_placed || 0), 0);
     rows.push({
       at: (o && o.created_at) || "", key: t.trip_id,
@@ -939,7 +1022,7 @@ export function columns(s) {
         holdText: t.status === "HELD" ? holdReasonText(t.hold_reason) : null,
         holdReason: t.status === "HELD" ? t.hold_reason || null : null, placed,
         headText, sideText, pauseReason: paused ? t.pause_reason || null : null, placedText: paused ? `담음 ${placed}` : null,
-        label: rlTrip ? RL_PLACE_LABEL : "" },
+        label: rlTrip ? RL_PLACE_LABEL : "", rl: rlTrip },
     });
   }
   for (const o of Object.values(s.orders)) {
@@ -947,7 +1030,7 @@ export function columns(s) {
     rows.push({
       at: o.created_at || "", key: o.order_id, status: o.status,
       card: { tripId: null, status: o.status, orderId: o.order_id, statusText: adminStatusText(o.status), robotId: null, itemsText: itemsText(s, o.items, "qty"), holdText: null, holdReason: null, placed: 0,
-        headText: adminStatusText(o.status), sideText: null, pauseReason: null, placedText: null, label: "" },
+        headText: adminStatusText(o.status), sideText: null, pauseReason: null, placedText: null, label: "", rl: false },
     });
   }
   rows.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
@@ -956,11 +1039,26 @@ export function columns(s) {
   return out;
 }
 
-// ---- 로봇 카드: 받은 로봇을 모두 그림. 보조 줄은 운반 건 번호, 없으면 배터리 ----
+// 로봇이 맡은 열린 운반 건. 여럿이면 주문 시각이 가장 늦은 것, 같거나 한쪽이라도 없으면 번호가 큰 것. 없으면 null
+function openTripOf(s, robotId) {
+  const orderedAt = (t) => (s.orders[t.order_id] || {}).created_at;
+  const later = (a, b) => {
+    const at = orderedAt(a), bt = orderedAt(b);
+    return at && bt && at !== bt ? at > bt : a.trip_id > b.trip_id;
+  };
+  return Object.values(s.trips)
+    .filter(t => t.robot_id === robotId && !TERMINAL_TRIP.includes(t.status))
+    .reduce((best, t) => (!best || later(t, best) ? t : best), null);
+}
+
+// ---- 로봇 카드: 받은 로봇을 모두 그림. 보조 줄은 열린 운반 건(상태 · 번호), 없으면 보고한 번호, 그다음 배터리 ----
 export function robotCards(s) {
   return s.robots.map(r => {
     const w = robotWord(r);
-    const card = { robotId: r.robot_id, kind: r.kind, text: w.text, tone: w.tone, sub: r.trip_id ? r.trip_id : r.kind === "ARM" ? "" : `배터리 ${Number.isFinite(r.battery) ? Math.round(r.battery) + "%" : "—"}` };
+    const open = openTripOf(s, r.robot_id);
+    const idle = r.kind === "ARM" ? "" : `배터리 ${Number.isFinite(r.battery) ? Math.round(r.battery) + "%" : "—"}`;
+    const sub = open ? `${adminStatusText(open.status)} · ${open.trip_id}` : r.trip_id || idle;
+    const card = { robotId: r.robot_id, kind: r.kind, text: w.text, tone: w.tone, sub, openTripId: open ? open.trip_id : null };
     // 출고 팔 고장은 평소에도 같은 글(설계 6장)
     const broken = r.fsm_state === "ERROR" || (!!r.fault && r.fault !== "NONE");
     return r.robot_id === MANUAL_SHIP_ARM && broken ? { ...card, note: ESTOP_TEXT.armShipError } : card;

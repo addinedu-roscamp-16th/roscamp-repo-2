@@ -28,6 +28,7 @@ REJECT_LOCK_RELEASED = "LOCK_RELEASED"
 # 로봇이 RobotState.detail로 알리는 시작 자리 확인(G11) 결과. pode_fsm loc_trust.py와 같은 글
 START_POSE_SUSPECT = "START_POSE_SUSPECT"
 START_POSE_RECOVERED = "START_POSE_RECOVERED"
+FSM_RESTARTED = "FSM_RESTARTED"  # pode_fsm이 교착으로 멈춰 로봇이 스스로 다시 띄웠다
 
 
 @dataclass(frozen=True)
@@ -69,6 +70,15 @@ class CheckClearCmd:
     x: float
     y: float
     radius_m: float
+
+
+# ---- 합류 감속: 지금 이동 주문의 속도 상한. 0이면 푼다. 주문이 끝나면 저절로 풀린다 ----
+# 로봇 인터페이스에는 아직 없다. 머리 없는 세계만 따른다
+@dataclass(frozen=True)
+class PaceCmd:
+    robot: str
+    goal_id: int
+    speed_mps: float
 
 
 # ---- 막힘 지점 확인 답, 장애물 종류, 로봇단 교착 처리 단계 상수 ----
@@ -370,6 +380,23 @@ class ArmResetCmd:
 
 
 ARM_COMMANDS = (ArmFillCmd, ArmSwapCmd, ArmStopCmd, ArmDropCmd, ArmFailedCmd, ArmResetCmd)
+
+
+# ---- RL 세우기 명령: 노드가 출고 팔의 StandBox를 보내고 취소한다(RL 계획 2, 팔 관제를 거치지 않음) ----
+@dataclass(frozen=True)
+class StandCmd:
+    trip_id: str
+    attempt: int  # 주문 코어 안에서 늘기만 하는 시도 번호. 노드가 request_id에 넣는다
+    kind: str  # 상품 종류
+
+
+@dataclass(frozen=True)
+class StandCancelCmd:
+    trip_id: str
+    attempt: int  # 취소할 goal의 시도 번호
+
+
+STAND_COMMANDS = (StandCmd, StandCancelCmd)
 
 
 # ---- 팔 보고 ----

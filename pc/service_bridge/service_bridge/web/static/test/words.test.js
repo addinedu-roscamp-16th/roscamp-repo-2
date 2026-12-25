@@ -318,7 +318,7 @@ test("words: 알림 본문 - 늦은 명령 결과 · 모르는 코드", () => {
 });
 test("words: 알림 본문 - 나머지 코드는 화면 말", () => {
   const codes = Object.keys(words.ALERT_CODE_TEXT).filter(c => c !== "ROBOT_ISOLATED" && c !== "LATE_COMMAND_RESULT");
-  eq(codes.length, 16);
+  eq(codes.length, 17);
   for (const code of codes) for (const robot_id of ["pode1", null]) {
     const t = alertBodyText({ code, robot_id, message: "RAW_MESSAGE_X", product_id: 3, order_id: "O-1" }, [{ product_id: 3, name: "사과" }]);
     ok(t.length > 0, code);
@@ -378,6 +378,20 @@ test("words: 재고 이력 글에 DB · central 없음", () => {
   ok(strs.length > 20);
   for (const t of strs) ok(!/DB|central/.test(t), t);
 });
+
+test("words: [RL 바구니 준비] · RL 확인 창 글에 내부 이름 없음", () => {
+  eq(COMMAND_LABEL.rl_basket_ready, "RL 바구니 준비");
+  eq(words.PAUSE_HEAD_TEXT.rl, "담기 일시 중지 · RL 적재대");
+  eq(words.RL_RECOVER_LINE, "팔이 HOME 밖에 있으면 먼저 팔이 멈췄는지와 주변을 확인하고, 팔을 HOME으로 옮겨 확인합니다.");
+  for (const k of ["rl_basket_ready", "rl_requeue_trip", "rl_resume_fill", "rl_mark_missing"]) {
+    const c = CONFIRM_TEXT[k];
+    ok(c && c.lines.length === 3 && c.check, k);
+    const all = [...c.lines, c.check, COMMAND_LABEL.rl_basket_ready, words.PAUSE_HEAD_TEXT.rl].join(" ");
+    for (const bad of ["fleet", "arm_ship", "box_blue", "HOME_PENDING", "arm_home"]) ok(!all.includes(bad), `${k}: ${bad}`);
+  }
+  for (const k of ["rl_requeue_trip", "rl_resume_fill", "rl_mark_missing"]) eq(CONFIRM_TEXT[k].lines[1], words.RL_RECOVER_LINE);
+});
+
 test("words: 지도 글", () => {
   eq(MAP_TEXT.missing(["pode1", "pode3"]), "지도에 없는 Pode: pode1, pode3 (위치 모름)");
 });
@@ -396,4 +410,12 @@ test("words: 팔 상태(ArmState)는 모두 화면 말, 영문 코드가 그대�
     ok(w.text !== st && !/[A-Z_]{3,}/.test(w.text), `${st} → ${w.text}`);
   }
   eq(robotWord({ fsm_state: "TAKING_FULL", fault: "NONE" }).text, "찬 바구니 꺼내는 중");
+});
+
+test("words: [복구] 기다림 알림 글 · 버튼 이름 (TT-124 설계 5-6 K-1)", () => {
+  const t = alertBodyText({ code: "ARM_RESTARTED", robot_id: "arm_left", message: "x" });
+  ok(t.startsWith("arm_left · 팔 앱이 담는 도중 다시 켜져"), t);
+  ok(t.includes("[복구]") && t.includes("팔 앱 로그"), t);
+  eq(words.COMMAND_LABEL.resume_arm, "복구");
+  eq(alertCodeText("ARM_RESTARTED"), "팔 다시 켜짐 · 복구 기다림");
 });

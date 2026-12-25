@@ -113,7 +113,9 @@ def test_empty_detail_uses_the_code_as_message(pool, conn, seeded):
 
 @pytest.mark.parametrize("code", sorted(ALERT_CODES))
 def test_every_alert_code_is_raised(pool, conn, seeded, code):
-    assert apply_event(pool, ev(code, level="WARN"), D()).result == "APPLIED"
+    # ARM_RESTARTED는 작업대 팔만 알림(core/resume_arm.py)
+    robot = "arm_left" if code == "ARM_RESTARTED" else "pode1"
+    assert apply_event(pool, ev(code, level="WARN", robot_id=robot), D()).result == "APPLIED"
 
 
 def test_db_error_is_not_accepted():
