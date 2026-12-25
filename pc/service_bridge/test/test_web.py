@@ -1240,6 +1240,157 @@ def test_get_available(client, seeded):
     assert (r.status_code, r.json()["code"]) == (400, "BAD_REQUEST")
 
 
+# ---- POST /api/admin/stock/inbound · GET .../inbound/correctable (TT-126, 명세 3.1) ----
+def _in_body(seeded, kind="mentos", qty=5, reason="REGULAR", account="admin", **extra):
+    return {"account_id": seeded["accounts"][account], "product_id": seeded["products"][kind],
+            "qty": qty, "reason": reason, "note": None, **extra}
+
+
+def _inbound(client, body, key=None, headers=None):
+    return client.post("/api/admin/stock/inbound", json=body,
+                       headers={"Idempotency-Key": key or str(uuid.uuid4())}
+                       if headers is None else headers)
+
+
+def _correctable(client, seeded, kind="mentos", account="admin", **params):
+    q = {"account_id": seeded["accounts"][account], "product_id": seeded["products"][kind]}
+    q.update(params)
+    return client.get("/api/admin/stock/inbound/correctable", params=q)
+
+
+def test_inbound_200_and_stock_sent(client, conn, seeded):
+    pid = seeded["products"]["mentos"]
+    acc = seeded["accounts"]["tester2"]
+    with client.websocket_connect("/ws/admin") as wa, \
+            client.websocket_connect(f"/ws/customer?account_id={acc}") as wc:
+        recv(wa), recv(wc)
+        r = _inbound(client, _in_body(seeded))
+        assert r.status_code == 200
+        body = r.json()
+        assert set(body) == {"ledger_id", "stock_qty", "available_qty"}
+        assert (body["stock_qty"], body["available_qty"]) == (25, 25)
+        for ws in (wa, wc):
+            m = recv_until(ws, "stock")
+            a = [i for i in m["data"]["items"] if i["product_id"] == pid]
+            assert [(i["stock_qty"], i["available_qty"]) for i in a] == [(25, 25)]
+    assert _out_rows(conn) == [(pid, 5, "REGULAR", seeded["accounts"]["admin"], None)]
+
+
+def test_inbound_replay_sends_no_stock(client, conn, seeded):
+    key = str(uuid.uuid4())
+    body = _in_body(seeded)
+    with client.websocket_connect("/ws/admin") as wa:
+        recv(wa)
+        r1 = _inbound(client, body, key)
+        recv_until(wa, "stock")
+        drain(wa, 0.3)
+        r2 = _inbound(client, body, key)
+        assert not [m for m in drain(wa, 0.5) if m["type"] == "stock"]
+    assert (r1.status_code, r2.status_code) == (200, 200)
+    assert r1.json()["ledger_id"] == r2.json()["ledger_id"]
+    r3 = _inbound(client, {**body, "qty": 1}, key)
+    assert (r3.status_code, r3.json()["code"]) == (409, "IDEMPOTENCY_CONFLICT")
+    assert len(_out_rows(conn)) == 1
+
+
+@pytest.mark.parametrize("headers", [{}, {"Idempotency-Key": "abc"}])
+def test_inbound_bad_key_400(client, conn, seeded, headers):
+    r = _inbound(client, _in_body(seeded), headers=headers)
+    assert (r.status_code, r.json()["code"]) == (400, "BAD_REQUEST")
+    assert _out_rows(conn) == []
+
+
+@pytest.mark.parametrize("extra", [{"bogus": 1}, {"trip_id": "T-1027-1"}, {"qty": "5"},
+                                   {"qty": 0}, {"reason": "INPUT_ERROR"}])
+def test_inbound_extra_field_400(client, conn, seeded, extra):
+    r = _inbound(client, {**_in_body(seeded), **extra})
+    assert (r.status_code, r.json()["code"]) == (400, "BAD_REQUEST")
+    assert _out_rows(conn) == []
+
+
+@pytest.mark.parametrize("account, status, code", [
+    ("tester", 403, "NOT_ADMIN"), (None, 404, "UNKNOWN_ACCOUNT")])
+def test_inbound_wrong_role_rejected(client, conn, seeded, account, status, code):
+    body = _in_body(seeded)
+    body["account_id"] = seeded["accounts"][account] if account else 999999
+    r = _inbound(client, body)
+    assert (r.status_code, r.json()["code"]) == (status, code)
+    assert _out_rows(conn) == []
+
+
+def test_inbound_closing_409(client, conn, seeded):
+    with conn.transaction():
+        conn.execute("select pg_advisory_xact_lock(7001)")
+        conn.execute("INSERT INTO stock_close (started_by, close_kind) VALUES (%s, 'MANUAL')",
+                     (seeded["accounts"]["admin"],))
+    r = _inbound(client, _in_body(seeded))
+    assert (r.status_code, r.json()["code"]) == (409, "CLOSING")
+    assert _out_rows(conn) == []
+
+
+def test_inbound_busy_503(client, seeded, monkeypatch):
+    from service_bridge.web import app as app_mod
+
+    def busy(*_a, **_k):
+        raise psycopg.errors.LockNotAvailable("lock")
+    monkeypatch.setattr(app_mod, "inbound", busy)
+    r = _inbound(client, _in_body(seeded))
+    assert (r.status_code, r.json()["code"]) == (503, "BUSY")
+    assert r.headers["Retry-After"] == "1"
+
+
+def test_correctable_lists_items(client, seeded):
+    pid = seeded["products"]["mentos"]
+    lid = _inbound(client, _in_body(seeded, note=" 1차 ")).json()["ledger_id"]
+    r = _correctable(client, seeded)
+    assert r.status_code == 200
+    body = r.json()
+    assert set(body) == {"product_id", "items"} and body["product_id"] == pid
+    first = body["items"][0]
+    assert set(first) == {"ledger_id", "created_at", "change_qty", "reason", "note"}
+    assert (first["ledger_id"], first["change_qty"], first["reason"], first["note"]) == (
+        lid, 5, "REGULAR", "1차")
+    assert isinstance(first["created_at"], str)
+
+
+def test_correctable_unknown_product_404(client, seeded):
+    r = _correctable(client, seeded, product_id=99999)
+    assert (r.status_code, r.json()["code"]) == (404, "UNKNOWN_PRODUCT")
+
+
+def test_correctable_errors(client, seeded):
+    r = _correctable(client, seeded, account="tester")
+    assert (r.status_code, r.json()["code"]) == (403, "NOT_ADMIN")
+    r = _correctable(client, seeded, account_id=999999)
+    assert (r.status_code, r.json()["code"]) == (404, "UNKNOWN_ACCOUNT")
+    r = client.get("/api/admin/stock/inbound/correctable",
+                   params={"product_id": seeded["products"]["mentos"]})
+    assert (r.status_code, r.json()["code"]) == (400, "BAD_REQUEST")
+
+
+def test_correctable_busy_503(client, seeded, monkeypatch):
+    from service_bridge.web import app as app_mod
+
+    def busy(*_a, **_k):
+        raise psycopg.errors.LockNotAvailable("lock")
+    monkeypatch.setattr(app_mod, "correctable_inbound", busy)
+    r = _correctable(client, seeded)
+    assert (r.status_code, r.json()["code"]) == (503, "BUSY")
+    assert r.headers["Retry-After"] == "1"
+
+
+def test_outbound_input_error_via_web(client, seeded):
+    assert _inbound(client, _in_body(seeded)).status_code == 200
+    lid = _correctable(client, seeded).json()["items"][0]["ledger_id"]
+    body = _out_body(seeded, qty=5, reason="INPUT_ERROR", corrects_ledger_id=lid)
+    r = _outbound(client, body)
+    assert r.status_code == 200
+    assert (r.json()["stock_qty"], r.json()["available_qty"]) == (20, 20)
+    assert lid not in [i["ledger_id"] for i in _correctable(client, seeded).json()["items"]]
+    r = _outbound(client, body)
+    assert (r.status_code, r.json()["code"]) == (409, "NOT_CORRECTABLE")
+
+
 # ---- GET /api/admin/stock/ledger (재고 이력, AW-07 5-1, 명세 3.1) ----
 def _ledger(client, seeded, kind="mentos", account="admin", **params):
     q = {"account_id": seeded["accounts"][account], "product_id": seeded["products"][kind]}

@@ -1,13 +1,13 @@
 # ---- 출고 · 일부 출고 때 재고 빼기 (로드맵 #6, OMS-06 · E9 · E10, ROS 의존 없음) ----
 import logging
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 import psycopg
 from psycopg import errors
 from psycopg.types.json import Jsonb
 
 from service_bridge.core.transitions import TERMINAL
-from service_bridge.core.types import OutboundOk, OutboundRequest, PlaceError
+from service_bridge.core.types import InboundRequest, OutboundOk, OutboundRequest, PlaceError
 
 log = logging.getLogger(__name__)
 
@@ -88,28 +88,33 @@ def read_available(conn: psycopg.Connection, product_id: int) -> dict | None:
 
 
 # ---- 재고 반출 (C-03 설계 4-3, PR ②) ----
-# API가 받는 반출 사유. 원장 CHECK(ck_stock_ledger_outbound)는 INPUT_ERROR도 받지만 그것은 원래 기록을
-# 가리켜야 하는 바로잡기라(corrects_ledger_id) 이 API로는 받지 않는다
-OUTBOUND_REASONS = ("LOST", "DAMAGED", "EXPIRED", "OTHER")
+# API가 받는 반출 사유. INPUT_ERROR는 입고 기록 정정만: 원래 기록(corrects_ledger_id)을 가리켜야 함
+OUTBOUND_REASONS = ("LOST", "DAMAGED", "EXPIRED", "INPUT_ERROR", "OTHER")
 # 원장 트리거의 마감 중 막기(RAISE ... check_violation, 제약 이름 없음)를 가리는 문구
 _CLOSING_TEXT = "마감 중"
-# stock_ledger.request_id UNIQUE의 제약 이름(PostgreSQL 기본 이름)
+# stock_ledger.request_id · corrects_ledger_id UNIQUE의 제약 이름(PostgreSQL 기본 이름)
 _REQUEST_ID_KEY = "stock_ledger_request_id_key"
+_CORRECTS_KEY = "stock_ledger_corrects_ledger_id_key"
+# integer 칸(change_qty · stock_qty)의 위 끝
+_INT_MAX = 2147483647
 
 
 class _Refuse(Exception):
-    """반출 트랜잭션을 되돌리고 거절 답을 돌려주기 위한 내부 신호."""
+    """반출 · 입고 트랜잭션을 되돌리고 거절 답을 돌려주기 위한 내부 신호."""
 
     def __init__(self, error: PlaceError):
         self.error = error
 
 
 class _KeyRace(Exception):
-    """다른 반출이 같은 키를 먼저 커밋했다 (request_id UNIQUE 충돌)."""
+    """다른 반출 · 입고가 같은 키를 먼저 커밋했다 (request_id UNIQUE 충돌)."""
 
 
 def check_outbound(req: OutboundRequest) -> PlaceError | None:
-    """본문 모양 검사(DB 없이). 사유가 목록 밖이거나 수가 1보다 작거나 OTHER에 메모가 없으면 400."""
+    """본문 모양 검사(DB 없이). 사유가 목록 밖이거나 수가 1보다 작거나 OTHER에 메모가 없으면 400.
+
+    INPUT_ERROR는 corrects_ledger_id가 있어야 하고 trip_id가 없어야 한다. 그 밖의 사유는 기록 번호가 없어야 한다.
+    """
     if req.qty < 1:
         return PlaceError(400, "BAD_REQUEST", "수량은 1 이상이어야 함", {"qty": req.qty})
     if req.reason not in OUTBOUND_REASONS:
@@ -117,6 +122,10 @@ def check_outbound(req: OutboundRequest) -> PlaceError | None:
                           {"reason": req.reason, "allowed": list(OUTBOUND_REASONS)})
     if req.reason == "OTHER" and not (req.note or "").strip():
         return PlaceError(400, "BAD_REQUEST", "사유가 OTHER면 메모가 있어야 함")
+    if (req.reason == "INPUT_ERROR") != (req.corrects_ledger_id is not None):
+        return PlaceError(400, "BAD_REQUEST", "바로잡을 기록 번호는 사유가 INPUT_ERROR일 때만, 반드시")
+    if req.reason == "INPUT_ERROR" and req.trip_id is not None:
+        return PlaceError(400, "BAD_REQUEST", "INPUT_ERROR에는 운반 건 번호가 올 수 없음")
     return None
 
 
@@ -156,91 +165,256 @@ def outbound(conn: psycopg.Connection, req: OutboundRequest,
     error = check_outbound(req)
     if error:
         return error
-    try:
-        try:
-            with conn.transaction():
-                return _outbound(conn, req, idem_key)
-        except _KeyRace:
-            # 같은 키가 동시에 들어옴: 먼저 커밋된 쪽을 새 트랜잭션에서 읽어 답한다
-            with conn.transaction():
-                found = _outbound_replay(conn, req, idem_key)
-            if found is None:  # 충돌했는데 줄이 없음: 그 사이 지워질 수 없으니(원장은 INSERT만) 버그
-                raise RuntimeError(f"반출 키 {idem_key} 충돌 뒤 줄이 없음")
-            return found
-    except _Refuse as rf:
-        return rf.error
+    return _run_keyed(conn, req, idem_key, _outbound, _outbound_replay)
 
 
 def _outbound(conn: psycopg.Connection, req: OutboundRequest, idem_key: str) -> OutboundOk:
     # 1. 마감 시작 · 확정(배타 잠금)과 겹치지 않게 공유 잠금 (잠금 순서 SB-05의 첫 단계)
     conn.execute("SELECT pg_advisory_xact_lock_shared(7001)")
     # 2. 같은 키가 이미 있으면 처음 결과 또는 409
-    found = _outbound_replay(conn, req, idem_key)
+    found = _replayed(_outbound_replay(conn, req, idem_key))
     if found is not None:
-        if isinstance(found, PlaceError):
-            raise _Refuse(found)
         return found
-    if conn.execute("SELECT 1 FROM product WHERE product_id = %s",
-                    (req.product_id,)).fetchone() is None:
-        raise _Refuse(PlaceError(422, "UNKNOWN_PRODUCT", "모르는 상품",
-                                 {"product_ids": [req.product_id]}))
+    if req.reason == "INPUT_ERROR":
+        # 다른 검사보다 먼저: 트리거에만 맡기면 가용 · 대상 검사에 먼저 걸려 다른 거절이 나간다
+        _refuse_if_closing(conn)
+    _require_product(conn, req.product_id)
     # 3. 상품 잠금(7003, product_id) 뒤 가용: 같은 상품의 접수와 한 줄로 서서, 이 판단과 원장 기록 사이에
     # 다른 접수가 가용을 잡아 가지 못한다(R2). 상품 줄 FOR UPDATE를 쓰지 않는 까닭은 lock_products 설명
     lock_products(conn, [req.product_id])
     # 잠금을 기다리는 사이 같은 키 · 같은 상품 반출이 커밋됐을 수 있다(그 줄은 7003을 쥔 쪽만 씀). 가용은
     # 그만큼 줄어 있어 여기서 다시 보지 않으면 이미 된 반출에 OVER_AVAILABLE이 나가고, 새 키로 다시 넣으면
     # 두 번 빠진다. 잠금을 얻은 뒤에는 보이므로 한 번 더 확인한다(다른 상품의 같은 키는 INSERT 충돌로 409)
-    found = _outbound_replay(conn, req, idem_key)
+    found = _replayed(_outbound_replay(conn, req, idem_key))
     if found is not None:
-        if isinstance(found, PlaceError):
-            raise _Refuse(found)
         return found
+    if req.reason == "INPUT_ERROR":
+        _check_correctable(conn, req)
     avail = available(conn, [req.product_id])[req.product_id]
     # 4. 뺄 수 상한 = 가용. 재고는 출고 때만 빠지므로 진행 중인 건이 잡은 수는 남겨 둔다
     if req.qty > avail:
         raise _Refuse(PlaceError(422, "OVER_AVAILABLE", "가용 재고보다 많이 뺄 수 없음",
                                  {"product_id": req.product_id, "qty": req.qty,
                                   "available_qty": avail}))
-    # 5. 원장 한 줄. stock_qty는 BEFORE 트리거가 고친다. ON CONFLICT는 쓰지 않는다(트리거가 충돌 판정보다
-    # 먼저 재고를 바꿈): 같은 키 충돌은 UniqueViolation으로 받아 바깥에서 다시 읽는다
-    try:
-        ledger_id, stock_qty = conn.execute(
-            "INSERT INTO stock_ledger (product_id, entry_type, change_qty, reason, account_id, "
-            "note, request_id) VALUES (%s, 'OUTBOUND', %s, %s, %s, %s, %s) "
-            "RETURNING ledger_id, qty_after",
-            (req.product_id, -req.qty, req.reason, req.account_id, ledger_note(req),
-             idem_key)).fetchone()
-    except errors.UniqueViolation as e:
-        if e.diag.constraint_name == _REQUEST_ID_KEY:
-            raise _KeyRace() from e
-        raise
-    except errors.CheckViolation as e:
-        refused = outbound_error(e, req.product_id, req.qty)
-        if refused is None:
-            raise
-        raise _Refuse(refused) from e
+    # 5. 원장 한 줄
+    ledger_id, stock_qty = _insert_keyed(
+        conn, req, "OUTBOUND", -req.qty, ledger_note(req), idem_key, req.corrects_ledger_id)
     # 상품 잠금을 쥔 채라 잡아 둔 수는 그대로: 가용은 뺀 만큼 준다
     return OutboundOk(ledger_id, stock_qty, avail - req.qty)
 
 
 def _outbound_replay(conn: psycopg.Connection, req: OutboundRequest,
                      idem_key: str) -> OutboundOk | PlaceError | None:
-    """같은 키로 이미 넣은 반출이 있으면 처음 결과(OutboundOk replayed) 또는 409, 없으면 None.
+    return _replay(conn, idem_key, req.product_id,
+                   ["OUTBOUND", req.account_id, req.product_id, -req.qty, req.reason,
+                    ledger_note(req), req.corrects_ledger_id])
 
+
+# ---- 입력 오류: 잘못 넣은 입고 되돌리기 (TT-126) ----
+# 정정할 수 있는 입고의 기준(원장 트리거와 같음): 마지막 확정 마감의 finished_at 이후, 확정 마감이 없으면 모두
+_AFTER_CLOSE_SQL = """COALESCE(l.created_at >= (
+    SELECT max(finished_at) FROM stock_close WHERE status = 'CONFIRMED'), true)"""
+
+
+def correctable_inbound(conn: psycopg.Connection, product_id: int,
+                        limit: int = 20) -> list[dict]:
+    """그 상품에서 아직 정정할 수 있는 입고 기록, 최근 순. 화면 표시용이라 잠그지 않는다.
+
+    장부 수(qty_after)는 담지 않는다(실사 중 수 가림).
+    """
+    rows = conn.execute(
+        "SELECT l.ledger_id, l.created_at, l.change_qty, l.reason, l.note FROM stock_ledger l "
+        "WHERE l.product_id = %s AND l.entry_type = 'INBOUND' "
+        f"AND {_AFTER_CLOSE_SQL} "
+        "AND NOT EXISTS (SELECT 1 FROM stock_ledger c WHERE c.corrects_ledger_id = l.ledger_id) "
+        "ORDER BY l.ledger_id DESC LIMIT %s", (product_id, limit)).fetchall()
+    return [{"ledger_id": lid, "created_at": at.isoformat(), "change_qty": qty,
+             "reason": reason, "note": note} for lid, at, qty, reason, note in rows]
+
+
+def _check_correctable(conn: psycopg.Connection, req: OutboundRequest) -> None:
+    """가리킨 기록을 정정할 수 없으면 409 NOT_CORRECTABLE (detail.why).
+
+    원래 기록은 잠그지 않고 읽는다(원장은 추가만). 동시에 들어온 두 정정은 INSERT의 UNIQUE가 막는다.
+    """
+    row = conn.execute(
+        "SELECT l.entry_type, l.product_id, l.change_qty, "
+        f"{_AFTER_CLOSE_SQL} FROM stock_ledger l WHERE l.ledger_id = %s",
+        (req.corrects_ledger_id,)).fetchone()
+    if row is None:
+        raise _not_correctable("MISSING")
+    entry_type, product_id, change_qty, after_close = row
+    if entry_type != "INBOUND":
+        raise _not_correctable("NOT_INBOUND")
+    if product_id != req.product_id:
+        raise _not_correctable("OTHER_PRODUCT")
+    if change_qty != req.qty:
+        raise _not_correctable("QTY_MISMATCH")
+    if not after_close:
+        raise _not_correctable("BEFORE_CLOSE")
+    if _already_corrected(conn, req.corrects_ledger_id):
+        raise _not_correctable("ALREADY_CORRECTED")
+
+
+def _already_corrected(conn: psycopg.Connection, ledger_id: int) -> bool:
+    return conn.execute("SELECT 1 FROM stock_ledger WHERE corrects_ledger_id = %s",
+                        (ledger_id,)).fetchone() is not None
+
+
+def _not_correctable(why: str) -> _Refuse:
+    return _Refuse(PlaceError(409, "NOT_CORRECTABLE", "바로잡을 수 없는 기록", {"why": why}))
+
+
+# ---- 재고 입고 (TT-126) ----
+# API가 받는 입고 사유. 원장 CHECK(ck_stock_ledger_inbound)는 INPUT_ERROR도 받지만 그것은 반출을 바로잡는
+# 것이라 이 API로는 받지 않는다
+INBOUND_REASONS = ("REGULAR", "ADDITIONAL", "OTHER")
+
+
+def check_inbound(req: InboundRequest) -> PlaceError | None:
+    """본문 모양 검사(DB 없이). 사유가 목록 밖이거나 수가 1보다 작거나 OTHER에 메모가 없으면 400."""
+    if req.qty < 1:
+        return PlaceError(400, "BAD_REQUEST", "수량은 1 이상이어야 함", {"qty": req.qty})
+    if req.qty > _INT_MAX:
+        return PlaceError(400, "BAD_REQUEST", "수량이 너무 큼", {"qty": req.qty})
+    if req.reason not in INBOUND_REASONS:
+        return PlaceError(400, "BAD_REQUEST", "입고 사유가 목록 밖",
+                          {"reason": req.reason, "allowed": list(INBOUND_REASONS)})
+    if req.reason == "OTHER" and _inbound_note(req) is None:
+        return PlaceError(400, "BAD_REQUEST", "사유가 OTHER면 메모가 있어야 함")
+    return None
+
+
+def inbound(conn: psycopg.Connection, req: InboundRequest,
+            idem_key: str) -> OutboundOk | PlaceError:
+    """재고 입고 하나(한 요청 = 한 상품). 트랜잭션은 여기서 연다. 답 꼴은 반출과 같다.
+
+    마감이 열려 있으면(IN_PROGRESS) 실사를 열기 전이라도 409 CLOSING(원장 트리거보다 엄함).
+    일시적 오류는 반출처럼 그대로 올린다.
+    """
+    error = check_inbound(req)
+    if error:
+        return error
+    return _run_keyed(conn, req, idem_key, _inbound, _inbound_replay)
+
+
+def _inbound(conn: psycopg.Connection, req: InboundRequest, idem_key: str) -> OutboundOk:
+    # 순서와 까닭은 _outbound와 같다
+    conn.execute("SELECT pg_advisory_xact_lock_shared(7001)")
+    found = _replayed(_inbound_replay(conn, req, idem_key))
+    if found is not None:
+        return found
+    _require_product(conn, req.product_id)
+    _refuse_if_closing(conn)  # 7001 공유를 쥔 뒤라 커밋까지 마감이 새로 열리지 않음
+    lock_products(conn, [req.product_id])
+    found = _replayed(_inbound_replay(conn, req, idem_key))
+    if found is not None:
+        return found
+    avail = available(conn, [req.product_id])[req.product_id]
+    ledger_id, stock_qty = _insert_keyed(
+        conn, req, "INBOUND", req.qty, _inbound_note(req), idem_key)
+    return OutboundOk(ledger_id, stock_qty, avail + req.qty)
+
+
+def _inbound_replay(conn: psycopg.Connection, req: InboundRequest,
+                    idem_key: str) -> OutboundOk | PlaceError | None:
+    return _replay(conn, idem_key, req.product_id,
+                   ["INBOUND", req.account_id, req.product_id, req.qty, req.reason,
+                    _inbound_note(req), None])
+
+
+def _inbound_note(req: InboundRequest) -> str | None:
+    return (req.note or "").strip() or None
+
+
+# ---- 반출 · 입고 공통 ----
+def _run_keyed(conn: psycopg.Connection, req, idem_key: str, body: Callable,
+               replay: Callable) -> OutboundOk | PlaceError:
+    """body(conn, req, idem_key)를 한 트랜잭션으로. 거절은 되돌리고 답, 키 경쟁은 다시 읽음."""
+    try:
+        try:
+            with conn.transaction():
+                return body(conn, req, idem_key)
+        except _KeyRace:
+            # 같은 키가 동시에 들어옴: 먼저 커밋된 쪽을 새 트랜잭션에서 읽어 답한다
+            with conn.transaction():
+                found = replay(conn, req, idem_key)
+            if found is None:  # 충돌했는데 줄이 없음: 그 사이 지워질 수 없으니(원장은 INSERT만) 버그
+                raise RuntimeError(f"원장 키 {idem_key} 충돌 뒤 줄이 없음") from None
+            return found
+    except _Refuse as rf:
+        return rf.error
+
+
+def _replay(conn: psycopg.Connection, idem_key: str, product_id: int,
+            expected: list) -> OutboundOk | PlaceError | None:
+    """같은 키로 이미 넣은 줄이 있으면 처음 결과(OutboundOk replayed) 또는 409, 없으면 None.
+
+    expected는 [entry_type, account_id, product_id, change_qty, reason, note, corrects_ledger_id].
     처음 결과 가운데 ledger_id는 그대로, stock_qty · available_qty는 지금 값이다(창이 다시 보낸 까닭은
     답을 못 받은 것이라 지금 값을 보여 주는 편이 맞다. 그 사이 바뀐 것이 없으면 처음 답과 같다).
     """
     row = conn.execute(
-        "SELECT ledger_id, entry_type, account_id, product_id, change_qty, reason, note "
-        "FROM stock_ledger WHERE request_id = %s", (idem_key,)).fetchone()
+        "SELECT ledger_id, entry_type, account_id, product_id, change_qty, reason, note, "
+        "corrects_ledger_id FROM stock_ledger WHERE request_id = %s", (idem_key,)).fetchone()
     if row is None:
         return None
     ledger_id, *stored = row
-    if stored != ["OUTBOUND", req.account_id, req.product_id, -req.qty, req.reason,
-                  ledger_note(req)]:
+    if stored != expected:
         return PlaceError(409, "IDEMPOTENCY_CONFLICT", "같은 키로 다른 본문이 왔음")
-    now = read_available(conn, req.product_id)
+    now = read_available(conn, product_id)
     return OutboundOk(ledger_id, now["stock_qty"], now["available_qty"], replayed=True)
+
+
+def _replayed(found: OutboundOk | PlaceError | None) -> OutboundOk | None:
+    """트랜잭션 안에서 다시 보냄 확인 결과를 풀기: 409면 되돌리는 신호를 올린다."""
+    if isinstance(found, PlaceError):
+        raise _Refuse(found)
+    return found
+
+
+def _require_product(conn: psycopg.Connection, product_id: int) -> None:
+    if conn.execute("SELECT 1 FROM product WHERE product_id = %s",
+                    (product_id,)).fetchone() is None:
+        raise _Refuse(PlaceError(422, "UNKNOWN_PRODUCT", "모르는 상품",
+                                 {"product_ids": [product_id]}))
+
+
+def _refuse_if_closing(conn: psycopg.Connection) -> None:
+    """열린 마감이 있으면 409 CLOSING. 7001 공유를 잡은 뒤에 불러야 그 사이 마감이 시작되지 않는다."""
+    if conn.execute("SELECT 1 FROM stock_close WHERE status = 'IN_PROGRESS'").fetchone():
+        raise _Refuse(PlaceError(409, "CLOSING", "마감 중에는 재고를 고칠 수 없음"))
+
+
+def _insert_keyed(conn: psycopg.Connection, req, entry_type: str, change_qty: int,
+                  note: str | None, idem_key: str,
+                  corrects_ledger_id: int | None = None) -> tuple[int, int]:
+    """키가 있는 원장 한 줄. (ledger_id, qty_after).
+
+    stock_qty는 BEFORE 트리거가 고친다. ON CONFLICT는 쓰지 않는다(트리거가 충돌 판정보다
+    먼저 재고를 바꿈): 같은 키 충돌은 UniqueViolation으로 받아 바깥(_run_keyed)에서 다시 읽는다.
+    """
+    try:
+        return conn.execute(
+            "INSERT INTO stock_ledger (product_id, entry_type, change_qty, reason, account_id, "
+            "note, request_id, corrects_ledger_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
+            "RETURNING ledger_id, qty_after",
+            (req.product_id, entry_type, change_qty, req.reason, req.account_id, note,
+             idem_key, corrects_ledger_id)).fetchone()
+    except errors.UniqueViolation as e:
+        if e.diag.constraint_name == _REQUEST_ID_KEY:
+            raise _KeyRace() from e
+        if e.diag.constraint_name == _CORRECTS_KEY:
+            raise _not_correctable("ALREADY_CORRECTED") from e
+        raise
+    except errors.NumericValueOutOfRange as e:
+        # 재고 + 입고 수가 integer를 넘음(트리거의 product UPDATE)
+        raise _Refuse(PlaceError(400, "BAD_REQUEST", "수량이 너무 큼", {"qty": req.qty})) from e
+    except errors.CheckViolation as e:
+        refused = outbound_error(e, req.product_id, req.qty)
+        if refused is None:
+            raise
+        raise _Refuse(refused) from e
 
 
 # ---- 입구 ----

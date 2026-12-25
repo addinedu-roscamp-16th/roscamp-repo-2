@@ -17,7 +17,7 @@ const CENTRAL = {
   RUNNING: ["실행 중(RUNNING)", "on"],
   LOST: ["연결 안 됨(LOST)", "bad"],
 };
-const TARGET = { db: "주문 DB", bridge: "브리지", central: "주문 처리(central)", fleet: "주행 관제" };
+const TARGET = { db: "주문 DB", bridge: "브리지", central: "주문 처리(central)", fleet: "주행 관제", pode: "Pode" };
 const NET_NAME = { local: "개인 망", real: "실물 망" };
 const DEVICES = [
   ["pode1", "Pode1"], ["pode2", "Pode2"], ["pode3", "Pode3"],
@@ -25,9 +25,30 @@ const DEVICES = [
 ];
 const DEVICE_NAME = Object.fromEntries(DEVICES);
 const VERB = { start: "켜기", stop: "끄기" };
+const PODE_VERB = { start: "연결", check: "확인", restart: "다시 시작", stop: "정지" };
+const PODES = ["pode1", "pode2", "pode3"];
+// 시작 자리 [x, y](m). ops_core.SPOTS와 같은 값. 로봇 앞쪽은 지도 위(+y)
+const SPOTS = {
+  "P-1": [0.12, 0.10], "P-2": [0.38, 0.10], "P-3": [0.64, 0.10],
+};
+// 경기장 지도. 값과 좌표 변환은 관리자 지도(service_bridge web/static/admin/map.js)와 같음
+const MAP = { w: 228, h: 128, res: 0.01, ox: -0.15, oy: -0.15 };
+// 단계 칩(설계 5-3). pode_connect.sh의 STEP 순서
+const STEPS = [
+  ["ssh", "SSH"], ["deploy", "배포판"], ["overlap", "겹침"], ["bag", "bag"],
+  ["start", "시작"], ["ready", "READY"], ["status", "IDLE"], ["camera", "송출"],
+];
+const CHIP = { ok: "●", run: "◐", todo: "○", fail: "✕", unknown: "?", off: "–" };
+const PHASE = {
+  checking: "확인 중", connecting: "진행 중", ready: "준비됨", stopping: "정지 중",
+  stopped: "정지됨", failed: "멈춤",
+};
+const STOP_TEXT = { run: "정지 중", ok: "정지됨", fail: "정지 실패", skip: "내릴 것 없음" };
+const COUNT = ["", "한 대", "두 대", "세 대"];
 
 let busy = null;      // 서버가 알려 준 진행 중 조작
 let sending = false;  // 이 화면이 요청을 보내는 중
+let lastState = null; // 마지막으로 읽은 /api/state
 const syncKeys = {};  // 칸마다 고르기 값을 마지막으로 맞춘 때의 상태. 바뀔 때만 다시 맞춤(고르던 값을 5초마다 덮지 않음)
 
 const $ = (sel) => document.querySelector(sel);
@@ -60,10 +81,196 @@ function yesNo(v, yes, no, unknown) {
 }
 
 function actionLabel(target, verb, net) {
-  return `${TARGET[target] || target} ${VERB[verb] || verb}${net ? `(${net})` : ""}`;
+  const words = target === "pode" ? PODE_VERB : VERB;
+  return `${TARGET[target] || target} ${words[verb] || verb}${net ? `(${net})` : ""}`;
+}
+
+function podeName(k) {
+  return DEVICE_NAME[k] || k;
+}
+
+function hasSession(p) {
+  return Boolean(p.session) && p.phase !== "stopped";
+}
+
+function podeRow(k) {
+  const tr = document.querySelector(`tr[data-pode="${k}"]`);
+  const q = (cls) => tr.querySelector(`.pode-${cls}`);
+  return { use: q("use"), host: q("host"), home: q("home"), spot: q("spot"), bag: q("bag"), camera: q("camera") };
+}
+
+function svg(tag, attrs, text) {
+  const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+// 시작 자리 지도: 자리마다 화살표와 이름, 그 위에 그 자리를 고른 Pode.
+// 체크하지 않은 Pode는 흐리게 보이고 겹침을 따지지 않음(모두 안 했으면 모두 따짐). 서버의 겹침 검사와 같은 대상
+function drawSpotMap() {
+  const rows = PODES.map((k) => [k, podeRow(k)]);
+  const anyUsed = rows.some(([, row]) => row.use.checked);
+  const marks = [];
+  for (const [spot, [x, y]] of Object.entries(SPOTS)) {
+    const px = (x - MAP.ox) / MAP.res;
+    const py = MAP.h - (y - MAP.oy) / MAP.res;
+    const here = rows.filter(([, row]) => row.spot.value === spot);
+    const clash = here.filter(([, row]) => !anyUsed || row.use.checked).length > 1;
+    const g = svg("g", { class: clash ? "spot clash" : "spot" });
+    g.append(svg("path", { d: `M ${px} ${py - 6} L ${px + 5} ${py + 5} L ${px - 5} ${py + 5} Z` }));
+    // 아래는 벽이라 글은 화살표 위로 쌓음
+    let ty = py - 9;
+    for (const [k, row] of [...here].reverse()) {
+      g.append(svg("text", { x: px, y: ty, class: anyUsed && !row.use.checked ? "pode unused" : "pode" }, podeName(k)));
+      ty -= 7.5;
+    }
+    g.append(svg("text", { x: px, y: ty, class: "name" }, spot));
+    marks.push(g);
+  }
+  $("#spot-marks").replaceChildren(...marks);
+}
+
+// 입력 칸: 세션이 있으면 그 세션 값으로 잠그고, 아니면 마지막 저장 값을 처음 값으로
+function syncPodeInputs(s) {
+  const p = s.pode;
+  const locked = hasSession(p);
+  const saved = s.pode_saved;
+  const homes = Object.values(p.robots).map((d) => d.home_input);
+  const key = `${locked}|${JSON.stringify(saved)}|${Object.keys(p.robots)}|${JSON.stringify(homes)}`;
+  const changed = syncKeys.pode !== key;
+  const first = syncKeys.pode === undefined;
+  syncKeys.pode = key;
+  for (const k of PODES) {
+    const row = podeRow(k);
+    if (changed) {
+      const v = saved.podes[k];
+      row.host.value = v.host;
+      // 상태 파일의 HOME은 로봇의 $HOME이라 쓰지 않는다. 세션에 넣은 값(비면 정규판)을 보임
+      row.home.value = locked && p.robots[k] ? p.robots[k].home_input ?? v.home : v.home;
+      row.spot.value = v.spot;
+      row.bag.checked = v.bag;
+      row.camera.checked = v.camera;
+      if (locked) row.use.checked = k in p.robots;
+      else if (first) row.use.checked = Boolean(v.host);
+    }
+    for (const e of Object.values(row)) e.disabled = locked;
+    const port = s.camera_ports[k];
+    document.querySelector(`tr[data-pode="${k}"] .port`).textContent = port ? `${port}` : "";
+  }
+  const ip = $("#pode-pc-ip");
+  const memo = $("#pode-memo");
+  if (locked || !ip.dataset.touched) ip.value = saved.pc_ip || s.pc_ip_default || "";
+  // 세션 이름은 s날짜-시각_메모
+  if (locked) memo.value = p.session.includes("_") ? p.session.slice(p.session.indexOf("_") + 1) : "";
+  ip.disabled = locked;
+  memo.disabled = locked;
+  drawSpotMap();
+}
+
+function elapsed(sec) {
+  const n = Math.max(0, Math.round(sec));
+  return n < 60 ? `${n}초` : `${Math.floor(n / 60)}분 ${n % 60}초`;
+}
+
+// <podeN>.state → 단계마다 [칩 종류, 덧붙일 글]
+function chips(d, saved, now) {
+  const off = (step) => (step === "bag" && !saved.bag) || (step === "camera" && !saved.camera);
+  const at = STEPS.findIndex(([step]) => step === d.STEP);
+  return STEPS.map(([step], i) => {
+    if (d.STEP === "watch") {   // 준비된 뒤 지켜보기: 내려간 것에 표시
+      if (d.RESULT === "fail" && step === ((d.MSG || "").includes("카메라") ? "camera" : "start")) return ["fail", ""];
+      if (d.RESULT === "unknown" && step === "status") return ["unknown", ""];
+      return [off(step) ? "off" : "ok", ""];
+    }
+    if (i > at) return ["todo", ""];
+    if (i < at) return [off(step) ? "off" : "ok", ""];
+    if (d.RESULT === "run") return ["run", d.AT ? ` ${elapsed(now - Number(d.AT))}` : ""];
+    if (d.RESULT === "skip") return [off(step) ? "off" : "ok", ""];
+    return [CHIP[d.RESULT] ? d.RESULT : "unknown", ""];
+  });
+}
+
+function podeSummary(p, d) {
+  if (!d.STEP) return "아직 시작하지 않음";
+  if (d.STEP === "stop") return STOP_TEXT[d.RESULT] || "정지 결과 확인 못함";
+  if (d.ready) return `준비됨 (${d.home_input ? "시험판" : "정규판"})`;
+  if (d.RESULT === "fail") return "멈춤";
+  if (d.RESULT === "unknown") return "결과 확인 못함";
+  return p.phase === "failed" ? "멈춤" : "기다리는 중";
+}
+
+function podeLine(s, k, d) {
+  const p = s.pode;
+  const li = el("li", null, d.RESULT === "fail" ? "fail" : d.ready ? "ready" : "");
+  li.append(el("strong", podeName(k)));
+  if (d.STEP && d.STEP !== "stop") {
+    const marks = chips(d, s.pode_saved.podes[k], s.read_at);
+    STEPS.forEach(([, label], i) => {
+      const [kind, extra] = marks[i];
+      li.append(el("span", `${CHIP[kind]} ${label}${extra}`, `chip ${kind}`));
+    });
+  }
+  li.append(el("span", podeSummary(p, d), "summary"));
+  if (p.phase !== "stopping" && (d.RESULT === "fail" || d.RESULT === "unknown")) {
+    const btn = el("button", "다시 시작");
+    btn.dataset.action = "pode:restart";
+    btn.dataset.robot = k;
+    li.append(btn);
+  }
+  if (d.MSG) li.append(el("div", d.MSG, "msg"));
+  return li;
+}
+
+function renderPode(s) {
+  const p = s.pode;
+  syncPodeInputs(s);
+  const session = hasSession(p);
+  const names = Object.keys(p.robots);
+  const stale = Boolean(p.stale);   // 서버가 판단
+  const failed = session && (p.phase === "failed" || Object.values(p.robots).some((d) => d.RESULT === "fail"));
+  const ready = session && names.length && names.every((k) => p.robots[k].ready);
+  $("#card-pode").className = "card wide " + (!session ? "off" : failed || stale ? "bad" : ready ? "on" : "mid");
+  $("#pode-session").textContent = session
+    ? `세션 ${p.session} · ${p.phase ? PHASE[p.phase] || p.phase : stale ? "상태 모름" : "시작하는 중"}` : "세션 없음";
+  $("#pode-stale").hidden = !stale;
+  $("#pode-status").replaceChildren(...(session ? names.map((k) => podeLine(s, k, p.robots[k])) : []));
+  const hint = $("#pode-hint");
+  hint.textContent = `${COUNT[names.length] || ""} 준비되면 주행 관제를 켜세요`;
+  hint.hidden = !(session && names.length && p.phase !== "stopping");
+}
+
+// 주행 관제를 실물 Pode로 켠 때만 [영상 확인]을 쓸 수 있음
+function renderVideo(s) {
+  const c = s.fleet.running;
+  const real = Boolean(c) && PODES.some((k) => c[`${k}_mock`] === false);
+  $("#video-check").disabled = !real || checkingVideo;
+  if (!real) $("#video-result").textContent = "";
+}
+
+let checkingVideo = false;
+
+async function checkVideo() {
+  checkingVideo = true;
+  $("#video-check").disabled = true;
+  $("#video-result").textContent = "확인하는 중…";
+  try {
+    const r = await fetch("/api/video", { cache: "no-store" });
+    if (!r.ok) throw new Error(`응답 ${r.status}`);
+    const seen = Object.entries(await r.json());
+    $("#video-result").textContent = seen
+      .map(([k, v]) => `${podeName(k)} ${v === true ? "영상 받음" : v === false ? "안 들어옴" : "확인 못함"}`)
+      .join(" · ");
+  } catch (e) {
+    $("#video-result").textContent = `확인하지 못했습니다(${e.message})`;
+  } finally {
+    checkingVideo = false;
+    if (lastState) renderVideo(lastState);
+  }
 }
 
 function render(s) {
+  lastState = s;
   const db = setCard("card-db", s.db.health);
   setDetail(db, [
     ["응답", s.db.health === "켜짐" ? yesNo(s.db.ready, "있음", "없음", "모름") : null],
@@ -105,6 +312,9 @@ function render(s) {
   setDetail(ds, []);
   syncDs(s.ds);
   syncControls(s);
+  // 화면 파일만 새것이고 서버가 아직 옛것이면(다시 띄우기 전) Pode 칸은 건너뛰고 나머지는 그대로 보임
+  if (s.pode_saved) renderPode(s);
+  renderVideo(s);
 
   busy = s.busy;
   renderBusy();
@@ -206,10 +416,22 @@ function deviceText(devices) {
   return real.length ? `실물: ${real.join(", ")}` : "모두 목업";
 }
 
+// Pode 이력의 Pode별 한 줄(설계 5-5). 정지 줄은 bag 경로를 골라 복사할 수 있게 글로 둔다
+function podeHistoryLine(verb, k, v) {
+  const parts = verb === "stop"
+    ? [k, v.step, v.bag_path, v.bag_size]
+    : [k, v.host, v.home === "정규판" ? v.home : `HOME=${v.home}`, `bag ${v.bag ? "켬" : "끔"}`,
+      v.spot, `카메라 ${v.camera ? "켬" : "끔"}`];
+  return el("div", parts.filter(Boolean).join("  "), "sub path");
+}
+
 function historyAction(r) {
   const td = el("td", actionLabel(r.target, r.verb, r.net));
+  if (r.session) td.append(el("div", r.session, "sub"));
+  if (r.robot) td.append(el("div", podeName(r.robot), "sub"));
   if (r.server) td.append(el("div", `주소 ${r.server}`, "sub"));
   if (r.devices) td.append(el("div", deviceText(r.devices), "sub"));
+  for (const [k, v] of Object.entries(r.podes || {})) td.append(podeHistoryLine(r.verb, k, v));
   return td;
 }
 
@@ -231,7 +453,7 @@ function renderHistory(rows) {
       el("td", (r.at || "").replace("T", " ").slice(0, 19)),
       el("td", r.user),
       historyAction(r),
-      el("td", r.ok ? "성공" : "실패", r.ok ? "ok" : "fail"),
+      el("td", r.result || (r.ok ? "성공" : "실패"), r.ok ? "ok" : "fail"),
       out,
     );
     tbody.append(tr);
@@ -252,7 +474,9 @@ function showMessage(title, items, isError) {
 
 async function refresh() {
   try {
-    const r = await fetch("/api/state", { cache: "no-store" });
+    // 저장한 로봇 주소가 없을 때 서버가 영상 받을 PC 주소를 구하도록 화면의 첫 주소를 보냄
+    const host = PODES.map((k) => podeRow(k).host.value.trim()).find(Boolean);
+    const r = await fetch(host ? `/api/state?host=${encodeURIComponent(host)}` : "/api/state", { cache: "no-store" });
     if (!r.ok) throw new Error(`응답 ${r.status}`);
     render(await r.json());
   } catch (e) {
@@ -260,7 +484,31 @@ async function refresh() {
   }
 }
 
-// extra: 요청에 더 싣는 칸(net · server · devices)
+// 주행 관제 켜기의 문구 동의. 입력한 문구를 돌려주고, 취소하면 null
+function askConsent(consent) {
+  const dialog = $("#consent");
+  const input = $("#consent-input");
+  const ok = $("#consent-ok");
+  $("#consent-text").textContent = consent.text;
+  $("#consent-phrase").textContent = consent.phrase;
+  input.value = "";
+  ok.disabled = true;
+  return new Promise((resolve) => {
+    input.oninput = () => { ok.disabled = input.value !== consent.phrase; };
+    input.onkeydown = (ev) => {
+      // 한글 조합 중의 Enter는 글자 확정이라 넘김
+      if (ev.key === "Enter" && !ev.isComposing && !ok.disabled) dialog.close("ok");
+    };
+    ok.onclick = () => dialog.close("ok");
+    $("#consent-cancel").onclick = () => dialog.close("");
+    dialog.onclose = () => resolve(dialog.returnValue === "ok" ? input.value : null);
+    dialog.returnValue = "";
+    dialog.showModal();
+    input.focus();
+  });
+}
+
+// extra: 요청에 더 싣는 칸(net · server · devices, Pode 연결 칸, consent)
 async function act(target, verb, extra, confirmed) {
   sending = true;
   renderBusy();
@@ -277,6 +525,8 @@ async function act(target, verb, extra, confirmed) {
     });
     const data = await r.json().catch(() => ({}));
     const notes = data.notes || [];
+    // 단추가 Pode 카드에 있으면 결과 글이 화면 밖일 수 있음
+    if (target === "pode") requestAnimationFrame(() => $("#message").scrollIntoView({ block: "nearest" }));
     if (r.status === 202) {
       showMessage(`${label}: 시작했습니다. 결과는 아래 최근 조작에 나옵니다.`, notes);
     } else if (r.status === 200 && data.blocked) {
@@ -284,6 +534,11 @@ async function act(target, verb, extra, confirmed) {
     } else if (r.status === 200 && data.confirm) {
       sending = false;
       if (window.confirm(data.confirm)) return act(target, verb, extra, true);
+      showMessage(`${label}: 하지 않았습니다.`, notes);
+    } else if (r.status === 200 && data.consent) {
+      sending = false;
+      const typed = await askConsent(data.consent);
+      if (typed !== null) return act(target, verb, { ...extra, consent: typed }, confirmed);
       showMessage(`${label}: 하지 않았습니다.`, notes);
     } else {
       showMessage(`${label}: ${data.error || `응답 ${r.status}`}`, null, true);
@@ -294,6 +549,23 @@ async function act(target, verb, extra, confirmed) {
     sending = false;
     await refresh();
   }
+}
+
+// 연결 · 확인에 싣는 칸: 고른 Pode만. 늘 실물 망이라 공용 칸의 디스커버리 주소를 보냄
+function podeExtra() {
+  const podes = {};
+  for (const k of PODES) {
+    const row = podeRow(k);
+    if (!row.use.checked) continue;
+    podes[k] = {
+      host: row.host.value.trim(), home: row.home.value.trim(), spot: row.spot.value,
+      bag: row.bag.checked, camera: row.camera.checked,
+    };
+  }
+  return {
+    server: $("#ds-addr").value.trim(), pc_ip: $("#pode-pc-ip").value.trim(),
+    memo: $("#pode-memo").value.trim(), podes,
+  };
 }
 
 // 켜기 요청에 싣는 칸. 망이 real이면 주소 입력란 값(앞뒤 공백 뺌)을 server로 보냄
@@ -327,16 +599,31 @@ document.addEventListener("click", (ev) => {
   if (!btn) return;
   if (btn.dataset.action) {
     const [target, verb] = btn.dataset.action.split(":");
-    act(target, verb, verb === "start" ? startExtra(target) : {}, false);
+    let extra = verb === "start" ? startExtra(target) : {};
+    if (target === "pode") {
+      if (verb === "start" || verb === "check") extra = podeExtra();
+      else if (verb === "restart") extra = { robot: btn.dataset.robot };
+    }
+    act(target, verb, extra, false);
   } else if (btn.dataset.log) {
     showLogs(btn.dataset.log);
+  } else if (btn.id === "video-check") {
+    checkVideo();
   } else if (btn.id === "logs-close") {
     $("#logs").hidden = true;
   }
 });
 
 $("#ds-addr").addEventListener("input", (ev) => { ev.target.dataset.touched = "1"; });
+$("#pode-pc-ip").addEventListener("input", (ev) => { ev.target.dataset.touched = "1"; });
+// 확인 문구는 손으로 치게 함(붙여넣기 · 끌어 놓기 막음)
+for (const type of ["paste", "drop"]) $("#consent-input").addEventListener(type, (ev) => ev.preventDefault());
 
+$("#card-pode").addEventListener("change", (ev) => {
+  if (ev.target.matches(".pode-spot, .pode-use")) drawSpotMap();
+});
+
+drawSpotMap();
 refresh();
 setInterval(refresh, POLL_MS);
 setInterval(renderBusy, 1000);

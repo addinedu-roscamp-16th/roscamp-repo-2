@@ -412,6 +412,14 @@ test("words: 팔 상태(ArmState)는 모두 화면 말, 영문 코드가 그대�
   eq(robotWord({ fsm_state: "TAKING_FULL", fault: "NONE" }).text, "찬 바구니 꺼내는 중");
 });
 
+test("words: 재고 표 · 입고 · 반출 글에 내부 이름이 없음", () => {
+  const all = strings([words.STOCK_TABLE_TEXT, words.INBOUND_TEXT, words.INBOUND_REASONS.map(r => r.label),
+    words.OUTBOUND_TEXT, words.OUTBOUND_REASONS.map(r => r.label), words.INBOUND_ERROR_TEXT, words.NOT_CORRECTABLE_TEXT]);
+  all.push(words.INBOUND_TEXT.done(3), words.inboundErrorText(0, null), words.inboundErrorText(503, { code: "BUSY" }), words.inboundErrorText(500, null));
+  ok(all.length > 30);
+  for (const t of all) ok(!/fleet|central|bridge|DB|UUID|API|브리지|[A-Z]{2,}_|INBOUND|CLOSING/.test(t), t);
+});
+
 test("words: [복구] 기다림 알림 글 · 버튼 이름 (TT-124 설계 5-6 K-1)", () => {
   const t = alertBodyText({ code: "ARM_RESTARTED", robot_id: "arm_left", message: "x" });
   ok(t.startsWith("arm_left · 팔 앱이 담는 도중 다시 켜져"), t);

@@ -1,5 +1,5 @@
 // ---- 가짜 데이터 출처: Source 모양(onMessage · onState · placeOrder · postCommand · postRunMode · postEstop · getCommand ·
-//      postOutbound · getAvailable · getLedger · postSystemMode · cancelSystemMode · postTest · getSnapshot · reloadSnapshot · close) ----
+//      postOutbound · postInbound · getCorrectable · getAvailable · getLedger · postSystemMode · cancelSystemMode · postTest · getSnapshot · reloadSnapshot · close) ----
 import { SCENES } from "./demo_scenes.js";
 
 const realClock = { setTimeout: (fn, ms) => setTimeout(fn, ms), now: () => Date.now() };
@@ -76,6 +76,14 @@ export function createDemo({ view, scene }, clock = realClock) {
     async postOutbound(body, key) {
       if (!def.postOutbound) return { status: 404, body: { code: "NOT_FOUND", message: "열지 않은 기능", detail: null } };
       return def.postOutbound(ctx, body, key);
+    },
+    async postInbound(body, key) {
+      if (!def.postInbound) return { status: 404, body: { code: "NOT_FOUND", message: "열지 않은 기능", detail: null } };
+      return def.postInbound(ctx, body, key);
+    },
+    async getCorrectable(accountId, productId) {
+      if (!def.getCorrectable) return { status: 404, body: { code: "NOT_FOUND", message: "열지 않은 기능", detail: null } };
+      return def.getCorrectable(ctx, accountId, productId);
     },
     async getAvailable(productId) {
       if (!def.getAvailable) return { status: 404, body: { code: "NOT_FOUND", message: "열지 않은 기능", detail: null } };

@@ -87,7 +87,9 @@
   <section id="stock-view" hidden>
     <h2 id="stock-title" class="sec" tabindex="-1">재고</h2>
     <p id="stock-miss" class="focus-miss" role="status"></p>
-    <div class="stock-box"><div id="stock" class="stock"></div><button id="stock-out" class="stock-btn" type="button" hidden></button></div>
+    <p id="stock-done" class="stock-done" role="status"></p>
+    <table class="stock-table"><thead><tr id="stock-cols"></tr></thead><tbody id="stock"></tbody></table>
+    <p id="stock-note" class="stock-note"></p>
     <h2 class="sec">재고 마감</h2>
     <div id="close-panel" class="close-panel"></div>
     <div id="ledger-box" hidden><h2 class="sec">재고 이력</h2><div id="ledger-panel" class="close-panel"></div></div>
@@ -154,6 +156,20 @@
   <div class="dlg-btns">
     <button id="cl-alert-cancel" type="button">닫기</button>
     <button id="cl-alert-send" type="button" disabled>확정</button>
+  </div>
+</dialog>
+<!-- 재고 입고 창 (TT-126): 글은 app.js가 words.js에서 넣음 -->
+<dialog id="ib" class="dlg">
+  <h2 id="ib-title" class="dlg-title"></h2>
+  <p id="ib-head" class="dlg-head"></p>
+  <label class="ib-field"><span id="ib-qty-label"></span> <input id="ib-qty" class="dlg-num" type="number" min="1" step="1"></label>
+  <label class="ib-field"><span id="ib-reason-label"></span> <select id="ib-reason"></select></label>
+  <label class="ib-field"><span id="ib-note-label"></span> <input id="ib-note" type="text" maxlength="200"></label>
+  <p id="ib-error" class="dlg-error" hidden></p>
+  <p id="ib-status" class="dlg-preview" hidden></p>
+  <div class="dlg-btns">
+    <button id="ib-close" type="button"></button>
+    <button id="ib-send" type="button" disabled></button>
   </div>
 </dialog>
 <!-- 재고 반출 창 (C-03 PR ②): 글은 app.js가 words.js에서 넣음 -->
