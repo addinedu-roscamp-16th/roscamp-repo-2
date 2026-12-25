@@ -1,7 +1,8 @@
 #!/bin/bash
 # 주행 관제 · central 컨테이너의 시작 스크립트 (이미지 ENTRYPOINT).
 #   fleet     망 검사 → source → ros2 launch iponic_bringup estop_it.launch.py (estop · 가짜 Pode · 가짜 팔 · fleet,
-#             실물 Pode마다 PC 도킹 노드 · 영상 받기)
+#             실물 Pode마다 PC 도킹 노드 · 영상 받기). IPONIC_RL이 mock · real이면 RL 설정 파일을 만들어 넘김
+#             (운영 화면 설계 docs/superpowers/specs/2026-12-25-ops-rl-and-map-design.md 4-1)
 #   central   망 검사 → source → ros2 run central central
 #   check     망 검사 → source → 노드 목록 · 서비스 목록(운영 화면이 읽음, tools/run/fleet_launcher_sys.py Probe.network와 같은 글)
 # 검사에 걸리면 종료 코드 1, 알림은 표준 오류에 "entrypoint: " 머리를 붙인다.
@@ -15,6 +16,8 @@ EP_MODES="fleet central check"
 EP_PODES="pode1 pode2 pode3"   # estop_it.launch.py robots 기본값과 같음
 EP_SPLIT="---SERVICES---"   # tools/run/fleet_launcher_sys.py SPLIT과 같은 글
 EP_SPIN_TIME=4              # 같은 파일 SPIN_TIME_S
+EP_RL_PARAMS=/tmp/home/fleet_params_rl.yaml   # 고래밥(RL) 운영 설정(컨테이너 HOME 아래, 켤 때마다 다시 만듦)
+EP_PARAMS_REL=pc/fleet_core/fleet_core/data/fleet_params.yaml   # 관제 기본 설정(params_file 없을 때 관제가 읽는 파일)
 
 ep_err() { printf 'entrypoint: %s\n' "$*" >&2; }
 
@@ -105,13 +108,44 @@ ep_dock_robots() {
 }
 
 # fleet launch 인자(한 줄에 하나). 실물 Pode가 없으면 dock_node_robots 줄을 내지 않는다:
-# ros2 launch는 "이름:="처럼 값이 빈 인자를 거절하고, estop_it.launch.py 기본값이 빈 값이다
+# ros2 launch는 "이름:="처럼 값이 빈 인자를 거절하고, estop_it.launch.py 기본값이 빈 값이다.
+# 고래밥(RL): mock · real이면 RL 설정 파일, real이면 가짜 출고 팔의 세우기를 끔(실물 세우기 노드가 맡음)
 ep_fleet_args() {
   local dock
   dock=$(ep_dock_robots)
   printf 'fake_robots:=%s\n' "${IPONIC_FAKE_ROBOTS:-$EP_PODES}"
   printf 'fake_arms:=%s\n' "${IPONIC_FAKE_ARMS:-arm_left arm_right arm_ship}"
   [ -n "$dock" ] && printf 'dock_node_robots:=%s\n' "$dock"
+  case ${IPONIC_RL:-} in
+    mock) printf 'params_file:=%s\n' "$EP_RL_PARAMS" ;;
+    real) printf 'params_file:=%s\nfake_stand_box:=false\n' "$EP_RL_PARAMS" ;;
+  esac
+  return 0
+}
+
+# IPONIC_RL 검사: off · mock · real · 빈 값(= off)
+ep_check_rl() {
+  case ${IPONIC_RL:-} in
+    ""|off|mock|real) return 0 ;;
+  esac
+  ep_err "IPONIC_RL은 off · mock · real 중 하나여야 합니다(지금 값: ${IPONIC_RL})"
+  return 1
+}
+
+# RL 설정 파일: <repo>의 관제 기본 설정을 <out>으로 복사하며 "stand_enabled: false" 한 줄만 true로.
+# 그 줄이 정확히 하나가 아니면(원본이 바뀜) 만들지 않고 1. 저장소의 원본은 고치지 않는다(RL 운영 안내 1장)
+ep_rl_params() {
+  local src="$1/$EP_PARAMS_REL" out=$2 n
+  if [ ! -r "$src" ]; then
+    ep_err "관제 기본 설정을 읽지 못했습니다($src)"
+    return 1
+  fi
+  n=$(grep -c '^stand_enabled: false' "$src")
+  if [ "$n" != 1 ]; then
+    ep_err "관제 기본 설정에서 stand_enabled: false 줄이 하나가 아닙니다($n줄). 고래밥(RL) 운영 설정을 만들지 않습니다"
+    return 1
+  fi
+  sed 's/^stand_enabled: false/stand_enabled: true/' "$src" > "$out" || { ep_err "RL 설정 파일을 쓰지 못했습니다($out)"; return 1; }
   return 0
 }
 
@@ -134,6 +168,7 @@ ep_main() {
   mkdir -p "${HOME:-/tmp/home}" || exit 1
   ep_check_args "$@" || exit 1
   ep_check_net || exit 1
+  ep_check_rl || exit 1
 
   # shellcheck disable=SC1091
   source /opt/ros/jazzy/setup.bash || exit 1
@@ -148,6 +183,9 @@ ep_main() {
       ep_run_check ;;     # 알림 줄은 찍지 않음(출력은 운영 화면이 그대로 읽음)
     fleet)
       local args
+      case ${IPONIC_RL:-} in
+        mock|real) ep_rl_params "$repo" "$EP_RL_PARAMS" || exit 1 ;;
+      esac
       mapfile -t args < <(ep_fleet_args)
       ep_banner fleet
       exec ros2 launch iponic_bringup estop_it.launch.py "${args[@]}" ;;

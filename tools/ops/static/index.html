@@ -51,8 +51,7 @@
       </table>
     </div>
     <figure class="spot-map">
-      <svg id="spot-map" viewBox="0 0 228 128" role="img" aria-label="시작 자리 지도">
-        <image href="/static/img/arena_v7_a1.png" width="228" height="128"></image>
+      <svg id="spot-map" viewBox="0 -18 264 146" role="img" aria-label="시작 자리 지도">
         <g id="spot-marks"></g>
       </svg>
       <figcaption class="note">시작 자리: 화살표 방향이 로봇 앞쪽입니다. 지도 아래쪽 벽의 짧은 칸막이 두 개가 자리 사이를 나눕니다.</figcaption>
@@ -142,6 +141,8 @@
         <label>Pode3 <select id="dev-pode3" class="dev"><option value="mock">목업</option><option value="real">실물</option></select></label>
         <label>작업셀 팔(Phody) <select id="dev-phody" class="dev"><option value="mock">목업</option><option value="real">실물</option></select></label>
         <label>출고 팔(Phony) <select id="dev-phony" class="dev"><option value="mock">목업</option><option value="real">실물</option></select></label>
+        <label>고래밥(RL) 처리 <select id="fleet-rl"><option value="off">끔</option><option value="mock">목업</option><option value="real">실물</option></select></label>
+        <p class="note" id="fleet-rl-note" hidden>고래밥을 켜면 출고 자리의 실물 팔은 세우기가 쓰므로 출고 팔(Phony)은 목업입니다. 실물 세우기 노드는 따로 켭니다.</p>
       </div>
       <div class="buttons">
         <button data-action="fleet:start">실행</button>

@@ -27,6 +27,7 @@ DEFAULTS = {
     "params_file": "",
     "contract_file": "",
     "dock_node_robots": "",
+    "fake_stand_box": "true",
 }
 
 
@@ -68,6 +69,17 @@ def test_include_arguments_are_the_fixed_it_set(mod):
     assert args["dock_node_robots"] == "" and args["dock_wait_robots"] == ""
     assert args["estop_required"] == "true" and args["estop_stub"] == "false"
     assert args["scenario"] == "real_three_orders"
+
+
+def test_fake_stand_box_defaults_true_and_passes_through(mod):
+    """고래밥(RL) 실물 운영에서 가짜 출고 팔의 세우기를 끈다(운영 화면 설계 2026-12-25 4-1)."""
+    assert mod.DEFAULTS["fake_stand_box"] == "true"
+    assert mod.include_arguments(defaults)["fake_stand_box"] == "true"
+
+    def get(n):
+        return "false" if n == "fake_stand_box" else defaults(n)
+
+    assert mod.include_arguments(get)["fake_stand_box"] == "false"
 
 
 def test_dock_node_robots_pass_through(mod):
