@@ -740,7 +740,14 @@ t_stack_pattern() {
   t_has "pgrep -af " "$(grep -F '[l]ib/pode_fsm/|[c]omponent_container_isolated' "$T/ssh.log")" "겹침 확인"
   reset; session 1; started pode1; stoppable
   run_stop
-  t_has '[l]ib/pode_fsm/|[c]omponent_container_isolated|[j]oint_state_publisher|[p]lan_keep' "$(sshlog)" "남은 것 확인"
+  t_has '[l]ib/pode_fsm/|[c]omponent_container_isolated|[j]oint_state_publisher|[l]ib/pode_plan_keep/plan_keep' "$(sshlog)" "남은 것 확인"
+  # 정리 · 남은 것 패턴은 녹화기(토픽 이름에 plan_kept · plan_keep/decision)를 잡지 않는다
+  pat=$(bash -c 'source "$SCRIPT" && printf "%s" "$LEFT_PAT"')
+  line='ros2 bag record -o bags/s1 -s mcap -e ^/pode1/(scan|odom|plan|plan_kept|tf|state|plan_keep/decision)$'
+  t_eq 1 "$(printf '%s\n' "$line" | grep -qE "$pat"; echo $?)" "녹화기는 남은 것이 아님"
+  line='/usr/bin/python3 /home/pinky/nav2fleet_ws/install/pode_plan_keep/lib/pode_plan_keep/plan_keep --ros-args'
+  t_eq 0 "$(printf '%s\n' "$line" | grep -qE "$pat"; echo $?)" "plan_keep 실행 파일은 남은 것"
+  t_has "pkill -f '[j]oint_state_publisher|[l]ib/pode_plan_keep/plan_keep'" "$(bash -c 'source "$SCRIPT" && printf "%s" "$CLEANUP_CMD"')" "정리 명령"
   OUT=$(bash -c 'source "$SCRIPT"; declare -gA POD_INFO WATCH_MISS WATCH_BAD
     rssh() { printf "%s\n" "$2" > "$T/watch.cmd"; return 0; }; pode_state() { :; }; watch_one pode1' 2>&1)
   t_has "pgrep -f '[l]ib/pode_fsm/|[c]omponent_container_isolated'" "$(cat "$T/watch.cmd" 2>/dev/null)" "지켜보기"
@@ -793,6 +800,17 @@ t_status_estop_localizing_detail() {
   run_start
   t_rc 0 "위치를 잡으면 종료 0"
   t_has 'pode1 STEP=status RESULT=ok' "$OUT" "STEP=status ok"
+}
+
+# 상태는 읽혔는데 비상정지 설정만 못 읽은 경우: 준비 상태가 아니면 기다리지 않고 바로 실패
+t_status_bad_state_without_param() {
+  t_case t_status_bad_state_without_param
+  session 1 0
+  rule 'estop_required' 0 'STATE=ERROR'; happy
+  PC_LOCALIZE_S=600 run_start
+  t_eq "status fail" "$(state pode1 STEP) $(state pode1 RESULT)" "STEP=status fail"
+  t_has '준비 상태가 아닙니다: ERROR' "$(state pode1 MSG)" "까닭"
+  t_eq 1 "$(grep -c 'estop_required' "$T/ssh.log")" "한 번 보고 끝냄"
 }
 
 # 원격에서 도는 본문을 가짜 로봇 HOME에서 직접 돌려 본다
@@ -876,7 +894,7 @@ t_stop_order() {
   run_stop
   t_rc 0 "종료 0"
   in_order '\[s\]tart\.sh' 'cmdline' 'kill 555' '\./stop\.sh' \
-    'pkill -f .*\[j\]oint_state_publisher\|\[p\]lan_keep' "$LEFT" 'logs/bag\.pid' 'bag_record\.sh stop' "du -sh bags/$SNAME"
+    'pkill -f .*\[j\]oint_state_publisher\|\[l\]ib/pode_plan_keep/plan_keep' "$LEFT" 'logs/bag\.pid' 'bag_record\.sh stop' "du -sh bags/$SNAME"
   t_eq stopped "$(state session PHASE)" "PHASE=stopped"
   t_eq "WAITING=" "$(grep '^WAITING=' "$S/session.state")" "빈 WAITING"
   t_eq stop "$(state pode1 STEP)" "STEP=stop"
@@ -1378,6 +1396,7 @@ t_stack_pattern
 t_ready_launch_gone_fails
 t_status_retries_unreadable
 t_status_estop_localizing_detail
+t_status_bad_state_without_param
 
 _pass=$(grep -c '^PASS ' "$T/results")
 _fail=$(grep -c '^FAIL ' "$T/results")

@@ -90,7 +90,7 @@ bash tools/ops/pode_connect.sh restart <세션 폴더> pode2    # 그 Pode를 1�
 |---|---|---|
 | `PC_READY_TIMEOUT` | 600 | READY를 기다리는 제한 |
 | `PC_POLL_S` | 5 | 다시 확인하는 간격 |
-| `PC_LOCALIZE_S` | 90 | 위치 잡기(`LOCALIZING`) 제한 |
+| `PC_LOCALIZE_S` | 90 | 위치 잡기(`LOCALIZING`) 제한, 상태를 못 읽었을 때 다시 읽는 제한 |
 | `PC_WATCH_S` | 15 | 준비된 Pode를 지켜보는 간격 |
 | `PC_CAMERA_WAIT_S` | 3 | 송출을 띄운 뒤 살아 있는지 보기 전 대기 |
 | `PC_SSH_TIMEOUT` | 60 | SSH 명령 하나의 제한 |

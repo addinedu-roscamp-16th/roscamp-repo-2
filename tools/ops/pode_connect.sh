@@ -31,6 +31,11 @@ UNKNOWN_MSG='결과 확인 못함'
 # 주행 스택 프로세스(겹침 · 지켜보기 · 남은 것 확인). Nav2는 component_container_isolated 한 프로세스로 뜨고,
 # pode_fsm은 실행 파일 경로로 찾는다(인자에 pode_fsm만 있는 cpu_log.py 같은 도구는 빼려고). [x]는 pgrep 자신을 빼려고
 STACK_PAT='[l]ib/pode_fsm/|[c]omponent_container_isolated'
+# stop.sh 뒤에 남는 제조사 · 보조 프로세스. plan_keep은 실행 파일 경로로 좁힌다
+# (녹화기 명령줄의 토픽 이름 plan_kept · plan_keep/decision에 걸리지 않게)
+EXTRA_PAT='[j]oint_state_publisher|[l]ib/pode_plan_keep/plan_keep'
+# 끈 뒤 남은 것 확인
+LEFT_PAT="$STACK_PAT|$EXTRA_PAT"
 # 다시 시작 중인 Pode(이 세션의 bag · 송출이 살아 있으면 4 · 8단계를 건너뜀)
 KEEP_POD=
 # camera_owner가 채운다
@@ -418,6 +423,14 @@ check_status() {
     detail=$(printf '%s\n' "$OUT" | sed -n 's/^DETAIL=//p' | tail -n 1)
     required=$(printf '%s\n' "$OUT" | sed -n 's/^Boolean value is: //p' | tail -n 1)
     POD_INFO[$pode.ROBOT_STATE]=$state
+    case $state in
+      '' | ESTOP | IDLE | LOCALIZING) ;;
+      *)
+        # 상태가 읽혔고 준비 상태가 아니면 비상정지 설정을 못 읽었어도 기다리지 않는다
+        pode_state "$pode" status fail "로봇이 준비 상태가 아닙니다: $state"
+        return 1
+        ;;
+    esac
     if [ "$RC" -ne 0 ] || [ -z "$state" ] || [ -z "$required" ]; then
       # 로봇이 바쁘면 한 번에 못 읽을 수 있어 제한 안에서는 다시 읽는다
       why="상태를 읽지 못했습니다: $(last_line "$OUT")"
@@ -431,10 +444,6 @@ check_status() {
           [ "$detail" = LOCALIZING ] || break
           ;;
         LOCALIZING) ;;
-        *)
-          pode_state "$pode" status fail "로봇이 준비 상태가 아닙니다: $state"
-          return 1
-          ;;
       esac
       why="위치 잡기가 ${limit}초를 넘었습니다. 이 Pode만 다시 시작하세요"
     fi
@@ -718,7 +727,7 @@ wait_start_gone() {
 }
 
 # stop.sh 뒤의 남은 것 정리(제조사 launch가 남기는 것)
-CLEANUP_CMD="pkill -f '[j]oint_state_publisher|[p]lan_keep'; [ \$? -le 1 ] && sleep 2"
+CLEANUP_CMD="pkill -f '$EXTRA_PAT'; [ \$? -le 1 ] && sleep 2"
 
 # stop_ssh PODE 이름 INNER: 답이 없으면 unknowns에 더하고 1 (bad · unknowns · OUT · RC는 stop_pode의 것)
 stop_ssh() {
@@ -784,7 +793,7 @@ stop_pode() {
 check_left() {
   local line rc
   LEFT_MSG=
-  line=$(exec 9>&-; find_running "$1" "$STACK_PAT|[j]oint_state_publisher|[p]lan_keep")
+  line=$(exec 9>&-; find_running "$1" "$LEFT_PAT")
   rc=$?
   if [ "$rc" -eq 124 ] || [ "$rc" -eq 255 ]; then
     LEFT_MSG="남은 것 $UNKNOWN_MSG"
