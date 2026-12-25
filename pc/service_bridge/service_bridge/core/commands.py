@@ -6,7 +6,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
-from service_bridge.core.resume_arm import WORKCELL_ARMS, close_resume_alerts
+from service_bridge.core.resume_arm import WORKCELL_TARGETS, close_resume_alerts
 from service_bridge.core.retry import run_tx_guarded
 from service_bridge.core.types import CommandIn, CommandOut
 
@@ -52,7 +52,7 @@ def _apply(conn: psycopg.Connection, rep: CommandIn) -> CommandOut:
         # 터미널로 보낸 [복구](브리지에 행 없음)가 받아들여져도 [복구] 기다림 알림을 닫는다. 남겨 두면 같은 담기
         # 중 팔이 일시정지됐을 때 화면 [복구]가 다시 열려 일시정지만 풀린다(TT-124 설계 5-6, 사용자 12-25 (나))
         if (rep.result == "ACCEPTED" and rep.command == "resume_arm"
-                and rep.target in WORKCELL_ARMS):
+                and rep.target in WORKCELL_TARGETS):
             n = close_resume_alerts(conn)
             if n:
                 log.info("행 없는 resume_arm %s ACCEPTED: ARM_RESTARTED %d건 닫음", rep.target, n)

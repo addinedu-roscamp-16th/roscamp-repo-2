@@ -16,6 +16,8 @@ import psycopg
 RESUME_CODE = "ARM_RESTARTED"
 # 작업대 팔(contract placeholders.arm 가운데 담기 팔). fleet은 둘 중 어느 이름으로 불러도 같은 작업대로 본다
 WORKCELL_ARMS = frozenset({"arm_left", "arm_right"})
+# 터미널 [복구]는 작업대 서버 이름(지도 server: workcell)으로도 부를 수 있고, fleet은 받은 target을 그대로 보고한다
+WORKCELL_TARGETS = WORKCELL_ARMS | {"workcell"}
 
 
 def is_resume_alert(level: str, code: str, robot_id: str) -> bool:
@@ -35,7 +37,8 @@ _WAITING_SQL = (
 
 
 def resume_waiting(conn: psycopg.Connection) -> bool:
-    """담기가 [복구]를 기다리는가(접수 조건). 잠그지 않는다(fleet이 다시 판단)."""
+    """담기가 [복구]를 기다리는가(접수 조건). 잠그지 않는다. fleet은 A인지만 다시 보고 B · C를 막지는 않으므로,
+    접수 뒤 늦게 보내지는 사이(보내기 창) 상태가 바뀌면 B · C로 처리될 수 있다(드묾, TT-124 설계 5-6 남는 틈)."""
     return conn.execute(_WAITING_SQL, (RESUME_CODE, sorted(WORKCELL_ARMS))).fetchone()[0]
 
 

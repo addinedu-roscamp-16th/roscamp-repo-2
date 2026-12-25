@@ -170,11 +170,21 @@ def test_accepted_closes_the_waiting_alerts_before_it(pool, conn, seeded):
     assert alert_status(conn) == [("E-1", "RESOLVED"), ("E-2", "RESOLVED"), ("E-3", "OPEN")]
 
 
-def test_rejected_keeps_the_alert(pool, conn, seeded):
+@pytest.mark.parametrize("result", ["REJECTED", "TIMEOUT", "UNCONFIRMED"])
+def test_not_accepted_keeps_the_alert(pool, conn, seeded, result):
+    # 다시 누를 수 있게 남김. A가 이미 돌았는데 set_pause가 거절 · 시간 초과면 남는 틈(설계 5-6)
     wait_alert(conn)
     _row(conn, seeded)
-    apply_command(pool, _rep("REJECTED"), D())
+    apply_command(pool, _rep(result), D())
     assert alert_status(conn) == [("E-1", "OPEN")]
+
+
+def test_accepted_after_unconfirmed_closes(pool, conn, seeded):
+    wait_alert(conn)
+    _row(conn, seeded)
+    apply_command(pool, _rep("UNCONFIRMED"), D())
+    assert apply_command(pool, _rep("ACCEPTED"), D()) == CommandOut(True, "APPLIED")
+    assert alert_status(conn) == [("E-1", "RESOLVED")]
 
 
 def _terminal_rep(result, target="arm_left"):
@@ -182,11 +192,12 @@ def _terminal_rep(result, target="arm_left"):
     return CommandIn(request_id="T-1", command="resume_arm", target=target, result=result, reason="", detail="")
 
 
-def test_rowless_accepted_closes_the_waiting_alerts(pool, conn, seeded):
-    # 사용자 12-25 (나): 남은 알림이 같은 담기 중 일시정지에 [복구]를 다시 열지 않게
+@pytest.mark.parametrize("target", ["arm_left", "workcell"])
+def test_rowless_accepted_closes_the_waiting_alerts(pool, conn, seeded, target):
+    # 사용자 12-25 (나): 남은 알림이 같은 담기 중 일시정지에 [복구]를 다시 열지 않게. 서버 이름 workcell로 불러도
     wait_alert(conn, "arm_left", "E-1")
     wait_alert(conn, "arm_right", "E-2")
-    assert apply_command(pool, _terminal_rep("ACCEPTED"), D()) == CommandOut(True, "LATE", "NOT_FOUND")
+    assert apply_command(pool, _terminal_rep("ACCEPTED", target), D()) == CommandOut(True, "LATE", "NOT_FOUND")
     assert alert_status(conn) == [("E-1", "RESOLVED"), ("E-2", "RESOLVED")]
 
 
