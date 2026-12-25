@@ -1,8 +1,8 @@
 # 운영 화면
 
-관제 PC에서 주문 DB, 서비스 브리지, 주문 처리(central), 주행 관제 컨테이너를 켜고 끄는 화면입니다. 같은 화면에서 디스커버리 서버의 상태와 각 칸의 최근 로그, 조작 이력도 봅니다.
+관제 PC에서 주문 DB, 서비스 브리지, 주문 처리(central), 주행 관제 컨테이너를 켜고 끄고, 실물 Pode를 SSH로 연결하는 화면입니다. 같은 화면에서 디스커버리 서버의 상태와 각 칸의 최근 로그, 조작 이력도 봅니다.
 
-- 설계: `docs/superpowers/specs/2026-12-22-lan-container-operations-design.md` (v0.5), 주행 관제 · central 켜기 · 끄기는 `docs/superpowers/specs/2026-12-23-fleet-container-ops-design.md`
+- 설계: `docs/superpowers/specs/2026-12-22-lan-container-operations-design.md` (v0.5), 주행 관제 · central 켜기 · 끄기는 `docs/superpowers/specs/2026-12-23-fleet-container-ops-design.md`, Pode 연결 준비는 `docs/superpowers/specs/2026-12-24-pode-connect-design.md`
 - 계획: `docs/superpowers/plans/2026-12-22-ops-screen.md`
 - 쓰는 법(순서 · 화면 캡처 · 막힐 때): `docs/운영_화면_사용_안내.md`
 
@@ -38,7 +38,8 @@ ssh -N -L 50001:127.0.0.1:50001 <계정>@<관제 PC>
 | 서비스 브리지 | 망(`local` · `real`)을 골라 켜기 · 끄기(`tools/run/bridge_docker.sh`) | DB 응답 없음, 포트 8000 사용 중, 호스트에서 띄운 브리지(tmux)가 돎, 서비스 실행 중(`RUN`)이면 끄기 막힘 |
 | 주문 처리(central) | 망(`local` · `real`)을 골라 켜기 · 끄기(`tools/run/fleet_docker.sh`) | 이미 켜져 있음, 호스트에서 띄운 central이 돎, 브리지 · 주행 관제와 망 · 주소가 다름, `real`인데 다른 central이 망에 보임, 서비스 실행 중(`RUN`)이면 끄기 막힘 |
 | 주행 관제 | 망과 장치(Pode1 · 2 · 3, Phody, Phony 각각 실물/목업)를 골라 켜기 · 끄기(`tools/run/fleet_docker.sh`) | 이미 켜져 있음, 호스트 실행 창 · tmuxp의 주행 관제 · 비상정지가 돎, 포트 8100 사용 중, `local`인데 실물 장치를 고름, 실물로 고른 Pode의 도킹이 이미 망에 보임(로봇이 PC 도킹 모드가 아님), 망 · 주소가 다름, 서비스 실행 중(`RUN`)이면 끄기 막힘 |
-| 디스커버리 서버 | 상태만. 주소 입력 칸은 브리지(`real`) · central · 주행 관제가 함께 씀 | - |
+| Pode 연결 준비 | 확인 · 연결 · 다시 시작 · 정지(`tools/ops/pode_connect.sh`, 늘 실물 망) | 아래 "Pode 연결 검사 목록" |
+| 디스커버리 서버 | 상태만. 주소 입력 칸은 브리지(`real`) · central · 주행 관제 · Pode 연결이 함께 씀 | - |
 
 - 막히면 까닭을 모두 보여 줍니다. 조작은 한 번에 하나만 받으며, 처리 중에 누르면 "처리 중입니다"가 나옵니다.
 - `real` 브리지는 확인 창(실물 망에 붙는다는 경고)에서 [확인]을 누른 경우에만 `bridge_docker.sh real up -d --confirmed-real`로 켭니다.
@@ -46,18 +47,70 @@ ssh -N -L 50001:127.0.0.1:50001 <계정>@<관제 PC>
 - 브리지 · central · 주행 관제는 같은 망 · 같은 디스커버리 주소여야 합니다. 이미 켜진 것과 다르면 켜기를 막고, 켜진 `real`이 있으면 주소 칸을 잠급니다.
 - 브리지가 응답하지 않을 때 브리지 · central · 주행 관제 끄기를 누르면 "그래도 끌까요?"를 한 번 묻습니다(운반 중인지 알 수 없기 때문).
 - DB는 `stop`으로만 끕니다. 데이터 볼륨 `ifp_orderdb_data`는 지우지 않습니다.
+- Pode 정지 · 확인은 끝날 때까지 기다리고(각 240초 제한), 연결 · 다시 시작은 스크립트를 뒤에 띄우고 바로 돌아옵니다. 정지가 240초를 넘으면 정지를 확인하지 못한 것이니 세션 · 로그를 보고 다시 누릅니다(이미 정지에 성공한 Pode는 건너뜀). 정지는 세션 전체이며 Pode 하나만 정지하는 조작은 없습니다.
 - 조작 이력은 `~/.local/state/iponic/ops_history.jsonl`에 한 줄씩 남습니다(시각, 계정, 조작, 결과, 출력 마지막 20줄). 이름에 DSN · PASSWORD · SECRET · TOKEN이 든 환경 값은 `***`로 가립니다. 단, 스크립트가 환경 밖의 비밀(파일 내용 등)을 출력하면 그대로 남습니다.
+
+## Pode 연결 검사 목록
+
+| 조작 | 막는 것 | 확인 질문 |
+|---|---|---|
+| 연결 · 확인 | 세션이 남아 있음, 주행 관제가 켜져 있거나 상태를 모름, 자리 겹침, 주소 · HOME · PC 주소 · 메모 모양, 디스커버리 서버 주소 · ping, 켜진 브리지 · central과 망 · 주소가 다름 | 연결만: 띄울 Pode와 정규판 · 시험판 |
+| 다시 시작 | 세션이 없거나 그 Pode가 세션에 없음, 주행 관제가 켜져 있거나 상태를 모름 | - |
+| 정지 | 세션이 없음, 서비스 실행 중(`RUN`) | 브리지 응답 없음, 주행 관제가 켜져 있음 |
+| 주행 관제 켜기(지금 세션에 있고 실물로 고른 Pode만) | 세션이 있는데 준비된 Pode가 0대 | 준비된 Pode가 있는데 준비 안 된 Pode가 남았거나 세션 상태가 낡으면(모두 준비됨이어도) 문구 `준비 안 된 Pode 확인` 입력(실물 장치 확인을 겸함). 낡음: 스크립트가 돌지 않고 멈춤 · 확인 중 · 진행 중 · 준비됨, 또는 60초 넘게 단계 없음(정지 중 · 정지됨 제외). 세션에 없는 실물 Pode는 알림만(요청이 받아들여진 뒤) |
+
+- `[영상 확인]`(주행 관제 칸)은 주행 관제 컨테이너 안에서 실물 Pode의 `/podeN/camera/image_raw`를 한 번 받아 봅니다.
+
+## Pode 연결 스크립트
+
+화면이 부르는 `tools/ops/pode_connect.sh`는 터미널에서도 그대로 쓸 수 있습니다. 화면의 막는 조건 · 확인 질문은 거치지 않으므로 주행 관제가 꺼져 있는지 직접 확인합니다.
+
+```bash
+bash tools/ops/pode_connect.sh check   <세션 폴더>          # 띄우지 않고 SSH · 배포판 · 겹침만
+bash tools/ops/pode_connect.sh start   <세션 폴더>          # 한 대씩 띄우고 지켜봄(끝나지 않음)
+bash tools/ops/pode_connect.sh stop    <세션 폴더>          # 연결 스크립트를 끝내고 모두 내림
+bash tools/ops/pode_connect.sh restart <세션 폴더> pode2    # 그 Pode를 1단계부터 다시
+```
+
+종료 코드는 0 성공, 1 실패, 2 쓰는 법 · 입력 오류, 3 다른 연결 · 정지가 진행 중입니다.
+
+세션 폴더는 `~/.local/state/iponic/pode_connect/<세션 이름>/`입니다(화면의 [확인]은 `…/pode_connect/check/`). `current` 링크가 지금 세션을 가리키고, 정지가 성공하면 화면이 지웁니다.
+
+| 파일 | 내용 |
+|---|---|
+| `session.env` | 입력. `KEY=값` 줄(`SESSION`, `SERVER`, `PC_IP`, `PODES`, `PODEn_HOST` · `HOME` · `X` · `Y` · `YAW` · `BAG` · `CAMERA` · `PORT`). `source`하지 않고 허용한 키 · 글자만 읽음 |
+| `session.state` | `PHASE`, `WAITING`, `AT` |
+| `podeN.state` | `STEP`, `RESULT`, `AT`, `MSG`, `HOME`, `BAG_PATH`, `BAG_SIZE`, `ROBOT_STATE`, `STARTED`(bag · 시작 단계에 들어간 적이 있다는 뜻. 시작에 성공했다는 뜻이 아님) |
+| `run.log` | 스크립트 출력 전체 |
+| `runner.pid` · `lock` | 도는 스크립트의 PID와 잠금(`flock`) |
+
+터미널에서 손으로 쓸 때는 지난 세션의 `session.env`를 새 폴더에 복사해 `SESSION` 등을 고쳐 씁니다. 화면에 상태를 보이려면 화면의 [연결]을 씁니다.
+
+| 환경 값(초) | 처음 값 | 뜻 |
+|---|---|---|
+| `PC_READY_TIMEOUT` | 600 | READY를 기다리는 제한 |
+| `PC_POLL_S` | 5 | 다시 확인하는 간격 |
+| `PC_LOCALIZE_S` | 90 | 위치 잡기(`LOCALIZING`) 제한, 상태를 못 읽었을 때 다시 읽는 제한 |
+| `PC_WATCH_S` | 15 | 준비된 Pode를 지켜보는 간격 |
+| `PC_CAMERA_WAIT_S` | 3 | 송출을 띄운 뒤 살아 있는지 보기 전 대기 |
+| `PC_SSH_TIMEOUT` | 60 | SSH 명령 하나의 제한 |
+| `PC_STOP_WAIT_S` | 25 | `stop.sh` 뒤 남은 것을 정리하기 전 대기 |
+| `PC_START_WAIT_S` | 60 | 정지할 때 로봇의 `start.sh`가 끝나기를 기다리는 제한 |
+
+표의 시간은 기본 값입니다. SSH로 물어보는 시간이 더해지므로 지켜보기가 꼭 15초마다 갱신되지는 않습니다. 운영 화면은 `PC_`로 시작하는 환경 값을 스크립트에 넘기지 않으므로 화면에서는 늘 처음 값입니다.
 
 ## 운영 순서
 
-- 켜기: DB → 브리지 → central → 주행 관제(모두 같은 망 · 같은 주소). central은 브리지를 찾을 때까지 기다리므로 먼저 켜도 동작은 하지만 화면 안내는 이 순서입니다.
-- 끄기: 관리자 화면 [서비스 정지] → 주행 관제 → central → 브리지 → DB.
+- 켜기: DB → 브리지 → central → 로봇 전원 → Pode 전부 연결(준비됨) → 작업 공간 비우기 · 서비스 정지 확인 → 주행 관제 → 관리자 화면 [비상정지] → 정지 표시와 장치의 실제 정지 확인(확인 못 하면 여기서 멈춤) → [비상정지 해제] → Pode 상태 · 영상 확인 → [작업 시작]. 컨테이너는 모두 같은 망 · 같은 주소. central은 브리지를 찾을 때까지 기다리므로 먼저 켜도 동작은 하지만 화면 안내는 이 순서입니다.
+- 끄기: 관리자 화면 [서비스 정지] → 배정된 운반 완료 · 실제 정지 확인 → 주행 관제 정지 → Pode 세션 정지 성공 확인 → 로봇 전원 끄기 → central → 브리지 → DB.
+- [다시 시작] · 주행 관제 재시작 · 시험에서도 주행 관제를 켤 때는 위의 비상정지 순서를 그대로 따릅니다.
+- 운영 화면을 띄우는 셸에 `IPONIC_BRIDGE_ARGS="-p estop_url:=http://<관제 PC 주소>:8100/estop"`를 두면 브리지에 넘어가 관리자 화면 [비상정지]가 동작합니다(사용 안내 1절). 운영 화면이 저절로 넘기는 것은 뒤에 할 일입니다.
 - 서비스 실행 중(`RUN`)에 주행 관제나 central을 끄면 운반 건이 보류로 돌아가거나 새 운반 건이 밀립니다. 그래서 `RUN`이면 끄기를 막습니다.
 - 끄고 켜도 비상정지 상태(`~/.ros/estop_state.json`)와 통신 기록(`~/iponic_logs/comm`)은 호스트에 남습니다. 컨테이너 쪽 자세한 내용은 `docker/fleet/README.md`.
 
 ## 실물 Pode를 고를 때
 
-주행 관제에서 Pode를 실물로 고르면 컨테이너가 그 Pode의 PC 도킹 노드와 영상 받기를 함께 띄웁니다. 켜기 전에 로봇을 `DOCK_STUB=1`로 시작하고(아니면 망 검사가 켜기를 막음), 로봇에서 `camera_tx.sh <관제 PC 주소>`(컨테이너가 도는 PC, 운영 화면을 브라우저로 연 PC가 아님)로 영상을 보내야 합니다. 자세한 것과 켠 뒤 확인은 `docker/fleet/README.md` "실물 Pode를 쓸 때"를 봅니다.
+주행 관제에서 Pode를 실물로 고르면 컨테이너가 그 Pode의 PC 도킹 노드와 영상 받기를 함께 띄웁니다. 로봇은 `DOCK_STUB=1`로 떠 있어야 하고(아니면 망 검사가 켜기를 막음) 영상을 관제 PC(컨테이너가 도는 PC, 운영 화면을 브라우저로 연 PC가 아님)로 보내야 합니다. 둘 다 "Pode 연결 준비"가 해 줍니다. 자세한 것과 켠 뒤 확인은 `docker/fleet/README.md` "실물 Pode를 쓸 때"를 봅니다.
 
 ## tmuxp · 실행 창과 섞지 않기
 
@@ -76,3 +129,9 @@ PYTHONPATH=tools/ops:tools/run ~/venv/iponic/bin/python -m pytest tools/ops/test
 ```
 
 ROS 없이 돕니다(CI pytest 작업의 "운영 화면 판단" 단계).
+
+```bash
+bash tools/ops/test/test_pode_connect.sh
+```
+
+연결 스크립트 시험입니다. 가짜 `ssh`를 써서 로봇 없이 돕니다.
