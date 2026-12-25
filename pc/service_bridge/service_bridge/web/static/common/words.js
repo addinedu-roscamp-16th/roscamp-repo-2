@@ -401,10 +401,10 @@ export const MARK_MISSING_TEXT = {
 };
 
 // ---- 재고 반출 창 (C-03 설계 4-5, PR ②) ----
-// 사유 넷. 입력 실수(INPUT_ERROR)는 고칠 원래 기록을 골라야 해서 넣지 않음. 값은 브리지 OUTBOUND_REASONS와 같음
+// 값은 브리지 OUTBOUND_REASONS와 같음. 입력 오류(INPUT_ERROR)는 입고 기록 정정만이라 재고 줄에서 연 창에만 보임(TT-126)
 export const OUTBOUND_REASONS = [
   { value: "LOST", label: "분실" }, { value: "DAMAGED", label: "파손" },
-  { value: "EXPIRED", label: "유통기한" }, { value: "OTHER", label: "기타" },
+  { value: "EXPIRED", label: "유통기한" }, { value: "INPUT_ERROR", label: "입력 오류" }, { value: "OTHER", label: "기타" },
 ];
 export const OUTBOUND_TEXT = {
   title: "재고 반출 등록",
@@ -430,7 +430,63 @@ export const OUTBOUND_TEXT = {
   sending: "보내는 중",
   skipped: "빼지 않음",                                    // 뺄 수를 비운 줄(보내기 전부터 결과 칸)
   done: (stock, avail) => `등록됨 · 재고 ${stock} (가용 ${avail})`,
+  // 입력 오류: 잘못 넣은 입고 되돌리기 (TT-126)
+  recordPick: "바로잡을 입고 기록",
+  recordChoose: "기록 고르기",
+  recordsReading: "입고 기록을 읽는 중",
+  recordsNone: "바로잡을 입고 기록이 없습니다",
+  recordsFail: "입고 기록을 읽지 못했습니다. [다시 읽기]를 누르세요.",
+  fixHeld: "주문에 잡힌 수량이 있어 지금은 되돌릴 수 없습니다. 주문이 끝난 뒤 다시 하거나 마감 실사로 맞춰 주세요",
 };
+export const NOT_CORRECTABLE_TEXT = {
+  ALREADY_CORRECTED: "이미 바로잡은 기록입니다",
+  BEFORE_CLOSE: "마감 전에 넣은 기록은 바로잡을 수 없습니다",
+  other: "이 기록은 바로잡을 수 없습니다. 기록을 다시 골라 주세요",
+};
+
+// ---- 재고 표 · 입고 창 (TT-126) ----
+export const STOCK_TABLE_TEXT = { cols: ["상품", "재고", "가용", ""], inbound: "입고", empty: "상품이 없습니다." };
+export const INBOUND_REASONS = [
+  { value: "REGULAR", label: "정기 입고" }, { value: "ADDITIONAL", label: "추가 입고" }, { value: "OTHER", label: "기타" },
+];
+export const INBOUND_TEXT = {
+  title: "재고 입고 등록",
+  qty: "수량",
+  reason: "사유",
+  note: "메모",
+  send: "입고 등록",
+  close: "닫기",
+  sending: "보내는 중",
+  qtyNeeded: "수량은 1 이상의 정수로 넣으세요.",
+  reasonNeeded: "사유를 골라 주세요.",
+  noteNeeded: "사유가 기타면 메모를 적어 주세요.",
+  otherRecord: "그 밖의 입고",                             // 입고 사유 셋이 아닌 옛 기록
+  count: (n) => `${n}개`,
+  done: (stock) => `입고했습니다. 재고 ${stock}개`,
+  // 결과를 모르는 채 [닫기] · Esc를 누를 때 묻는 글(닫고 다시 넣으면 새 요청이라 두 번 들어갈 수 있음)
+  closeUnknown: "등록됐는지 알 수 없습니다. 창을 닫으면 같은 요청을 다시 보낼 수 없습니다. 다시 입고하기 전에 재고 이력을 확인하세요. 닫을까요?",
+};
+export const INBOUND_ERROR_TEXT = {
+  CLOSING: "마감 중에는 입고할 수 없습니다.",
+  NOT_ADMIN: "관리자 계정만 입고할 수 있습니다.",
+  UNKNOWN_ACCOUNT: "계정을 찾지 못했습니다.",
+  UNKNOWN_PRODUCT: "상품을 찾지 못했습니다.",
+  BAD_REQUEST: "입력한 내용을 확인해 주세요.",
+  IDEMPOTENCY_CONFLICT: "같은 요청이 다른 내용으로 이미 등록됐습니다. 창을 닫고 재고 이력을 확인해 주세요.",
+  unreachable: "서버에 닿지 못했습니다. [입고 등록]을 다시 누르세요.",
+  busy: "서버가 바쁩니다. [입고 등록]을 다시 누르세요.",
+  unknown: "등록됐는지 알 수 없습니다. [입고 등록]을 다시 누르세요.",
+  other: "입고를 등록하지 못했습니다.",
+};
+
+// 입고 실패 글. 코드 이름은 보이지 않음
+export function inboundErrorText(status, body) {
+  if (status === 0) return INBOUND_ERROR_TEXT.unreachable;
+  if (status === 503) return INBOUND_ERROR_TEXT.busy;
+  if (status >= 500) return INBOUND_ERROR_TEXT.unknown;
+  const code = (body && body.code) || "";
+  return Object.hasOwn(INBOUND_ERROR_TEXT, code) ? INBOUND_ERROR_TEXT[code] : INBOUND_ERROR_TEXT.other;
+}
 const OUTBOUND_ERROR_TEXT = {
   STOCK_SHORT: "재고가 0 아래로 감", CLOSING: "마감 중에는 반출할 수 없음",
   IDEMPOTENCY_CONFLICT: "같은 키로 다른 내용이 이미 쓰임", NOT_ADMIN: "관리자 계정이 아님",
@@ -438,13 +494,17 @@ const OUTBOUND_ERROR_TEXT = {
 };
 
 // 반출 한 줄의 실패 글. retry(망 오류 · 503 · 5xx)면 같은 줄을 다시 보내라고 덧붙임
-export function outboundErrorText(status, body, retry) {
+export function outboundErrorText(status, body, retry, reason = null) {
   const code = (body && body.code) || "";
   if (retry) {
     const why = status === 0 ? "서버에 닿지 못함" : status === 503 ? "서버가 바쁨" : String(code || status);
     return `보내지 못함: ${why} · 같은 줄을 다시 보내세요`;
   }
   const d = (body && body.detail) || {};
+  if (code === "NOT_CORRECTABLE") {
+    return Object.hasOwn(NOT_CORRECTABLE_TEXT, d.why) ? NOT_CORRECTABLE_TEXT[d.why] : NOT_CORRECTABLE_TEXT.other;
+  }
+  if (code === "OVER_AVAILABLE" && reason === "INPUT_ERROR") return OUTBOUND_TEXT.fixHeld;
   if (code === "OVER_AVAILABLE") return `거절: 가용 ${d.available_qty}보다 많이 뺄 수 없음(${code})`;
   if (Object.hasOwn(OUTBOUND_ERROR_TEXT, code)) return `거절: ${OUTBOUND_ERROR_TEXT[code]}(${code})`;
   return `거절: ${code || status}`;

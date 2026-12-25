@@ -9,7 +9,15 @@ from service_bridge.core import stock as stock_mod
 from service_bridge.core.intake import place_order
 from service_bridge.core.reports import apply_report
 from service_bridge.core.types import (
-    OrderLine, OrderRequest, OutboundOk, OutboundRequest, PlaceError, PlaceOk, ReportOut)
+    InboundRequest,
+    OrderLine,
+    OrderRequest,
+    OutboundOk,
+    OutboundRequest,
+    PlaceError,
+    PlaceOk,
+    ReportOut,
+)
 from test_reports import D, E, count, rep_for, trip_of
 
 APPLIED = ReportOut(True, "APPLIED")
@@ -396,9 +404,9 @@ KEY = "6f1c3a52-6c55-4d5e-9b2f-1a2b3c4d5e6f"
 
 
 def out_req(seeded, kind="mentos", qty=2, reason="LOST", note="찾지 못함", trip_id=None,
-            account="admin"):
+            account="admin", corrects_ledger_id=None):
     return OutboundRequest(seeded["accounts"][account], seeded["products"][kind], qty, reason,
-                           note, trip_id)
+                           note, trip_id, corrects_ledger_id)
 
 
 def ledger_rows(conn):
@@ -519,6 +527,8 @@ def test_outbound_during_close_is_409(conn, seeded):
     {"reason": "INPUT_ERROR"}, {"reason": "REGULAR"}, {"reason": "lost"}, {"qty": 0},
     {"qty": -1}, {"reason": "OTHER", "note": None}, {"reason": "OTHER", "note": " "},
     {"reason": "OTHER", "note": None, "trip_id": "T-1-1"},
+    {"reason": "LOST", "corrects_ledger_id": 1},
+    {"reason": "INPUT_ERROR", "corrects_ledger_id": 1, "trip_id": "T-1-1"},
 ])
 def test_outbound_bad_body_is_400(conn, seeded, change):
     req = out_req(seeded, **change)
@@ -712,3 +722,360 @@ def test_read_available(conn, seeded):
     assert stock_mod.read_available(conn, p["mentos"]) == {
         "product_id": p["mentos"], "stock_qty": 20, "available_qty": 18}
     assert stock_mod.read_available(conn, 99999) is None
+
+
+# ---- 재고 입고 inbound (TT-126) ----
+def in_req(seeded, kind="mentos", qty=5, reason="REGULAR", note=None, account="admin"):
+    return InboundRequest(seeded["accounts"][account], seeded["products"][kind], qty, reason, note)
+
+
+def start_close(conn, seeded):
+    with conn.transaction():
+        conn.execute("select pg_advisory_xact_lock(7001)")  # 마감 시작은 7001 배타를 먼저 잡는다 (C-13)
+        conn.execute("insert into stock_close (started_by, close_kind) values (%s, 'MANUAL')",
+                     (seeded["account_id"],))
+
+
+@pytest.mark.parametrize("change", [
+    {"qty": 0}, {"qty": -1}, {"reason": "LOST"}, {"reason": "INPUT_ERROR"},
+    {"reason": "OTHER", "note": None}, {"reason": "OTHER", "note": " "},
+])
+def test_check_inbound_rejects(conn, seeded, change):
+    req = in_req(seeded, **change)
+    error = stock_mod.check_inbound(req)
+    assert (error.status, error.code) == (400, "BAD_REQUEST")
+    res = stock_mod.inbound(conn, req, KEY)
+    assert (res.status, res.code) == (400, "BAD_REQUEST")
+    assert ledger_rows(conn) == []
+
+
+def test_check_inbound_accepts(seeded):
+    assert stock_mod.check_inbound(in_req(seeded, qty=1)) is None
+    assert stock_mod.check_inbound(in_req(seeded, reason="ADDITIONAL")) is None
+    assert stock_mod.check_inbound(in_req(seeded, reason="OTHER", note="반품")) is None
+    assert stock_mod.check_inbound(in_req(seeded, qty=2147483647)) is None
+
+
+def test_inbound_qty_over_integer_is_400(conn, seeded):
+    req = in_req(seeded, qty=2147483647 + 1)
+    assert (stock_mod.check_inbound(req).status, stock_mod.check_inbound(req).code) == (
+        400, "BAD_REQUEST")
+    res = stock_mod.inbound(conn, req, KEY)
+    assert (res.status, res.code) == (400, "BAD_REQUEST")
+    assert ledger_rows(conn) == []
+
+
+def test_inbound_stock_overflow_is_400(conn, seeded):
+    # 수량은 integer 안이지만 재고 20을 더하면 넘침(원장 트리거의 product UPDATE)
+    res = stock_mod.inbound(conn, in_req(seeded, qty=2147483640), KEY)
+    assert (res.status, res.code) == (400, "BAD_REQUEST")
+    assert ledger_rows(conn) == [] and stock(conn, seeded["products"]["mentos"]) == 20
+
+
+def test_inbound_writes_one_ledger_row(conn, seeded):
+    # 재고 20, 끝나지 않은 운반 건 2 → 가용 18. 5개 입고 → 재고 25, 가용 23
+    p = seeded["products"]
+    trip_of(seeded, conn, {"mentos": 2})
+    res = stock_mod.inbound(conn, in_req(seeded, note="  "), KEY)
+    assert isinstance(res, OutboundOk) and res.replayed is False
+    assert (res.stock_qty, res.available_qty) == (25, 23)
+    assert ledger_rows(conn) == [(p["mentos"], 5, 25, "REGULAR", seeded["accounts"]["admin"],
+                                  None, KEY)]
+    row = conn.execute("select ledger_id, entry_type, trip_id from stock_ledger "
+                       "where request_id = %s", (KEY,)).fetchone()
+    assert row == (res.ledger_id, "INBOUND", None)
+    assert stock(conn, p["mentos"]) == 25
+
+
+def test_inbound_strips_note(conn, seeded):
+    res = stock_mod.inbound(conn, in_req(seeded, reason="OTHER", note="  반품 "), KEY)
+    assert isinstance(res, OutboundOk)
+    assert ledger_rows(conn)[0][5] == "반품"
+
+
+def test_inbound_same_key_same_body_replays(conn, seeded):
+    first = stock_mod.inbound(conn, in_req(seeded), KEY)
+    again = stock_mod.inbound(conn, in_req(seeded), KEY)
+    assert isinstance(again, OutboundOk) and again.replayed is True
+    assert (again.ledger_id, again.stock_qty, again.available_qty) == (
+        first.ledger_id, first.stock_qty, first.available_qty)
+    assert len(ledger_rows(conn)) == 1
+    assert stock(conn, seeded["products"]["mentos"]) == 25
+
+
+@pytest.mark.parametrize("change", [
+    {"qty": 6}, {"reason": "ADDITIONAL"}, {"note": "다른 말"}, {"kind": "mygummy"},
+    {"account": "tester"},
+])
+def test_inbound_same_key_other_body_is_409(conn, seeded, change):
+    assert isinstance(stock_mod.inbound(conn, in_req(seeded), KEY), OutboundOk)
+    res = stock_mod.inbound(conn, in_req(seeded, **change), KEY)
+    assert (res.status, res.code) == (409, "IDEMPOTENCY_CONFLICT")
+    assert len(ledger_rows(conn)) == 1
+
+
+def test_inbound_key_of_outbound_is_409(conn, seeded):
+    assert isinstance(stock_mod.outbound(conn, out_req(seeded), KEY), OutboundOk)
+    res = stock_mod.inbound(conn, in_req(seeded), KEY)
+    assert (res.status, res.code) == (409, "IDEMPOTENCY_CONFLICT")
+    assert len(ledger_rows(conn)) == 1
+
+
+def test_inbound_during_close_is_409(conn, seeded):
+    start_close(conn, seeded)
+    res = stock_mod.inbound(conn, in_req(seeded), KEY)
+    assert (res.status, res.code) == (409, "CLOSING")
+    assert ledger_rows(conn) == [] and stock(conn, seeded["products"]["mentos"]) == 20
+
+
+def test_inbound_replays_during_close(conn, seeded):
+    # 이미 된 입고의 다시 보냄은 마감이 열려 있어도 처음 결과
+    first = stock_mod.inbound(conn, in_req(seeded), KEY)
+    start_close(conn, seeded)
+    again = stock_mod.inbound(conn, in_req(seeded), KEY)
+    assert isinstance(again, OutboundOk) and again.replayed is True
+    assert again.ledger_id == first.ledger_id
+
+
+def test_inbound_waits_for_close_start_then_409(pool, seeded, test_db):
+    # 마감 시작이 7001 배타를 쥔 채 커밋 전이면 입고는 기다렸다가 CLOSING
+    from conftest import _dsn
+    side = psycopg.connect(_dsn(test_db), autocommit=False)
+    try:
+        side.execute("SELECT pg_advisory_xact_lock(7001)")
+        side.execute("insert into stock_close (started_by, close_kind) values (%s, 'MANUAL')",
+                     (seeded["account_id"],))
+        out = []
+
+        def go():
+            with pool.connection() as c:
+                out.append(stock_mod.inbound(c, in_req(seeded), KEY))
+        t = threading.Thread(target=go)
+        t.start()
+        time.sleep(0.3)  # lock_timeout(0.5초) 안에 커밋
+        assert t.is_alive()  # 7001에서 기다리는 중
+        side.commit()
+        t.join(5)
+        assert not t.is_alive()
+    finally:
+        side.close()
+    assert len(out) == 1
+    assert (out[0].status, out[0].code) == (409, "CLOSING")
+    with pool.connection() as c:
+        assert ledger_rows(c) == []
+
+
+def test_inbound_same_key_other_product_race_is_409(pool, seeded, test_db):
+    # 다른 상품이라 7003에서는 겹치지 않는다. 같은 키 줄 넣기가 옆 연결 커밋을 기다렸다가 충돌 → 409
+    from conftest import _dsn
+    req = in_req(seeded)
+    side = psycopg.connect(_dsn(test_db), autocommit=False)
+    try:
+        side.execute(
+            "insert into stock_ledger (product_id, entry_type, change_qty, reason, account_id, "
+            "request_id) values (%s, 'INBOUND', 5, 'REGULAR', %s, %s)",
+            (seeded["products"]["mygummy"], req.account_id, KEY))
+        out = []
+
+        def go():
+            with pool.connection() as c:
+                out.append(stock_mod.inbound(c, req, KEY))
+        t = threading.Thread(target=go)
+        t.start()
+        time.sleep(0.3)
+        assert t.is_alive()
+        side.commit()
+        t.join(5)
+        assert not t.is_alive()
+    finally:
+        side.close()
+    assert len(out) == 1
+    assert (out[0].status, out[0].code) == (409, "IDEMPOTENCY_CONFLICT")
+    with pool.connection() as c:
+        assert stock(c, req.product_id) == 20
+
+
+def test_inbound_unknown_product_is_422(conn, seeded):
+    req = InboundRequest(seeded["accounts"]["admin"], 99999, 1, "REGULAR")
+    res = stock_mod.inbound(conn, req, KEY)
+    assert (res.status, res.code) == (422, "UNKNOWN_PRODUCT")
+
+
+# ---- 반출 "입력 오류": 잘못 넣은 입고 되돌리기 (TT-126) ----
+KEY2 = "0b7e2d44-1111-4222-8333-944455556666"
+KEY3 = "0b7e2d44-1111-4222-8333-944455557777"
+
+
+def put_in(conn, seeded, qty=5, key=KEY, kind="mentos"):
+    """바로잡을 입고 하나. ledger_id."""
+    res = stock_mod.inbound(conn, in_req(seeded, kind=kind, qty=qty), key)
+    assert isinstance(res, OutboundOk)
+    return res.ledger_id
+
+
+def fix_req(seeded, ledger_id, qty=5, kind="mentos"):
+    return out_req(seeded, kind=kind, qty=qty, reason="INPUT_ERROR", note=None,
+                   corrects_ledger_id=ledger_id)
+
+
+def fix_rows(conn):
+    return conn.execute(
+        "select entry_type, reason, change_qty, corrects_ledger_id from stock_ledger "
+        "where corrects_ledger_id is not null order by ledger_id").fetchall()
+
+
+def created_at(conn, ledger_id):
+    return conn.execute("select created_at from stock_ledger where ledger_id = %s",
+                        (ledger_id,)).fetchone()[0]
+
+
+def confirm_close(conn, seeded, finished_at=None):
+    """모든 상품을 장부대로 세어 마감을 확정한다. finished_at이 None이면 지금."""
+    admin = seeded["account_id"]
+    with conn.transaction():
+        conn.execute("select pg_advisory_xact_lock(7001)")
+        close_id = conn.execute(
+            "insert into stock_close (started_by, close_kind) values (%s, 'MANUAL') "
+            "returning close_id", (admin,)).fetchone()[0]
+        conn.execute("update stock_close set hold_acked_at = now(), counting_started_at = now() "
+                     "where close_id = %s", (close_id,))
+        conn.execute(
+            "insert into stock_count (close_id, product_id, counted_qty, book_qty, account_id, "
+            "updated_at) select %s, product_id, stock_qty, stock_qty, %s, now() from product",
+            (close_id, admin))
+        conn.execute(
+            "update stock_close set status = 'CONFIRMED', finished_by = %s, "
+            "finished_at = coalesce(%s, clock_timestamp()) where close_id = %s",
+            (admin, finished_at, close_id))
+
+
+def test_input_error_corrects_inbound(conn, seeded):
+    p = seeded["products"]
+    lid = put_in(conn, seeded)
+    res = stock_mod.outbound(conn, fix_req(seeded, lid), KEY2)
+    assert isinstance(res, OutboundOk) and res.replayed is False
+    assert (res.stock_qty, res.available_qty) == (20, 20)
+    assert fix_rows(conn) == [("OUTBOUND", "INPUT_ERROR", -5, lid)]
+    assert stock(conn, p["mentos"]) == 20
+
+
+@pytest.mark.parametrize("case, why", [
+    ("missing", "MISSING"), ("huge", "MISSING"), ("qty", "QTY_MISMATCH"),
+    ("product", "OTHER_PRODUCT"), ("outbound", "NOT_INBOUND"), ("closed", "BEFORE_CLOSE"),
+])
+def test_input_error_refused(conn, seeded, case, why):
+    lid = put_in(conn, seeded)
+    req = fix_req(seeded, lid)
+    if case == "missing":
+        req = fix_req(seeded, lid + 1000)
+    elif case == "huge":
+        req = fix_req(seeded, 2**70)
+    elif case == "qty":
+        req = fix_req(seeded, lid, qty=4)
+    elif case == "product":
+        req = fix_req(seeded, lid, kind="mygummy")
+    elif case == "outbound":
+        out = stock_mod.outbound(conn, out_req(seeded, qty=5), KEY3)
+        req = fix_req(seeded, out.ledger_id)
+    else:
+        confirm_close(conn, seeded)
+    res = stock_mod.outbound(conn, req, KEY2)
+    assert (res.status, res.code, res.detail["why"]) == (409, "NOT_CORRECTABLE", why)
+    assert fix_rows(conn) == []
+
+
+@pytest.mark.parametrize("qty", [5, 4, 999])
+def test_input_error_during_close_is_closing(conn, seeded, qty):
+    # 수량이 틀리거나 가용을 넘어도 마감 중이 먼저
+    lid = put_in(conn, seeded)
+    start_close(conn, seeded)
+    res = stock_mod.outbound(conn, fix_req(seeded, lid, qty=qty), KEY2)
+    assert (res.status, res.code) == (409, "CLOSING")
+    assert fix_rows(conn) == []
+
+
+def test_input_error_during_close_unknown_product_is_closing(conn, seeded):
+    start_close(conn, seeded)
+    req = OutboundRequest(seeded["accounts"]["admin"], 99999, 1, "INPUT_ERROR",
+                          corrects_ledger_id=1)
+    res = stock_mod.outbound(conn, req, KEY2)
+    assert (res.status, res.code) == (409, "CLOSING")
+
+
+def test_input_error_twice_other_key_is_409(conn, seeded):
+    lid = put_in(conn, seeded)
+    assert isinstance(stock_mod.outbound(conn, fix_req(seeded, lid), KEY2), OutboundOk)
+    res = stock_mod.outbound(conn, fix_req(seeded, lid), KEY3)
+    assert (res.status, res.code, res.detail["why"]) == (409, "NOT_CORRECTABLE",
+                                                         "ALREADY_CORRECTED")
+    assert len(fix_rows(conn)) == 1
+
+
+def test_input_error_same_key_same_record_replays(conn, seeded):
+    lid = put_in(conn, seeded)
+    first = stock_mod.outbound(conn, fix_req(seeded, lid), KEY2)
+    start_close(conn, seeded)  # 이미 된 정정의 다시 보냄은 마감 중이어도 처음 결과
+    again = stock_mod.outbound(conn, fix_req(seeded, lid), KEY2)
+    assert isinstance(again, OutboundOk) and again.replayed is True
+    assert again.ledger_id == first.ledger_id
+    assert len(fix_rows(conn)) == 1
+
+
+def test_input_error_same_key_other_record_is_409(conn, seeded):
+    lid = put_in(conn, seeded)
+    other = put_in(conn, seeded, key=KEY3)
+    assert isinstance(stock_mod.outbound(conn, fix_req(seeded, lid), KEY2), OutboundOk)
+    res = stock_mod.outbound(conn, fix_req(seeded, other), KEY2)
+    assert (res.status, res.code) == (409, "IDEMPOTENCY_CONFLICT")
+    assert len(fix_rows(conn)) == 1
+
+
+def test_input_error_unique_race_is_not_correctable(conn, seeded, monkeypatch):
+    # 앞 검사를 지난 두 번째 정정은 INSERT의 UNIQUE가 막는다
+    lid = put_in(conn, seeded)
+    assert isinstance(stock_mod.outbound(conn, fix_req(seeded, lid), KEY2), OutboundOk)
+    monkeypatch.setattr(stock_mod, "_already_corrected", lambda _c, _i: False)
+    res = stock_mod.outbound(conn, fix_req(seeded, lid), KEY3)
+    assert (res.status, res.code, res.detail["why"]) == (409, "NOT_CORRECTABLE",
+                                                         "ALREADY_CORRECTED")
+    assert len(fix_rows(conn)) == 1
+    assert stock(conn, seeded["products"]["mentos"]) == 20
+
+
+def test_input_error_over_available_is_422(conn, seeded):
+    lid = put_in(conn, seeded)
+    lower_stock(conn, seeded["products"]["mentos"], -2)  # 재고 25에서 22를 빼 3
+    res = stock_mod.outbound(conn, fix_req(seeded, lid), KEY2)
+    assert (res.status, res.code) == (422, "OVER_AVAILABLE")
+    assert res.detail["available_qty"] == 3
+    assert fix_rows(conn) == []
+
+
+# ---- 정정 고를 목록 correctable_inbound ----
+def test_correctable_inbound(conn, seeded):
+    pid = seeded["products"]["mentos"]
+    # seed의 처음 재고도 INBOUND 한 줄
+    first = conn.execute("select ledger_id from stock_ledger where product_id = %s",
+                         (pid,)).fetchone()[0]
+    before = put_in(conn, seeded, key="k-before")
+    edge = put_in(conn, seeded, qty=2, key="k-edge")
+    # 확정 마감이 없으면 모든 미정정 입고
+    assert [r["ledger_id"] for r in stock_mod.correctable_inbound(conn, pid)] == [edge, before, first]
+    # 마감 finished_at과 같은 시각의 입고는 들어간다
+    confirm_close(conn, seeded, finished_at=created_at(conn, edge))
+    fixed = put_in(conn, seeded, qty=3, key="k-fixed")
+    assert isinstance(stock_mod.outbound(conn, fix_req(seeded, fixed, qty=3), KEY2), OutboundOk)
+    last = put_in(conn, seeded, qty=4, key="k-last")
+    assert isinstance(stock_mod.outbound(conn, out_req(seeded), KEY3), OutboundOk)
+    put_in(conn, seeded, key="k-other", kind="mygummy")
+    rows = stock_mod.correctable_inbound(conn, pid)
+    assert [r["ledger_id"] for r in rows] == [last, edge]
+    assert rows[0] == {"ledger_id": last, "created_at": created_at(conn, last).isoformat(),
+                       "change_qty": 4, "reason": "REGULAR", "note": None}
+    assert [r["ledger_id"] for r in stock_mod.correctable_inbound(conn, pid, limit=1)] == [last]
+
+
+def test_correctable_inbound_default_limit_is_20(conn, seeded):
+    ids = [put_in(conn, seeded, qty=1, key=f"k{i}") for i in range(21)]
+    rows = stock_mod.correctable_inbound(conn, seeded["products"]["mentos"])
+    assert [r["ledger_id"] for r in rows] == ids[:0:-1]

@@ -117,11 +117,23 @@ class OutboundRequest:
     account_id: int
     product_id: int
     qty: int                      # 뺄 수(1 이상). 원장에는 −qty
-    reason: str                   # LOST · DAMAGED · EXPIRED · OTHER
+    reason: str                   # LOST · DAMAGED · EXPIRED · INPUT_ERROR · OTHER
     note: str | None = None       # OTHER면 반드시
     trip_id: str | None = None    # [보충 불가]에서 온 반출이면 그 운반 건. note 앞에 붙임
+    corrects_ledger_id: int | None = None  # INPUT_ERROR면 반드시: 되돌리는 입고 기록 (TT-126)
 
 
+# ---- 재고 입고 (POST /api/admin/stock/inbound, TT-126) ----
+@dataclass(frozen=True)
+class InboundRequest:
+    account_id: int
+    product_id: int
+    qty: int                      # 넣을 수(1 이상). 원장에는 +qty
+    reason: str                   # REGULAR · ADDITIONAL · OTHER
+    note: str | None = None       # OTHER면 반드시
+
+
+# 입고 답도 같은 꼴을 쓴다
 @dataclass(frozen=True)
 class OutboundOk:
     ledger_id: int

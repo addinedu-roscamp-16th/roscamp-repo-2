@@ -1,6 +1,6 @@
 // ---- 관리자 현황 화면: 상태 하나를 들고, 메시지마다 state.js를 불러 다시 그림 ----
 import { readParams, openSource, makeUuid } from "../common/source.js";
-import { modeText, OUTBOUND_TEXT, OUTBOUND_REASONS, productName, SWITCH_PANEL_TEXT, SWITCH_CANCEL_BUTTON_LABEL,
+import { modeText, OUTBOUND_TEXT, productName, STOCK_TABLE_TEXT, INBOUND_TEXT, INBOUND_REASONS, SWITCH_PANEL_TEXT, SWITCH_CANCEL_BUTTON_LABEL,
   ABORT_BUTTON_LABEL, ABORT_STAGES, ABORT_CHECK_TEXT, ABORT_INTRO_TEXT, ABORT_DIALOG_TEXT, ABORT_ERROR_TEXT,
   TEST_SCREEN_TEXT, TEST_ERROR_TEXT, LEDGER_TEXT, forceValueText, forceKeyText, ESTOP_TEXT, REINSTATE_HOLD_NOTE, FOCUS_TEXT } from "../common/words.js";
 import { drawMap, mapView } from "./map.js";
@@ -12,12 +12,12 @@ import { initialState, applyMessage, columns, robotCards, centralBadge,
   runModeButton, runModeBadge, runModeRequest, applyRunModeReply, alertItems,
   confirmOf, reinstateBlockedByHold, reinstateSendBlocked, clearZones, markMissingForm, manualShipForm, canSend, sendPayload,
   outboundToOpen, outboundForm, outboundResult, outboundKey, OUTBOUND_WAIT_MS,
-  closeView, outboundAllowed, closeStartSig, closeRequestKey, countPayload, keepDrafts, savedCountsFor, needsRefill, refillDraft, sentFields, settleSaved, unsavedRows, leaveWarning, stockText, recountWarning, confirmAlertRows, closeAlertRowView, closeErrorText, countRowState, RECOUNT_WARN_TEXT, COUNT_GUIDE_TEXT, closeConfirmText, confirmCountsOf, ledgerHidden, ledgerNote, ledgerCells, ledgerReply, ledgerVisible, CLOSE_REASONS, ALERT_RESOLUTIONS, CLOSE_START_CONFIRM,
+  closeView, outboundAllowed, closeStartSig, closeRequestKey, countPayload, keepDrafts, savedCountsFor, needsRefill, refillDraft, sentFields, settleSaved, unsavedRows, leaveWarning, stockRows, recountWarning, confirmAlertRows, closeAlertRowView, closeErrorText, countRowState, RECOUNT_WARN_TEXT, COUNT_GUIDE_TEXT, closeConfirmText, confirmCountsOf, ledgerHidden, ledgerNote, ledgerCells, ledgerReply, ledgerVisible, CLOSE_REASONS, ALERT_RESOLUTIONS, CLOSE_START_CONFIRM,
   applyRole, modeButtons, systemModeRequest, applySystemModeReply, cancelRequest, applyCancelReply, switchView, testBanner,
   abortRowsVisible, abortPayload, abortResultText, abortKey, abortPlaced,
   testMenuVisible, testRows, forceConfirm, forcePayload, chargeEndPayload, chargeEndConfirm, testResultText, testKey, testBusy,
   estopPanel, estopNoticeText, startRelease, estopReleaseRequest, releaseResultText, startEstopPress, finishEstopPress, estopPressView, runModeNote, ESTOP_KEY,
-  focusTarget, findFocus } from "./state.js";
+  focusTarget, findFocus, inboundForm, inboundResult, inboundDisabled, outboundReasons, recordLabel } from "./state.js";
 
 const $ = (id) => document.getElementById(id);
 function h(tag, cls, text) {
@@ -207,8 +207,8 @@ function setState(next) {
       prev.close.close_id === s.close.close_id && cl.confirming?.request === cl.key && cl.busy;
     invalidateClose(confirmed);
   }
-  // 마감 중이면 대기열을 먼저 비우고(closeOutbound가 다음 창을 열지 않게) 열린 창을 닫음
-  if (!outboundAllowed(s)) { obQueue.length = 0; if (ob) closeOutbound(); }
+  // 마감 중이면 대기열을 먼저 비우고(closeOutbound가 다음 창을 열지 않게) 열린 창을 닫음. 입고 글의 재고 수도 지움
+  if (!outboundAllowed(s)) { obQueue.length = 0; if (ob) closeOutbound(); if (ib) closeInbound(); $("stock-done").textContent = ""; }
   render();
   if (outboundAllowed(s) && accountId !== null) for (const x of outboundToOpen(prev, s)) openOutbound(x);
 }
@@ -257,16 +257,18 @@ async function sendCommand() {
 
 // ---- 재고 반출 창 (C-03 설계 4-5 · R4, PR ②). 판단은 state.js(outboundForm · outboundResult · outboundKey) ----
 // ob: {tripId(null = 재고 줄), sentMissing, inputs([{productId, qty, reason}]), note, available({상품 id: 다시 읽은 가용}),
-//   done · locked · keys · results(줄마다), openedAt, timer, reading, readFailed, sending}
+//   done · locked · keys · results(줄마다), openedAt, timer, reading, readFailed, sending,
+//   products(재고 줄에서 연 상품), correctable({상품 id: 정정할 수 있는 입고 기록 · null = 읽는 중}), recordsFailed}
 let ob = null;
 const obQueue = [];   // 창이 열려 있는 동안 받아들여진 다른 [보충 불가]
 
-function openOutbound({ tripId, sentMissing }) {
+function openOutbound({ tripId, sentMissing, products }) {
   if (!outboundAllowed(s)) return;   // 마감 중에는 열지 않음
-  if (ob) { obQueue.push({ tripId, sentMissing }); return; }
-  ob = { tripId: tripId || null, sentMissing: sentMissing || null, inputs: [], note: "", available: {},
+  if (ob) { obQueue.push({ tripId, sentMissing, products }); return; }
+  ob = { tripId: tripId || null, sentMissing: sentMissing || null, products: products || null, inputs: [], note: "", available: {},
+    correctable: {}, recordsFailed: false,
     done: [], locked: [], keys: [], results: [], openedAt: Date.now(), timer: null, reading: false, readFailed: false, sending: false };
-  ob.inputs = outboundForm(s, obOpts()).rows.map(() => ({ productId: null, qty: "", reason: OUTBOUND_REASONS[0].value }));
+  ob.inputs = outboundForm(s, obOpts()).rows.map(() => ({ productId: null, qty: "", reason: outboundReasons(ob.tripId)[0].value }));
   $("ob-title").textContent = OUTBOUND_TEXT.title;
   $("ob-head").textContent = ob.tripId ? OUTBOUND_TEXT.headTrip(ob.tripId) : OUTBOUND_TEXT.headStock;
   $("ob-note").value = "";
@@ -289,7 +291,8 @@ function armWaitTimer() {
 }
 function obOpts() {
   return { tripId: ob.tripId, sentMissing: ob.sentMissing, inputs: ob.inputs, note: ob.note, available: ob.available,
-    done: ob.done, locked: ob.locked, waitedMs: Date.now() - ob.openedAt, readFailed: ob.readFailed };
+    done: ob.done, locked: ob.locked, waitedMs: Date.now() - ob.openedAt, readFailed: ob.readFailed,
+    products: ob.products || undefined, correctable: ob.correctable, recordsFailed: ob.recordsFailed };
 }
 
 // 줄 칸: 상품(고르는 줄이면 목록) · DB 재고 · 진행 중 · 뺄 수 / 가용 · 사유 · 결과. 값은 refreshOutbound가 채움
@@ -305,19 +308,47 @@ function buildOutboundRows() {
       const sel = h("select", "ob-pick");
       sel.append(new Option(OUTBOUND_TEXT.pick, ""), ...form.choices.map(c => new Option(c.name, String(c.productId))));
       // 다른 상품을 고르면 앞 상품의 읽기 실패는 잊고 새 상품의 가용을 읽음
-      sel.onchange = () => { ob.inputs[i].productId = sel.value === "" ? null : Number(sel.value); ob.readFailed = false; refreshOutbound(); };
+      sel.onchange = () => {
+        ob.inputs[i].productId = sel.value === "" ? null : Number(sel.value);
+        if (ob.inputs[i].reason === "INPUT_ERROR") { ob.inputs[i].correctsLedgerId = null; ob.inputs[i].qty = ""; qty.value = ""; }
+        ob.readFailed = ob.recordsFailed = false;
+        refreshOutbound();
+      };
       name.append(sel);
     } else name.textContent = r.name;
     const qty = h("input", "dlg-num ob-qty");
     qty.type = "number"; qty.min = "1"; qty.step = "1"; qty.value = "";
     qty.oninput = () => { ob.inputs[i].qty = qty.value; delete ob.results[i]; refreshOutbound(); };   // 옛 거절 글은 지움(비우면 "빼지 않음")
     const why = h("select", "ob-reason");
-    why.append(...OUTBOUND_REASONS.map(x => new Option(x.label, x.value)));
-    why.onchange = () => { ob.inputs[i].reason = why.value; refreshOutbound(); };
+    why.append(...outboundReasons(ob.tripId).map(x => new Option(x.label, x.value)));
+    why.onchange = () => {
+      const inp = ob.inputs[i];
+      // 입력 오류로 바꾸면 목록을 새로 읽고, 벗어나면 기록이 정한 수를 지움
+      if (why.value === "INPUT_ERROR" || inp.reason === "INPUT_ERROR") {
+        inp.correctsLedgerId = null; inp.qty = ""; qty.value = "";
+        const pid = outboundForm(s, obOpts()).rows[i].productId;
+        if (pid !== null) delete ob.correctable[pid];
+        ob.recordsFailed = false;
+      }
+      inp.reason = why.value;
+      delete ob.results[i];
+      refreshOutbound();
+    };
+    const rec = h("select", "ob-record-pick");
+    rec.onchange = () => {
+      const picked = outboundForm(s, obOpts()).rows[i].records?.find(x => String(x.ledger_id) === rec.value);
+      ob.inputs[i].correctsLedgerId = picked ? picked.ledger_id : null;
+      ob.inputs[i].qty = picked ? String(picked.change_qty) : "";
+      qty.value = ob.inputs[i].qty;
+      delete ob.results[i];
+      refreshOutbound();
+    };
+    const recBox = h("label", "ob-record");
+    recBox.append(h("span", null, OUTBOUND_TEXT.recordPick), rec, h("span", "ob-record-note"));
     const qtyCell = h("td");
     qtyCell.append(qty, h("span", "dlg-row-max ob-max"));
     const reasonCell = h("td");
-    reasonCell.append(why);
+    reasonCell.append(why, recBox);
     tr.append(name, h("td", "ob-stock"), h("td", "ob-held"), qtyCell, reasonCell, h("td", "ob-res"));
     return tr;
   }));
@@ -336,10 +367,11 @@ function refreshOutbound() {
     tr.querySelector(".ob-held").textContent = r.held === null ? "" : String(r.held);
     tr.querySelector(".ob-max").textContent = r.available === null ? "" : ` / ${r.available}`;
     const qty = tr.querySelector(".ob-qty");
-    qty.disabled = lock;
+    qty.disabled = lock || r.fix;   // 입력 오류 줄의 수는 고른 기록이 정함
     if (r.available !== null) qty.max = String(r.available);
     qty.classList.toggle("bad", !r.done && r.value !== null && !r.ok);
     tr.querySelector(".ob-reason").disabled = lock;
+    refreshRecords(tr.querySelector(".ob-record"), r, lock);
     const pick = tr.querySelector(".ob-pick");
     if (pick) pick.disabled = lock;
     const res = tr.querySelector(".ob-res");
@@ -350,7 +382,8 @@ function refreshOutbound() {
   }
   // 다시 보낼 줄(망 오류 · 503)이 있으면 메모도 고정(같은 키 = 같은 본문)
   $("ob-note").disabled = ob.sending || ob.locked.some(Boolean);
-  const hint = form.noteMissing ? OUTBOUND_TEXT.noteNeeded : pendingBad ? OUTBOUND_TEXT.rangeHint : "";
+  const hint = form.noteMissing ? OUTBOUND_TEXT.noteNeeded : form.overHeld ? OUTBOUND_TEXT.fixHeld
+    : pendingBad ? OUTBOUND_TEXT.rangeHint : "";
   $("ob-hint").textContent = hint;
   $("ob-hint").hidden = !hint;
   const status = ob.sending ? OUTBOUND_TEXT.sending : form.status;
@@ -364,6 +397,35 @@ function refreshOutbound() {
   $("ob-send").disabled = !form.valid || ob.sending;
   $("ob-skip").disabled = ob.sending;   // 보내는 중에 닫으면 일부 상품만 등록되므로 끝날 때까지 막음(Esc도)
   if (form.needRead.length && !ob.reading && !ob.readFailed) readAvailable(form.needRead);
+  if (form.needRecords.length && !ob.recordsFailed) for (const id of form.needRecords) readCorrectable(id);
+}
+
+// 정정 선택칸: 목록이 바뀔 때만 다시 만듦. 잠긴 · 등록된 줄은 처음 고른 글을 그대로 둠
+function refreshRecords(box, r, lock) {
+  box.hidden = !r.fix || r.productId === null;
+  const sel = box.querySelector("select");
+  sel.disabled = lock || !r.records?.length;
+  box.querySelector(".ob-record-note").textContent = r.recordsNote;
+  if (box.hidden || r.locked || r.done) return;
+  const list = r.records || [];
+  const sig = list.map(x => x.ledger_id).join(",");
+  if (sel.dataset.sig !== sig || !sel.options.length) {
+    sel.dataset.sig = sig;
+    sel.replaceChildren(new Option(OUTBOUND_TEXT.recordChoose, ""), ...list.map(x => new Option(recordLabel(x), String(x.ledger_id))));
+  }
+  sel.value = r.corrects === null ? "" : String(r.corrects);
+}
+
+// GET .../stock/inbound/correctable: 읽는 동안 null. 실패하면 [다시 읽기]
+async function readCorrectable(productId) {
+  const o = ob;
+  o.correctable[productId] = null;
+  refreshOutbound();
+  const g = await source.getCorrectable(accountId, productId);
+  if (ob !== o) return;
+  if (g.status === 200 && Array.isArray(g.body?.items)) o.correctable[productId] = g.body.items;
+  else o.recordsFailed = true;
+  refreshOutbound();
 }
 
 // GET /api/admin/stock/available로 상품마다 가용을 다시 읽음. 하나라도 실패하면 [다시 읽기]
@@ -392,6 +454,10 @@ function onOutboundReread() {
     source.reloadSnapshot();
   } else {
     ob.readFailed = false;
+    if (ob.recordsFailed) {
+      ob.recordsFailed = false;
+      for (const [id, list] of Object.entries(ob.correctable)) if (list === null) delete ob.correctable[id];
+    }
     for (const r of form.rows) if (!r.done && r.productId !== null) delete ob.available[r.productId];
   }
   refreshOutbound();
@@ -410,25 +476,99 @@ async function sendOutbound() {
     const body = { account_id: accountId, product_id: it.product_id, qty: it.qty, reason: it.reason };
     if (note) body.note = note;
     if (o.tripId) body.trip_id = o.tripId;
+    if (it.corrects_ledger_id !== undefined) body.corrects_ledger_id = it.corrects_ledger_id;
     const k = outboundKey(o.keys[it.index], body, () => makeUuid(globalThis.crypto));
     o.keys[it.index] = k;
     const res = await source.postOutbound(body, k.key);
     if (ob !== o) return;
-    const r = outboundResult(res.status, res.body);
+    const r = outboundResult(res.status, res.body, it.reason);
     o.results[it.index] = r;
     o.done[it.index] = r.done;
     o.locked[it.index] = r.retry;
     if (r.done) k.done = true;
     if (r.availableQty !== null) o.available[it.product_id] = r.availableQty;
+    if (res.body?.code === "NOT_CORRECTABLE") {   // 목록이 낡았으니 다시 읽어 고르게 함
+      delete o.correctable[it.product_id];
+      o.inputs[it.index].correctsLedgerId = null;
+      o.inputs[it.index].qty = "";
+      const qty = $("ob-rows").querySelector(`tr[data-row="${it.index}"] .ob-qty`);
+      if (qty) qty.value = "";
+    }
     if (ob === o) refreshOutbound();
   }
   o.sending = false;
   if (ob === o) refreshOutbound();
 }
 
-function onStockOutClick() {
+function onStockOutClick(productId) {
   if (accountId === null || !gotState) return;
-  openOutbound({ tripId: null, sentMissing: null });
+  openOutbound({ tripId: null, sentMissing: null, products: [productId] });
+}
+
+// ---- 재고 입고 창 (TT-126 설계 6-3). 판단은 state.js(inboundForm · inboundResult · outboundKey) ----
+let ib = null;   // {productId, key(지난 {key, sig, done}), sending, locked(결과를 몰라 칸 고정), text(실패 글)}
+
+function openInbound(productId) {
+  if (accountId === null || !gotState || !outboundAllowed(s)) return;
+  ib = { productId, key: null, sending: false, locked: false, text: "" };
+  $("ib-head").textContent = productName(s.products.find(p => p.product_id === productId) || { product_id: productId });
+  $("ib-qty").value = "";
+  $("ib-reason").value = INBOUND_REASONS[0].value;
+  $("ib-note").value = "";
+  refreshInbound();
+  $("ib").showModal();
+}
+// 사람이 누른 [닫기] · Esc. 결과를 모르면 확인을 받은 뒤에만 닫음 (설계 6-3)
+function requestCloseInbound() {
+  if (!ib || inboundDisabled(ib).close) return;
+  if (inboundDisabled(ib).confirmClose && !window.confirm(INBOUND_TEXT.closeUnknown)) return;
+  closeInbound();
+}
+function closeInbound() {
+  ib = null;
+  if ($("ib").open) $("ib").close();
+}
+function inboundFields() {
+  return { productId: ib.productId, qty: $("ib-qty").value, reason: $("ib-reason").value, note: $("ib-note").value, sending: ib.sending };
+}
+function refreshInbound() {
+  if (!ib) return;
+  const form = inboundForm(inboundFields());
+  const off = inboundDisabled(ib);
+  for (const id of ["ib-qty", "ib-reason", "ib-note"]) $(id).disabled = off.fields;
+  $("ib-close").disabled = off.close;
+  $("ib-send").disabled = !form.ok;
+  // 빈 수량 칸에는 처음부터 빨간 글을 띄우지 않음
+  const error = ib.text || ($("ib-qty").value === "" ? "" : form.error);
+  $("ib-error").textContent = error;
+  $("ib-error").hidden = !error;
+  $("ib-status").textContent = INBOUND_TEXT.sending;
+  $("ib-status").hidden = !ib.sending;
+}
+function onInboundInput() {
+  if (ib) ib.text = "";
+  refreshInbound();
+}
+
+// [입고 등록]: 등록 전이고 본문이 같으면 같은 키. 모드가 바뀌거나 창이 닫힌 뒤의 답은 버림
+async function sendInbound() {
+  if (!ib || !source) return;
+  const form = inboundForm(inboundFields());
+  if (!form.ok) return;
+  const o = ib;
+  const body = { account_id: accountId, ...form.body };
+  o.key = outboundKey(o.key, body, () => makeUuid(globalThis.crypto));
+  o.sending = true; o.text = "";
+  refreshInbound();
+  const epoch = modeEpoch;
+  const res = await source.postInbound(body, o.key.key);
+  if (epoch !== modeEpoch || ib !== o) return;
+  o.sending = false;
+  const r = inboundResult(res.status, res.body);
+  o.locked = r.retry;
+  if (!r.done) { o.text = r.text; refreshInbound(); return; }
+  closeInbound();
+  showMiss($("stock-done"), r.text);
 }
 
 // 작업 모드 버튼: 누를 때마다 새 키. 보내기 실패면 오류를 버튼 옆에 남기고 다시 누르게 함
@@ -1361,14 +1501,42 @@ function renderStatus() {
     }
     return col;
   }));
-  syncAlerts($("alerts"), alertItems(s), "열린 알림 없음", goFocus);
+  syncAlerts($("alerts"), alertItems(s, undefined, undefined, { withProduct: true }), "열린 알림 없음", goFocus);
 }
 
 function renderStock() {
-  $("stock").textContent = stockText(s);
-  $("stock-out").hidden = !gotState || !s.products.length || accountId === null || !outboundAllowed(s);
+  renderStockTable();
   renderClose();
   renderLedger();
+}
+
+// 재고 표: 상품마다 한 줄. data-focus-key는 알림 [재고로]가 찾는 상품 번호 글
+function renderStockTable() {
+  const rows = gotState ? stockRows(s) : [];
+  const can = accountId !== null;
+  syncKeyedChildren($("stock"), rows, r => r.key, r => {
+    const tr = h("tr");
+    tr.dataset.focusKey = r.key;
+    const acts = h("td", "stock-acts");
+    for (const text of [STOCK_TABLE_TEXT.inbound, OUTBOUND_TEXT.stockButton]) {
+      const button = h("button", "stock-btn", text);
+      button.type = "button";
+      acts.append(button);
+    }
+    tr.append(h("td"), h("td", "num"), h("td", "num"), acts);
+    return tr;
+  }, (tr, r) => {
+    const [name, stock, avail, acts] = tr.children;
+    name.textContent = r.name;
+    stock.textContent = r.stockText;
+    avail.textContent = r.availText;
+    const [inBt, outBt] = acts.children;
+    inBt.hidden = !can || !r.canInbound;
+    outBt.hidden = !can || !r.canOutbound;
+    inBt.onclick = () => openInbound(r.productId);
+    outBt.onclick = () => onStockOutClick(r.productId);
+  });
+  $("stock-note").textContent = !gotState ? "" : rows.length ? rows[0].hiddenNote : STOCK_TABLE_TEXT.empty;
 }
 
 // ---- 메시지 · 연결 상태 ----
@@ -1378,6 +1546,8 @@ function expireMode() {
   commandTimers.clear();
   obQueue.length = 0;
   if (ob) closeOutbound();
+  if (ib) closeInbound();
+  $("stock-done").textContent = "";
   if (dlg) closeConfirm();
   if (ab) closeAbort();
 
@@ -1440,9 +1610,19 @@ $("estop").onclick = onEstopClick;
 $("estop-release").onclick = onEstopReleaseClick;
 $("dlg-cancel").onclick = closeConfirm;
 $("dlg").addEventListener("cancel", () => { dlg = null; });   // Esc
-$("stock-out").textContent = OUTBOUND_TEXT.stockButton;
+$("stock-cols").replaceChildren(...STOCK_TABLE_TEXT.cols.map(c => h("th", null, c)));
+$("ib-title").textContent = INBOUND_TEXT.title;
+$("ib-qty-label").textContent = INBOUND_TEXT.qty;
+$("ib-reason-label").textContent = INBOUND_TEXT.reason;
+$("ib-note-label").textContent = INBOUND_TEXT.note;
+$("ib-send").textContent = INBOUND_TEXT.send;
+$("ib-close").textContent = INBOUND_TEXT.close;
+$("ib-reason").append(...INBOUND_REASONS.map(x => new Option(x.label, x.value)));
+$("ib-qty").oninput = $("ib-note").oninput = $("ib-reason").onchange = onInboundInput;
+$("ib-send").onclick = sendInbound;
+$("ib-close").onclick = requestCloseInbound;
+$("ib").addEventListener("cancel", (e) => { e.preventDefault(); requestCloseInbound(); });   // Esc
 $("ob-note-label").textContent = OUTBOUND_TEXT.note;
-$("stock-out").onclick = onStockOutClick;
 $("ob-note").oninput = () => { if (ob) { ob.note = $("ob-note").value; refreshOutbound(); } };
 $("ob-send").onclick = sendOutbound;
 $("ob-skip").onclick = closeOutbound;

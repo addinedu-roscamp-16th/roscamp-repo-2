@@ -6,6 +6,10 @@
 
 - 인터페이스 명세 v0.33 · contract 1.12(칸 · 타입 · 이름 변경 없음): 사유 코드 표 `event`에 `ARM_RESTARTED`(팔 재시작. WARN · 작업대 팔이면 담기가 [복구]를 기다림 → 관리자 알림, 검토_팔복구_화면 2판 K-1). `StandBox` `request_id` · `REASON_NOT_READY`, `SystemMode` 머리 주석(고래밥 주문 남은 개발 계획 Task 6)
 
+## 2026-12-24
+
+- 관리자 페이지 스토리보드 v1.7: 6번 탭 "7회차 구현과 다른 점" 메모를 TT-126 구현에 맞춤(재고 화면의 표 · [입고] · [반출], 알림 [재고로])하고 이번 범위 밖(재고 부족 기준 · 수시 조정 · 반출 · 출고 기록의 입력 오류 정정, 입력 오류는 입고 기록 정정만)을 더함. 모든 탭의 구현 메모도 지금 화면(주문 관리 · 로봇 · 재고 메뉴, 알림 이동 버튼, Pode 위치 지도, 통신 끊긴 Pode [운행 복귀 확인])에 맞추고 메모 제목 날짜를 2026-12-24로. 화면 그림은 바꾸지 않음
+
 ## 2026-12-23
 
 - 주문 DB v1.6: `admin_action.action` 로봇 조치 값에 `RL_BASKET_READY`([RL 바구니 준비], 관리 명령 `rl_basket_ready` → `/fleet/rl_basket_ready`). 마이그레이션 `migrate/2026-12-23-admin-action-rl-basket-ready.sql`(`rl-product` 뒤, 두 번 돌려도 됨, 배포 순서 DB → 브리지 → fleet). RL 계획 2
