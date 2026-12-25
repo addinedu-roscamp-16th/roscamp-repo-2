@@ -2489,7 +2489,7 @@ test("admin: REST 스냅샷은 로봇 줄을 두고 다른 칸만 바꿈", () =>
 test("admin: 운반 건 줄 label — 모두 RL 상품인 운반 건만 RL 적재대", () => {
   const stock = { items: [
     { product_id: 1, name: "멘토스", stock_qty: 12, available_qty: 12, handling: "PICK" },
-    { product_id: 9, name: "파란 상자", stock_qty: 2, available_qty: 2, handling: "STAND_LOAD" },
+    { product_id: 9, name: "고래밥", stock_qty: 2, available_qty: 2, handling: "STAND_LOAD" },
   ] };
   const it = (id) => ({ product_id: id, qty_ordered: 1, qty_placed: 0, qty_missing: 0 });
   const s = applyMessage(initialState(), snap({
@@ -2785,7 +2785,7 @@ test("알림 [재고로]의 키가 재고 표 줄 키와 같은 문자열", () =
 // ---- RL 운반 건(출고 팔이 싣는 건, RL 계획 2) ----
 const RLP = [
   { product_id: 1, name: "멘토스", stock_qty: 12, available_qty: 12, handling: "PICK" },
-  { product_id: 9, name: "파란 상자", stock_qty: 2, available_qty: 2, handling: "STAND_LOAD" },
+  { product_id: 9, name: "고래밥", stock_qty: 2, available_qty: 2, handling: "STAND_LOAD" },
 ];
 const RL_RECOVER = "팔이 HOME 밖에 있으면 먼저 팔이 멈췄는지와 주변을 확인하고, 팔을 HOME으로 옮겨 확인합니다.";
 const rlTripOf = (status, pid = 9, extra = {}) => ({ trip_id: "T-R", order_id: "O-R", status, robot_id: "arm_ship",

@@ -1,4 +1,6 @@
 """RL 상품 구분(product.handling)과 RL 운반 건 뷰 (주문 DB v1.5)."""
+from pathlib import Path
+
 import psycopg
 import pytest
 from helpers import make_account, make_order, make_product, set_trip_status
@@ -30,8 +32,24 @@ def test_handling_default_and_check(conn):
     with pytest.raises(psycopg.errors.CheckViolation):
         conn.execute("insert into product (kind, name, handling) values ('x', 'x', 'X')")
     assert conn.execute(
-        "select handling, stock_qty, name from product where kind = 'box_blue'").fetchone() == ("STAND_LOAD", 0, "파란 상자")
+        "select handling, stock_qty, name from product where kind = 'box_blue'").fetchone() == ("STAND_LOAD", 0, "고래밥")
 
+
+RENAME_SQL = Path(__file__).resolve().parents[1] / "migrate" / "2026-12-25-rl-product-name.sql"
+
+
+def test_rename_migration(conn):
+    """옛 DB('파란 상자')는 '고래밥'으로, 두 번 돌려도 같고, 사람이 고친 이름은 그대로 (사용자 12-25)."""
+    sql = RENAME_SQL.read_text(encoding="utf-8")
+    name = lambda: conn.execute("select name from product where kind = 'box_blue'").fetchone()[0]  # noqa: E731
+    conn.execute("update product set name = '파란 상자' where kind = 'box_blue'")
+    conn.execute(sql)
+    assert name() == "고래밥"
+    conn.execute(sql)
+    assert name() == "고래밥"
+    conn.execute("update product set name = '고래밥 (큰 상자)' where kind = 'box_blue'")
+    conn.execute(sql)
+    assert name() == "고래밥 (큰 상자)"
 
 def test_rl_trip_view(conn):
     _order, g, r = _split_order(conn)
