@@ -24,6 +24,8 @@ COPY sim/fake_robots/package.xml sim/fake_robots/package.xml
 COPY bringup/iponic_bringup/package.xml bringup/iponic_bringup/package.xml
 COPY pode/pode_dock/package.xml pode/pode_dock/package.xml
 COPY pode/pode_vision/package.xml pode/pode_vision/package.xml
+# pode_vision이 exec 의존으로 적은 저장소 안 패키지(기본 YOLO 모델 share/podeamr/models, PR #110)
+COPY pode/podeamr/package.xml pode/podeamr/package.xml
 # skip-keys: 화면 도구(rviz2 · nav2_rviz_plugins)와 이 이미지에 넣지 않는 저장소 안 pode 패키지
 # (pode_nav_config가 exec 의존으로 적지만 가짜 Pode 실행에는 쓰지 않음)
 RUN apt-get update \
@@ -31,9 +33,9 @@ RUN apt-get update \
  && rosdep install -y --rosdistro jazzy --ignore-src \
     --from-paths interfaces/fleet_interfaces pc/fleet_core pc/fleet_manager pc/estop pc/central \
                  pode/pode_fsm pode/pode_nav_config sim/fake_robots bringup/iponic_bringup \
-                 pode/pode_dock pode/pode_vision \
+                 pode/pode_dock pode/pode_vision pode/podeamr \
     -t buildtool -t build -t exec \
-    --skip-keys "rviz2 nav2_rviz_plugins pode_scan_filter pode_plan_keep pode_aisle_first pode_rpp_center pode_avoidance" \
+    --skip-keys "rviz2 nav2_rviz_plugins pode_scan_filter pode_tray_filter pode_plan_keep pode_aisle_first pode_rpp_center pode_avoidance" \
  && rm -rf /var/lib/apt/lists/*
 
 # 가상환경: 브리지와 같은 파일에서 시험 의존(pytest, httpx)을 뺌
@@ -60,8 +62,9 @@ COPY sim/fake_robots sim/fake_robots
 COPY bringup/iponic_bringup bringup/iponic_bringup
 COPY pode/pode_dock pode/pode_dock
 COPY pode/pode_vision pode/pode_vision
+COPY pode/podeamr pode/podeamr
 RUN source /opt/ros/jazzy/setup.bash && source install/setup.bash \
- && colcon build --packages-select fleet_manager estop central pode_fsm pode_nav_config fake_robots iponic_bringup pode_dock pode_vision
+ && colcon build --packages-select fleet_manager estop central pode_fsm pode_nav_config fake_robots iponic_bringup pode_dock pode_vision podeamr
 
 COPY tools/net/net_ds.sh tools/net/net_ds.sh
 # 영상 받기가 $IPONIC_REPO/config/robots.yaml에서 로봇마다 UDP 포트 · 캘리브레이션 파일 이름을 읽음
