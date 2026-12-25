@@ -396,6 +396,23 @@ test("words: 지도 글", () => {
   eq(MAP_TEXT.missing(["pode1", "pode3"]), "지도에 없는 Pode: pode1, pode3 (위치 모름)");
 });
 
+test("words: 출고 팔 · 운반 건이 있는 알림은 고래밥 복구 순서로 안내", () => {
+  const rl = { robot_id: "arm_ship", trip_id: "T-5" };
+  eq(alertBodyText({ ...rl, code: "ARM_ERROR" }),
+    "출고 팔이 HOME 밖에 멈췄을 수 있습니다. 팔과 고래밥 상자 · 바구니를 확인해 정리하고 팔을 HOME으로 옮긴 뒤 [RL 바구니 준비]를 누르세요.");
+  eq(alertBodyText({ ...rl, code: "FILL_FAILED" }),
+    "출고 팔이 고래밥을 싣지 못했습니다. 팔과 상자를 확인한 뒤 [접수됨으로 되돌림]으로 다시 받으세요.");
+  // 운반 건이 없는 출고 팔 알림(일반 운영의 교환 고장)과 Pode의 담기 실패는 지금 글 그대로
+  eq(alertBodyText({ robot_id: "arm_ship", trip_id: null, code: "ARM_ERROR" }),
+    "arm_ship의 팔에 고장이 났습니다. 팔을 점검하고 처리를 마친 뒤 [장애 처리 완료]를 누르세요.");
+  eq(alertBodyText({ robot_id: "pode1", trip_id: "T-1", code: "FILL_FAILED" }),
+    "pode1 · 상품 담기에 실패했습니다. 팔과 바구니를 확인한 뒤 [담기 재개]를 누르세요.");
+});
+test("words: 시간 한도 중 [강제 종료] 거절 안내", () => {
+  eq(rejectGuideText("abort_trip", "ORDER_STATE", "T-5: timed out, waiting for the arm answer"),
+    "팔 답을 기다리는 중입니다. 잠시 뒤 보류로 바뀌면 [접수됨으로 되돌림]으로 처리하세요.");
+});
+
 test("words: 팔 PAUSED는 팔 확인 필요(주의), 지도 상태등과 같은 말", () => {
   eq(robotWord({ fsm_state: "PAUSED", fault: "NONE" }), { text: "팔 확인 필요", tone: "warn" });
   eq(STATION_TEXT.paused, "팔 확인 필요");

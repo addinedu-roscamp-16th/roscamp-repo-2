@@ -149,7 +149,8 @@ def test_home_pending_blocks_until_button():
         flow = _flow()
         out = _fail(flow, flow.start("t1", KIND, 0.0), reason, box_at, home_pending=True)
         assert flow.blocked is True, reason
-        assert out.arm_error is False, reason
+        # PAUSE는 FILL_FAILED가 없어 ARM_ERROR가 필요하고, HOLD(ARM_FAULT)는 FILL_FAILED로 알림
+        assert out.arm_error is (out.kind == "PAUSE"), reason
 
 
 def test_attempt_and_stale_result():

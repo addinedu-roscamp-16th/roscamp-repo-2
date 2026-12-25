@@ -1540,13 +1540,11 @@ class OrderOrchestrator(OrderRecovery):
             self._out.append(ReportOrderCmd(tid, RL_ARM, SHIPPED, items, {}, ""))
             self._final.add(tid)
             self.shipped += 1
-            if outcome.arm_error:
-                self._out.append(EventOut("ERROR", "ARM_ERROR", "stand box ended outside HOME",
-                                          RL_ARM, tid))
         elif outcome.kind == stand.PAUSE:
             self._out.append(ReportTripCmd(tid, RL_ARM, TRIP_FILLING_PAUSE, {}, {}, outcome.reason))
             self._out.append(EventOut("WARN", "FILL_PAUSED", outcome.detail, RL_ARM, tid))
             self._stand_paused.add(tid)
+            self._stand_arm_error(outcome)
             return
         elif outcome.kind == stand.HOLD:
             self._detached[tid] = _DetachedHold(robot=RL_ARM, reason=outcome.reason, items=items,
@@ -1559,9 +1557,17 @@ class OrderOrchestrator(OrderRecovery):
             self._out.append(ReportOrderCmd(tid, RL_ARM, CANCELED, {}, items, outcome.detail,
                                             end_reason=OPERATOR_ABORT))
             self._final.add(tid)
-        else:
+        else:  # NOT_STARTED: 보고 없이 알림만. 같은 건을 다시 보내므로 _stand_items는 남김
+            self._stand_arm_error(outcome)
             return
+        self._stand_arm_error(outcome)
         self._stand_items.pop(tid, None)
+
+    def _stand_arm_error(self, outcome) -> None:
+        """팔이 HOME 밖에서 끝나 막혔고 FILL_FAILED가 없는 결과의 관리자 알림."""
+        if outcome.arm_error:
+            self._out.append(EventOut("ERROR", "ARM_ERROR", "stand box ended outside HOME",
+                                      RL_ARM, outcome.trip_id))
 
     def _stand_resume(self, trip_id, mark) -> tuple[bool, str, str]:
         """멈춘 RL 건의 [담기 재개](mark 빈 값) · [보충 불가](mark 있음). S-6 막힘을 푼다.
@@ -1592,6 +1598,9 @@ class OrderOrchestrator(OrderRecovery):
             elif job.cancel_why == stand.CANCEL_ESTOP:
                 return (False, REJECT_ORDER_STATE,
                         f"{trip_id}: emergency stop, waiting for the arm answer")
+            elif job.timed_out:
+                return (False, REJECT_ORDER_STATE,
+                        f"{trip_id}: timed out, waiting for the arm answer")
             return True, "", ""
         if trip_id in self._stand_paused or trip_id == self._stand.retry_trip:
             if trip_id == self._stand.retry_trip:

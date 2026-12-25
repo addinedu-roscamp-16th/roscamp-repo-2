@@ -142,6 +142,74 @@ def test_shipped_outside_home_alerts_arm_error():
         EventOut("ERROR", "ARM_ERROR", "stand box ended outside HOME", RL_ARM, "T-5")]
 
 
+def events(out):
+    return [c for c in out if isinstance(c, EventOut)]
+
+
+ARM_ERR = EventOut("ERROR", "ARM_ERROR", "stand box ended outside HOME", RL_ARM, "T-5")
+
+
+def test_not_started_outside_home_alerts_arm_error():
+    o, now = ready()
+    sent(o, now)
+    o.on_stand_result("T-5", 1, False, "LOCK_RELEASED", "PLATE", True)
+    out = o.take_output()
+    assert events(out) == [ARM_ERR] and reports(out) == []
+    now[0] = 10.0
+    o.step_stand(now[0])
+    now[0] += o.params.arm_retry_wait_s + 1.0     # 첫 step_stand는 다시 보내기 대기 시각만 찍으므로 대기 뒤 한 번 더
+    o.step_stand(now[0])
+    assert stands(o.take_output()) == []          # 막힘: [RL 바구니 준비] 전까지 다시 보내지 않음
+
+
+def test_abort_outside_home_alerts_arm_error():
+    o, now = ready()
+    sent(o, now)
+    assert o.on_trip_command("abort_trip", "T-5", {})[0]
+    o.take_output()
+    o.on_stand_result("T-5", 1, False, "CANCELED", "GRIPPER", True)
+    out = o.take_output()
+    assert [(c.status, c.end_reason) for c in reports(out)] == [(CANCELED, OPERATOR_ABORT)]
+    assert events(out) == [ARM_ERR]
+
+
+def test_arm_fault_hold_outside_home_adds_no_arm_error():
+    o, now = ready()
+    sent(o, now)
+    o.on_stand_result("T-5", 1, False, "ARM_FAULT", "GRIPPER", True)    # HELD(ARM_FAULT) → FILL_FAILED만
+    assert [e.code for e in events(o.take_output())] == ["FILL_FAILED"]
+
+
+def test_pause_outside_home_alerts_arm_error():
+    o, now = ready()
+    sent(o, now)
+    o.on_stand_result("T-5", 1, False, "PICK_FAILED", "PLATE", True)    # PAUSE: FILL_PAUSED는 관리자 알림이 아님
+    assert [e.code for e in events(o.take_output())] == ["FILL_PAUSED", "ARM_ERROR"]
+
+
+def test_estop_cancel_outside_home_alerts_arm_error():
+    o, now = ready()
+    sent(o, now)
+    o.on_estop()
+    assert o.take_output() == [StandCancelCmd("T-5", 1)]
+    o.on_stand_result("T-5", 1, False, "CANCELED", "GRIPPER", True)
+    out = o.take_output()
+    assert [(c.status, c.hold_reason) for c in reports(out)] == [(HELD, HOLD_ESTOP)]
+    assert events(out) == [ARM_ERR]
+
+
+def test_abort_rejected_during_timeout_cancel():
+    o, now = ready()
+    sent(o, now)
+    now[0] = o.params.stand_timeout_s
+    o.step_stand(now[0])
+    assert o.take_output() == [StandCancelCmd("T-5", 1)]
+    assert o.on_trip_command("abort_trip", "T-5", {}) == (
+        False, "ORDER_STATE", "T-5: timed out, waiting for the arm answer")
+    o.on_stand_result("T-5", 1, False, "CANCELED", "PLATE", False)
+    assert [(c.status, c.hold_reason) for c in reports(o.take_output())] == [(HELD, HOLD_ARM_FAULT)]
+
+
 def pause(o, now):
     sent(o, now)
     o.on_stand_feedback("T-5", 1, "PICK")
@@ -153,7 +221,8 @@ def test_pause_then_resume_fill():
     o, now = ready([RL1, RL2])
     assert pause(o, now) == [
         ReportTripCmd("T-5", RL_ARM, TRIP_FILLING_PAUSE, {}, {}, "PICK_FAILED"),
-        EventOut("WARN", "FILL_PAUSED", "PICK_FAILED phase=PICK box_at=PLATE", RL_ARM, "T-5")]
+        EventOut("WARN", "FILL_PAUSED", "PICK_FAILED phase=PICK box_at=PLATE", RL_ARM, "T-5"),
+        ARM_ERR]
     assert o._stand.blocked
     o.step_stand(now[0])
     assert o.take_output() == []
