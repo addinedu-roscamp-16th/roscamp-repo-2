@@ -441,7 +441,7 @@ class CleanAvoid(CleanRemember):
     def _avoid_way(self, m, lmap, to) -> list:
         """쥘 지점과 겹침 검사에 쓸 길. 로봇이 실제로 갈 길은 Nav2가 정한다. 못 찾으면 곧은 선."""
         here, body = (m.x, m.y), self.params.footprint_radius_m
-        cells = [c for c in map(lmap.centre, lmap.cells) if self._avoid_new(lmap, c)] if lmap else []
+        cells = [c for c, _, _ in self._avoid_cells(lmap) if self._avoid_new(lmap, c)] if lmap else []
 
         def way(skip, keep=()):
             away = [(c, body) for c in cells if c in lmap.objects or not any(math.dist(c, q) <= r for q, r in skip)]

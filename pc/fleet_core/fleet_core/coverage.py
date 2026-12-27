@@ -161,6 +161,9 @@ class CleanGrid:
         self.xs = x0 + (np.arange(self.w) + 0.5) * self.res
         self.ys = y0 + (np.arange(self.h) + 0.5) * self.res
         xs, ys = np.meshgrid(self.xs, self.ys)
+        xs.flags.writeable = ys.flags.writeable = False
+        # 칸 중심 좌표 격자(읽기 전용). 길 찾기마다 meshgrid를 새로 만들지 않고 이것을 쓴다
+        self.mesh = (xs, ys)
         # 바닥: HALL 사각형의 합
         hall = np.zeros_like(xs, dtype=bool)
         for rect in site.zones[FLOOR_ZONE].rects:
@@ -426,7 +429,7 @@ def transit(grid: CleanGrid, free: np.ndarray, a: Point, b: Point, radius: float
     """straighten=False면 A* 칸 중심을 이은 길 그대로(다듬지 않음)."""
     wide = grid.wide
     if away:
-        xs, ys = np.meshgrid(grid.xs, grid.ys)
+        xs, ys = grid.mesh
         free = free.copy()
         for q, gap in away:
             free &= np.hypot(xs - q[0], ys - q[1]) > gap
@@ -436,7 +439,7 @@ def transit(grid: CleanGrid, free: np.ndarray, a: Point, b: Point, radius: float
 
 
 def _outside(grid: CleanGrid, free: np.ndarray, centre: Point, radius: float) -> np.ndarray:
-    xs, ys = np.meshgrid(grid.xs, grid.ys)
+    xs, ys = grid.mesh
     return free & (np.hypot(xs - centre[0], ys - centre[1]) > radius)
 
 
