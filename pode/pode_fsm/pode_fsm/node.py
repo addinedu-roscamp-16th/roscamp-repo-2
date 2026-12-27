@@ -1047,6 +1047,25 @@ class SlowJob:
         return True
 
 
+# ---- 단일 스레드 실행기의 깨우개: 스핀 스레드 자신이 당긴 것은 건너뛴다 ----
+class SelfWakeSkip:
+    """rclpy 실행기는 콜백 하나를 돌릴 때마다 자기 깨우개를 두 번 당겨, 다음 wait가 빈 채로 바로 끝나고
+    wait set을 한 번 더 짠다. 단일 스레드 실행기에서는 콜백이 끝난 뒤 늘 wait set을 새로 짜고, 그 스레드가
+    만든 일(future 완료 콜백)도 기다리기 전에 먼저 꺼내므로 이 신호가 필요 없다. 다른 스레드가 당긴 것
+    (종료, 노드 · 실체 추가, 다른 스레드에서 만든 일)은 그대로 넘긴다. 콜백과 그 차례는 같다."""
+
+    def __init__(self, guard):
+        self._guard = guard
+        self.spin_ident = None  # 스핀 스레드가 시작할 때 적는다
+
+    def trigger(self) -> None:
+        if threading.get_ident() != self.spin_ident:
+            self._guard.trigger()
+
+    def __getattr__(self, name):
+        return getattr(self._guard, name)
+
+
 # ---- 실체가 적은 보조 노드와 그 전용 실행기 스레드 ----
 class SideNode:
     """주 노드는 실체가 많아 깨어날 때마다 wait set을 다시 만드는 비용이 크다.
@@ -1059,6 +1078,9 @@ class SideNode:
             enable_rosout=False, start_parameter_services=False)
         self._executor = SingleThreadedExecutor(context=owner.context)
         self._executor.add_node(self.node)
+        # 콜백마다 실행기가 빈 wait set을 한 번 더 짜지 않게 한다(SelfWakeSkip)
+        self._wake = SelfWakeSkip(self._executor._guard)
+        self._executor._guard = self._wake
         self._thread = threading.Thread(target=self._spin, daemon=True,
                                         name=f"{self.node.get_name()} (_spin)")
 
@@ -1066,6 +1088,7 @@ class SideNode:
         self._thread.start()
 
     def _spin(self) -> None:
+        self._wake.spin_ident = threading.get_ident()
         try:
             self._executor.spin()
         except ExternalShutdownException:
