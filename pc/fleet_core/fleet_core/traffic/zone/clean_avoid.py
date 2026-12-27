@@ -131,17 +131,32 @@ class CleanAvoid(CleanRemember):
             lmap = self._avoid_objects(m, lmap, maps.get(robot))
         maps[robot] = lmap
 
+    def _avoid_cells(self, lmap: LethalMap) -> list:
+        """lmap의 치명 칸마다 [칸 중심, _avoid_floor, 진열대 · 벽 가까이 셀 칸인가(처음 물을 때까지 None)].
+        비용 지도는 약 1초에 한 장 오고 칸은 거의 그대로라, 칸 번호로 기억해 두고 처음 보는 칸만 셈한다.
+        청소 계획과 설정은 실행 중에 바뀌지 않으니 한 번 셈한 값은 그대로 쓴다."""
+        known = self.__dict__.setdefault("_avoid_cell_memo", {}).setdefault(
+            (lmap.res, lmap.ox, lmap.oy, lmap.width), {})
+        out = []
+        for index in lmap.cells:
+            got = known.get(index)
+            if got is None:
+                c = lmap.centre(index)
+                got = known[index] = [c, self._avoid_floor(c), None]
+            out.append(got)
+        return out
+
     def _avoid_ages(self, m, lmap: LethalMap, before: LethalMap | None) -> LethalMap:
         """지도에 있는 것 가까이(clean_avoid_known_m 안)에서 어긋나는 크기보다 밖에 찍힌 칸이 몇 장째인지 센다.
         다른 로봇 곁의 칸은 그 로봇의 몸일 수 있어 수를 올리지 않는다."""
         fresh = before is not None and lmap.at - before.at <= self.params.clean_avoid_map_age_s
         old, robots, ages = before.ages if fresh else {}, self._avoid_robots(m), {}
-        near = self.__dict__.setdefault("_avoid_near_memo", {})
-        for c in map(lmap.centre, lmap.cells):
-            if c not in near:
-                near[c] = (self._clean_plan.grid.cell(c) is not None and not self._avoid_floor(c)
-                           and self._clean_plan.beyond_scan(c))
-            if near[c]:
+        for got in self._avoid_cells(lmap):
+            c = got[0]
+            if got[2] is None:
+                got[2] = (self._clean_plan.grid.cell(c) is not None and not got[1]
+                          and self._clean_plan.beyond_scan(c))
+            if got[2]:
                 ages[c] = old.get(c, 0) + (not any(math.dist(c, q) <= r for q, r in robots))
         return replace(lmap, ages=ages)
 
@@ -154,7 +169,10 @@ class CleanAvoid(CleanRemember):
 
         def beside(c) -> bool:
             return any(math.dist(c, q) <= r for q, r in robots)
-        found = {c for c in map(lmap.centre, lmap.cells) if self._avoid_new(lmap, c) and not beside(c)}
+        ages, objects = lmap.ages, lmap.objects
+        # _avoid_new(lmap, c)와 같다(바닥 판정만 칸 번호로 기억해 둔 값을 쓴다)
+        found = {c for c, floor, _ in self._avoid_cells(lmap)
+                 if (floor or c in ages and (ages[c] >= STEADY_MAPS or c in objects)) and not beside(c)}
         kept, again = set(), set()
         for c in before.anchors if robots and before is not None else ():
             if hold:
@@ -238,7 +256,7 @@ class CleanAvoid(CleanRemember):
         """비키는 길이 떨어져 지날 (칸, 거리). 이미 몸이 걸친 칸은 뺀다(넣으면 나갈 길이 없다)."""
         reach, robots = self.params.footprint_radius_m + lmap.res / 2, self._avoid_robots(m)
         gap = reach + (SWEEP_SLACK_M if self.params.clean_avoid_sweep else 0.0)
-        return [(c, gap) for c in map(lmap.centre, lmap.cells)
+        return [(c, gap) for c, _, _ in self._avoid_cells(lmap)
                 if math.dist(c, (m.x, m.y)) > reach and self._avoid_new(lmap, c)
                 and (c in lmap.objects or not any(math.dist(c, q) <= r for q, r in robots))]
 
