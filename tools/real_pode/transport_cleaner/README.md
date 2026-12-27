@@ -81,7 +81,7 @@ TAG=1204_tc_1 ./fleet.sh         # 관제. 주문 4건이 20 s부터 20 s 간격
 
 ### 알려진 문제 (12-16)
 
-- **청소 로봇이 장애물에 닿을 수 있다.** 실물 na6 2바퀴째에 pode2가 중앙 통로 장애물에 왼쪽과 왼쪽 뒤를 한 번 닿았다. 기억한 구간을 잘라 낸 뒤의 줄 시작점(D49)이 물체에 가까웠고(추정), 그리로 가는 청소 Nav2 goal은 RPP가 따라가서 몸을 돌릴 때 옆과 뒤의 틈을 보지 않는다. 후속은 D51이다. 급하면 `CLEAN_AVOID_REMEMBER=false`로 끌 수 있지만, 그러면 접촉이 없어지는지는 확인하지 않았다.
+- **청소 로봇이 장애물에 닿을 수 있다.** 실물 na6 2바퀴째에 pode2가 중앙 통로 장애물에 왼쪽과 왼쪽 뒤를 한 번 닿았다. 기억한 구간을 잘라 낸 뒤의 줄 시작점이 물체에 가까웠고(추정), 그리로 가는 청소 Nav2 goal은 RPP가 따라가서 몸을 돌릴 때 옆과 뒤의 틈을 보지 않는다. 급하면 `CLEAN_AVOID_REMEMBER=false`로 끌 수 있지만, 그러면 접촉이 없어지는지는 확인하지 않았다.
 - **pode3은 바퀴로 계산한 회전과 실제 회전이 다르다.** 급행에서 벽에 끼었고, WORK 도킹의 90도 돌기가 바퀴로는 89도인데 라이다로는 67도 · 49도였다(pode1은 86 ~ 88도). 원인은 확인하지 않았다. pode3을 운반 로봇으로 쓸 때는 급행과 WORK 도킹을 지켜본다.
 
 ## 6. 월요일 시연 프로필(demo_1214.conf)
@@ -140,7 +140,7 @@ NAV_CTL=rpp PROFILE=tools/real_pode/transport_cleaner/demo_1214.conf tools/real_
 | `NAV_PLANNER` (로봇) | 비움(NavFn) | `smac2d` | 운반 로봇 planner. `navfn` · `smac2d`만. **운반 로봇**의 `start.sh` 앞에만 붙인다(`CLEANER_NAV`와 상관없음, 청소 로봇은 NavFn). `smac2d`는 벌점 4.0이고, 로봇에 `nav2_smac_planner`가 깔려 있어야 한다. `real_1217.conf`는 켬 |
 | `LOCAL_INFLATION` (로봇) | 비움(지금 값) | `100,0.0875` | local costmap `cost_scaling_factor,inflation_radius` |
 | `AISLE_FIRST` (로봇) | `0` (12-16 na6 설정) | `1` (A3g Gazebo 20판 통과) | 운반 로봇 `start.sh`의 통로 먼저 스위치. 로봇에 `pode_aisle_first`가 빌드돼 있어야 하고, 없으면 로봇 `start.sh`가 띄우지 않고 1로 끝난다. `1`일 때만 운반 로봇 명령 앞에 `AISLE_FIRST=1`을 붙이고 청소 로봇에는 붙이지 않는다(`CLEANER_NAV=1`이어도). `0` · `1` 말고는 아무 로봇도 켜기 전에 거절. 로봇 `start.sh`가 이 변수를 쓰지 않으면 `1`일 때 아무 로봇도 켜지 않는다 |
-| `KEEP_TIMED` (로봇) | `1` (12-16) | `0` · 비움 | 길 유지 시간 조건(D24, `pode/pode_plan_keep/README.md`). 운반 로봇에 붙고, 길 유지를 끈 청소 로봇에는 붙이지 않는다. bag 재생으로 돌려 봤고, 실물 na6에서 길 바뀜 0번 |
+| `KEEP_TIMED` (로봇) | `1` (12-16) | `0` · 비움 | 길 유지 시간 조건(`pode/pode_plan_keep/README.md`). 운반 로봇에 붙고, 길 유지를 끈 청소 로봇에는 붙이지 않는다. bag 재생으로 돌려 봤고, 실물 na6에서 길 바뀜 0번 |
 | `PLAN_FAIL_RETRY` (로봇) | `1` (12-16) | `0` · 비움 | 운반 로봇 `start.sh`의 길 만들기 실패 재시도 스위치. `1`일 때만 운반 로봇 명령 앞에 붙이고 청소 로봇에는 붙이지 않는다. 헤드리스와 bag 재생으로 확인했고, 실물 na6에서는 켰지만 쓰인 적이 없다 |
 | `KEEPOUT_ESCAPE` (로봇) | 비움(끔) | `1` | 운반 로봇 `start.sh`의 금지 구역 탈출 스위치. 로봇이 keepout 안에 선 동안만 Nav2가 그 칸들을 막힘 대신 가장 비싼 칸으로 보고 길을 만든다(`KeepoutFilter`의 `override_lethal_cost`). 실물은 아직 안 봄 |
 | `RPP_CENTER` (로봇) | `1` (12-16) | `0` · 비움 | 통로 가운데 맞추기(`pode/pode_rpp_center/README.md`). `AISLE_FIRST`처럼 운반 로봇 명령 앞에만 붙이고, 로봇에 `pode_rpp_center`가 빌드돼 있어야 한다. 실물 na6 급행 4번 통과 |
