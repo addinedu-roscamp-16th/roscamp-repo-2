@@ -103,6 +103,25 @@ def test_the_seen_cells_match_checking_every_lethal_cell():
     assert tried >= len(plan.lines) // 2
 
 
+def test_the_line_box_holds_every_cell_the_distance_check_would_keep():
+    """좌표가 커도(소거 오차로 거리가 작게 셈해져도) 거리 검사가 받을 칸은 상자 안에 있다."""
+    import random
+    from fleet_core.traffic.zone.clean_remember import _line_box
+    cases = [((-1e16, 0.0), (0.0, 0.0), (0.5, 0.0), 0.2)]
+    rng = random.Random(3)
+    for scale in (1.0, 1e3, 1e8, 1e12, 1e16):
+        for _ in range(300):
+            a = (rng.uniform(-scale, scale), rng.uniform(-scale, scale))
+            b = (a[0] + rng.uniform(-scale, scale), a[1] + rng.uniform(-scale, scale))
+            t = rng.random()
+            c = (a[0] + t * (b[0] - a[0]) + rng.uniform(-0.5, 0.5), a[1] + t * (b[1] - a[1]) + rng.uniform(-0.5, 0.5))
+            cases.append((a, b, c, rng.uniform(0.0, 0.5)))
+    for a, b, c, reach in cases:
+        x0, y0, x1, y1 = _line_box((a, b), reach)
+        if point_segment_distance(c, a, b) <= reach:
+            assert x0 <= c[0] <= x1 and y0 <= c[1] <= y1, (a, b, c, reach)
+
+
 # ---- 기억하는 때 ----
 def test_a_retried_part_blocked_by_the_object_again_is_remembered():
     w = _world()
