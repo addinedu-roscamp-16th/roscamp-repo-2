@@ -526,7 +526,39 @@ def test_keep_away_matches_the_whole_grid_mask(layout):
     for q, gap in points:
         whole &= np.hypot(xs - q[0], ys - q[1]) > gap
     assert np.array_equal(cov._keep_away(grid, grid.free, points), whole)
-    for q, gap in points[:20]:
-        assert np.array_equal(cov._outside(grid, grid.free, q, gap),
-                              grid.free & (np.hypot(xs - q[0], ys - q[1]) > gap))
+    # 점마다 따로도 같다(쌓은 마스크에서는 한 점의 차이를 뒤의 점이 가릴 수 있다)
+    everywhere = np.ones_like(grid.free)
+    for q, gap in points:
+        alone = np.hypot(xs - q[0], ys - q[1]) > gap
+        assert np.array_equal(cov._outside(grid, grid.free, q, gap), grid.free & alone)
+        assert np.array_equal(cov._keep_away(grid, everywhere, [(q, gap)]), alone)
     assert not grid.mesh[0].flags.writeable and not grid.mesh[1].flags.writeable
+
+
+def _old_passes_wide(grid, a, b):
+    for rect, need in grid.blocked:
+        near = cov._segment_rect(a, b, rect)
+        if near < min(need + grid.way_slack, cov._point_rect(a, rect), cov._point_rect(b, rect)) - cov._SAME_M:
+            return False
+    return True
+
+
+# ---- 빨리 끝내는 길 검사(_segment_clear · _passes_wide)는 끝까지 셈한 옛 판정과 같다 ----
+@pytest.mark.parametrize("layout", LAYOUTS)
+def test_fast_segment_checks_match_the_full_distance_checks(layout):
+    grid = CleanGrid(load_fleet_map(layout), Params())
+    x0, y0, x1, y1 = grid.box
+    rng = np.random.default_rng(11)
+    ends = [(float(x), float(y)) for x, y in zip(rng.uniform(x0, x1, 400), rng.uniform(y0, y1, 400),
+                                               strict=True)]
+    # 사각형마다 떨어질 거리 · 넓은 길 여유 경계 바로 안팎(1e-7 m)의 점
+    for rect, need in grid.blocked:
+        for gap in (need, need + grid.way_slack):
+            for d in (-1e-7, 0.0, 1e-7):
+                ends += [(rect[0] - gap - d, (rect[1] + rect[3]) / 2), (rect[2] + gap + d, rect[1]),
+                         ((rect[0] + rect[2]) / 2, rect[3] + gap + d), (rect[2], rect[1] - gap - d)]
+    pairs = [(ends[k], ends[(k * 7 + 3) % len(ends)]) for k in range(len(ends))]
+    pairs += [(p, p) for p in ends[:50]] + [(p, (p[0] + 0.05, p[1])) for p in ends[400:]]
+    for a, b in pairs:
+        assert cov._segment_clear(grid, a, b) == (cov.segment_slack(grid, a, b) >= -cov._EPS), (a, b)
+        assert cov._passes_wide(grid, a, b) == _old_passes_wide(grid, a, b), (a, b)
