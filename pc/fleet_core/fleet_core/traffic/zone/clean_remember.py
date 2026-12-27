@@ -38,8 +38,13 @@ class CleanRemember:
         line = self._clean_plan.lines[found[0]]
         reach = self.params.footprint_radius_m + self.params.clean_avoid_margin_m + lmap.res
         robots, cells = self._avoid_robots(m), job.avoid_seen.setdefault(found[0], set())
+        # 줄을 감싼 상자에서 reach 넘게 떨어진 칸은 줄에서도 reach 넘게 떨어진다(거리를 셈하지 않고 건너뛴다)
+        (ax, ay), (bx, by) = line[0][:2], line[1][:2]
+        box = (min(ax, bx) - reach - 1e-9, min(ay, by) - reach - 1e-9,
+               max(ax, bx) + reach + 1e-9, max(ay, by) + reach + 1e-9)
         cells.update((c, lmap.res / 2) for c in map(lmap.centre, lmap.cells)
-                     if point_segment_distance(c, *line) <= reach and self._avoid_new(lmap, c)
+                     if box[0] <= c[0] <= box[2] and box[1] <= c[1] <= box[3]
+                     and point_segment_distance(c, *line) <= reach and self._avoid_new(lmap, c)
                      and (c in lmap.objects or not any(math.dist(c, q) <= r for q, r in robots)))
 
     def _seen_near(self, job, line: int, q) -> bool:

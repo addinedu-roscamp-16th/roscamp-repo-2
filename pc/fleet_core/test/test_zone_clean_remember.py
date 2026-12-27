@@ -10,6 +10,7 @@ from dataclasses import replace
 import pytest
 
 from fleet_core.common.params import load_params
+from fleet_core.fleet_map.geometry import point_segment_distance
 from fleet_core.traffic.zone.clean_avoid import LethalMap
 from fleet_core.traffic.zone.clean_remember import Kept
 from fleet_core.traffic.zone.cleaning import DETOUR, LINE, LINES, Detour, Leg
@@ -74,6 +75,32 @@ def test_off_by_default_and_needs_clean_avoid():
     assert load_params().clean_avoid_remember is False
     with pytest.raises(ValueError, match="clean_avoid"):
         replace(load_params(), clean_avoid=False, clean_avoid_remember=True)
+
+
+# ---- 본 칸 모으기: 줄 둘레 상자 밖 칸을 건너뛰어도 모든 칸을 셈할 때와 같은 칸을 모은다 ----
+def test_the_seen_cells_match_checking_every_lethal_cell():
+    w = _world()
+    t, plan = w.t, w.t._clean_plan
+    m, job = t._robots[CLEANER_NAME], w.job
+    x0, y0, x1, y1 = plan.grid.box
+    res = 0.015
+    width, height = int((x1 - x0) / res) + 2, int((y1 - y0) / res) + 2
+    lmap = LethalMap(res, x0 - 0.013, y0 - 0.007, width, height, frozenset(range(width * height)))
+    reach = _reach(w) + res
+    robots = t._avoid_robots(m)
+    tried = 0
+    for k, (a, b) in enumerate(plan.lines):
+        seg = (a, ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2))
+        if t._kept_place(seg) is None or t._kept_place(seg)[0] != k:
+            continue
+        job.avoid_seen.clear()
+        t._seen_note(m, job, seg, lmap)
+        want = {(c, res / 2) for c in map(lmap.centre, lmap.cells)
+                if point_segment_distance(c, a, b) <= reach and t._avoid_new(lmap, c)
+                and (c in lmap.objects or not any(math.dist(c, q) <= r for q, r in robots))}
+        assert want and job.avoid_seen[k] == want, k
+        tried += 1
+    assert tried >= len(plan.lines) // 2
 
 
 # ---- 기억하는 때 ----
