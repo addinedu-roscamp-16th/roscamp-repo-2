@@ -1078,9 +1078,12 @@ class SideNode:
             enable_rosout=False, start_parameter_services=False)
         self._executor = SingleThreadedExecutor(context=owner.context)
         self._executor.add_node(self.node)
-        # 콜백마다 실행기가 빈 wait set을 한 번 더 짜지 않게 한다(SelfWakeSkip)
-        self._wake = SelfWakeSkip(self._executor._guard)
-        self._executor._guard = self._wake
+        # 콜백마다 실행기가 빈 wait set을 한 번 더 짜지 않게 한다(SelfWakeSkip).
+        # rclpy의 비공개 속성이라, 없는 판이면 감싸지 않고 원래대로 돈다
+        guard = getattr(self._executor, "_guard", None)
+        self._wake = SelfWakeSkip(guard) if guard is not None else None
+        if self._wake is not None:
+            self._executor._guard = self._wake
         self._thread = threading.Thread(target=self._spin, daemon=True,
                                         name=f"{self.node.get_name()} (_spin)")
 
@@ -1088,7 +1091,8 @@ class SideNode:
         self._thread.start()
 
     def _spin(self) -> None:
-        self._wake.spin_ident = threading.get_ident()
+        if self._wake is not None:
+            self._wake.spin_ident = threading.get_ident()
         try:
             self._executor.spin()
         except ExternalShutdownException:

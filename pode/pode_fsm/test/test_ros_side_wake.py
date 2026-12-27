@@ -12,6 +12,7 @@ from rclpy.context import Context  # noqa: E402
 from rclpy.node import Node  # noqa: E402
 from std_msgs.msg import Int32  # noqa: E402
 
+import pode_fsm.node as fsm_node  # noqa: E402
 from pode_fsm.node import SelfWakeSkip, SideNode  # noqa: E402
 
 
@@ -35,6 +36,34 @@ def test_skips_only_the_spin_thread():
     other.join()
     assert guard.triggers == 1
     assert wake.handle == "h"  # 나머지는 원래 깨우개 것
+
+
+def test_an_executor_without_the_private_guard_is_left_as_it_is(monkeypatch):
+    """rclpy가 _guard를 없애거나 이름을 바꾸면 깨우개를 감싸지 않고 원래대로 돈다(노드가 죽지 않는다)."""
+    class _Bare:
+        def __init__(self, context=None):
+            self.added = []
+
+        def add_node(self, node):
+            self.added.append(node)
+
+    class _Owner:
+        context = None
+
+        def get_name(self):
+            return "bare_owner"
+
+        def get_namespace(self):
+            return "/"
+
+    class _SideNodeStub:
+        def get_name(self):
+            return "bare_side"
+
+    monkeypatch.setattr(fsm_node, "SingleThreadedExecutor", _Bare)
+    monkeypatch.setattr(fsm_node, "Node", lambda *a, **k: _SideNodeStub())
+    side = SideNode(_Owner(), "bare")
+    assert side._wake is None and not hasattr(side._executor, "_guard")
 
 
 def _wait(pred, timeout=5.0):
