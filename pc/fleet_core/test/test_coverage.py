@@ -507,3 +507,26 @@ def test_a_start_point_outside_the_circle_counts_even_when_its_cell_centre_is_in
     assert shut[j, i]
     i, j = grid.cell((1.8625, 0.2125))
     assert grid.free[j, i] and not shut[j, i]
+
+
+# ---- 피할 점 둘레만 깎는 마스크(_keep_away)는 격자 전체를 셈한 마스크와 같다 ----
+@pytest.mark.parametrize("layout", LAYOUTS)
+def test_keep_away_matches_the_whole_grid_mask(layout):
+    grid = CleanGrid(load_fleet_map(layout), Params())
+    x0, y0, x1, y1 = grid.box
+    rng = np.random.default_rng(7)
+    # 격자 안 · 가장자리 · 밖의 점, 칸 경계에 걸친 거리, 0 거리
+    points = [((float(x), float(y)), float(gap)) for x, y, gap in zip(
+        rng.uniform(x0 - 0.3, x1 + 0.3, 300), rng.uniform(y0 - 0.3, y1 + 0.3, 300),
+        rng.uniform(0.0, 0.4, 300), strict=True)]
+    points += [((float(grid.xs[3]), float(grid.ys[5])), grid.res * k) for k in (0.0, 0.5, 1.0, 2.0)]
+    points += [((x0, y0), 0.1), ((x1, y1), 0.1), ((x0 - 0.2, y0), 0.25)]
+    xs, ys = np.meshgrid(grid.xs, grid.ys)
+    whole = grid.free.copy()
+    for q, gap in points:
+        whole &= np.hypot(xs - q[0], ys - q[1]) > gap
+    assert np.array_equal(cov._keep_away(grid, grid.free, points), whole)
+    for q, gap in points[:20]:
+        assert np.array_equal(cov._outside(grid, grid.free, q, gap),
+                              grid.free & (np.hypot(xs - q[0], ys - q[1]) > gap))
+    assert not grid.mesh[0].flags.writeable and not grid.mesh[1].flags.writeable

@@ -445,12 +445,14 @@ def _keep_away(grid: CleanGrid, free: np.ndarray, away) -> np.ndarray:
     격자 전체를 셈해도 남는다."""
     out = free.copy()
     xs, ys = grid.mesh
+    x0, y0, res = grid.x0, grid.y0, grid.res
     for q, gap in away:
-        reach = gap + grid.res
-        i0 = np.searchsorted(grid.xs, q[0] - reach, side="left")
-        i1 = np.searchsorted(grid.xs, q[0] + reach, side="right")
-        j0 = np.searchsorted(grid.ys, q[1] - reach, side="left")
-        j1 = np.searchsorted(grid.ys, q[1] + reach, side="right")
+        reach = gap + res
+        # 칸 중심이 q에서 reach 안인 칸을 모두 담고 양쪽으로 한 칸 더 넓은 범위(넓으면 셈만 조금 늘고 답은 같다)
+        i0 = max(0, math.floor((q[0] - reach - x0) / res) - 1)
+        i1 = min(grid.w, math.floor((q[0] + reach - x0) / res) + 2)
+        j0 = max(0, math.floor((q[1] - reach - y0) / res) - 1)
+        j1 = min(grid.h, math.floor((q[1] + reach - y0) / res) + 2)
         if i0 < i1 and j0 < j1:
             box = (slice(j0, j1), slice(i0, i1))
             out[box] &= np.hypot(xs[box] - q[0], ys[box] - q[1]) > gap
