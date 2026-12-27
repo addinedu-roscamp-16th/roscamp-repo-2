@@ -259,11 +259,29 @@ def _wall(box, p: Point) -> float:
     return min(p[0] - box[0], box[2] - p[0], p[1] - box[1], box[3] - p[1])
 
 
+def _far(a: Point, b: Point, rect, reach: float) -> bool:
+    """선분 a-b를 감싼 상자가 rect에서 reach보다 _SAME_M 넘게 떨어져 있는가.
+    참이면 선분과 rect 사이 거리(_segment_rect)도 reach보다 크다. _SAME_M은 부동소수 오차(1e-15 m 안팎)를 덮는 여유."""
+    gap = reach + _SAME_M
+    return (rect[0] - max(a[0], b[0]) > gap or min(a[0], b[0]) - rect[2] > gap
+            or rect[1] - max(a[1], b[1]) > gap or min(a[1], b[1]) - rect[3] > gap)
+
+
 def segment_slack(grid: CleanGrid, a: Point, b: Point) -> float:
     """선분이 떨어질 거리보다 더 떨어진 만큼. 음수면 너무 가깝다."""
     # 벽 거리는 선분 위에서 끝점이 가장 작다
     return min(_wall(grid.box, a) - grid.solid_reach, _wall(grid.box, b) - grid.solid_reach,
                *(_segment_rect(a, b, rect) - need for rect, need in grid.blocked))
+
+
+def _segment_clear(grid: CleanGrid, a: Point, b: Point) -> bool:
+    """segment_slack(grid, a, b) >= -_EPS와 같은 답을 더 빨리 낸다: 처음 걸리는 것에서 멈추고,
+    상자가 멀리 떨어진 사각형은 거리를 셈하지 않는다(_far면 그 사각형의 여유는 0보다 크다)."""
+    reach = grid.solid_reach
+    if _wall(grid.box, a) - reach < -_EPS or _wall(grid.box, b) - reach < -_EPS:
+        return False
+    return all(_far(a, b, rect, need) or _segment_rect(a, b, rect) - need >= -_EPS
+               for rect, need in grid.blocked)
 
 
 def _on_hall(grid: CleanGrid, a: Point, b: Point) -> bool:
@@ -284,13 +302,15 @@ def path_clear(grid: CleanGrid, points: Sequence[Point]) -> bool:
     pts = _dedup(points)
     if len(pts) == 1:
         pts = [pts[0], pts[0]]
-    return all(segment_slack(grid, a, b) >= -_EPS and _on_hall(grid, a, b)
+    return all(_segment_clear(grid, a, b) and _on_hall(grid, a, b)
                for a, b in pairwise(pts))
 
 
 def _passes_wide(grid: CleanGrid, a: Point, b: Point) -> bool:
     """선분이 막힌 것 옆을 지나칠 때(두 끝점보다 가까워질 때)는 way_slack만큼 더 떨어져 있는가."""
     for rect, need in grid.blocked:
+        if _far(a, b, rect, need + grid.way_slack):
+            continue  # 거리가 need + way_slack보다 커서 아래 조건이 참일 수 없다
         near = _segment_rect(a, b, rect)
         if near < min(need + grid.way_slack, _point_rect(a, rect), _point_rect(b, rect)) - _SAME_M:
             return False
