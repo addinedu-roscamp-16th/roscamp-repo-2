@@ -102,7 +102,7 @@ pgrep -af "gz sim|ruby|component_container|pode_fsm_node|fleet_manager_node"   #
 | `estop_required` | `false` | `true`면 `pode_fsm`과 도킹 대역이 비상정지(`/safety/estop`)를 따른다. `active=false`를 받기 전에는 로봇이 `ESTOP`이라 관제도 뜨지 않으므로 estop 노드나 그 대역을 함께 띄운다 |
 | `nav_log_level` | `warn` | Nav2 로그 수준 |
 | `scan_filter` | `true` | 스캔 거르개(`pode_scan_filter`)를 띄우고 배치의 shared가 아닌 구역 사각형(경기장 벽에 닿은 변은 `wall_band_m`만큼 벽 너머까지)과 진열대 끝면마다 `wall_band_m`만큼 넓힌 작은 상자를 좁은 띠로 준다. `false`면 costmap이 원래 스캔을 읽는다(비교용) |
-| `wall_band_m` | `0.05` | 거르개가 벽·진열대에서 지우는 띠 폭(m). D2 측정에서 0.04는 도크 진입을 두 번 중 한 번 멈췄고 0.05는 세 번 지나갔다(`results/fixed_line_results.md`) |
+| `wall_band_m` | `0.05` | 거르개가 벽·진열대에서 지우는 띠 폭(m). D2 측정에서 0.04는 도크 진입을 두 번 중 한 번 멈췄고 0.05는 세 번 지나갔다(`docs/주행_관제_기술_기록.md` 5절) |
 | `peer_obstacles` | `true` | 로봇마다 다른 로봇의 몸을 costmap에 찍는다(`pode_peer_obstacles`, 회피 패키지 `params/avoidance.yaml`의 `peer_layer`, 임시 구현): 다른 로봇이 보고한 자세에 반지름 0.08 m 원을 찍어 Nav2가 피해서 길을 짠다. 노드는 `sim_stand_in` 프로세스 안에서 돈다(프로세스를 늘리지 않는다). `false`면 찍지 않는다(비교용). 기본을 켠 근거는 작업 기록 11절(D2 세 판) |
 | `plan_keep` | `true` | 11-26부터 기본 켬(실물 두 대 판 확인 뒤). `true`면 Nav2 goal을 다시 계획할 때 길이가 비슷한 다른 길로 바꾸지 않고 지금 길을 지킨다(`pode_plan_keep`). 노드는 `sim_stand_in` 프로세스 안에서 로봇마다 하나씩 돈다(프로세스를 늘리지 않는다). `false`면 planner 경로를 그대로 따른다(11-26 전 기본). `one_pode.launch.py`에도 같은 인자가 있고, 거기서는 `nav2.launch.py`가 노드를 띄운다 |
 | `nav_bt_xml` | (빈 값) | 로봇마다 쓸 navigate_to_pose 행동 트리(`pode_nav_config/bt`의 파일 이름이나 절대 경로, 비교용). 예: `navigate_to_pose_w_replanning_and_recovery_goal_replan_3s.xml`. 비면 `plan_keep`에 따라 기본 트리나 길 유지 트리 |
@@ -177,7 +177,7 @@ ros2 run fleet_gz_sim drive_check --plan cross     # P-1 -> P-3 -> P-1 Nav2 goal
 ros2 run fleet_gz_sim drive_check                  # 인자 없으면 v7 corridor(one_pode 기본 시작 O_IN과 맞음)
 ```
 
-`drive_check`는 관제 없이 로봇에 바로 이동을 보낸다(`fleet_gz_sim/stage2_plan.py`). `stage2`는 고정 선을 한 바퀴 도는 계획이다(추가지시서3 2-1): P-1에서 Nav2 goal로 N_W, `work_in`으로 W, 후진으로 N_W, 급행 동쪽으로 N_E, `out_in`으로 O, 후진으로 N_E, 급행 서쪽으로 N_W, Nav2 goal로 P-1. 고정 선의 꺾는 점도 경로에 넣는다. 결과는 `results/fixed_line_results.md`. 구간마다 결과, 걸린 시간(벽시계, 시뮬), 끝 위치와 방향 오차, 고정 경로에서 벗어난 최대 거리, Nav2 계획이 지난 keepout 구역을 적는다. `/fleet/heartbeat`는 2 Hz로 보낸다.
+`drive_check`는 관제 없이 로봇에 바로 이동을 보낸다(`fleet_gz_sim/stage2_plan.py`). `stage2`는 고정 선을 한 바퀴 도는 계획이다(추가지시서3 2-1): P-1에서 Nav2 goal로 N_W, `work_in`으로 W, 후진으로 N_W, 급행 동쪽으로 N_E, `out_in`으로 O, 후진으로 N_E, 급행 서쪽으로 N_W, Nav2 goal로 P-1. 고정 선의 꺾는 점도 경로에 넣는다. 이 계획으로 잰 값에서 고른 거르개 띠 폭의 까닭은 `docs/주행_관제_기술_기록.md` 5절에 있다. `drive_check`는 구간마다 결과, 걸린 시간(벽시계, 시뮬), 끝 위치와 방향 오차, 고정 경로에서 벗어난 최대 거리, Nav2 계획이 지난 keepout 구역을 적는다. `/fleet/heartbeat`는 2 Hz로 보낸다.
 
 RViz의 2D Goal Pose로도 보낼 수 있다. 이것은 `bt_navigator`로 가고 `pode_fsm`을 거치지 않는다.
 
