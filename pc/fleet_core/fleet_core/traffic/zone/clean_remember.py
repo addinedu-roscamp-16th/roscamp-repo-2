@@ -25,6 +25,7 @@ def _line_box(line, reach: float) -> tuple:
     pad = reach + 1e-9 * (1.0 + max(abs(ax), abs(ay), abs(bx), abs(by)))
     return (min(ax, bx) - pad, min(ay, by) - pad, max(ax, bx) + pad, max(ay, by) + pad)
 
+
 class CleanRemember:
     def _kept_place(self, seg) -> tuple | None:
         """seg가 놓인 (계획 줄 번호, 그 줄 시작에서 seg 시작 · 끝까지 길이). 계획 줄 위가 아니면 None."""
