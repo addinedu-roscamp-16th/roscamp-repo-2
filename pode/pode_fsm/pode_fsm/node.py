@@ -4,8 +4,10 @@ from __future__ import annotations
 import dataclasses
 import math
 import os
+import sys
 import threading
 import time
+import types
 import uuid
 
 import rclpy
@@ -20,7 +22,8 @@ from rclpy._rclpy_pybind11 import RCLError
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.clock import Clock, ClockType
 from rclpy.event_handler import PublisherEventCallbacks, SubscriptionEventCallbacks
-from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor, SingleThreadedExecutor
+from rclpy.executors import (Executor, ExternalShutdownException, MultiThreadedExecutor,
+                             SingleThreadedExecutor)
 from rclpy.node import Node
 from rclpy.qos import (
     DurabilityPolicy,
@@ -1047,23 +1050,39 @@ class SlowJob:
         return True
 
 
-# ---- 단일 스레드 실행기의 깨우개: 스핀 스레드 자신이 당긴 것은 건너뛴다 ----
-class SelfWakeSkip:
-    """rclpy 실행기는 콜백 하나를 돌릴 때마다 자기 깨우개를 두 번 당겨, 다음 wait가 빈 채로 바로 끝나고
-    wait set을 한 번 더 짠다. 단일 스레드 실행기에서는 콜백이 끝난 뒤 늘 wait set을 새로 짜고, 그 스레드가
-    만든 일(future 완료 콜백)도 기다리기 전에 먼저 꺼내므로 이 신호가 필요 없다. 다른 스레드가 당긴 것
-    (종료, 노드 · 실체 추가, 다른 스레드에서 만든 일)은 그대로 넘긴다. 콜백과 그 차례는 같다."""
+# ---- 단일 스레드 실행기의 깨우개: 콜백을 돌린 handler가 스핀 스레드에서 당긴 것만 건너뛴다 ----
+def _handler_code():
+    """rclpy Executor._make_handler 안의 handler 함수 코드. 못 찾으면 None(그때는 아무것도 건너뛰지 않는다)."""
+    make = getattr(Executor, "_make_handler", None)
+    for const in getattr(getattr(make, "__code__", None), "co_consts", ()):
+        if isinstance(const, types.CodeType) and const.co_name == "handler":
+            return const
+    return None
 
-    def __init__(self, guard):
+
+class SelfWakeSkip:
+    """rclpy 실행기는 콜백 하나를 돌릴 때마다 handler 안에서 자기 깨우개를 두 번 당겨, 다음 wait가 빈 채로
+    바로 끝나고 wait set을 한 번 더 짠다. 단일 스레드 실행기에서는 handler가 끝난 뒤 wait set을 늘 새로 짜므로
+    이 두 번은 필요 없어, 스핀 스레드의 handler가 당긴 것만 건너뛴다. 일 만들기(create_task) · 노드 추가 ·
+    종료처럼 handler 밖에서 당긴 것과 다른 스레드가 당긴 것은 그대로 넘긴다(이번 wait 전에 꺼내지 못한 일이
+    있을 수 있다). skip이 None이면 아무것도 건너뛰지 않는다."""
+
+    def __init__(self, guard, skip=None):
         self._guard = guard
+        self._skip = skip  # 건너뛸 호출자의 코드(rclpy handler)
         self.spin_ident = None  # 스핀 스레드가 시작할 때 적는다
 
     def trigger(self) -> None:
-        if threading.get_ident() != self.spin_ident:
-            self._guard.trigger()
+        if (self._skip is not None and threading.get_ident() == self.spin_ident
+                and sys._getframe(1).f_code is self._skip):
+            return
+        self._guard.trigger()
 
     def __getattr__(self, name):
         return getattr(self._guard, name)
+
+
+_HANDLER_CODE = _handler_code()
 
 
 # ---- 실체가 적은 보조 노드와 그 전용 실행기 스레드 ----
@@ -1081,7 +1100,7 @@ class SideNode:
         # 콜백마다 실행기가 빈 wait set을 한 번 더 짜지 않게 한다(SelfWakeSkip).
         # rclpy의 비공개 속성이라, 없는 판이면 감싸지 않고 원래대로 돈다
         guard = getattr(self._executor, "_guard", None)
-        self._wake = SelfWakeSkip(guard) if guard is not None else None
+        self._wake = SelfWakeSkip(guard, _HANDLER_CODE) if guard is not None else None
         if self._wake is not None:
             self._executor._guard = self._wake
         self._thread = threading.Thread(target=self._spin, daemon=True,

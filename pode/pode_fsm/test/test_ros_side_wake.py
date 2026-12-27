@@ -25,17 +25,32 @@ class _Guard:
         self.triggers += 1
 
 
-def test_skips_only_the_spin_thread():
-    guard = _Guard()
-    wake = SelfWakeSkip(guard)
-    wake.spin_ident = threading.get_ident()
+def _handler(wake):
     wake.trigger()
+
+
+def test_skips_only_the_handler_on_the_spin_thread():
+    guard = _Guard()
+    wake = SelfWakeSkip(guard, _handler.__code__)
+    wake.spin_ident = threading.get_ident()
+    _handler(wake)  # 스핀 스레드의 handler: 건너뛴다
     assert guard.triggers == 0
-    other = threading.Thread(target=wake.trigger)
+    wake.trigger()  # 스핀 스레드라도 handler 밖(일 만들기 · 노드 추가): 당긴다
+    assert guard.triggers == 1
+    other = threading.Thread(target=_handler, args=(wake,))  # 다른 스레드: 당긴다
     other.start()
     other.join()
-    assert guard.triggers == 1
+    assert guard.triggers == 2
     assert wake.handle == "h"  # 나머지는 원래 깨우개 것
+    plain = SelfWakeSkip(guard)  # skip이 없으면 아무것도 건너뛰지 않는다
+    plain.spin_ident = threading.get_ident()
+    _handler(plain)
+    assert guard.triggers == 3
+
+
+def test_the_rclpy_handler_code_is_found():
+    """지금 rclpy에서 handler를 찾는다(못 찾으면 줄이는 효과가 없어지고 동작은 원래대로다)."""
+    assert fsm_node._HANDLER_CODE is not None and fsm_node._HANDLER_CODE.co_name == "handler"
 
 
 def test_an_executor_without_the_private_guard_is_left_as_it_is(monkeypatch):
@@ -115,3 +130,65 @@ def test_side_node_runs_every_message_in_order_with_fewer_wait_sets(monkeypatch,
         side.destroy()
         owner.destroy_node()
         ctx.try_shutdown()
+
+
+def _side(name):
+    ctx = Context()
+    rclpy.init(context=ctx)
+    owner = Node(f"{name}_owner", context=ctx)
+    side = SideNode(owner, name)
+    side.start()
+    return ctx, owner, side
+
+
+def _close(ctx, owner, side):
+    side.destroy()
+    owner.destroy_node()
+    ctx.try_shutdown()
+
+
+def test_a_task_made_on_the_spin_thread_runs_without_another_event(rclpy_session):
+    """스핀 스레드에서 돈 일 A가 일 B를 만들면 B도 곧 돈다(다른 메시지 · 타이머가 없어도)."""
+    ctx, owner, side = _side("wake_task")
+    try:
+        done = threading.Event()
+        side._executor.create_task(lambda: side._executor.create_task(done.set))
+        assert done.wait(2.0)
+    finally:
+        _close(ctx, owner, side)
+
+
+def test_a_node_added_on_the_spin_thread_gets_its_timer_without_another_event(rclpy_session):
+    """스핀 스레드에서 노드를 더하면 그 노드의 타이머가 다음 wait set에 든다."""
+    ctx, owner, side = _side("wake_add")
+    extra = Node("wake_add_extra", context=ctx)
+    fired = threading.Event()
+    extra.create_timer(0.05, fired.set)
+    try:
+        side._executor.create_task(lambda: side._executor.add_node(extra))
+        assert fired.wait(2.0)
+    finally:
+        side._executor.remove_node(extra)
+        extra.destroy_node()
+        _close(ctx, owner, side)
+
+
+def test_without_the_handler_code_the_side_node_runs_as_before(monkeypatch, rclpy_session):
+    """handler를 못 찾은 판: 건너뛰지 않고 메시지 · 일 · 종료가 원래대로 돈다."""
+    monkeypatch.setattr(fsm_node, "_HANDLER_CODE", None)
+    ctx, owner, side = _side("wake_plain")
+    got = []
+    side.node.create_subscription(Int32, "wake_plain_probe", lambda m: got.append(m.data), 10)
+    pub = owner.create_publisher(Int32, "wake_plain_probe", 10)
+    try:
+        assert side._wake._skip is None
+        assert _wait(lambda: pub.get_subscription_count() == 1)
+        for k in range(5):
+            pub.publish(Int32(data=k))
+        assert _wait(lambda: got == list(range(5)))
+        done = threading.Event()
+        side._executor.create_task(lambda: side._executor.create_task(done.set))
+        assert done.wait(2.0)
+    finally:
+        _close(ctx, owner, side)
+    assert not side._thread.is_alive() or _wait(lambda: not side._thread.is_alive())
