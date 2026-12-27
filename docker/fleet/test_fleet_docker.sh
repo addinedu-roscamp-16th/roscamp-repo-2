@@ -472,10 +472,10 @@ dock_node_robots:=pode1 pode2 pode3" "$(IPONIC_FAKE_ROBOTS=none IPONIC_FAKE_ARMS
 fake_arms:=arm_left arm_right arm_ship" "$(IPONIC_RL=off ep_call ep_fleet_args)"
   t_eq "fleet 인자: RL mock" "fake_robots:=pode1 pode2 pode3
 fake_arms:=arm_left arm_right arm_ship
-params_file:=/tmp/home/fleet_params_rl.yaml" "$(IPONIC_RL=mock ep_call ep_fleet_args)"
+params_file:=/tmp/fleet_params_rl.yaml" "$(IPONIC_RL=mock ep_call ep_fleet_args)"
   t_eq "fleet 인자: RL real" "fake_robots:=pode1 pode2 pode3
 fake_arms:=arm_left arm_right arm_ship
-params_file:=/tmp/home/fleet_params_rl.yaml
+params_file:=/tmp/fleet_params_rl.yaml
 fake_stand_box:=false" "$(IPONIC_RL=real ep_call ep_fleet_args)"
   t_rc "RL 값 off · mock · real · 빈 값 통과" 0 bash -c 'for v in off mock real ""; do IPONIC_RL=$v; source "$ROOT/docker/fleet/entrypoint.sh" && ep_check_rl || exit 1; done'
   t_rc "RL 값 on 거절" 1 env IPONIC_RL=on bash -c 'source "$ROOT/docker/fleet/entrypoint.sh" && ep_check_rl 2>/dev/null'

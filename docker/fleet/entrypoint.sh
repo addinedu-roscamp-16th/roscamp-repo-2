@@ -16,7 +16,7 @@ EP_MODES="fleet central check"
 EP_PODES="pode1 pode2 pode3"   # estop_it.launch.py robots 기본값과 같음
 EP_SPLIT="---SERVICES---"   # tools/run/fleet_launcher_sys.py SPLIT과 같은 글
 EP_SPIN_TIME=4              # 같은 파일 SPIN_TIME_S
-EP_RL_PARAMS=/tmp/home/fleet_params_rl.yaml   # 고래밥(RL) 운영 설정(컨테이너 HOME 아래, 켤 때마다 다시 만듦)
+EP_RL_PARAMS=/tmp/fleet_params_rl.yaml   # 고래밥(RL) 운영 설정(켤 때마다 다시 만듦). /tmp/home은 bind mount 때문에 root 소유라 쓸 수 없음
 EP_PARAMS_REL=pc/fleet_core/fleet_core/data/fleet_params.yaml   # 관제 기본 설정(params_file 없을 때 관제가 읽는 파일)
 
 ep_err() { printf 'entrypoint: %s\n' "$*" >&2; }

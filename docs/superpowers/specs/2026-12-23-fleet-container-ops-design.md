@@ -108,7 +108,7 @@ flowchart LR
   - `dock_node_robots`는 실물로 고른 Pode(가짜 목록에 없는 Pode)입니다. `estop_it.launch.py`는 이 로봇마다 PC 도킹 노드(`pc.launch.py`가 `pode_dock`으로 띄움)와 영상 받기(`pode_vision vision.launch.py robot:=podeN`, `with_dock` 꺼짐)를 함께 띄웁니다. 실물 도킹에는 둘이 다 있어야 합니다(영상이 없으면 `CAMERA_LOST`, 도킹 대역 `dock_wait_robots`는 실제로 도킹하지 않고 주차 자리를 거절). 목업 Pode는 둘 다 띄우지 않습니다(v0.4, 사용자 12-23). 12-23 실물 시험 명령(`pc.launch.py` 직접)과 달리 `estop_it.launch.py`를 그대로 씁니다. 실물 시험 명령과 같은 값(`use_sim_clock:=false` · 가짜 central · 브리지 대역 · 감시 노드 끔, 지도 v7은 시나리오 `real_three_orders`가 가리킴)이 이미 고정돼 있고, 비상정지 노드도 함께 띄웁니다. `real`에서 디스커버리 주소가 비면 `fleet_docker.sh`가 시작하지 않습니다(5-3).
   - 로봇 쪽 준비는 컨테이너 밖입니다: 로봇을 `DOCK_STUB=1`로 시작(`tools/real_pode/start.sh`), 로봇에서 `camera_tx.sh <이 PC 주소>`로 영상을 보냄(포트는 `config/robots.yaml`의 `udp_port`). `docker/fleet/README.md`에 적습니다.
 - 컨테이너 환경에 망 · 서버 · 고른 값(`fake_robots` · `fake_arms`)을 남겨, 운영 화면이 "지금 도는 값"을 읽게 합니다(칸 이름은 빌더 몫).
-- 고래밥(RL) 처리 `IPONIC_RL`(v0.7): `mock` · `real`이면 entrypoint가 이미지 안 `pc/fleet_core/fleet_core/data/fleet_params.yaml`을 `/tmp/home/fleet_params_rl.yaml`로 복사하며 `stand_enabled: false` 한 줄만 `true`로 바꾸고(그 줄이 하나가 아니면 끝냄) `params_file:=`로 넘깁니다. `real`이면 `fake_stand_box:=false`도 넘깁니다(`estop_it.launch.py`가 `pc.launch.py`로 전달, 기본 `true`). 빈 값은 `off`. RL 운영의 v0.1 비목표("RL 제외")를 이 줄로 좁힙니다.
+- 고래밥(RL) 처리 `IPONIC_RL`(v0.7): `mock` · `real`이면 entrypoint가 이미지 안 `pc/fleet_core/fleet_core/data/fleet_params.yaml`을 `/tmp/fleet_params_rl.yaml`로 복사하며 `stand_enabled: false` 한 줄만 `true`로 바꾸고(그 줄이 하나가 아니면 끝냄) `params_file:=`로 넘깁니다. `real`이면 `fake_stand_box:=false`도 넘깁니다(`estop_it.launch.py`가 `pc.launch.py`로 전달, 기본 `true`). 빈 값은 `off`. RL 운영의 v0.1 비목표("RL 제외")를 이 줄로 좁힙니다.
 
 ### 5-3. 스크립트 (`tools/run/fleet_docker.sh`)
 

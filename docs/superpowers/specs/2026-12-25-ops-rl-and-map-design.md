@@ -27,7 +27,7 @@
 | 항목 | 고른 것 | 버린 것 |
 |---|---|---|
 | 지도 바탕 | 관리자 `map.js`의 `terrain` · `station` · `cobot`과 CSS를 `ops.js` · `ops.css`로 복사(지금 좌표 상수도 "관리자 지도와 같음" 복사본) | 운영 화면이 브리지의 `map.js`를 불러 씀: 운영 화면이 브리지 정적 폴더 구조와 `words.js`에 묶임 |
-| RL 설정 파일 | 컨테이너 entrypoint가 이미지 안의 `fleet_params.yaml`을 `/tmp/home/fleet_params_rl.yaml`로 복사해 `stand_enabled: true`로 바꾼 뒤 `params_file:=`로 넘김. 바뀐 줄이 정확히 한 줄인지 확인하고 아니면 끝냄 | 저장소에 RL 설정 파일을 하나 더 둠: 원본이 바뀔 때 따라가지 않음(안내서 1장 "복사본을 다시 만듭니다") |
+| RL 설정 파일 | 컨테이너 entrypoint가 이미지 안의 `fleet_params.yaml`을 `/tmp/fleet_params_rl.yaml`로 복사해 `stand_enabled: true`로 바꾼 뒤 `params_file:=`로 넘김. 바뀐 줄이 정확히 한 줄인지 확인하고 아니면 끝냄 | 저장소에 RL 설정 파일을 하나 더 둠: 원본이 바뀔 때 따라가지 않음(안내서 1장 "복사본을 다시 만듭니다") |
 | RL 값 전달 | 화면 `rl` → `ops_core.Action.rl` → `fleet_docker.sh --rl <off\|mock\|real>` → 환경 값 `IPONIC_RL` → entrypoint → launch 인자 | `Choice`(실행 창과 공유)에 칸 더하기: 실행 창 · 저장 파일까지 바뀜 |
 
 ## 4. 동작
@@ -37,7 +37,7 @@
 | 선택 | `stand_enabled` | 출고 팔(Phony) | launch 인자 |
 |---|---|---|---|
 | 끔(기본) | false(기본 설정) | 목업 · 실물 | 지금과 같음 |
-| 목업 | true | 목업 고정 | `params_file:=/tmp/home/fleet_params_rl.yaml` (가짜 출고 팔이 교환 + 세우기, 안내서 2-2) |
+| 목업 | true | 목업 고정 | `params_file:=/tmp/fleet_params_rl.yaml` (가짜 출고 팔이 교환 + 세우기, 안내서 2-2) |
 | 실물 | true | 목업 고정 | 위 + `fake_stand_box:=false` (가짜 출고 팔은 교환만, 실물 세우기 노드가 `/arm_ship/stand_box`, 안내서 2-1) |
 
 - 막는 곳
