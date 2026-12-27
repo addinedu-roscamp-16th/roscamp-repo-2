@@ -111,18 +111,3 @@ class OrderMetrics:
                 self.outside_base += 1
         else:
             self._outside.discard(name)
-
-    # ---- 표 ----
-
-    def seam_text(self) -> str:
-        if not self.seams:
-            return "-"
-        return f"{sum(self.seams) / len(self.seams):.2f} / {max(self.seams):.2f}"
-
-    def wait_text(self) -> str:
-        if not self.base_waits:
-            return "0"
-        return f"{len(self.base_waits)} / {max(self.base_waits):.1f}"
-
-    def trip_text(self) -> str:
-        return f"{sum(self.trips) / len(self.trips):.1f}" if self.trips else "-"
