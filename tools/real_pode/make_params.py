@@ -143,9 +143,9 @@ TB = "FollowPathMPPI_G_settle_A3_e_f_g_tb"  # 감속 회전 20° 2제곱(사용�
 NAV_CTLS = {"rpp": (), "a3g": (A3G,), "a3h1": (A3G, A3H1), "tb": (A3G, TB)}
 PLANNERS = ("navfn", "smac2d")
 PLANNER_ID = "GridBased"  # 행동 트리와 길 유지 노드가 부르는 이름은 그대로 둔다
-# Smac 2D: exp/smac2d-2026-12-10 pode/pode_nav_config/launch/pode_nav_params.py의 SMAC2D에서 벌점(cost_travel_multiplier)만
-# 2.0 → 4.0으로 바꿨다(NavFn과 같은 세기, 12-17 주문 판 합격 값: results/2026-12-17/planner, exp/planner-order-2026-12-17).
-# 막힌 goal 대체점 범위(tolerance)와 모르는 칸(allow_unknown)은 NavFn 값을 이어 받는다(그 브랜치와 같다)
+# Smac 2D: 앞서 시험한 Smac 2D 값에서 벌점(cost_travel_multiplier)만
+# 2.0 → 4.0으로 바꿨다(NavFn과 같은 세기, 12-17 Gazebo 주문 판 합격 값).
+# 막힌 goal 대체점 범위(tolerance)와 모르는 칸(allow_unknown)은 NavFn 값을 이어 받는다
 SMAC2D_PLUGIN = "nav2_smac_planner::SmacPlanner2D"
 SMAC2D = {
     "downsample_costmap": False,
@@ -165,7 +165,7 @@ LOCAL_INFLATION_TARGETS = (LOCAL + ("inflation_layer", "cost_scaling_factor"),
                            LOCAL + ("inflation_layer", "inflation_radius"))
 
 
-# 재생으로 재 본 범위(results/2026-12-17/loc_ekf_amcl)만 받는다
+# 재생으로 재 본 범위만 받는다
 AMCL_ALPHA_RANGE = (0.05, 0.4)
 AMCL_ALPHA_TARGETS = tuple(("amcl", "ros__parameters", f"alpha{i}") for i in (1, 2, 3, 4))
 
@@ -237,8 +237,7 @@ def checked_local_inflation(text, inscribed: float, circumscribed: float) -> tup
 
     기울기는 0보다 커야 하고 반지름은 몸의 외접 반지름 이상이어야 한다. 또 외접 거리의 팽창 비용이
     1 이상이어야 한다(Nav2 식 int(252 · exp(-기울기 · (거리 - 내접)))): 둘 중 하나라도 어기면
-    MPPI CostCritic이 중심 비용 0인 점에서 발자국 검사를 건너뛰어 닿는 자세를 놓칠 수 있다
-    (exp/mppi-a3h-2026-12-11 docs/mppi_a3h_criteria_2026-12-11.md 3.3절 (라)).
+    MPPI CostCritic이 중심 비용 0인 점에서 발자국 검사를 건너뛰어 닿는 자세를 놓칠 수 있다.
     """
     floor = circumscribed
     items = str(text).split(",")
@@ -377,8 +376,8 @@ def with_local_inflation(text: str, factor: float, radius: float) -> str:
 
 
 # 진행 검사: 운반 로봇이 상자 옆 좁은 틈 앞에서 MPPI가 거의 0인 명령에 8 s 머문 것을 일찍 풀려는 스위치
-# (results/2026-12-18/mppi_stuck). 시간을 줄이면서 제자리 회전도 진행으로 친다(PoseProgressChecker):
-# 자리만 보는 지금 검사를 3 s로 줄이면 W 앞 끝 방향 회전처럼 정상인 제자리 회전에서도 걸린다(같은 폴더 predict.txt)
+# 시간을 줄이면서 제자리 회전도 진행으로 친다(PoseProgressChecker):
+# 자리만 보는 지금 검사를 3 s로 줄이면 W 앞 끝 방향 회전처럼 정상인 제자리 회전에서도 걸린다
 PROGRESS = ("controller_server", "ros__parameters", "progress_checker")
 PROGRESS_RANGE = (2.0, 10.0)
 PROGRESS_FROM = "nav2_controller::SimpleProgressChecker"
