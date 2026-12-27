@@ -8,8 +8,10 @@ pytest.importorskip("rclpy")
 
 import rclpy  # noqa: E402
 import rclpy.executors as executors  # noqa: E402
+from rclpy.callback_groups import MutuallyExclusiveCallbackGroup  # noqa: E402
 from rclpy.context import Context  # noqa: E402
 from rclpy.node import Node  # noqa: E402
+from rclpy.task import Future  # noqa: E402
 from std_msgs.msg import Int32  # noqa: E402
 
 import pode_fsm.node as fsm_node  # noqa: E402
@@ -132,12 +134,15 @@ def test_side_node_runs_every_message_in_order_with_fewer_wait_sets(monkeypatch,
         ctx.try_shutdown()
 
 
-def _side(name):
+def _side(name, before_start=None):
     ctx = Context()
     rclpy.init(context=ctx)
     owner = Node(f"{name}_owner", context=ctx)
     side = SideNode(owner, name)
+    if before_start is not None:
+        before_start(side)
     side.start()
+    time.sleep(0.3)  # 시작 때 당긴 깨우개를 실행기가 다 쓰고 wait에 든 뒤에 시험한다
     return ctx, owner, side
 
 
@@ -192,3 +197,36 @@ def test_without_the_handler_code_the_side_node_runs_as_before(monkeypatch, rclp
     finally:
         _close(ctx, owner, side)
     assert not side._thread.is_alive() or _wait(lambda: not side._thread.is_alive())
+
+
+def test_a_resumed_async_callback_frees_its_group_for_a_waiting_message(rclpy_session):
+    """비동기 콜백이 기다리던 것을 받아 끝나면(콜백 그룹 해제), 같은 그룹에서 기다리던 메시지가 곧 돈다.
+    해제를 알리는 깨우개는 handler가 당겨 건너뛰지만, 그 뒤 wait set을 새로 짜므로 다른 사건이 없어도 된다."""
+    gate, got, started = Future(), [], threading.Event()
+
+    def add_subs(side):
+        group = MutuallyExclusiveCallbackGroup()
+
+        async def slow(msg):
+            started.set()
+            await gate
+            got.append(("a", msg.data))
+
+        side.node.create_subscription(Int32, "wake_group_a", slow, 10, callback_group=group)
+        side.node.create_subscription(Int32, "wake_group_b", lambda m: got.append(("b", m.data)), 10,
+                                      callback_group=group)
+
+    ctx, owner, side = _side("wake_group", add_subs)
+    pub_a = owner.create_publisher(Int32, "wake_group_a", 10)
+    pub_b = owner.create_publisher(Int32, "wake_group_b", 10)
+    try:
+        assert _wait(lambda: pub_a.get_subscription_count() == 1 and pub_b.get_subscription_count() == 1)
+        pub_a.publish(Int32(data=1))
+        assert started.wait(2.0)
+        pub_b.publish(Int32(data=2))  # 그룹이 바빠 아직 돌지 않는다
+        time.sleep(0.3)
+        assert got == []
+        gate.set_result(True)  # 다른 스레드에서 풀어 준다
+        assert _wait(lambda: got == [("a", 1), ("b", 2)], 2.0)
+    finally:
+        _close(ctx, owner, side)
