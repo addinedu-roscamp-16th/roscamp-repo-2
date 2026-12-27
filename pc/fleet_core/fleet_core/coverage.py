@@ -429,18 +429,32 @@ def transit(grid: CleanGrid, free: np.ndarray, a: Point, b: Point, radius: float
     """straighten=False면 A* 칸 중심을 이은 길 그대로(다듬지 않음)."""
     wide = grid.wide
     if away:
-        xs, ys = grid.mesh
-        free = free.copy()
-        for q, gap in away:
-            free &= np.hypot(xs - q[0], ys - q[1]) > gap
+        free = _keep_away(grid, free, away)
     cells = astar(free, grid.cell(a), grid.cell(b), wide)
     pts = _dedup([a, *(grid.centre(c) for c in cells[1:-1]), b])
     return _shorten(grid, pts, radius, away) if straighten else pts
 
 
 def _outside(grid: CleanGrid, free: np.ndarray, centre: Point, radius: float) -> np.ndarray:
+    return _keep_away(grid, free, [(centre, radius)])
+
+
+def _keep_away(grid: CleanGrid, free: np.ndarray, away) -> np.ndarray:
+    """free에서 away의 (점, 거리)마다 그 점에서 그 거리 안인 칸을 뺀 새 마스크.
+    점마다 둘레 상자(거리 + 칸 하나) 안의 칸만 셈한다. 상자 밖 칸은 한 축 거리만으로도 그 거리보다 멀어
+    격자 전체를 셈해도 남는다."""
+    out = free.copy()
     xs, ys = grid.mesh
-    return free & (np.hypot(xs - centre[0], ys - centre[1]) > radius)
+    for q, gap in away:
+        reach = gap + grid.res
+        i0 = np.searchsorted(grid.xs, q[0] - reach, side="left")
+        i1 = np.searchsorted(grid.xs, q[0] + reach, side="right")
+        j0 = np.searchsorted(grid.ys, q[1] - reach, side="left")
+        j1 = np.searchsorted(grid.ys, q[1] + reach, side="right")
+        if i0 < i1 and j0 < j1:
+            box = (slice(j0, j1), slice(i0, i1))
+            out[box] &= np.hypot(xs[box] - q[0], ys[box] - q[1]) > gap
+    return out
 
 
 def _nearest(grid: CleanGrid, mask: np.ndarray, p: Point) -> Cell:

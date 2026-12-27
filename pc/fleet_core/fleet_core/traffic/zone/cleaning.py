@@ -266,9 +266,8 @@ class CleanPlan:
 
     # ---- away: (점, 거리) 목록. 그 점들에서 그 거리 넘게 떨어진 빈칸만 지나는 길. 없으면 None. 보내지 않고 겹침 검사에만 쓴다 ----
     def around(self, here, to, away) -> list | None:
-        free = self.free
-        for q, gap in away:
-            free = self.cov._outside(self.grid, free, q, gap)
+        away = list(away)
+        free = self.cov._keep_away(self.grid, self.free, away) if away else self.free
         goal = self.grid.cell(to)
         if goal is None or not free[goal[1], goal[0]]:
             return None
