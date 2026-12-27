@@ -134,9 +134,13 @@ class CleanAvoid(CleanRemember):
     def _avoid_cells(self, lmap: LethalMap) -> list:
         """lmap의 치명 칸마다 [칸 중심, _avoid_floor, 진열대 · 벽 가까이 셀 칸인가(처음 물을 때까지 None)].
         비용 지도는 약 1초에 한 장 오고 칸은 거의 그대로라, 칸 번호로 기억해 두고 처음 보는 칸만 셈한다.
-        청소 계획과 설정은 실행 중에 바뀌지 않으니 한 번 셈한 값은 그대로 쓴다."""
-        known = self.__dict__.setdefault("_avoid_cell_memo", {}).setdefault(
-            (lmap.res, lmap.ox, lmap.oy, lmap.width), {})
+        청소 계획과 설정은 실행 중에 바뀌지 않으니 한 번 셈한 값은 그대로 쓴다.
+        지도 원점 · 칸 크기 · 폭이 바뀌면 칸 번호의 뜻이 달라지므로 기억을 비우고 새로 시작한다."""
+        key = (lmap.res, lmap.ox, lmap.oy, lmap.width)
+        memo = self.__dict__.get("_avoid_cell_memo")
+        if memo is None or key not in memo:
+            memo = self.__dict__["_avoid_cell_memo"] = {key: {}}
+        known = memo[key]
         out = []
         for index in lmap.cells:
             got = known.get(index)
