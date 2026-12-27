@@ -45,6 +45,7 @@ DEFAULTS = {
     "params_file": "",
     "contract_file": "",
     "dock_node_robots": "",  # 실물 Pode: PC 도킹 노드 + 영상 받기. fake_robots와 겹치면 pc.launch.py가 거절
+    "fake_stand_box": "true",  # false: 가짜 출고 팔이 stand_box를 열지 않음(고래밥 RL 실물 운영, 실물 세우기 노드)
 }
 
 
@@ -76,6 +77,7 @@ def include_arguments(get) -> dict[str, str]:
         "fake_arms": get("fake_arms"),
         "params_file": get("params_file"),
         "contract_file": get("contract_file"),
+        "fake_stand_box": get("fake_stand_box"),
     }
 
 

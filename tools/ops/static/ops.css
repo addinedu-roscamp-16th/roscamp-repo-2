@@ -61,9 +61,22 @@ td .sub { font-size: 0.8rem; color: var(--off); }
 .pode-table input[type=text] { font: inherit; padding: 0.2rem 0.3rem; width: 100%; min-width: 11rem; }
 .pode-table input:disabled, .shared input:disabled { background: #f3f4f6; color: var(--off); }
 .pode-table label { white-space: nowrap; }
-.spot-map { margin: 0.6rem 0 0; max-width: 400px; }
+.spot-map { margin: 0.6rem 0 0; max-width: 460px; }
 .spot-map svg { display: block; width: 100%; height: auto; }
-.spot-map image { image-rendering: pixelated; }
+/* 지도 바탕: 관리자 지도(service_bridge web/static/admin/style.css .map-*)와 같은 색 · 모양(설계 2026-12-25-ops-rl-and-map 4-3) */
+.map-terrain, .map-station { filter: drop-shadow(.5px 1px 1px #24323b30); }
+.map-floor { fill: #f6f3ef; }
+.map-wall-top { fill: #4e718d; }
+.map-wall-side { fill: #28485f; }
+.map-shelf-top { fill: #c9c1b6; }
+.map-shelf-side { fill: #8f857a; }
+.map-station { color: #006e9e; }
+.map-station[data-station="Phody"] { color: #763667; }
+.map-plaque-front { fill: #eae4dd; stroke: #c7bdb3; stroke-width: .4px; }
+.map-plaque-side { fill: #a79c92; }
+.map-cobot { fill: none; stroke: currentColor; stroke-width: 1.05px; stroke-linecap: round; stroke-linejoin: round; }
+.map-cobot circle { fill: currentColor; }
+.map-station-name { fill: #262425; font-size: 6.8px; font-weight: 700; }
 .spot path { fill: var(--ext); }
 .spot text { font-size: 7px; text-anchor: middle; fill: #111827; }
 .spot text.name { font-weight: 700; }

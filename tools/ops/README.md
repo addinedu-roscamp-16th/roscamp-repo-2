@@ -37,13 +37,15 @@ ssh -N -L 50001:127.0.0.1:50001 <계정>@<관제 PC>
 | 주문 DB | 켜기(`docker compose up -d`) · 끄기(`stop`) | 브리지가 DB를 쓰는 중이면 끄기 막힘. 비밀번호 파일이 없으면 켜기 막힘 |
 | 서비스 브리지 | 망(`local` · `real`)을 골라 켜기 · 끄기(`tools/run/bridge_docker.sh`) | DB 응답 없음, 포트 8000 사용 중, 호스트에서 띄운 브리지(tmux)가 돎, 서비스 실행 중(`RUN`)이면 끄기 막힘 |
 | 주문 처리(central) | 망(`local` · `real`)을 골라 켜기 · 끄기(`tools/run/fleet_docker.sh`) | 이미 켜져 있음, 호스트에서 띄운 central이 돎, 브리지 · 주행 관제와 망 · 주소가 다름, `real`인데 다른 central이 망에 보임, 서비스 실행 중(`RUN`)이면 끄기 막힘 |
-| 주행 관제 | 망과 장치(Pode1 · 2 · 3, Phody, Phony 각각 실물/목업)를 골라 켜기 · 끄기(`tools/run/fleet_docker.sh`) | 이미 켜져 있음, 호스트 실행 창 · tmuxp의 주행 관제 · 비상정지가 돎, 포트 8100 사용 중, `local`인데 실물 장치를 고름, 실물로 고른 Pode의 도킹이 이미 망에 보임(로봇이 PC 도킹 모드가 아님), 망 · 주소가 다름, 서비스 실행 중(`RUN`)이면 끄기 막힘 |
+| 주행 관제 | 망과 장치(Pode1 · 2 · 3, Phody, Phony 각각 실물/목업), 고래밥(RL) 처리(끔/목업/실물)를 골라 켜기 · 끄기(`tools/run/fleet_docker.sh`) | 이미 켜져 있음, 고래밥(RL)을 켰는데 Phony 실물, `local`에서 고래밥 실물, 호스트 실행 창 · tmuxp의 주행 관제 · 비상정지가 돎, 포트 8100 사용 중, `local`인데 실물 장치를 고름, 실물로 고른 Pode의 도킹이 이미 망에 보임(로봇이 PC 도킹 모드가 아님), 망 · 주소가 다름, 서비스 실행 중(`RUN`)이면 끄기 막힘 |
 | Pode 연결 준비 | 확인 · 연결 · 다시 시작 · 정지(`tools/ops/pode_connect.sh`, 늘 실물 망) | 아래 "Pode 연결 검사 목록" |
 | 디스커버리 서버 | 상태만. 주소 입력 칸은 브리지(`real`) · central · 주행 관제 · Pode 연결이 함께 씀 | - |
 
 - 막히면 까닭을 모두 보여 줍니다. 조작은 한 번에 하나만 받으며, 처리 중에 누르면 "처리 중입니다"가 나옵니다.
 - `real` 브리지는 확인 창(실물 망에 붙는다는 경고)에서 [확인]을 누른 경우에만 `bridge_docker.sh real up -d --confirmed-real`로 켭니다.
 - 주행 관제에서 실물 장치를 하나라도 고르면 확인 창(움직이는 장치 목록)에서 [확인]을 누른 경우에만 `fleet_docker.sh <망> up fleet -d … --confirmed-real-devices`로 켭니다.
+- 고래밥(RL) 처리는 `--rl off|mock|real`로 넘깁니다. 끔이 아니면 화면이 출고 팔(Phony)을 목업으로 잠그고 서버도 Phony 실물을 거절합니다(출고 자리의 실물 팔 하나를 세우기가 씀). 실물이면 "세우기 노드는 따로 켜야 하고, 출고 팔 바구니 교환은 사람이 합니다"를 확인받습니다. 설계 `docs/superpowers/specs/2026-12-25-ops-rl-and-map-design.md`.
+- Pode 연결 준비의 시작 자리 지도 바탕은 관리자 지도(`service_bridge` `web/static/admin/map.js`)의 입체 바탕 · 팔 자리 판을 복사한 것입니다(`ops.js` `mapTerrain` · `mapStation`, `ops.css` `.map-*`). 관리자 지도 모양이 바뀌면 같이 고칩니다.
 - 브리지 · central · 주행 관제는 같은 망 · 같은 디스커버리 주소여야 합니다. 이미 켜진 것과 다르면 켜기를 막고, 켜진 `real`이 있으면 주소 칸을 잠급니다.
 - 브리지가 응답하지 않을 때 브리지 · central · 주행 관제 끄기를 누르면 "그래도 끌까요?"를 한 번 묻습니다(운반 중인지 알 수 없기 때문).
 - DB는 `stop`으로만 끕니다. 데이터 볼륨 `ifp_orderdb_data`는 지우지 않습니다.

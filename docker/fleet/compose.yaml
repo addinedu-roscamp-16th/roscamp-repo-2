@@ -29,6 +29,7 @@ services:
       <<: *env
       IPONIC_FAKE_ROBOTS: ${IPONIC_FAKE_ROBOTS:-pode1 pode2 pode3}   # launch 인자 fake_robots
       IPONIC_FAKE_ARMS: ${IPONIC_FAKE_ARMS:-arm_left arm_right arm_ship}  # launch 인자 fake_arms (none이면 없음)
+      IPONIC_RL: ${IPONIC_RL:-}   # 고래밥(RL) 처리 off · mock · real (비면 off). entrypoint가 RL 설정 · 인자를 만듦
     stop_grace_period: 20s       # 운영 화면 실행 창 정지(20초)에 맞춤
   central:
     <<: *common

@@ -315,7 +315,7 @@ def test_bridge_stop_when_unknown():
 
 def test_history_record_has_no_env():
     rec = history_record(Action("bridge", "start", "local"), True, "ok", "ane", 0.0)
-    assert set(rec) == {"at", "user", "target", "verb", "net", "server", "devices", "ok", "detail"}
+    assert set(rec) == {"at", "user", "target", "verb", "net", "server", "devices", "rl", "ok", "detail"}
     assert rec["target"] == "bridge" and rec["net"] == "local" and rec["ok"] is True
 
 
@@ -1152,3 +1152,92 @@ def test_state_json_pode():
     json.loads(json.dumps(rec))
     assert rec == {"session": "s20261224-153012", "phase": "ready", "runner_alive": True, "waiting": None,
                    "robots": {"pode1": {**READY, "ready": True}}, "stale": False}
+
+
+# ---- 고래밥(RL) 처리 (설계 2026-12-25-ops-rl-and-map 4-1 · 4-2) ----
+
+RL_PHONY = "고래밥(RL) 처리를 켜면 출고 팔(Phony)은 목업만 씁니다"
+RL_NOTE = "고래밥 실물 세우기: 세우기 노드는 따로 켜야 하고, 출고 팔 바구니 교환은 사람이 합니다"
+
+
+def test_parse_fleet_rl_default_off():
+    a, err = parse_action(fleet_body())
+    assert err is None and a.rl == "off"
+
+
+@pytest.mark.parametrize("rl", ["off", "mock", "real"])
+def test_parse_fleet_rl_values(rl):
+    a, err = parse_action(fleet_body(rl=rl))
+    assert err is None and a.rl == rl
+
+
+@pytest.mark.parametrize("rl", ["on", "", None, 1, True])
+def test_parse_fleet_rl_bad_value(rl):
+    assert parse_action(fleet_body(rl=rl)) == (None, "허용되지 않은 조작입니다")
+
+
+@pytest.mark.parametrize("body", [
+    {"target": "bridge", "verb": "start", "net": "local", "rl": "mock"},
+    {"target": "central", "verb": "start", "net": "local", "rl": "off"},
+    {"target": "fleet", "verb": "stop", "rl": "off"},
+    {"target": "db", "verb": "start", "rl": "off"},
+])
+def test_parse_rl_only_for_fleet_start(body):
+    assert parse_action(body) == (None, "허용되지 않은 조작입니다")
+
+
+@pytest.mark.parametrize("rl", ["mock", "real"])
+def test_parse_fleet_rl_refuses_real_phony(rl):
+    assert parse_action(fleet_body(rl=rl, devices={**MOCKS, "phony": "real"})) == (None, RL_PHONY)
+
+
+def test_parse_fleet_rl_off_allows_real_phony():
+    a, err = parse_action(fleet_body(rl="off", devices={**MOCKS, "phony": "real"}))
+    assert err is None and a.rl == "off"
+
+
+def rlstart(rl, net="real", real=()):
+    a = fstart(net, real=real, server=DS if net == "real" else None)
+    return replace(a, rl=rl)
+
+
+def test_fleet_start_local_rl_real_blocked():
+    assert blockers(rlstart("real", "local"), st(), ENV, True) == \
+        (["개인 망(local)에서는 고래밥 실물 세우기를 쓸 수 없습니다"], None)
+
+
+def test_fleet_start_local_rl_mock_ok():
+    assert blockers(rlstart("mock", "local"), st(), ENV, True) == ([], None)
+
+
+def test_fleet_start_rl_real_asks():
+    assert blockers(rlstart("real"), st(), ENV, True) == ([], f"{RL_NOTE}. 계속할까요?")
+    assert blockers(replace(rlstart("real"), confirmed=True), st(), ENV, True) == ([], None)
+
+
+def test_fleet_start_rl_real_with_real_devices_asks_both():
+    q = blockers(rlstart("real", real=("pode1",)), st(), ENV, True)[1]
+    assert q == f"실물 장치를 움직입니다: Pode1.\n{RL_NOTE}. 계속할까요?"
+
+
+def test_fleet_start_rl_mock_no_question():
+    assert blockers(rlstart("mock"), st(), ENV, True) == ([], None)
+
+
+def test_fleet_start_rl_real_consent_text_has_note():
+    s = dead((("pode1", READY),), "ready")
+    q = blockers(rlstart("real", real=("pode1",)), s, ENV, True)[1]
+    assert q["text"] == f"{STALE_CONSENT}\n\n실물 장치를 움직입니다: Pode1\n{RL_NOTE}"
+
+
+def test_history_record_rl():
+    a, _ = parse_action(fleet_body(rl="mock"))
+    assert history_record(a, True, "ok", "ane", 0.0)["rl"] == "mock"
+    assert history_record(Action("fleet", "stop"), True, "ok", "ane", 0.0)["rl"] is None
+
+
+def test_state_json_fleet_rl():
+    s = st()
+    s = replace(s, fleet=replace(s.fleet, rl="real"))
+    assert state_json(s)["fleet"]["rl"] == "real"
+    assert state_json(st())["fleet"]["rl"] is None

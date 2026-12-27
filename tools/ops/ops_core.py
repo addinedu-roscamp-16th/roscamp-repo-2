@@ -47,7 +47,7 @@ NETS = ("local", "real")
 _TARGETS = {"db": ("start", "stop"), "bridge": ("start", "stop"),
             "fleet": ("start", "stop"), "central": ("start", "stop"),
             "pode": ("start", "check", "restart", "stop")}
-_BODY_KEYS = frozenset({"target", "verb", "net", "confirmed", "server", "devices"})
+_BODY_KEYS = frozenset({"target", "verb", "net", "confirmed", "server", "devices", "rl"})
 # pode 조작은 망(net) · 장치 칸을 받지 않고 조작마다 받는 칸이 다르다(설계 2026-12-24 5-1)
 _PODE_START_KEYS = frozenset({"target", "verb", "confirmed", "server", "pc_ip", "memo", "podes"})
 _PODE_KEYS = {"start": _PODE_START_KEYS, "check": _PODE_START_KEYS,
@@ -55,6 +55,8 @@ _PODE_KEYS = {"start": _PODE_START_KEYS, "check": _PODE_START_KEYS,
               "stop": frozenset({"target", "verb", "confirmed"})}
 _PODE_INPUT_KEYS = frozenset({"host", "home", "spot", "bag", "camera"})
 _DEVICE_VALUES = ("mock", "real")
+# 고래밥(RL) 처리(설계 2026-12-25-ops-rl-and-map 4-1). fleet_docker.sh --rl과 같은 값
+RL_VALUES = ("off", "mock", "real")
 # 실물 장치 이름(fleet_docker.sh의 확인 질문과 같은 글)
 REAL_NAMES = dict(zip(DEVICE_KEYS, ("Pode1", "Pode2", "Pode3", "작업셀 팔(Phody)", "출고 팔(Phony)"),
                       strict=True))
@@ -77,6 +79,10 @@ FLEET_STOP_NO_ANSWER = "브리지가 응답하지 않아 운반 중인지 모릅
 CENTRAL_NOT_RUNNING = "주문 처리(central)가 실행 중이 아니라 주문이 흐르지 않습니다"
 RUN_BLOCK = "서비스가 실행 중입니다(RUN). 관리자 화면에서 [서비스 정지]를 먼저 누르세요"
 SAME_NET = "이미 켜진 {name}({net})와 망 · 주소가 다릅니다. 같은 망 · 주소로 켜세요"
+# 출고 자리의 실물 팔은 하나라 RL을 켜면 출고 교환은 가짜 출고 팔(사람이 바구니 교환)이 맡는다(사용자 12-25)
+RL_PHONY_REAL = "고래밥(RL) 처리를 켜면 출고 팔(Phony)은 목업만 씁니다"
+RL_LOCAL_REAL = "개인 망(local)에서는 고래밥 실물 세우기를 쓸 수 없습니다"
+RL_REAL_NOTE = "고래밥 실물 세우기: 세우기 노드는 따로 켜야 하고, 출고 팔 바구니 교환은 사람이 합니다"
 
 # ---- Pode 연결 준비(설계 docs/superpowers/specs/2026-12-24-pode-connect-design.md 4-3 · 5-2) ----
 
@@ -146,6 +152,7 @@ class FleetState:
     net: str | None = None
     server: str | None = None
     running: Choice | None = None  # 컨테이너가 도는 값(서버 칸 포함)
+    rl: str | None = None          # 컨테이너의 고래밥(RL) 처리 RL_VALUES 중 하나. 꺼져 있으면 None
 
 
 @dataclass(frozen=True)
@@ -211,6 +218,7 @@ class Action:
     memo: str | None = None
     robot: str | None = None       # pode restart 대상
     consent: str | None = None     # 주행 관제 켜기의 입력 문구
+    rl: str = "off"                # 주행 관제 켜기의 고래밥(RL) 처리, RL_VALUES 중 하나
 
 
 def choice_of(a: Action) -> Choice:
@@ -317,6 +325,12 @@ def parse_action(body: object) -> tuple[Action | None, str | None]:
     server, devices = body.get("server"), body.get("devices")
     if target not in _TARGETS or verb not in _TARGETS[target] or not isinstance(confirmed, bool):
         return None, BAD_ACTION
+    rl = "off"
+    if "rl" in body:
+        # 고래밥(RL) 처리는 주행 관제 켜기에서만 받는다
+        rl = body["rl"]
+        if target != "fleet" or verb != "start" or not isinstance(rl, str) or rl not in RL_VALUES:
+            return None, BAD_ACTION
     needs_net = verb == "start" and target != "db"
     if not needs_net:
         if net is not None or server is not None or devices is not None:
@@ -340,11 +354,13 @@ def parse_action(body: object) -> tuple[Action | None, str | None]:
         parsed = _parse_devices(devices)
         if parsed is None:
             return None, BAD_ACTION
+        if rl != "off" and dict(parsed)["phony"] == "real":
+            return None, RL_PHONY_REAL
     elif devices is not None:
         return None, BAD_ACTION
     # 문구 동의는 실물 장치 확인 질문을 겸하므로 실행 단계까지 확인 값이 넘어가게 한다
     confirmed = confirmed or consent == CONSENT_PHRASE
-    return Action(target, verb, net, confirmed, server, parsed, consent=consent), None
+    return Action(target, verb, net, confirmed, server, parsed, consent=consent, rl=rl), None
 
 
 def _net_name(net: str | None, server: str | None) -> str:
@@ -459,6 +475,8 @@ def _fleet_start(a: Action, s: OpsState, env: Mapping[str, str]) -> list[str]:
         if real:
             names = ", ".join(REAL_NAMES[k] for k in real)
             reasons.append(f"개인 망(local)에서는 실물 장치를 쓸 수 없습니다({names})")
+        if a.rl == "real":
+            reasons.append(RL_LOCAL_REAL)
     reasons += same_net_reasons("fleet", a.net, a.server, s)
     return reasons
 
@@ -652,7 +670,10 @@ def fleet_pode_consent(a: Action, s: OpsState) -> dict | None:
         parts.append(STALE_CONSENT)
     if lines:   # 준비 안 된 Pode 안내는 그런 Pode가 있을 때만
         parts.append(CONSENT_GUIDE)
-    text = "\n\n".join((*parts, _real_devices_line(choice_of(a).real_devices())))
+    last = _real_devices_line(choice_of(a).real_devices())
+    if a.rl == "real":
+        last += f"\n{RL_REAL_NOTE}"
+    text = "\n\n".join((*parts, last))
     return {"text": text, "phrase": CONSENT_PHRASE}
 
 
@@ -689,9 +710,14 @@ def blockers(a: Action, s: OpsState, env: Mapping[str, str],
             domain = env.get("FLEET_DOMAIN_ID") or "6"
             return [], REAL_WARNING.format(domain=domain, server=a.server)
         if a.target == "fleet":
+            lines = []
             real = choice_of(a).real_devices()
             if real:
-                return [], f"{_real_devices_line(real)}. 계속할까요?"
+                lines.append(_real_devices_line(real))
+            if a.rl == "real":
+                lines.append(RL_REAL_NOTE)
+            if lines:
+                return [], ".\n".join(lines) + ". 계속할까요?"
         return [], None
     reasons = {"bridge": _bridge_stop, "fleet": _fleet_stop, "central": _central_stop}[a.target]
     reasons = reasons(s)
@@ -774,6 +800,7 @@ def history_record(a: Action, ok: bool, detail: str, user: str, now: float) -> d
         "net": a.net,
         "server": a.server,
         "devices": dict(a.devices) if a.devices else None,
+        "rl": a.rl if a.target == "fleet" and a.verb == "start" else None,
         "ok": ok,
         "detail": detail,
     }

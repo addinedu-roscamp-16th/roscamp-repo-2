@@ -19,6 +19,8 @@ const CENTRAL = {
 };
 const TARGET = { db: "주문 DB", bridge: "브리지", central: "주문 처리(central)", fleet: "주행 관제", pode: "Pode" };
 const NET_NAME = { local: "개인 망", real: "실물 망" };
+// 고래밥(RL) 처리(설계 2026-12-25-ops-rl-and-map 4-2). 끔은 글을 붙이지 않음
+const RL_NAME = { mock: "고래밥 목업", real: "고래밥 실물" };
 const DEVICES = [
   ["pode1", "Pode1"], ["pode2", "Pode2"], ["pode3", "Pode3"],
   ["phody", "작업셀 팔(Phody)"], ["phony", "출고 팔(Phony)"],
@@ -49,6 +51,7 @@ const COUNT = ["", "한 대", "두 대", "세 대"];
 let busy = null;      // 서버가 알려 준 진행 중 조작
 let sending = false;  // 이 화면이 요청을 보내는 중
 let lastState = null; // 마지막으로 읽은 /api/state
+let fleetLocked = false; // 주행 관제 고르기 칸이 잠겼는지(마지막 syncControls 값)
 const syncKeys = {};  // 칸마다 고르기 값을 마지막으로 맞춘 때의 상태. 바뀔 때만 다시 맞춤(고르던 값을 5초마다 덮지 않음)
 
 const $ = (sel) => document.querySelector(sel);
@@ -104,6 +107,59 @@ function svg(tag, attrs, text) {
   for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
   if (text !== undefined) e.textContent = text;
   return e;
+}
+
+// 시작 자리 지도 바탕: 관리자 지도(service_bridge web/static/admin/map.js의 terrain · station · cobot,
+// PR #116 TT-123)와 같은 입체 바탕 · 팔 자리 판. 운영 화면은 팔 상태를 받지 않아 상태등 · 상태 글은 그리지 않는다.
+// 관리자 지도 모양이 바뀌면 이 복사본과 ops.css의 .map-* 도 같이 고친다(설계 2026-12-25-ops-rl-and-map 4-3)
+const MAP_IMAGE = "/static/img/arena_v7_a1.png";
+function mapTerrain() {
+  const img = svg("image", { x: 0, y: 0, width: MAP.w, height: MAP.h, href: MAP_IMAGE });
+  img.style.imageRendering = "pixelated";
+  const filter = svg("filter", { id: "spot-occupied-filter", "color-interpolation-filters": "sRGB" });
+  const invert = svg("feComponentTransfer", {});
+  for (const ch of ["feFuncR", "feFuncG", "feFuncB"]) invert.append(svg(ch, { type: "discrete", tableValues: "1 0" }));
+  filter.append(invert);
+  img.setAttribute("filter", "url(#spot-occupied-filter)");
+  const mask = svg("mask", { id: "spot-occupied", maskUnits: "userSpaceOnUse", x: 0, y: 0, width: MAP.w, height: MAP.h });
+  mask.append(img);
+  const defs = svg("defs", {});
+  defs.append(filter, mask);
+  const rect = (x, y, width, height, cls) => svg("rect", { x, y, width, height, class: cls });
+  const layer = (side) => {
+    const g = svg("g", { mask: "url(#spot-occupied)" });
+    g.append(rect(0, 0, MAP.w, MAP.h, side ? "map-wall-side" : "map-wall-top"),
+      rect(79, 32, 95, 46, side ? "map-shelf-side" : "map-shelf-top"));
+    if (side) g.setAttribute("transform", "translate(1 2.4)");
+    return g;
+  };
+  const g = svg("g", { class: "map-terrain" });
+  g.append(defs, rect(10, 10, 208, 108, "map-floor"), layer(true), layer(false));
+  return g;
+}
+
+function mapCobot(x, y, mirror = false) {
+  const g = svg("g", { class: "map-cobot", transform: `translate(${x} ${y}) scale(${mirror ? -1 : 1} 1)` });
+  g.append(svg("path", { d: "M-2.8 1.6v2.1q2.8 1.5 5.6 0V1.6 M-2.8 1.6q2.8-1.3 5.6 0-2.8 1.2-5.6 0" }),
+    svg("path", { d: "M-.8 1V-2.8L3.5-7.2l3.7 1.5L9-6.6m-1.8.9L9-4.7" }),
+    svg("circle", { cx: -0.8, cy: -2.8, r: 1.1 }));
+  return g;
+}
+
+function mapStation(name, x, y, width, height, arms, labelX, labelY) {
+  const g = svg("g", { class: "map-station", transform: `translate(${x} ${y})`, "data-station": name });
+  g.append(svg("rect", { class: "map-plaque-side", y: 1.7, width, height, rx: 1.3 }),
+    svg("rect", { class: "map-plaque-front", width, height, rx: 1.3 }), ...arms,
+    svg("text", { class: "map-station-name", x: labelX, y: labelY, "text-anchor": "middle" }, name));
+  return g;
+}
+
+// 바탕은 처음 한 번만 그린다(자리 표식은 drawSpotMap이 다시 그림)
+function drawSpotBase() {
+  $("#spot-map").insertBefore(svg("g", {}), $("#spot-marks")).replaceWith(
+    mapTerrain(),
+    mapStation("Phony", 16, -13, 52, 18, [mapCobot(9, 10)], 32, 7),
+    mapStation("Phody", 224, 46, 34, 36, [mapCobot(7, 15), mapCobot(27, 15, true)], 17, 27));
 }
 
 // 시작 자리 지도: 자리마다 화살표와 이름, 그 위에 그 자리를 고른 Pode.
@@ -346,7 +402,17 @@ function runningText(f) {
     devices = real.map((n) => `${n} 실물`).join(" · ");
     if (real.length < DEVICES.length) devices += " · 나머지 목업";
   }
-  return `실행 중: ${netText(f.net, f.server)} · ${devices}`;
+  const rl = RL_NAME[f.rl] ? ` · ${RL_NAME[f.rl]}` : "";
+  return `실행 중: ${netText(f.net, f.server)} · ${devices}${rl}`;
+}
+
+// 고래밥(RL)을 켜면 출고 자리의 실물 팔 하나를 세우기가 쓰므로 출고 팔(Phony)은 목업으로 잠금(서버도 거절)
+function applyRl(locked) {
+  const rlOn = $("#fleet-rl").value !== "off";
+  const phony = $("#dev-phony");
+  if (rlOn && !locked) phony.value = "mock";
+  phony.disabled = locked || rlOn;
+  $("#fleet-rl-note").hidden = !rlOn;
 }
 
 function setSelect(id, value, locked) {
@@ -390,6 +456,11 @@ function syncControls(s) {
     const c = fleetOn ? f.running : f.last_choice;
     for (const [k] of DEVICES) setSelect(`dev-${k}`, c ? (c[`${k}_mock`] ? "mock" : "real") : null, fleetLock);
   });
+  // RL은 저장하지 않음: 켜져 있으면 도는 값, 꺼져 있으면 지금 고른 값을 그대로 둠
+  sync("fleet-rl", fleetLock, `${fleetOn}|${fleetOn ? f.rl : ""}`, () =>
+    setSelect("fleet-rl", fleetOn ? f.rl || "off" : null, fleetLock));
+  applyRl(fleetLock);
+  fleetLocked = fleetLock;
   const line = $("#fleet-running");
   if (fleetOn && f.running && f.net) {
     line.textContent = runningText(f);
@@ -431,6 +502,7 @@ function historyAction(r) {
   if (r.robot) td.append(el("div", podeName(r.robot), "sub"));
   if (r.server) td.append(el("div", `주소 ${r.server}`, "sub"));
   if (r.devices) td.append(el("div", deviceText(r.devices), "sub"));
+  if (RL_NAME[r.rl]) td.append(el("div", RL_NAME[r.rl], "sub"));
   for (const [k, v] of Object.entries(r.podes || {})) td.append(podeHistoryLine(r.verb, k, v));
   return td;
 }
@@ -576,6 +648,7 @@ function startExtra(target) {
   if (net === "real") extra.server = $("#ds-addr").value.trim();
   if (target === "fleet") {
     extra.devices = Object.fromEntries(DEVICES.map(([k]) => [k, $(`#dev-${k}`).value]));
+    extra.rl = $("#fleet-rl").value;
   }
   return extra;
 }
@@ -619,10 +692,13 @@ $("#pode-pc-ip").addEventListener("input", (ev) => { ev.target.dataset.touched =
 // 확인 문구는 손으로 치게 함(붙여넣기 · 끌어 놓기 막음)
 for (const type of ["paste", "drop"]) $("#consent-input").addEventListener(type, (ev) => ev.preventDefault());
 
+$("#fleet-rl").addEventListener("change", () => applyRl(fleetLocked));
+
 $("#card-pode").addEventListener("change", (ev) => {
   if (ev.target.matches(".pode-spot, .pode-use")) drawSpotMap();
 });
 
+drawSpotBase();
 drawSpotMap();
 refresh();
 setInterval(refresh, POLL_MS);
