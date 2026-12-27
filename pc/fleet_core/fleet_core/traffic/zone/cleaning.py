@@ -212,6 +212,7 @@ class CleanPlan:
                              None)
         self.in_edge = next((e for e in edges if e.b == self.home and e.mode == RETREAT), None)
         self._pockets = {}
+        self._kept_memo = ((), None)  # 바로 앞 way()의 (away, 그 away를 뺀 빈칸 마스크)
         # 가장자리 다리(재연결 점 → 벽 선 → 재연결 점)와 다각형으로 보는 진열대
         self.edges = [list(pts) for pts in plan.edges]
         self.followed = coverage.plan_followed(plan)
@@ -254,8 +255,19 @@ class CleanPlan:
         inside = (cell is not None and self.free[cell[1], cell[0]]
                   and self.cov.path_clear(self.grid, [here]))
         first = here if inside else self.grid.centre(self.cov._nearest(self.grid, self.free, here))
-        pts = self.cov.transit(self.grid, self.free, first, to, self.radius, away, straighten)
+        away = tuple(away)
+        pts = self.cov.transit(self.grid, self.free, first, to, self.radius, away, straighten,
+                               self._kept(away) if away else None)
         return ([] if inside else [here]) + pts, pts
+
+    def _kept(self, away: tuple):
+        """self.free에서 away를 뺀 마스크(읽기 전용). 비킬 자리를 찾을 때는 후보마다 같은 away로 길을 찾으므로
+        바로 앞 away 하나만 기억해 두고 같으면 다시 셈하지 않는다."""
+        if away != self._kept_memo[0]:
+            mask = self.cov._keep_away(self.grid, self.free, away)
+            mask.flags.writeable = False
+            self._kept_memo = (away, mask)
+        return self._kept_memo[1]
 
     def straighten(self, sent, checked, away=(), until: float = math.inf,
                    clock=time.perf_counter) -> tuple[list, list]:

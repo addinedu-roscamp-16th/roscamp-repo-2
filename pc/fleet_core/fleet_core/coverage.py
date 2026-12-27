@@ -425,10 +425,13 @@ def _shorten(grid: CleanGrid, pts: list[Point], radius: float, away=(), until: f
 
 
 def transit(grid: CleanGrid, free: np.ndarray, a: Point, b: Point, radius: float,
-            away=(), straighten: bool = True) -> list[Point]:
-    """straighten=False면 A* 칸 중심을 이은 길 그대로(다듬지 않음)."""
+            away=(), straighten: bool = True, kept: np.ndarray | None = None) -> list[Point]:
+    """straighten=False면 A* 칸 중심을 이은 길 그대로(다듬지 않음).
+    kept: _keep_away(grid, free, away)를 미리 셈한 마스크. 주면 다시 셈하지 않는다."""
     wide = grid.wide
-    if away:
+    if kept is not None:
+        free = kept
+    elif away:
         free = _keep_away(grid, free, away)
     cells = astar(free, grid.cell(a), grid.cell(b), wide)
     pts = _dedup([a, *(grid.centre(c) for c in cells[1:-1]), b])
