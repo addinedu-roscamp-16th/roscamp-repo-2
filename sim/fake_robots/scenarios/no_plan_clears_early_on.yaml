@@ -1,5 +1,5 @@
 # 길 만들기 실패(D44): 주문을 받기 전, 작업대로 가는 Nav2 길에서 통로가 막혔다가 8 s 뒤 치워진다(예비 판 뒤에 더한 장면).
-# plan_fail_retry 켬. 판 기준: results/2026-12-16/plan_fail_retry/criteria.md
+# plan_fail_retry 켬.
 map: v7
 seed: 7
 speed_factor: 5.0

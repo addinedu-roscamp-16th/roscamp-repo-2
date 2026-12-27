@@ -1,4 +1,4 @@
-"""관제 멈춤 두 고침(12-18, results/2026-12-18/yield_stall).
+"""관제 멈춤 두 고침(12-18).
 
 clean_yield_fast: 비킬 자리 후보마다 길을 두 번 다듬느라(coverage._shorten) 관제가 최대 9.79 s 멈췄다.
 켜면 후보는 다듬지 않은 칸 길로 검사하고 고른 하나만 다듬으며, 한 번 찾는 데 clean_yield_budget_s를 넘기면 그만 찾는다.
@@ -299,7 +299,7 @@ def _met_after(gaps, margin, goal=True):
 
 def test_margin_zero_is_the_judged_behavior():
     assert load_params().clean_close_margin_m == 0.0
-    assert not _met_after([0.283], 0.0)  # 3 mm 멀어지면 다시 보낸다(4.2절의 되풀이)
+    assert not _met_after([0.283], 0.0)  # 3 mm 멀어지면 다시 보낸다(12-18 시뮬 판에서 본 되풀이)
 
 
 def test_margin_keeps_a_stop_through_small_jitter():
@@ -324,7 +324,7 @@ def test_the_margin_must_not_be_negative():
 
 
 def _jitter_flaps(margin) -> int:
-    """0.29 m 둘레에서 새 자세마다 2 ~ 5 mm 흔들리는 운반 로봇(4.2절 box3_2 142 s의 모양) 앞 되풀이 수."""
+    """0.29 m 둘레에서 새 자세마다 2 ~ 5 mm 흔들리는 운반 로봇(12-18 시뮬 판 box3_2 142 s의 모양) 앞 되풀이 수."""
     w, here, sign = _closing_scene(True, margin)
     t = w.t
     w.out.clear()

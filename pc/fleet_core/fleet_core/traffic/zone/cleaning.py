@@ -50,7 +50,7 @@ CLEANER, TRANSPORT = "cleaner", "transport"
 HOME, OUT, LINES, BACK, BAY_IN = "home", "out", "lines", "back", "bay_in"
 LINE, DETOUR, BACK_NAV, YIELD = "line", "detour", "back_nav", "yield"
 # clean_avoid_near_shelf: 지도에 있는 것을 라이다가 지도보다 이만큼(m)까지 밖에 찍는다. 실물 판 13개에서 쟀다
-# (results/2026-12-17/clean_avoid_fix2/README.md). west는 진열대 서쪽, keepout은 라이다가 아니라 지도에서 오는 칸이다
+# west는 진열대 서쪽, keepout은 라이다가 아니라 지도에서 오는 칸이다
 SCAN_OFF = {"shelf": 0.04, "west": 0.05, "wall": 0.04, "keepout": 0.015}
 EDGE, EDGE_BACK = "edge", "edge_back"  # 가장자리 한 바퀴 단계·다리, 가장자리에서 물러나는 후진
 EDGE_OFF_M = 0.01  # 원 검사 거리보다 이만큼 넘게 벽에 붙어 있으면 가장자리 선 위로 본다
@@ -817,7 +817,7 @@ class Cleaning(CleanAvoid, CleanHold, CleanPrewait):
         self._event("INFO", "CLEAN_LAP_START", f"lap {job.lap}, {len(job.segs)} lines "
                     f"({len(job.segs) - count} gaps), first {first}", m.name)
 
-    # ---- 가장자리 한 바퀴(계획 6-1): 줄을 다 쓴 뒤 벽을 따라가는 다리. 줄과 같은 겹침·기다림·미루기 ----
+    # ---- 가장자리 한 바퀴: 줄을 다 쓴 뒤 벽을 따라가는 다리. 줄과 같은 겹침·기다림·미루기 ----
     def _edge_reset(self, job) -> None:
         job.edge_queue = list(range(len(self._clean_plan.edges)))
         job.edge_waiting, job.edge_deferrals, job.edge_done, job.edge_skipped = [], {}, [], []
@@ -886,7 +886,7 @@ class Cleaning(CleanAvoid, CleanHold, CleanPrewait):
 
     def _clean_edge_off(self, m, job, now: float, why: str = "") -> bool:
         """받은 가장자리 다리 선 위(EDGE_TRAIL_NEAR_M 안, 벽 문턱 안)에 서 있으면 지나온 선을 따라 다리 시작(재연결 점)까지
-        후진을 보낸다(계획 6-1). 보냈거나 보내지 못해 서 있으면 True. 그 다리 위가 아니면 False."""
+        후진을 보낸다. 보냈거나 보내지 못해 서 있으면 True. 그 다리 위가 아니면 False."""
         trail = job.edge_trail
         here = (m.x, m.y)
         if trail is None:

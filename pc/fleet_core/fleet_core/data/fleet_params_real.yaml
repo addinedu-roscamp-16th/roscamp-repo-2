@@ -1,7 +1,6 @@
 # 실물 관제 제안 설정. fleet_params.yaml(기본)과 아래 표시한 줄만 다르다(test_params_real이 견준다).
 # 기본값은 바뀌지 않는다. 실물에서만 `ros2 launch iponic_bringup pc.launch.py params_file:=<이 파일>`로 켠다.
 # 되돌리기: params_file를 주지 않으면 기본 fleet_params.yaml로 돌아간다. 이 파일 안에서는 battery_low_pct 줄을 0.0으로, 끝의 swap_timeout_by_arm 줄을 지운다.
-# 설명: results/2026-12-06/fleet_config/README.md
 # 관제 정책 값. 모두 제안값이고 실측 전이다.
 basket_capacity: 4            # 바구니 하나에 담는 최대 수량(추정)
 robot_radius_m: 0.08          # Pode 몸체 반경(추정)
@@ -66,7 +65,7 @@ retreat_speed_mps: 0.05       # 후진(Retreat) 속도
 nav_pass_m: 0.12              # 넓은 구역 ETA: 끝 노드 이만큼 앞에서 다음 조각으로 넘어간다(pode_fsm pass_m와 같게). 0이면 끔
 nav_turn_rps: 1.0             # 넓은 구역 ETA: 끝에서 끝 방향으로 도는 각속도. 0이면 끔
 nav_goal_tolerance_m: 0.05    # 넓은 구역 ETA: 끝 노드에서 이만큼 안이면 이미 닿은 것으로 본다
-eta_profile: rpp              # ETA 프로필(Nav2 goal controller). 위 nav_eta_speed_ratio · nav_turn_rps · nav_goal_tolerance_m이 rpp 값이다. 다른 이름이면 eta_profiles의 그 값으로 덮는다(docs/eta_profile.md)
+eta_profile: rpp              # ETA 프로필(Nav2 goal controller). 위 nav_eta_speed_ratio · nav_turn_rps · nav_goal_tolerance_m이 rpp 값이다. 다른 이름이면 eta_profiles의 그 값으로 덮는다
 eta_profiles:                 # rpp 밖 프로필. 고른 프로필에 빈 값(null)이 있으면 관제가 시작하지 않는다
   mppi:                       # 아직 재지 않음. MPPI로 바꿀 때 재어 채운다
     nav_eta_speed_ratio: null
@@ -139,7 +138,7 @@ clean_tuck_rows: 3            # 좁은 통로에서 운반 로봇 길을 막으�
 clean_tuck_clear_m: 0.05      # 붙어 설 때 몸 옆면과 벽·진열대 면 사이 틈
 clean_tuck_wait_s: 30.0       # 붙어 선 뒤에도 같은 운반 로봇과 처음 만난 때부터 이만큼 지나도록 만나면 집 자리로 간다
 clean_tuck_lane_m: 0.30       # 선 청소 로봇에서 운반 로봇 쪽으로 costmap에 늘여 찍히는 띠 길이(gz.launch peer_lane_m과 같게). 띠가 운반 로봇이 갈 지점을 덮는 자리에는 붙지 않는다
-clean_edge_every: 0           # 이 바퀴 수마다 줄을 다 쓴 뒤 벽을 따라 가장자리 한 바퀴를 돈다(FollowWall, 계획 6-1). 0이면 돌지 않는다(기본, 실물 줄자 확인 전)
+clean_edge_every: 0           # 이 바퀴 수마다 줄을 다 쓴 뒤 벽을 따라 가장자리 한 바퀴를 돈다(FollowWall). 0이면 돌지 않는다(기본, 실물 줄자 확인 전)
 clean_max_laps: 0             # 이만큼 바퀴를 마치면 집에 서서 다음 바퀴를 시작하지 않는다(CLEAN_LAPS_END). 0이면 끝없이 돈다. 관제를 띄운 동안 세고, 다시 띄우거나 reinstate면 처음부터 센다
 clean_wait_run_mode: false     # true면 첫 운영 상태(/central/orders run_mode)를 받기 전에는 바퀴를 시작하지 않는다. false면 받기 전에도 RUN으로 본다
 clean_wait_first_order: false  # true면 주문판(/central/orders)에 첫 주문이 보이기 전에는 바퀴를 시작하지 않고 집에서 기다린다(CLEAN_WAIT_ORDER). 한 번 보면 주문판이 비어도 다시 기다리지 않는다

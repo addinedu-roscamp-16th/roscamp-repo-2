@@ -5,7 +5,7 @@
 
 기하: 계획이 쓰는 site 기하. 지도 bounds와 shelves · sim_shelves를 합친 사각형(cleaning.CleanPlan.solids와
 같다). 첫 시험은 tuck.plan이 보는 통로 양쪽 면(tuck.faces, AISLE_LOOK_M)만, 둘째 시험은 진열대 끝과 통로 끝 벽
-(통로 방향의 면)까지 모든 벽 · 사각형을 본다(results/2026-12-12/clean_tuck_clear/README.md).
+(통로 방향의 면)까지 모든 벽 · 사각형을 본다.
 지도는 청소 계획(CleanPlan)이 서고 붙어 설 자리가 나는 v7과 d2_shelf다. d2는 붙어 설 자리가 없고,
 c · d는 HALL 구역이 없어 청소 계획이 서지 않는다.
 """

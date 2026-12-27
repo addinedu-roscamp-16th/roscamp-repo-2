@@ -1,6 +1,6 @@
-"""비킬 자리 후보를 거르는 띠 줄이기 · 여유 0(12-18, results/2026-12-18/clean_fixes).
+"""비킬 자리 후보를 거르는 띠 줄이기 · 여유 0(12-18).
 
-real1217 Gazebo 판에서 비킬 자리 찾기가 "비킬 곳이 없다"로 끝났다(README 10.1 B · C). 후보는 운반 로봇의 남은 길
+real1217 Gazebo 판에서 비킬 자리 찾기가 "비킬 곳이 없다"로 끝났다. 후보는 운반 로봇의 남은 길
 전체에서 띠 반폭 + clean_yield_margin_m 밖이어야 했다.
 clean_yield_band_ahead: 후보를 거르는 띠를 곧 지날 앞 띠(_band_ahead)로 줄인다.
 clean_yield_margin_zero: 후보를 거를 때 여유를 0으로 본다.

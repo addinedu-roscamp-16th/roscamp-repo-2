@@ -1,9 +1,7 @@
 # 시연 묶음(12-14) Nav2 goal controller 블록. tools/real_pode/make_params.py --nav-ctl이 하나를 골라 더한다.
 # 블록은 손으로 고치지 않는다. 키 · 값은 출처 그대로이고, vx_max만 make_params.py가 --speed(기본 0.12)로 바꾼다.
-#   a3g  = FollowPathMPPI_G_settle_A3_e_f_g: b4b50866 pode/pode_nav_config/params/mppi_a3.yaml의 같은 이름 블록
-#          (exp/mppi-a3-real-2026-12-10, 12-10 실물 A3g 판). 사슬 RotationShim -> TimingShim -> DelayCompShim -> MPPI
-#   a3h1 = FollowPathMPPI_G_settle_A3_e_f_g_h1: exp/mppi-a3h-2026-12-11 sim/fleet_gz_sim/nav_overrides/mppi_a3h.yaml의
-#          같은 이름 블록(A3g에서 CostCritic.cost_weight만 1.0 -> 0.5). 기록 칸용, 기본으로 쓰지 않는다
+#   a3g  = FollowPathMPPI_G_settle_A3_e_f_g: 12-10 실물 A3g 판의 블록. 사슬 RotationShim -> TimingShim -> DelayCompShim -> MPPI
+#   a3h1 = FollowPathMPPI_G_settle_A3_e_f_g_h1: A3g에서 CostCritic.cost_weight만 1.0 -> 0.5. 기록 칸용, 기본으로 쓰지 않는다
 #   tb   = FollowPathMPPI_G_settle_A3_e_f_g_tb: 감속 회전 20° 2제곱(사용자 12-13 15:40, 시뮬 보기 판 블록과 같은 이름).
 #          A3g 블록과 같고 다음만 다르다: RotationShim angular_dist_threshold 0.5 -> 1.309(75°),
 #          primary_controller pode_turn_band::TurnBandShim, 그 안쪽 turn_band_inner_controller pode_timing_shim::TimingShim,
@@ -113,7 +111,7 @@ controller_server:
       delay_comp_use_stamp_age: true
       delay_comp_settle_enabled: true
       delay_comp_arrive_enabled: true
-      # 회전 단계는 남은 각 0.4 rad(23°)에서 MPPI로 넘긴다(12-15 실물, results/2026-12-15/rotation)
+      # 회전 단계는 남은 각 0.4 rad(23°)에서 MPPI로 넘긴다(12-15 실물에서 정함)
       angular_disengage_threshold: 0.4
     FollowPathMPPI_G_settle_A3_e_f_g_h1:
       plugin: nav2_rotation_shim_controller::RotationShimController

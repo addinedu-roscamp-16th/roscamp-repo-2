@@ -115,7 +115,7 @@ NOTES = {HELD: "the block has not lasted hold_s yet",
 
 @dataclass(frozen=True)
 class Timing:
-    # 12-14 실물 bag: 전역 costmap 약 2 s 간격, 요청 약 1.1 s 간격(docs/keeper_timed_1214/)
+    # 12-14 실물 bag: 전역 costmap 약 2 s 간격, 요청 약 1.1 s 간격
     hold_s: float = 2.0
     return_s: float = 10.0
     memory_s: float = 20.0

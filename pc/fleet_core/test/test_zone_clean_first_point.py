@@ -1,6 +1,6 @@
 """clean_conflict_skip_start: "곁에 선 로봇" 검사에서 다리 첫 점(청소 로봇 자기 자리)을 빼고 멀어지는 다리인지로 본다.
 
-장면(run1 517.7 s, results/2026-12-18/real1217_gz README 10.4): 운반 pode1이 P-2에 주차해 (0.427, 0.115)에 있고,
+장면(12-18 Gazebo 판 run1 517.7 s): 운반 pode1이 P-2에 주차해 (0.427, 0.115)에 있고,
 청소 로봇은 줄 시작으로 우회한 끝에 (0.505, 0.272)에 섰다. 둘 사이는 0.175 m로 clean_conflict_reach_m 0.18 안이다.
 """
 from __future__ import annotations

@@ -1,4 +1,4 @@
-// DelayPredictor 시험: 설계 문서 8절 1 · 3~11번. 기대값은 4절 닫힌 식으로 손 계산
+// DelayPredictor 시험. 기대값은 지연 예측의 닫힌 식으로 손 계산
 #include <gtest/gtest.h>
 
 #include <cmath>
@@ -231,7 +231,7 @@ TEST(Predictor, HistoryPrune)
   EXPECT_DOUBLE_EQ(c.v, 0.3);
 }
 
-// 정착(docs/mppi_settle_design_2026-12-04.md): 가장 늦게 받은 기록
+// 정착: 가장 늦게 받은 기록
 TEST(DelayPredictor, LastCommand)
 {
   DelayPredictor p = make(0.055, 0.065);
