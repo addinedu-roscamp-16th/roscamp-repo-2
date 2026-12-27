@@ -559,6 +559,16 @@ def test_fast_segment_checks_match_the_full_distance_checks(layout):
                          ((rect[0] + rect[2]) / 2, rect[3] + gap + d), (rect[2], rect[1] - gap - d)]
     pairs = [(ends[k], ends[(k * 7 + 3) % len(ends)]) for k in range(len(ends))]
     pairs += [(p, p) for p in ends[:50]] + [(p, (p[0] + 0.05, p[1])) for p in ends[400:]]
-    for a, b in pairs:
+    # 사각형 옆을 지나는 선분: 가운데가 두 끝점보다 가깝고, 그 거리가 경계 바로 안팎이다
+    beside = []
+    for rect, need in grid.blocked:
+        for gap in (need, need + grid.way_slack):
+            for d in (-2e-6, -1e-6, -1e-7, 0.0, 1e-7, 1e-6, 2e-6):
+                beside += [((rect[0] - 0.3, rect[3] + gap + d), (rect[2] + 0.3, rect[3] + gap + d)),
+                           ((rect[0] - gap - d, rect[1] - 0.3), (rect[0] - gap - d, rect[3] + 0.3)),
+                           ((rect[2] + 0.3, rect[1] - gap - d), (rect[0] - 0.3, rect[1] - gap - d))]
+    for a, b in pairs + beside:
         assert cov._segment_clear(grid, a, b) == (cov.segment_slack(grid, a, b) >= -cov._EPS), (a, b)
         assert cov._passes_wide(grid, a, b) == _old_passes_wide(grid, a, b), (a, b)
+    # 옆을 지나는 선분은 경계 양쪽 판정을 모두 낸다(시험이 경계를 실제로 밟는다)
+    assert {_old_passes_wide(grid, a, b) for a, b in beside} == {True, False}
