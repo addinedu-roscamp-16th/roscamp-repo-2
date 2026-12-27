@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import math
+import random
 from dataclasses import replace
 
 import pytest
@@ -12,7 +13,7 @@ import pytest
 from fleet_core.common.params import load_params
 from fleet_core.fleet_map.geometry import point_segment_distance
 from fleet_core.traffic.zone.clean_avoid import LethalMap
-from fleet_core.traffic.zone.clean_remember import Kept
+from fleet_core.traffic.zone.clean_remember import Kept, _line_box
 from fleet_core.traffic.zone.cleaning import DETOUR, LINE, LINES, Detour, Leg
 from test_zone_clean_avoid import _box, _feed, _retry_ready
 from test_zone_cleaning import CLEANER_NAME, World
@@ -105,8 +106,6 @@ def test_the_seen_cells_match_checking_every_lethal_cell():
 
 def test_the_line_box_holds_every_cell_the_distance_check_would_keep():
     """좌표가 커도(소거 오차로 거리가 작게 셈해져도) 거리 검사가 받을 칸은 상자 안에 있다."""
-    import random
-    from fleet_core.traffic.zone.clean_remember import _line_box
     cases = [((-1e16, 0.0), (0.0, 0.0), (0.5, 0.0), 0.2)]
     rng = random.Random(3)
     for scale in (1.0, 1e3, 1e8, 1e12, 1e16):
