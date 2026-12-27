@@ -45,6 +45,7 @@ from fake_robots.fake_admin import (
     PAUSED,
     FakeAdmin,
     Reply,
+    answer,
     mount_force,
 )
 from fake_robots.common import (
@@ -194,11 +195,7 @@ class FakeWorkcellNode(Node):
         with self._admin_lock:
             reply = self._admin[arm].set_mode(request.request_id, request.mode,
                                               time.monotonic())
-        response.accepted = reply.accepted
-        response.reason = reply.reason
-        response.detail = reply.detail
-        response.request_id = request.request_id
-        return response
+        return answer(response, request.request_id, reply)
 
     def _both_test(self) -> bool:
         """두 팔 모두 TEST인가. _admin_lock 안에서 불린다."""

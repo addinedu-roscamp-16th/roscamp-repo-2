@@ -30,7 +30,7 @@ from fake_robots.common import (
     node_name,
     station_with_action,
 )
-from fake_robots.fake_admin import SHIP_ARM_KEYS, SWAP_FAIL, FakeAdmin, mount_force
+from fake_robots.fake_admin import SHIP_ARM_KEYS, SWAP_FAIL, FakeAdmin, answer, mount_force
 from fake_robots.motion import ArmFaults, abort_at_shutdown, finish_action
 
 ERROR_HOLD_S = 2.0
@@ -144,11 +144,7 @@ class FakeArmNode(Node):
     def _on_set_mode(self, request, response):
         with self._lock:
             reply = self._admin.set_mode(request.request_id, request.mode, time.monotonic())
-        response.accepted = reply.accepted
-        response.reason = reply.reason
-        response.detail = reply.detail
-        response.request_id = request.request_id
-        return response
+        return answer(response, request.request_id, reply)
 
     def _show_error(self) -> None:
         self._error_until = self._sc.now() + ERROR_HOLD_S

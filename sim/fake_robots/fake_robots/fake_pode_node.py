@@ -219,11 +219,7 @@ class FakePodeNode(PodeGoals, PodeOrder, PodeRetreat, PodeReport, Node):
     def _on_set_mode(self, request, response):
         with self._lock:
             reply = self._admin.set_mode(request.request_id, request.mode, time.monotonic())
-        response.accepted = reply.accepted
-        response.reason = reply.reason
-        response.detail = reply.detail
-        response.request_id = request.request_id
-        return response
+        return fake_admin.answer(response, request.request_id, reply)
 
     def _stopped(self) -> bool:
         return self._active is None or self._active.done.is_set()

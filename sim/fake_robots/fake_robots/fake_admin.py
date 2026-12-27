@@ -73,7 +73,7 @@ class FakeAdmin(AdminState):
         return self._once(request_id, now, judge)
 
 
-def _answer(response, request_id, reply: Reply):
+def answer(response, request_id, reply: Reply):
     response.accepted, response.reason = reply.accepted, reply.reason
     response.request_id, response.detail = request_id, reply.detail
     return response
@@ -94,19 +94,19 @@ def mount(node, contract, admin: FakeAdmin, lock, group, stopped: Callable[[], b
             reply = admin.set_lock_held(request.request_id, request.robot_id, request.locked,
                                         request.confirm_drop, stopped(),
                                         bool(holding and holding()), time.monotonic())
-        return _answer(response, request.request_id, reply)
+        return answer(response, request.request_id, reply)
 
     def on_charge_end(request, response):
         with lock:
             reply = admin.charge_end(request.request_id, request.robot_id, float(battery()),
                                      time.monotonic())
-        return _answer(response, request.request_id, reply)
+        return answer(response, request.request_id, reply)
 
     def on_fault(request, response):
         with lock:
             reply = admin.fault_resolved(request.request_id, request.robot_id, time.monotonic(),
                                          on_fault_resolved)
-        return _answer(response, request.request_id, reply)
+        return answer(response, request.request_id, reply)
 
     services = []
     if rid in instances("robot_set_lock", "robot"):
@@ -132,7 +132,7 @@ def mount_force(node, contract, admin: FakeAdmin, lock, group=None):
         with lock:
             reply = admin.force(request.request_id, request.robot_id, request.kind, request.key,
                                 request.value, time.monotonic())
-        return _answer(response, request.request_id, reply)
+        return answer(response, request.request_id, reply)
 
     return node.create_service(ForceInput, contract.name("robot_force", robot=admin.robot_id),
                                on_force, callback_group=group)

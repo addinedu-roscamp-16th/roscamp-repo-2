@@ -13,12 +13,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
+from fake_robots.dock_wait import dock_outcome, dock_phase  # noqa: F401 - stand_in_node가 쓴다
 from fleet_core.fleet_map.fleet_map import BODY_RADIUS_M
 from fleet_core.fleet_map.geometry import point_rect_distance, wall_gap
 
 from fleet_gz_sim.isolation import problems as isolation_problems
 
-REACH_M = 0.15  # 성공 결과의 위치 기준(R4)과 같다
 PARK_MARKER = 2  # 주차 마커 ID(fleet_map markers.PARK)
 PARK_SPEED_MPS = 0.05  # 주차 도킹 직진 상한
 PARK_MIN_MPS = 0.01
@@ -102,19 +102,6 @@ def body_gaps(site, xy) -> tuple[float, float]:
 def park_feedback(phase: str) -> str:
     """주차 도킹 단계를 스테이션 도크와 같은 피드백 단계로."""
     return {"approach": "APPROACH", "done": "DONE"}.get(phase, "ALIGN")
-
-
-def dock_phase(elapsed: float, duration: float) -> str:
-    done = elapsed / max(duration, 1e-6)
-    return "APPROACH" if done < 0.5 else "ALIGN" if done < 1.0 else "DONE"
-
-
-def dock_outcome(pose, dock_xy, reach_m: float = REACH_M) -> tuple[bool, float, float, float]:
-    """(성공, x 오차 cm, y 오차 cm, 방향 오차 deg). 오차는 지도 좌표다.
-
-    레인 지도에는 도크 방향이 없어서 방향 오차는 재지 않는다(0)."""
-    ex, ey = pose[0] - dock_xy[0], pose[1] - dock_xy[1]
-    return math.hypot(ex, ey) <= reach_m + 1e-9, ex * 100.0, ey * 100.0, 0.0
 
 
 class ClockWatch:

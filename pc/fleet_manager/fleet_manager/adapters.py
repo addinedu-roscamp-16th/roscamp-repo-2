@@ -278,11 +278,7 @@ def force_ship_args(request: TripCommand.Request) -> str:
     return request.trip_id
 
 
-def force_ship_response(response, accepted: bool, reason: str = "", request_id: str = ""):
-    response.accepted = bool(accepted)
-    response.reason = "" if accepted else str(reason)
-    response.request_id = str(request_id)
-    return response
+force_ship_response = reinstate_response  # 응답 칸이 같다(accepted · reason · request_id)
 
 
 # ---- 주문 보드 메시지 변환 ----
