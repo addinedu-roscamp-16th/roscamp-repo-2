@@ -532,7 +532,9 @@ def test_keep_away_matches_the_whole_grid_mask(layout):
         alone = np.hypot(xs - q[0], ys - q[1]) > gap
         assert np.array_equal(cov._outside(grid, grid.free, q, gap), grid.free & alone)
         assert np.array_equal(cov._keep_away(grid, everywhere, [(q, gap)]), alone)
-    assert not grid.mesh[0].flags.writeable and not grid.mesh[1].flags.writeable
+    mesh = cov._mesh(grid)
+    assert not mesh[0].flags.writeable and not mesh[1].flags.writeable and cov._mesh(grid) is mesh
+    assert "mesh" not in vars(grid)  # 계획 기록(vars(grid))에 들지 않는다
 
 
 def _old_passes_wide(grid, a, b):

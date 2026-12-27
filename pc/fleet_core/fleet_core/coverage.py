@@ -5,6 +5,7 @@ import argparse
 import heapq
 import math
 import time
+import weakref
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from itertools import pairwise
@@ -161,9 +162,6 @@ class CleanGrid:
         self.xs = x0 + (np.arange(self.w) + 0.5) * self.res
         self.ys = y0 + (np.arange(self.h) + 0.5) * self.res
         xs, ys = np.meshgrid(self.xs, self.ys)
-        xs.flags.writeable = ys.flags.writeable = False
-        # 칸 중심 좌표 격자(읽기 전용). 길 찾기마다 meshgrid를 새로 만들지 않고 이것을 쓴다
-        self.mesh = (xs, ys)
         # 바닥: HALL 사각형의 합
         hall = np.zeros_like(xs, dtype=bool)
         for rect in site.zones[FLOOR_ZONE].rects:
@@ -442,12 +440,26 @@ def _outside(grid: CleanGrid, free: np.ndarray, centre: Point, radius: float) ->
     return _keep_away(grid, free, [(centre, radius)])
 
 
+# CleanGrid마다 칸 중심 좌표 격자(읽기 전용). 길 찾기마다 meshgrid를 새로 만들지 않고 이것을 쓴다.
+# grid 속성에 두지 않는다: vars(grid)를 담는 계획 기록(시험 기준 파일)이 바뀌지 않게
+_MESHES: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+def _mesh(grid: CleanGrid) -> tuple[np.ndarray, np.ndarray]:
+    mesh = _MESHES.get(grid)
+    if mesh is None:
+        xs, ys = np.meshgrid(grid.xs, grid.ys)
+        xs.flags.writeable = ys.flags.writeable = False
+        mesh = _MESHES[grid] = (xs, ys)
+    return mesh
+
+
 def _keep_away(grid: CleanGrid, free: np.ndarray, away) -> np.ndarray:
     """free에서 away의 (점, 거리)마다 그 점에서 그 거리 안인 칸을 뺀 새 마스크.
     점마다 둘레 상자(거리 + 칸 하나) 안의 칸만 셈한다. 상자 밖 칸은 한 축 거리만으로도 그 거리보다 멀어
     격자 전체를 셈해도 남는다."""
     out = free.copy()
-    xs, ys = grid.mesh
+    xs, ys = _mesh(grid)
     x0, y0, res = grid.x0, grid.y0, grid.res
     for q, gap in away:
         reach = gap + res
