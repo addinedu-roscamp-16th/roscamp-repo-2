@@ -106,7 +106,9 @@ def test_the_seen_cells_match_checking_every_lethal_cell():
 
 def test_the_line_box_holds_every_cell_the_distance_check_would_keep():
     """좌표가 커도(소거 오차로 거리가 작게 셈해져도) 거리 검사가 받을 칸은 상자 안에 있다."""
-    cases = [((-1e16, 0.0), (0.0, 0.0), (0.5, 0.0), 0.2)]
+    cases = [((-1e16, 0.0), (0.0, 0.0), (0.5, 0.0), 0.2),
+             ((1.0, 0.0), (0.9999, 0.0), (10000000000000002.0, 0.0), 1e16),
+             ((1.0, 0.0), (1.0, 0.0), (10000000000000002.0, 0.0), 1e16)]
     rng = random.Random(3)
     for scale in (1.0, 1e3, 1e8, 1e12, 1e16):
         for _ in range(300):
@@ -115,6 +117,8 @@ def test_the_line_box_holds_every_cell_the_distance_check_would_keep():
             t = rng.random()
             c = (a[0] + t * (b[0] - a[0]) + rng.uniform(-0.5, 0.5), a[1] + t * (b[1] - a[1]) + rng.uniform(-0.5, 0.5))
             cases.append((a, b, c, rng.uniform(0.0, 0.5)))
+            far = rng.uniform(0.0, scale)  # reach도 크게: 그 거리만큼 떨어진 칸
+            cases.append((a, b, (b[0] + far, b[1]), far))
     for a, b, c, reach in cases:
         x0, y0, x1, y1 = _line_box((a, b), reach)
         if point_segment_distance(c, a, b) <= reach:

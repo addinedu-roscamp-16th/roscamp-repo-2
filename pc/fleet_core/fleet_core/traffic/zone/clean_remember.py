@@ -20,9 +20,9 @@ class Kept:
 
 def _line_box(line, reach: float) -> tuple:
     """줄을 감싼 상자를 reach만큼 넓힌 것. 이 상자 밖 칸은 줄에서도 reach 넘게 떨어진다(거리를 셈하지 않고 건너뛴다).
-    여유는 좌표 크기에 비례해 point_segment_distance의 부동소수점 오차보다 넓다."""
+    여유는 좌표 크기와 reach(받을 칸 좌표가 그만큼 커질 수 있다)에 비례해 point_segment_distance의 부동소수점 오차보다 넓다."""
     (ax, ay), (bx, by) = line[0][:2], line[1][:2]
-    pad = reach + 1e-9 * (1.0 + max(abs(ax), abs(ay), abs(bx), abs(by)))
+    pad = reach + 1e-9 * (1.0 + max(abs(ax), abs(ay), abs(bx), abs(by), abs(reach)))
     return (min(ax, bx) - pad, min(ay, by) - pad, max(ax, bx) + pad, max(ay, by) + pad)
 
 
