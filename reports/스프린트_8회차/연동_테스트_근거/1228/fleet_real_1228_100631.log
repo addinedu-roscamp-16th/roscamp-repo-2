@@ -1,0 +1,59 @@
+[INFO] [launch]: All log files can be found below /home/ane/.ros/log/2026-12-28-10-06-32-023568-ane-GP75-Leopard-10SEK-961571
+[INFO] [launch]: Default logging verbosity is set to INFO
+fleet map arena_v7: path express from W_X to O_X passes 0.075 m from HALL, inside the body radius 0.085, but does not list it
+fleet map arena_v7: path out_front from O_IN to O_F passes 0.081 m from EXPRESS, inside the body radius 0.085, but does not list it
+[INFO] [fleet_manager_node-1]: process started with pid [961606]
+[INFO] [fake_arm_node-2]: process started with pid [961607]
+[fake_arm_node-2] fleet map arena_v7: path express from W_X to O_X passes 0.075 m from HALL, inside the body radius 0.085, but does not list it
+[fake_arm_node-2] fleet map arena_v7: path out_front from O_IN to O_F passes 0.081 m from EXPRESS, inside the body radius 0.085, but does not list it
+[fleet_manager_node-1] fleet map arena_v7: path express from W_X to O_X passes 0.075 m from HALL, inside the body radius 0.085, but does not list it
+[fleet_manager_node-1] fleet map arena_v7: path out_front from O_IN to O_F passes 0.081 m from EXPRESS, inside the body radius 0.085, but does not list it
+[fleet_manager_node-1] [INFO] [1798419994.660134761] [fleet_manager]: system mode NORMAL, telling the robots; dispatch waits until every Pode reports it or 2 s
+[fleet_manager_node-1] [INFO] [1798419994.832503973] [fleet_manager]: RECOVERY_WAIT hello: no bridge epoch yet, dispatch closed until the open trips are back (RQ-F1)
+[fleet_manager_node-1] [INFO] [1798419994.920602866] [fleet_manager]: bridge epoch 99 (boot_id ee7644bf-95e0-421c-8a01-36fcc33d62c9)
+[fleet_manager_node-1] [INFO] [1798419994.922306626] [fleet_manager]: RECOVERY_WAIT list: dispatch closed until the open trips are back (RQ-F1)
+[fleet_manager_node-1] [INFO] [1798419995.021716334] [fleet_manager]: recovered epoch 99: 0 open trips, basket check [], dispatch closed by mode
+[fleet_manager_node-1] [INFO] [1798419995.124517324] [fleet_manager]: system mode NORMAL came, dispatch opens (every Pode reports it)
+[fleet_manager_node-1] [WARN] [1798419995.820006418] [fleet_manager]: ARM_STATE_LOST arm_left state unknown: no state within the comm timeout, dispatch blocked
+[fleet_manager_node-1] [WARN] [1798419995.820643581] [fleet_manager]: ARM_STATE_LOST arm_right state unknown: no state within the comm timeout, dispatch blocked
+[fleet_manager_node-1] [WARN] [1798420088.429964601] [fleet_manager]: WAIT_LOCALIZING PARKED: no new goal until it reports a pose, keeps ['HALL']
+[fleet_manager_node-1] [INFO] [1798420099.123494802] [fleet_manager]: LOCALIZED reports a pose again after 10.7 s
+[fleet_manager_node-1] [INFO] [1798421285.231956962] [fleet_manager]: ARM_STATE_BACK arm_left state back: IDLE
+[fleet_manager_node-1] [INFO] [1798421285.232968695] [fleet_manager]: ARM_STATE_BACK arm_right state back: IDLE
+[fleet_manager_node-1] [INFO] [1798421350.819470471] [fleet_manager]: ZONE_GRANTED HALL to Q2
+[fleet_manager_node-1] [INFO] [1798421350.820747794] [fleet_manager]: ORDER_SENT pode3-1: base to Q2, horizon to W_F
+[fleet_manager_node-1] [INFO] [1798421352.432400994] [fleet_manager]: SEGMENT_DONE pode3-1 seq 1 (follow_path) to E-1
+[fleet_manager_node-1] [INFO] [1798421360.319452790] [fleet_manager]: SELF_RECOVERY backs up by itself
+[fleet_manager_node-1] [INFO] [1798421388.318801979] [fleet_manager]: SELF_RECOVERY_END after 28 s
+[fleet_manager_node-1] [WARN] [1798421400.319441677] [fleet_manager]: GOAL_STALLED move goal 1 open, no movement for 12 s
+[fleet_manager_node-1] [WARN] [1798421400.320730112] [fleet_manager]: GOAL_RETRY STALLED, attempt 1
+[fleet_manager_node-1] [INFO] [1798421402.320851792] [fleet_manager]: ORDER_SENT pode3-2: base to Q2, horizon to W_F
+[fleet_manager_node-1] [INFO] [1798421403.720207320] [fleet_manager]: LOCAL_YIELD wait
+[fleet_manager_node-1] [INFO] [1798421404.123520202] [fleet_manager]: LOCAL_YIELD ends MOVING after 0 s
+[fleet_manager_node-1] [INFO] [1798421410.619190018] [fleet_manager]: LOCAL_YIELD wait
+[fleet_manager_node-1] [INFO] [1798421410.719443305] [fleet_manager]: LOCAL_YIELD ends MOVING after 0 s
+[fleet_manager_node-1] [INFO] [1798421412.718419633] [fleet_manager]: LOCAL_YIELD wait
+[fleet_manager_node-1] [INFO] [1798421414.722858761] [fleet_manager]: LOCAL_YIELD ends BLOCKED after 2 s
+[fleet_manager_node-1] [INFO] [1798421414.724398895] [fleet_manager]: BLOCKED_WAIT stands before something on the way to Q2
+[fleet_manager_node-1] [WARN] [1798421424.923427551] [fleet_manager]: ZONE_MARKED_BLOCKED O_IN->M_E, M_E->O_IN, @pode3->M_E, @pode3->Q2, @pode3->E-2, @pode3->E-3 at (1.08, 0.53) in HALL, tried again in 60 s
+[fleet_manager_node-1] [INFO] [1798421424.924870835] [fleet_manager]: REROUTE another way to W
+[fleet_manager_node-1] [INFO] [1798421424.926236959] [fleet_manager]: ZONE_GRANTED HALL to O_IN
+[fleet_manager_node-1] [INFO] [1798421424.927891484] [fleet_manager]: DETOUR in_zone: O_IN->E-2->E-3->Q2->Q1->W_F->W
+[fleet_manager_node-1] [INFO] [1798421424.929514882] [fleet_manager]: DOCK_QUEUED WORK is busy, waits at Q1
+[fleet_manager_node-1] [INFO] [1798421424.933080176] [fleet_manager]: ORDER_SENT pode3-3: base to O_IN, horizon to W_F
+[fleet_manager_node-1] [INFO] [1798421425.519984569] [fleet_manager]: SELF_RECOVERY backs up by itself
+[fleet_manager_node-1] [INFO] [1798421425.719965179] [fleet_manager]: SELF_RECOVERY_END after 0 s
+[fleet_manager_node-1] [WARN] [1798421437.720358910] [fleet_manager]: GOAL_STALLED move goal 3 open, no movement for 12 s
+[fleet_manager_node-1] [WARN] [1798421437.721502295] [fleet_manager]: GOAL_RETRY STALLED, attempt 2
+[fleet_manager_node-1] [INFO] [1798421439.823283994] [fleet_manager]: ORDER_SENT pode3-4: base to O_IN, horizon to W_F
+[fleet_manager_node-1] [INFO] [1798421440.718390283] [fleet_manager]: SELF_RECOVERY backs up by itself
+[fleet_manager_node-1] [INFO] [1798421441.120525951] [fleet_manager]: SELF_RECOVERY_END after 0 s
+[fleet_manager_node-1] [WARN] [1798421453.218836265] [fleet_manager]: GOAL_STALLED move goal 4 open, no movement for 12 s
+[fleet_manager_node-1] [ERROR] [1798421453.219390379] [fleet_manager]: GOAL_FAILED STALLED after 3 attempts
+[fleet_manager_node-1] [ERROR] [1798421453.219810427] [fleet_manager]: ROBOT_ISOLATED STALLED; holds ['HALL']
+[fleet_manager_node-1] [WARN] [1798421453.220165608] [fleet_manager]: NO_ROBOT_AVAILABLE ['O-20261228-0001-1'] wait and no robot can take them
+[WARNING] [launch]: user interrupted with ctrl-c (SIGINT)
+[INFO] [fake_arm_node-2]: sending signal 'SIGINT' to process[fake_arm_node-2]
+[INFO] [fleet_manager_node-1]: sending signal 'SIGINT' to process[fleet_manager_node-1]
+[INFO] [fake_arm_node-2]: process has finished cleanly [pid 961607]
+[INFO] [fleet_manager_node-1]: process has finished cleanly [pid 961606]

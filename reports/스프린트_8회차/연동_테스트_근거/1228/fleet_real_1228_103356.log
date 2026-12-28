@@ -1,0 +1,63 @@
+[INFO] [launch]: All log files can be found below /home/ane/.ros/log/2026-12-28-10-33-57-248280-ane-GP75-Leopard-10SEK-966821
+[INFO] [launch]: Default logging verbosity is set to INFO
+fleet map arena_v7: path express from W_X to O_X passes 0.075 m from HALL, inside the body radius 0.085, but does not list it
+fleet map arena_v7: path out_front from O_IN to O_F passes 0.081 m from EXPRESS, inside the body radius 0.085, but does not list it
+[INFO] [fleet_manager_node-1]: process started with pid [966856]
+[INFO] [fake_arm_node-2]: process started with pid [966857]
+[fake_arm_node-2] fleet map arena_v7: path express from W_X to O_X passes 0.075 m from HALL, inside the body radius 0.085, but does not list it
+[fake_arm_node-2] fleet map arena_v7: path out_front from O_IN to O_F passes 0.081 m from EXPRESS, inside the body radius 0.085, but does not list it
+[fleet_manager_node-1] fleet map arena_v7: path express from W_X to O_X passes 0.075 m from HALL, inside the body radius 0.085, but does not list it
+[fleet_manager_node-1] fleet map arena_v7: path out_front from O_IN to O_F passes 0.081 m from EXPRESS, inside the body radius 0.085, but does not list it
+[fleet_manager_node-1] [INFO] [1798421639.496719158] [fleet_manager]: system mode NORMAL, telling the robots; dispatch waits until every Pode reports it or 2 s
+[fleet_manager_node-1] [INFO] [1798421640.080871396] [fleet_manager]: RECOVERY_WAIT hello: no bridge epoch yet, dispatch closed until the open trips are back (RQ-F1)
+[fleet_manager_node-1] [INFO] [1798421640.185458247] [fleet_manager]: bridge epoch 100 (boot_id bfabe898-9b4f-4e18-a46b-3eda36628ddc)
+[fleet_manager_node-1] [INFO] [1798421640.190221981] [fleet_manager]: RECOVERY_WAIT list: dispatch closed until the open trips are back (RQ-F1)
+[fleet_manager_node-1] [INFO] [1798421640.278918048] [fleet_manager]: recovered epoch 100: 1 open trips, basket check [], dispatch closed by mode
+[fleet_manager_node-1] [INFO] [1798421640.383813149] [fleet_manager]: system mode NORMAL came, dispatch opens (every Pode reports it)
+[fleet_manager_node-1] [INFO] [1798421684.879595994] [fleet_manager]: ZONE_GRANTED HALL to Q2
+[fleet_manager_node-1] [INFO] [1798421684.881169619] [fleet_manager]: ORDER_SENT pode3-1: base to Q2, horizon to W_F
+[fleet_manager_node-1] [INFO] [1798421686.579067727] [fleet_manager]: SEGMENT_DONE pode3-1 seq 1 (follow_path) to E-1
+[fleet_manager_node-1] [INFO] [1798421693.579536950] [fleet_manager]: LOCAL_YIELD wait
+[fleet_manager_node-1] [INFO] [1798421694.185937999] [fleet_manager]: LOCAL_YIELD ends MOVING after 1 s
+[fleet_manager_node-1] [INFO] [1798421695.178764202] [fleet_manager]: SELF_RECOVERY backs up by itself
+[fleet_manager_node-1] [INFO] [1798421723.178967699] [fleet_manager]: SELF_RECOVERY_END after 28 s
+[fleet_manager_node-1] [INFO] [1798421726.778971918] [fleet_manager]: LOCAL_YIELD wait
+[fleet_manager_node-1] [INFO] [1798421792.978398669] [fleet_manager]: LOCAL_YIELD ends BLOCKED after 66 s
+[fleet_manager_node-1] [INFO] [1798421792.978865608] [fleet_manager]: BLOCKED_WAIT stands before something on the way to Q2
+[fleet_manager_node-1] [INFO] [1798421796.379037508] [fleet_manager]: ZONE_GRANTED HALL to Q1
+[fleet_manager_node-1] [INFO] [1798421796.380384017] [fleet_manager]: ORDER_UPDATED pode3-1 update 1: base to Q1
+[fleet_manager_node-1] [INFO] [1798421796.579479199] [fleet_manager]: BLOCKED_WAIT stands before something on the way to Q1
+[fleet_manager_node-1] [INFO] [1798421798.380468426] [fleet_manager]: ZONE_GRANTED HALL+WORK_DOCK to W
+[fleet_manager_node-1] [INFO] [1798421798.382023467] [fleet_manager]: ORDER_UPDATED pode3-1 update 2: base to W_F
+[fleet_manager_node-1] [INFO] [1798421798.479769582] [fleet_manager]: SEGMENT_DONE pode3-1 seq 2 (nav_goal) to Q2
+[fleet_manager_node-1] [INFO] [1798421803.279261518] [fleet_manager]: SEGMENT_DONE pode3-1 seq 3 (follow_path) to Q1
+[fleet_manager_node-1] [INFO] [1798421807.979296315] [fleet_manager]: SEGMENT_DONE pode3-1 seq 4 (follow_path) to W_F
+[fleet_manager_node-1] [INFO] [1798421807.979971163] [fleet_manager]: DOCK_FRONT faces the marker at W_F, docks into W
+[fleet_manager_node-1] [INFO] [1798421836.778650193] [fleet_manager]: DOCKED at WORK: x -0.4 cm, y -0.1 cm, yaw 0.1 deg
+[fleet_manager_node-1] [INFO] [1798421836.779186404] [fleet_manager]: ORDER_BOUND O-20261228-0001-1
+[fleet_manager_node-1] [INFO] [1798421907.479288542] [fleet_manager]: LANE_DIRECTION_SET EXPRESS from W_X
+[fleet_manager_node-1] [INFO] [1798421907.479735130] [fleet_manager]: ZONE_GRANTED WORK_DOCK+HALL+J_E+EXPRESS to O_X
+[fleet_manager_node-1] [INFO] [1798421907.480895393] [fleet_manager]: ORDER_SENT pode3-6: base to O_X, horizon to O_F
+[fleet_manager_node-1] [INFO] [1798421919.578942795] [fleet_manager]: ZONE_GRANTED EXPRESS+HALL+OUT_DOCK to O
+[fleet_manager_node-1] [INFO] [1798421919.579961005] [fleet_manager]: ORDER_UPDATED pode3-6 update 1: base to O_F
+[fleet_manager_node-1] [INFO] [1798421920.978747774] [fleet_manager]: LOCAL_YIELD wait
+[fleet_manager_node-1] [INFO] [1798421922.979003523] [fleet_manager]: LOCAL_YIELD ends BLOCKED after 2 s
+[fleet_manager_node-1] [INFO] [1798421922.979441934] [fleet_manager]: BLOCKED_WAIT stands before something on the way to O_F
+[fleet_manager_node-1] [INFO] [1798421926.179295629] [fleet_manager]: SEGMENT_DONE pode3-6 seq 1 (follow_path) to O_X
+[fleet_manager_node-1] [INFO] [1798421931.879139964] [fleet_manager]: SEGMENT_DONE pode3-6 seq 2 (follow_path) to O_F
+[fleet_manager_node-1] [INFO] [1798421931.879606419] [fleet_manager]: DOCK_FRONT faces the marker at O_F, docks into O
+[fleet_manager_node-1] [INFO] [1798421958.079231132] [fleet_manager]: DOCKED at OUTBOUND: x -0.5 cm, y -0.2 cm, yaw 0.1 deg
+[fleet_manager_node-1] [INFO] [1798421966.180011583] [fleet_manager]: ZONE_GRANTED OUT_DOCK+HALL to P-1
+[fleet_manager_node-1] [INFO] [1798421966.181476089] [fleet_manager]: ORDER_SENT pode3-10: base to E-1
+[fleet_manager_node-1] [INFO] [1798421970.178686494] [fleet_manager]: SEGMENT_DONE pode3-10 seq 1 (follow_path) to O_OUT
+[fleet_manager_node-1] [INFO] [1798421976.778724293] [fleet_manager]: SEGMENT_DONE pode3-10 seq 2 (nav_goal) to E-1
+[fleet_manager_node-1] [INFO] [1798421976.779284854] [fleet_manager]: DOCK_FRONT faces the marker at E-1, docks into P-1
+[fleet_manager_node-1] [INFO] [1798422020.579092682] [fleet_manager]: DOCKED at P-1: x 0.1 cm, y 0.9 cm, yaw -0.1 deg
+[fleet_manager_node-1] [WARN] [1798422058.080198298] [fleet_manager]: ARM_STATE_LOST arm_left state unknown: no state within the comm timeout, dispatch blocked
+[fleet_manager_node-1] [WARN] [1798422058.080711875] [fleet_manager]: ARM_STATE_LOST arm_right state unknown: no state within the comm timeout, dispatch blocked
+[fleet_manager_node-1] [WARN] [1798422238.778700044] [fleet_manager]: COMM_LOST no state for 3.0 s, keeps ['HALL']
+[WARNING] [launch]: user interrupted with ctrl-c (SIGINT)
+[INFO] [fake_arm_node-2]: sending signal 'SIGINT' to process[fake_arm_node-2]
+[INFO] [fleet_manager_node-1]: sending signal 'SIGINT' to process[fleet_manager_node-1]
+[INFO] [fake_arm_node-2]: process has finished cleanly [pid 966857]
+[INFO] [fleet_manager_node-1]: process has finished cleanly [pid 966856]

@@ -1,0 +1,66 @@
+[INFO] [1798268186.478058589] [fleet_manager]: ESTOP CLEAR active=False source=ADMIN
+[INFO] [1798268186.655417120] [fleet_manager]: system mode NORMAL, telling the robots; dispatch waits until every Pode reports it or 2 s
+[INFO] [1798268188.163948408] [fleet_manager]: RECOVERY_WAIT hello: no bridge epoch yet, dispatch closed until the open trips are back (RQ-F1)
+[WARN] [1798268188.165041885] [fleet_manager]: tick took 310.7 ms, over the 100 ms period (1 events waited, inbox peak 17)
+[ERROR] [1798268188.169173631] [fleet_manager]: PLACEMENT_CONFLICT reports the spot where pode1 stands
+[INFO] [1798268188.255159832] [fleet_manager]: bridge epoch 98 (boot_id e8c1b4ba-732c-471a-9c8a-cad9f486c113)
+[INFO] [1798268188.255913854] [fleet_manager]: RECOVERY_WAIT list: dispatch closed until the open trips are back (RQ-F1)
+[WARN] [1798268188.358094578] [fleet_manager]: arm_ship lock unknown at recovery: no fresh stand_state; set_lock waits for it
+[INFO] [1798268188.359123372] [fleet_manager]: recovered epoch 98: 0 open trips, basket check [], dispatch closed by mode
+[INFO] [1798268188.360441567] [fleet_manager]: system mode NORMAL came, dispatch opens (every Pode reports it)
+[WARN] [1798268198.157123706] [fleet_manager]: ROBOT_NOT_REPORTING no usable report from ['pode3']
+[INFO] [1798268200.957101698] [fleet_manager]: ZONE_GRANTED HALL to P-2
+[INFO] [1798268200.958180835] [fleet_manager]: ORDER_SENT pode3-1: base to E-2
+[INFO] [1798268205.455678848] [fleet_manager]: SEGMENT_DONE pode3-1 seq 1 (nav_goal) to E-2
+[INFO] [1798268205.456082305] [fleet_manager]: DOCK_FRONT faces the marker at E-2, docks into P-2
+[INFO] [1798268208.558714936] [fleet_manager]: DOCKED at P-2: x 1.0 cm, y 1.1 cm, yaw 0.5 deg
+[INFO] [1798268256.204966588] [fleet_manager]: command rl_basket_ready b7c882a3-e1a0-46ac-8dad-ebd0107ed2ca on arm_ship: ACCEPTED
+[INFO] [1798269199.256378925] [fleet_manager]: arm_ship lock from stand_state: on
+[INFO] [1798269203.661666504] [fleet_manager]: stand node ready
+[INFO] [1798269304.158050024] [fleet_manager]: stand node not ready: stale
+[INFO] [1798269313.355897442] [fleet_manager]: stand node ready
+[INFO] [1798269354.159588165] [fleet_manager]: stand node not ready: state=PICKING
+[WARN] [1798269357.557183188] [fleet_manager]: FILL_PAUSED RECOGNITION_ERROR phase=DETECTING box_at=PLATE
+[INFO] [1798269357.755899004] [fleet_manager]: stand node ready
+[INFO] [1798269386.369870623] [fleet_manager]: command resume_fill 93e41922-4e15-4329-b1b2-c815a163b9a0 on O-20261226-0013-1: ACCEPTED
+[INFO] [1798269386.556140599] [fleet_manager]: stand node not ready: state=PICKING
+[INFO] [1798269389.955238139] [fleet_manager]: stand node ready
+[WARN] [1798269389.955867550] [fleet_manager]: FILL_PAUSED RECOGNITION_ERROR phase=DETECTING box_at=PLATE
+[INFO] [1798269396.198013732] [fleet_manager]: command resume_fill 8b60ce64-88cb-4ec8-ab67-a3112f308836 on O-20261226-0013-1: ACCEPTED
+[INFO] [1798269396.357677003] [fleet_manager]: stand node not ready: state=PICKING
+[WARN] [1798269399.866380471] [fleet_manager]: FILL_PAUSED RECOGNITION_ERROR phase=DETECTING box_at=PLATE
+[INFO] [1798269399.959817205] [fleet_manager]: stand node ready
+[INFO] [1798269416.852714836] [fleet_manager]: command resume_fill 321a1e20-a72e-428c-be33-37b089e3bb78 on O-20261226-0013-1: ACCEPTED
+[INFO] [1798269417.162920904] [fleet_manager]: stand node not ready: state=PICKING
+[INFO] [1798269420.355678301] [fleet_manager]: stand node ready
+[WARN] [1798269420.356481866] [fleet_manager]: FILL_PAUSED RECOGNITION_ERROR phase=DETECTING box_at=PLATE
+[INFO] [1798269573.055825896] [fleet_manager]: stand node not ready: stale
+[INFO] [1798269582.255803622] [fleet_manager]: stand node ready
+[INFO] [1798269589.960652748] [fleet_manager]: command resume_fill e3aac25a-289b-4e51-b83a-83ff221e5feb on O-20261226-0013-1: ACCEPTED
+[INFO] [1798269590.256867673] [fleet_manager]: stand node not ready: state=PICKING
+[WARN] [1798269672.358286939] [fleet_manager]: FILL_PAUSED PICK_FAILED phase=PICKING box_at=PLATE
+[INFO] [1798269672.862388396] [fleet_manager]: stand node ready
+[INFO] [1798269687.156294763] [fleet_manager]: stand node not ready: stale
+[INFO] [1798269691.778421687] [fleet_manager]: command resume_fill 0416e39d-6ebc-491a-a2c2-21ce7d720fc3 on O-20261226-0013-1: ACCEPTED
+[INFO] [1798269718.555478126] [fleet_manager]: stand node ready
+[INFO] [1798269752.956075757] [fleet_manager]: stand node not ready: state=PICKING
+[WARN] [1798269852.961899162] [fleet_manager]: FILL_PAUSED PICK_FAILED phase=PICKING box_at=PLATE
+[INFO] [1798269853.760020147] [fleet_manager]: stand node ready
+[INFO] [1798269873.730458486] [fleet_manager]: command resume_fill cbaa060c-56dd-4ba9-82a6-1cdc56d32da3 on O-20261226-0014-1: ACCEPTED
+[INFO] [1798269873.955740888] [fleet_manager]: stand node not ready: state=PICKING
+[INFO] [1798269995.556473100] [fleet_manager]: stand node ready
+[INFO] [1798270205.157668590] [fleet_manager]: stand node not ready: stale
+[INFO] [1798270230.762948479] [fleet_manager]: stand node ready
+[INFO] [1798270322.775388066] [fleet_manager]: command rl_basket_ready e5871239-247d-4e67-aaa4-27ce7ef73c9d on arm_ship: ACCEPTED
+[INFO] [1798270323.155514098] [fleet_manager]: stand node not ready: state=PICKING
+[WARN] [1798270430.156405650] [fleet_manager]: FILL_PAUSED PICK_FAILED phase=PICKING box_at=PLATE
+[INFO] [1798270430.758944690] [fleet_manager]: stand node ready
+[INFO] [1798270447.273112248] [fleet_manager]: command resume_fill cb9b26b1-457b-460b-9d40-ae6012d3944a on O-20261226-0015-1: ACCEPTED
+[INFO] [1798270463.071765037] [fleet_manager]: command rl_basket_ready 7f3bb5e0-7b7a-41d9-ba77-548230ef92a6 on arm_ship: ACCEPTED
+[INFO] [1798270503.979864873] [fleet_manager]: command rl_basket_ready b73b9977-5b36-4633-8f7d-7789eb54c0e1 on arm_ship: ACCEPTED
+[INFO] [1798270608.245048394] [fleet_manager]: command rl_basket_ready d25de9a6-333a-4a9c-b2b9-4f28f3ba49c4 on arm_ship: ACCEPTED
+[INFO] [1798270611.365798083] [fleet_manager]: stand node not ready: state=PICKING
+[WARN] [1798270719.155855477] [fleet_manager]: FILL_PAUSED PICK_FAILED phase=PICKING box_at=PLATE
+[INFO] [1798270719.756246892] [fleet_manager]: stand node ready
+[INFO] [1798270847.404267493] [fleet_manager]: command resume_fill 86c1598d-fac1-479b-9fad-8e967b49ee8d on O-20261226-0016-1: ACCEPTED
+[INFO] [1798271031.956671418] [fleet_manager]: stand node not ready: stale

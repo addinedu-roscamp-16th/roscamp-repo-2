@@ -1,0 +1,56 @@
+[lidar_avoidance-2] [INFO] [1798421626.186899132] [pode3.lidar_avoidance]: [MAP READY] 228x128 resolution=0.010 frame=map
+[lidar_avoidance-2] [WARN] [1798421626.844588619] [pode3.lidar_avoidance]: [MAP UNAVAILABLE] stopping until map and TF are ready: Could not find a connection between 'map' and 'rplidar_link' because they are not part of 
+[lidar_avoidance-2] [WARN] [1798421687.694726496] [pode3.lidar_avoidance]: [MAP UNAVAILABLE] stopping until map and TF are ready: Lookup would require extrapolation into the future.  Requested time 1798421687.094549 but 
+[lidar_avoidance-2] [WARN] [1798421688.716926104] [pode3.lidar_avoidance]: [MAP UNAVAILABLE] stopping until map and TF are ready: Lookup would require extrapolation into the future.  Requested time 1798421688.092565 but 
+[lidar_avoidance-2] [WARN] [1798421689.744505637] [pode3.lidar_avoidance]: [MAP UNAVAILABLE] stopping until map and TF are ready: Lookup would require extrapolation into the future.  Requested time 1798421689.088127 but 
+[lidar_avoidance-2] [WARN] [1798421697.293499041] [pode3.lidar_avoidance]: [REPLAN START] Obstacle ahead
+[lidar_avoidance-2] [INFO] [1798421698.495044863] [pode3.lidar_avoidance]: [PLAN] angle=-35 deg travel=0.150 m
+[lidar_avoidance-2] [INFO] [1798421701.093769339] [pode3.lidar_avoidance]: [TURN DONE] actual=-34.5 error=-0.5 deg
+[lidar_avoidance-2] [INFO] [1798421706.315639192] [pode3.lidar_avoidance]: [PASS DONE] target=0.150 actual=0.146 m
+[lidar_avoidance-2] [WARN] [1798421706.317240618] [pode3.lidar_avoidance]: [REPLAN START] Original heading not clear
+[lidar_avoidance-2] [INFO] [1798421707.250421419] [pode3.lidar_avoidance]: [ARC PLAN] radius=0.150 m angle=60.0 travel=0.157 m
+[lidar_avoidance-2] [WARN] [1798421715.452359476] [pode3.lidar_avoidance]: [REPLAN START] Original heading not clear
+[lidar_avoidance-2] [INFO] [1798421716.814710732] [pode3.lidar_avoidance]: [ARC PLAN] radius=0.200 m angle=15.0 travel=0.052 m
+[lidar_avoidance-2] [INFO] [1798421722.799744254] [pode3.lidar_avoidance]: [AVOID COMPLETE] pass and heading alignment finished
+[lidar_avoidance-2] [WARN] [1798421728.345160507] [pode3.lidar_avoidance]: [REPLAN START] Obstacle ahead
+[lidar_avoidance-2] [INFO] [1798421729.109813580] [pode3.lidar_avoidance]: [SEARCH EXPAND] safe first-step candidates=0; top=24
+[lidar_avoidance-2] [INFO] [1798421729.163546795] [pode3.lidar_avoidance]: [SEARCH MICRO] safe first-step candidates=0
+[lidar_avoidance-2] [WARN] [1798421729.164909162] [pode3.lidar_avoidance]: [REPLAN START] No feasible corridor
+[lidar_avoidance-2] [INFO] [1798421729.849346011] [pode3.lidar_avoidance]: [SEARCH EXPAND] safe first-step candidates=0; top=24
+[lidar_avoidance-2] [INFO] [1798421729.874453596] [pode3.lidar_avoidance]: [SEARCH MICRO] safe first-step candidates=0
+[lidar_avoidance-2] [WARN] [1798421729.875452208] [pode3.lidar_avoidance]: [REPLAN START] No feasible corridor
+[lidar_avoidance-2] [WARN] [1798421730.393719936] [pode3.lidar_avoidance]: [LOOP DETECTED] Repeated planning pose
+[lidar_avoidance-2] [WARN] [1798421730.395647475] [pode3.lidar_avoidance]: [RECOVERY START] direction=-1 distance=0.050
+[lidar_avoidance-2] [WARN] [1798421733.893022103] [pode3.lidar_avoidance]: [REPLAN START] Recovery completed
+[lidar_avoidance-2] [INFO] [1798421736.387495259] [pode3.lidar_avoidance]: [ARC PLAN] radius=0.100 m angle=30.0 travel=0.052 m
+[lidar_avoidance-2] [WARN] [1798421739.996658510] [pode3.lidar_avoidance]: [REPLAN START] Continue to rejoin point
+[lidar_avoidance-2] [INFO] [1798421743.251718881] [pode3.lidar_avoidance]: [ARC PLAN] radius=0.150 m angle=30.0 travel=0.079 m
+[lidar_avoidance-2] [WARN] [1798421746.794675424] [pode3.lidar_avoidance]: [REPLAN START] Original heading not clear
+[lidar_avoidance-2] [INFO] [1798421748.001951359] [pode3.lidar_avoidance]: [PLAN] angle=-65 deg travel=0.150 m
+[lidar_avoidance-2] [INFO] [1798421752.593762838] [pode3.lidar_avoidance]: [TURN DONE] actual=-64.5 error=-0.5 deg
+[lidar_avoidance-2] [INFO] [1798421756.854866700] [pode3.lidar_avoidance]: [PASS DONE] target=0.150 actual=0.146 m
+[lidar_avoidance-2] [WARN] [1798421756.856422327] [pode3.lidar_avoidance]: [REPLAN START] Original heading not clear
+[lidar_avoidance-2] [INFO] [1798421758.830298466] [pode3.lidar_avoidance]: [PLAN] angle=70 deg travel=0.250 m
+[lidar_avoidance-2] [INFO] [1798421763.642513962] [pode3.lidar_avoidance]: [TURN DONE] actual=69.5 error=0.5 deg
+[lidar_avoidance-2] [INFO] [1798421775.992723804] [pode3.lidar_avoidance]: [PASS DONE] target=0.250 actual=0.246 m
+[lidar_avoidance-2] [WARN] [1798421775.996825664] [pode3.lidar_avoidance]: [REPLAN START] Original heading not clear
+[lidar_avoidance-2] [INFO] [1798421777.875535018] [pode3.lidar_avoidance]: [PLAN] angle=-50 deg travel=0.250 m
+[lidar_avoidance-2] [INFO] [1798421781.616590754] [pode3.lidar_avoidance]: [TURN DONE] actual=-49.5 error=-0.5 deg
+[lidar_avoidance-2] [INFO] [1798421787.492881013] [pode3.lidar_avoidance]: [PASS DONE] target=0.250 actual=0.246 m
+[lidar_avoidance-2] [INFO] [1798421792.681631267] [pode3.lidar_avoidance]: [AVOID COMPLETE] pass and heading alignment finished
+[lidar_avoidance-2] [WARN] [1798421850.952018523] [pode3.lidar_avoidance]: [MAP UNAVAILABLE] stopping until map and TF are ready: Lookup would require extrapolation into the future.  Requested time 1798421850.349450 but 
+[lidar_avoidance-2] [WARN] [1798421851.978916025] [pode3.lidar_avoidance]: [MAP UNAVAILABLE] stopping until map and TF are ready: Lookup would require extrapolation into the future.  Requested time 1798421851.347712 but 
+[lidar_avoidance-2] [WARN] [1798421853.104791346] [pode3.lidar_avoidance]: [MAP UNAVAILABLE] stopping until map and TF are ready: Lookup would require extrapolation into the future.  Requested time 1798421852.446262 but 
+[lidar_avoidance-2] [WARN] [1798421854.138375798] [pode3.lidar_avoidance]: [MAP UNAVAILABLE] stopping until map and TF are ready: Lookup would require extrapolation into the future.  Requested time 1798421853.445717 but 
+[lidar_avoidance-2] [WARN] [1798421866.049848479] [pode3.lidar_avoidance]: [MAP UNAVAILABLE] stopping until map and TF are ready: Lookup would require extrapolation into the future.  Requested time 1798421865.448443 but 
+[lidar_avoidance-2] [WARN] [1798421867.066739581] [pode3.lidar_avoidance]: [MAP UNAVAILABLE] stopping until map and TF are ready: Lookup would require extrapolation into the future.  Requested time 1798421866.436410 but 
+[lidar_avoidance-2] [WARN] [1798421877.900006928] [pode3.lidar_avoidance]: [MAP UNAVAILABLE] stopping until map and TF are ready: Lookup would require extrapolation into the future.  Requested time 1798421877.233906 but 
+[lidar_avoidance-2] [WARN] [1798421881.498316252] [pode3.lidar_avoidance]: [MAP UNAVAILABLE] stopping until map and TF are ready: Lookup would require extrapolation into the future.  Requested time 1798421880.825099 but 
+[lidar_avoidance-2] [WARN] [1798421923.058911261] [pode3.lidar_avoidance]: [MAP UNAVAILABLE] stopping until map and TF are ready: Lookup would require extrapolation into the future.  Requested time 1798421922.398755 but 
+[lidar_avoidance-2] [WARN] [1798421924.092636090] [pode3.lidar_avoidance]: [MAP UNAVAILABLE] stopping until map and TF are ready: Lookup would require extrapolation into the future.  Requested time 1798421923.404346 but 
+[lidar_avoidance-2] [WARN] [1798421929.580560038] [pode3.lidar_avoidance]: [MAP UNAVAILABLE] stopping until map and TF are ready: Lookup would require extrapolation into the future.  Requested time 1798421928.896027 but 
+[lidar_avoidance-2] [WARN] [1798422032.055945697] [pode3.lidar_avoidance]: [MAP UNAVAILABLE] stopping until map and TF are ready: Lookup would require extrapolation into the future.  Requested time 1798422031.407013 but 
+[lidar_avoidance-2] [WARN] [1798422033.456580679] [pode3.lidar_avoidance]: [MAP UNAVAILABLE] stopping until map and TF are ready: Lookup would require extrapolation into the future.  Requested time 1798422032.795927 but 
+[lidar_avoidance-2] [WARN] [1798422070.214719222] [pode3.lidar_avoidance]: [MAP UNAVAILABLE] stopping until map and TF are ready: Lookup would require extrapolation into the future.  Requested time 1798422069.563399 but 
+[lidar_avoidance-2] [WARN] [1798422076.398102797] [pode3.lidar_avoidance]: [MAP UNAVAILABLE] stopping until map and TF are ready: Lookup would require extrapolation into the future.  Requested time 1798422075.565002 but 
+[lidar_avoidance-2] [WARN] [1798422100.767884503] [pode3.lidar_avoidance]: [MAP UNAVAILABLE] stopping until map and TF are ready: Lookup would require extrapolation into the future.  Requested time 1798422100.139492 but 
