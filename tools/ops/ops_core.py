@@ -480,11 +480,11 @@ def estop_readiness(b: BridgeState) -> str | None:
     """브리지 줄의 비상정지 표시. 브리지가 켜져 있지 않으면 None."""
     if b.health is not Health.RUNNING:
         return None
-    # 브리지는 마지막 /safety/estop 값을 계속 들고 있으므로 프로세스부터 본다(None = 못 읽음은 값으로 판단)
-    if b.estop is False:
-        return "꺼짐"
     if b.work_state is None:
         return "확인 못 함"
+    # 브리지는 마지막 /safety/estop 값을 계속 들고 있으므로 값보다 프로세스를 먼저 본다(None = 못 읽음은 값으로 판단)
+    if b.estop is False:
+        return "꺼짐"
     estop = b.work_state.get("estop")
     if isinstance(estop, dict) and isinstance(estop.get("active"), bool):
         return "준비됨"

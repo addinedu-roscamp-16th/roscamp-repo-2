@@ -518,6 +518,12 @@ def test_fleet_start_refused_when_estop_process_gone_but_value_kept():
     assert blockers(fstart(), s, ENV, True) == ([ESTOP_NOT_ON], None)
 
 
+def test_fleet_start_during_db_check_is_not_ready():
+    s = st(bridge_health=Health.RUNNING, net="local", work_state=None, estop=False)
+    assert blockers(fstart(), s, ENV, True) == ([ESTOP_NOT_READY], None)
+    assert bridge_notes(s) == []
+
+
 def test_fleet_start_bridge_unknown_is_not_ready():
     s = st(bridge_health=Health.UNKNOWN)
     assert blockers(fstart(), s, ENV, True) == ([ESTOP_NOT_READY], None)
@@ -1395,7 +1401,8 @@ def test_bridge_stop_ok_when_fleet_off():
     # 브리지는 마지막 값을 계속 들고 있으므로, 프로세스가 없으면 값이 있어도 꺼짐
     ({"work_state": {"estop": {"active": True}}, "estop": False}, "꺼짐"),
     ({"work_state": {"estop": {"active": False}}, "estop": False}, "꺼짐"),
-    ({"work_state": None, "estop": False}, "꺼짐")])
+    # DB 확인(check_db) 중: 브리지가 아직 안 떠 있어 프로세스가 없어도 꺼짐으로 보지 않음(설계 5-1)
+    ({"work_state": None, "estop": False}, "확인 못 함")])
 def test_estop_readiness_cases(kw, expected):
     assert estop_readiness(st(**{"bridge_health": Health.RUNNING, **kw}).bridge) == expected
 
