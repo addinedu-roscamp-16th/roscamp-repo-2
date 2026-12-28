@@ -1,6 +1,6 @@
 # 주행 관제 · central 컨테이너와 운영 화면 실행 · 정지 설계
 
-- 버전 v0.7 (2026-12-25, 고래밥(RL) 처리 `--rl` · `IPONIC_RL` 추가. 설계 `2026-12-25-ops-rl-and-map-design.md`)
+- 버전 v0.8 (2026-12-28, 비상정지 노드는 주행 관제 컨테이너가 아니라 브리지 컨테이너가 띄움. 설계 `2026-12-28-estop-with-bridge-design.md`. 검사 · 상태 읽기 · 붙이기 줄에 "12-28"로 덧붙임. v0.7 2026-12-25 고래밥(RL) 처리 `--rl` · `IPONIC_RL`, 설계 `2026-12-25-ops-rl-and-map-design.md`)
 - 브랜치 `feat/sprint8-fleet-docker`. 운영 화면 브랜치 `feat/sprint8-bridge-docker`에서 따서 그 위에 쌓습니다. 운영 화면 PR이 `dev`에 병합되면 `dev`를 합친 뒤 이 브랜치를 별도 PR로 올립니다(사용자 12-23, PR 방식은 13장).
 - 바탕 문서
   - LAN 운영 설계 v0.3 `docs/superpowers/specs/2026-12-22-lan-container-operations-design.md`. 이 문서가 그 5장 1-c(fleet 컨테이너)와 2-a(운영 화면에서 주행 관제 켜기 · 끄기)를 앞당기고, 6장 3번(central 관리 범위, U8-10)을 닫습니다.
@@ -22,7 +22,7 @@
 **목표**
 - 다른 PC에서 SSH 포트 전달로 연 운영 화면으로 central · 주행 관제를 켜고 끔. 주행 관제는 고른 값대로.
 - 누가 켜도 같은 코드가 돎(이미지에 코드를 담음). 호스트 `colcon build` 상태에 기대지 않음.
-- 주행 관제 실행 전 검사는 실행 창과 같음(이미 떠 있는 주행 관제 · 비상정지, 포트 8100, 망에 겹치는 이름).
+- 주행 관제 실행 전 검사는 실행 창과 같음(이미 떠 있는 주행 관제 · 비상정지, 포트 8100, 망에 겹치는 이름). 12-28: 운영 화면에서는 비상정지 · 포트 8100 검사를 브리지 켜기로 옮기고, 주행 관제는 브리지의 비상정지가 준비됐는지를 봅니다.
 - 브리지 · central · 주행 관제가 늘 같은 망 · 같은 디스커버리 주소로 뜸.
 - 컨테이너를 내려도 비상정지 상태 · 통신 기록 · ROS 로그가 호스트에 남음(LAN 설계 R-3).
 
@@ -96,15 +96,15 @@ flowchart LR
 ### 5-2. 실행 (`docker/fleet/compose.yaml`, `entrypoint.sh`)
 
 - 두 서비스 모두 브리지와 같음: `network_mode: host`, `ipc: host`, `init: true`, `user: 호스트 uid:gid`, `restart` 없음. `depends_on` 없음(따로 켜고 끔).
-- 정지 여유 `stop_grace_period`는 실행 창의 정지와 맞춤(비상정지 노드가 상태 파일을 쓰고 끝날 만큼). 값은 빌더 몫.
+- 정지 여유 `stop_grace_period`는 실행 창의 정지와 맞춤(비상정지 노드가 상태 파일을 쓰고 끝날 만큼). 값은 빌더 몫. 12-28: 주행 관제 컨테이너는 이제 비상정지 노드를 띄우지 않음(브리지 컨테이너로 옮김).
 - 붙이는 폴더(R-3):
-  - `${HOME}/.ros` → 컨테이너 `HOME/.ros`: 비상정지 상태 파일 `~/.ros/estop_state.json`(기본 경로 그대로)과 ROS 로그. 호스트 실행과 같은 파일을 써서, 실행 창으로 켜든 컨테이너로 켜든 비상정지 상태가 이어짐. central도 ROS 로그만 같은 곳에.
+  - `${HOME}/.ros` → 컨테이너 `HOME/.ros`: 비상정지 상태 파일 `~/.ros/estop_state.json`(기본 경로 그대로)과 ROS 로그. 호스트 실행과 같은 파일을 써서, 실행 창으로 켜든 컨테이너로 켜든 비상정지 상태가 이어짐. central도 ROS 로그만 같은 곳에. 12-28: 상태 파일은 브리지 컨테이너가 같은 `~/.ros`에 쓰고, 이 폴더 붙이기는 ROS 로그 때문에 남김.
   - `${HOME}/iponic_logs/comm` → 통신 기록(`comm_log` 기본 `~/iponic_logs/comm`). 두 서비스 모두.
   - `record:=` 기록 파일은 실행 창도 쓰지 않으므로 붙이지 않음. `result_dir`(`/tmp/iponic_result`, 가짜 장치 결과)는 컨테이너 안에 두고 버림.
 - `entrypoint.sh`가 망 설정을 `tools/net/net_ds.sh`로 합니다(브리지 entrypoint와 같은 길).
   - `local`: `FLEET_DOMAIN_ID=$IPONIC_MY_DOMAIN FLEET_LOCAL=1`.
   - `real`: 도메인 `FLEET_DOMAIN_ID`(없으면 6), 서버 `FLEET_DS`(운영 화면이 입력한 주소).
-  - 그다음 서비스에 따라 `fleet`: `ros2 launch iponic_bringup estop_it.launch.py fake_robots:=… fake_arms:=… dock_node_robots:=…`, `central`: `ros2 run central central`.
+  - 그다음 서비스에 따라 `fleet`: `ros2 launch iponic_bringup estop_it.launch.py with_estop:=false fake_robots:=… fake_arms:=… dock_node_robots:=…`(12-28: 비상정지 노드는 띄우지 않음), `central`: `ros2 run central central`.
   - `dock_node_robots`는 실물로 고른 Pode(가짜 목록에 없는 Pode)입니다. `estop_it.launch.py`는 이 로봇마다 PC 도킹 노드(`pc.launch.py`가 `pode_dock`으로 띄움)와 영상 받기(`pode_vision vision.launch.py robot:=podeN`, `with_dock` 꺼짐)를 함께 띄웁니다. 실물 도킹에는 둘이 다 있어야 합니다(영상이 없으면 `CAMERA_LOST`, 도킹 대역 `dock_wait_robots`는 실제로 도킹하지 않고 주차 자리를 거절). 목업 Pode는 둘 다 띄우지 않습니다(v0.4, 사용자 12-23). 12-23 실물 시험 명령(`pc.launch.py` 직접)과 달리 `estop_it.launch.py`를 그대로 씁니다. 실물 시험 명령과 같은 값(`use_sim_clock:=false` · 가짜 central · 브리지 대역 · 감시 노드 끔, 지도 v7은 시나리오 `real_three_orders`가 가리킴)이 이미 고정돼 있고, 비상정지 노드도 함께 띄웁니다. `real`에서 디스커버리 주소가 비면 `fleet_docker.sh`가 시작하지 않습니다(5-3).
   - 로봇 쪽 준비는 컨테이너 밖입니다: 로봇을 `DOCK_STUB=1`로 시작(`tools/real_pode/start.sh`), 로봇에서 `camera_tx.sh <이 PC 주소>`로 영상을 보냄(포트는 `config/robots.yaml`의 `udp_port`). `docker/fleet/README.md`에 적습니다.
 - 컨테이너 환경에 망 · 서버 · 고른 값(`fake_robots` · `fake_arms`)을 남겨, 운영 화면이 "지금 도는 값"을 읽게 합니다(칸 이름은 빌더 몫).
@@ -172,11 +172,11 @@ fleet_docker.sh down <fleet|central> | logs <fleet|central> [-f]
 
 **주행 관제 켜기**
 - 주행 관제 컨테이너가 이미 켜져 있음.
-- 호스트에서 띄운 주행 관제 · 비상정지가 돎(실행 창 세션 `iponic-fleet`, tmuxp 세션, tmux 밖 프로세스). "그 세션을 먼저 끄세요".
-- 비상정지 포트 8100을 다른 프로그램이 씀.
+- 호스트에서 띄운 주행 관제가 돎(실행 창 세션 `iponic-fleet`, tmuxp 세션, tmux 밖 프로세스). "그 세션을 먼저 끄세요". 12-28: 호스트 비상정지 · 비상정지 포트 검사는 브리지 켜기로 옮김.
+- 12-28: 브리지의 비상정지가 `준비됨`이 아님.
 - `local`인데 실물 장치를 고름. `local`인데 운영 화면을 띄운 셸에 `IPONIC_MY_DOMAIN`이 없음.
 - `real`인데 주소가 없거나 모양이 틀림, 또는 그 주소의 서버 PC가 ping에 응답하지 않음(서버 프로그램이 도는지는 확인하지 못함. 사용 안내 5-1의 손 확인).
-- `real`인데 망 검사(실행 창 `prechecks`의 망 부분): 다른 주행 관제(`/fleet_manager`) · 비상정지(`/estop`)가 보임, 목업으로 고른 장치 이름이 이미 보임.
+- `real`인데 망 검사(실행 창 `prechecks`의 망 부분): 다른 주행 관제(`/fleet_manager`)가 보임(12-28: `/estop`이 보이는 것은 정상, 브리지 켜기의 망 검사가 `/estop`을 막음), 목업으로 고른 장치 이름이 이미 보임.
 - `real`인데 망 검사에서 실물로 고른 Pode의 도킹(`/podeN/dock` 액션 서버)이 이미 보임: 로봇이 PC 도킹 모드(`DOCK_STUB=1`)로 시작되지 않아, 켜면 도킹 서버가 둘이 되고 둘 다 로봇에 움직임 명령을 낼 수 있음. "Pode1의 도킹이 이미 망에 보입니다. 로봇이 PC 도킹 모드로 시작되지 않았습니다. 로봇을 PC 도킹 모드(DOCK_STUB=1)로 다시 시작한 뒤 켜세요". PC 도킹 모드 로봇은 도킹 서버가 `/podeN/dock_fsm`으로 비켜 있어 걸리지 않음. 실행 창의 망 검사에는 넣지 않음(실행 창은 로봇 쪽 도킹을 씀)(v0.4, 사용자 12-23).
 - 6-3 같은 망 · 같은 주소.
 - 상태를 확인하지 못함(docker · tmux · /proc 실패).
@@ -207,7 +207,7 @@ fleet_docker.sh down <fleet|central> | logs <fleet|central> [-f]
 ### 6-5. 상태 읽기
 
 - 컨테이너 기준(브리지와 같음): `docker inspect`로 켜짐 여부, 망, 주소, 고른 값.
-- 주행 관제: 컨테이너 init PID(`docker inspect .State.Pid`)의 자손에 `fleet_manager_node` · `estop_node`가 있는지로 `Observation`을 만들어 `status_from`(켜는 중 30초 · 켜짐 · 이상)을 그대로 씁니다. 나이는 컨테이너 시작 시각.
+- 주행 관제: 컨테이너 init PID(`docker inspect .State.Pid`)의 자손에 `fleet_manager_node`가 있는지(12-28: `estop_node`는 브리지 컨테이너에서 확인)로 `Observation`을 만들어 `status_from`(켜는 중 30초 · 켜짐 · 이상)을 그대로 씁니다. 나이는 컨테이너 시작 시각.
 - central: 컨테이너 켜짐 여부와, 브리지가 알려 주는 `work_state.central` 단계(연결 중 · 주문판 갱신 중 · 실행 중 · 연결 안 됨)를 함께 보입니다. 브리지가 꺼져 있으면 단계는 "알 수 없음".
 - 컨테이너 밖에서 도는 주행 관제 · 비상정지 · central은 "외부 실행"(tmux 세션 이름 또는 `프로세스 <pid>`). 컨테이너 안 프로세스도 호스트 /proc에 보이므로, 그 컨테이너의 자손이 아닌 것만 외부로 셉니다(운영 화면 브리지 판단과 같은 원칙).
 - 로그: `docker logs --tail 200 <컨테이너>`(표준 오류 합침).
@@ -227,7 +227,7 @@ fleet_docker.sh down <fleet|central> | logs <fleet|central> [-f]
 
 - 켜져 있는 동안 선택 칸은 지금 도는 값으로 보이고 잠김. 꺼져 있으면 마지막으로 고른 값이 처음 값.
 - 망 고르기는 칸마다 두되, 6-3 때문에 이미 켜진 것이 있으면 그 망이 처음 값.
-- "주행 관제가 꺼져 있는 동안 비상정지 장치도 꺼져 [작업 시작]이 막힙니다" 줄은 그대로.
+- 12-28: "주행 관제가 꺼져 있는 동안 비상정지 장치도 꺼져…" 줄은 브리지 칸의 "브리지가 꺼져 있는 동안 비상정지 장치도 꺼져 있어 주행 관제를 켤 수 없습니다."로 옮김.
 
 ### 6-7. 조작 이력
 
@@ -239,7 +239,7 @@ fleet_docker.sh down <fleet|central> | logs <fleet|central> [-f]
 
 | 항목 | 실행 창 | 운영 화면(컨테이너) |
 |---|---|---|
-| 로컬: 이미 떠 있음 | 세션 `iponic-fleet` 있음 | 컨테이너 켜짐, 또는 호스트 주행 관제 · 비상정지 |
+| 로컬: 이미 떠 있음 | 세션 `iponic-fleet` 있음 | 컨테이너 켜짐, 또는 호스트 주행 관제(12-28: 호스트 비상정지는 브리지 켜기에서 봄) |
 | 망 검사 | 호스트 빌드로 `ros2 node list` · `service list` | 주행 관제 이미지로 같은 명령 |
 | 망 | `real`만 | `local`이면 망 검사 없음(`LOCALHOST`, 내 PC 안). 로컬 검사만 |
 
@@ -288,6 +288,7 @@ fleet_docker.sh down <fleet|central> | logs <fleet|central> [-f]
 
 | 버전 | 날짜 | 내용 |
 |---|---|---|
+| v0.8 | 2026-12-28 | 비상정지 노드를 브리지 컨테이너로(사용자 12-28, TT-185): 주행 관제는 `with_estop:=false`, 비상정지 · 포트 검사는 브리지 켜기로 |
 | v0.6 | 2026-12-24 | 사용자 승인. Pode 연결 준비(사용자 12-24): 6-4 주행 관제 켜기에 지금 세션의 실물 Pode 막음 · 문구 동의와 세션 밖 Pode 알림, 8장 켜는 순서(비상정지 먼저 → 확인 → 해제) · 끄는 순서에 Pode 연결 · 정지 |
 | v0.7 | 2026-12-25 | 고래밥(RL) 처리(사용자 12-25): `fleet_docker.sh --rl`, 환경 `IPONIC_RL`, entrypoint의 RL 설정 파일 · `fake_stand_box`, `estop_it.launch.py`에 `fake_stand_box` 인자. RL이면 출고 팔 목업만 |
 | v0.5 | 2026-12-23 | 디스커버리 서버 확인을 TCP 접속에서 서버 PC ping으로 바꿈(LAN 설계 R-9 v0.5, 사용자 12-23): 서버가 UDP로만 들어 실제 서버도 응답 없음으로 보이던 것. 6-2 칸 상태가 확인하는 주소를 코드에 맞춤 |

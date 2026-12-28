@@ -8,12 +8,16 @@ pytest.importorskip("launch_ros")
 pytest.importorskip("ament_index_python")
 
 from ament_index_python.packages import PackageNotFoundError, get_package_share_directory  # noqa: E402
+from launch import LaunchContext  # noqa: E402
 from launch.actions import (  # noqa: E402
+    DeclareLaunchArgument,
     GroupAction,
     IncludeLaunchDescription,
     RegisterEventHandler,
     Shutdown,
 )
+from launch.utilities import perform_substitutions  # noqa: E402
+from launch_ros.actions import Node  # noqa: E402
 
 DEFAULTS = {
     "estop_state_file": "",
@@ -28,6 +32,7 @@ DEFAULTS = {
     "contract_file": "",
     "dock_node_robots": "",
     "fake_stand_box": "true",
+    "with_estop": "true",
 }
 
 
@@ -182,3 +187,37 @@ def test_estop_state_file_goes_to_node_when_given(mod):
 
 def test_estop_state_file_not_passed_when_empty(mod):
     assert "state_file" not in _param_texts(mod.build_actions(defaults)[0])
+
+
+def test_declares_with_estop_default_true(mod):
+    declared = {a.name: a for a in mod.generate_launch_description().entities
+                if isinstance(a, DeclareLaunchArgument)}
+    assert "with_estop" in declared
+    assert perform_substitutions(LaunchContext(), declared["with_estop"].default_value) == "true"
+
+
+def test_with_estop_default_unchanged(mod):
+    actions = mod.build_actions(defaults)
+    assert len(actions) == 3
+    assert actions[0].node_package == "estop" and actions[0].node_executable == "estop_node"
+    assert [type(a.event_handler).__name__ for a in actions[1:]] == ["OnProcessStart", "OnProcessExit"]
+
+
+@pytest.mark.parametrize("value", ["false", "False"])
+def test_without_estop_has_no_estop_node(mod, value):
+    """브리지 컨테이너가 비상정지를 띄울 때(설계 2026-12-28 3-4)."""
+    def get(n):
+        if n == "with_estop":
+            return value
+        return "pode2" if n == "dock_node_robots" else defaults(n)
+
+    actions = mod.build_actions(get)
+    assert not any(isinstance(a, Node) and a.node_package == "estop" for a in actions)
+    assert not any(isinstance(a, RegisterEventHandler) for a in actions)
+    first = actions[0]
+    assert isinstance(first, IncludeLaunchDescription)
+    assert "iponic_bringup" in _location(first) and "pc.launch.py" in _location(first)
+    assert _args(first)["estop_required"] == "true"
+    # 영상 받기는 기다리지 않고 바로 포함
+    assert len(actions) == 2 and isinstance(actions[1], GroupAction)
+    assert len(_includes(actions[1:])) == 1 and "vision.launch.py" in _location(_includes(actions[1:])[0])

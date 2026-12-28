@@ -1,7 +1,8 @@
 #!/bin/bash
 # 주행 관제 · central 컨테이너의 시작 스크립트 (이미지 ENTRYPOINT).
-#   fleet     망 검사 → source → ros2 launch iponic_bringup estop_it.launch.py (estop · 가짜 Pode · 가짜 팔 · fleet,
-#             실물 Pode마다 PC 도킹 노드 · 영상 받기). IPONIC_RL이 mock · real이면 RL 설정 파일을 만들어 넘김
+#   fleet     망 검사 → source → ros2 launch iponic_bringup estop_it.launch.py (가짜 Pode · 가짜 팔 · fleet,
+#             실물 Pode마다 PC 도킹 노드 · 영상 받기. 비상정지는 브리지 컨테이너가 띄움: with_estop:=false).
+#             IPONIC_RL이 mock · real이면 RL 설정 파일을 만들어 넘김
 #             (운영 화면 설계 docs/superpowers/specs/2026-12-25-ops-rl-and-map-design.md 4-1)
 #   central   망 검사 → source → ros2 run central central
 #   check     망 검사 → source → 노드 목록 · 서비스 목록(운영 화면이 읽음, tools/run/fleet_launcher_sys.py Probe.network와 같은 글)
@@ -113,6 +114,7 @@ ep_dock_robots() {
 ep_fleet_args() {
   local dock
   dock=$(ep_dock_robots)
+  printf 'with_estop:=false\n'   # 비상정지는 브리지 컨테이너가 띄움(설계 2026-12-28)
   printf 'fake_robots:=%s\n' "${IPONIC_FAKE_ROBOTS:-$EP_PODES}"
   printf 'fake_arms:=%s\n' "${IPONIC_FAKE_ARMS:-arm_left arm_right arm_ship}"
   [ -n "$dock" ] && printf 'dock_node_robots:=%s\n' "$dock"

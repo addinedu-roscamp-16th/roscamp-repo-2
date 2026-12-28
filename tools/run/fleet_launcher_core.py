@@ -296,11 +296,17 @@ def action_names(services: set[str]) -> set[str]:
     return {s[:-len(SEND_GOAL)] for s in services if s.endswith(SEND_GOAL)}
 
 
-def network_verdict(nodes: set[str], services: set[str], c: Choice) -> tuple[list[str], list[str]]:
-    """(막는 까닭, 알림). 막는 것은 겹침뿐이다(설계 5.3)."""
+def network_verdict(nodes: set[str], services: set[str], c: Choice,
+                    estop_expected: bool = False) -> tuple[list[str], list[str]]:
+    """(막는 까닭, 알림). 막는 것은 겹침뿐이다(설계 5.3).
+
+    estop_expected가 참이면 비상정지가 이미 떠 있어야 하는 경우(브리지 안에서 띄움)라
+    /estop을 거절하지 않는다.
+    """
     if not nodes and not services:
         return [], [EMPTY_NETWORK]
-    blockers = [text for name, text in ALWAYS_NODES.items() if name in nodes]
+    blockers = [text for name, text in ALWAYS_NODES.items()
+                if name in nodes and not (estop_expected and name == "/estop")]
     notes = []
     actions = action_names(services)
     for dev, mock in c.mocks().items():

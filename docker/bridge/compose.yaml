@@ -20,7 +20,9 @@ services:
       IPONIC_DB_DSN_TEST: ${IPONIC_DB_DSN_TEST:-}
       IPONIC_WEB_HOST: ${IPONIC_WEB_HOST:-0.0.0.0}      # 호스트 실행과 같음 (인증 없음, 같은 망에 열림)
       IPONIC_WEB_PORT: ${IPONIC_WEB_PORT:-8000}
-      IPONIC_BRIDGE_ARGS: ${IPONIC_BRIDGE_ARGS:-}       # 브리지 ROS 매개변수 (예 -p estop_url:=…)
+      IPONIC_BRIDGE_ARGS: ${IPONIC_BRIDGE_ARGS:-}       # 브리지 ROS 매개변수 (estop_url은 IPONIC_ESTOP_URL로 넘기면 됨)
+      IPONIC_ESTOP_PORT: ${IPONIC_ESTOP_PORT:-8100}     # 비상정지 HTTP 포트 (TT-185)
+      IPONIC_ESTOP_URL: ${IPONIC_ESTOP_URL:-}           # 브리지 estop_url (비면 넘기지 않음, IPONIC_BRIDGE_ARGS 값이 이김)
       PGSERVICEFILE: /run/pg/pg_service.conf
       PGPASSFILE: /run/pg/pgpass
       HOME: /tmp/home
@@ -28,5 +30,6 @@ services:
     volumes:
       - ${IPONIC_PG_DIR:?}:/run/pg:ro                   # 스크립트가 뽑아 쓴 접속 파일
       - ${HOME}/iponic_logs/comm:/run/iponic_logs/comm  # comm_log
+      - ${HOME}/.ros:/run/iponic_ros                    # 비상정지 상태 파일 estop_state.json (/tmp/home 아래로 붙이지 않음)
     stop_grace_period: 15s       # 호스트 끄기 도구(stop_1cha.sh)와 같은 15초
     # restart 없음 (비목표). depends_on 없음(DB는 따로 켬)

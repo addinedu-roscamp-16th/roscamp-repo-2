@@ -206,7 +206,7 @@ def create_app(probe: OpsProbe, history: Path, env: Mapping[str, str],
             real = a.net == "real" or (a.target == "pode" and a.verb in ("start", "check"))
             if not reasons and real and not probe.server_ok(a.server):
                 reasons = [SERVER_DOWN.format(addr=a.server)]
-            if not reasons and a.target in ("fleet", "central") and a.verb == "start":
+            if not reasons and a.target in ("bridge", "fleet", "central") and a.verb == "start":
                 reasons = probe.network_blockers(a, env)
                 if not reasons:
                     # 망 검사가 오래 걸린 사이 바뀌었을 수 있어 상태를 다시 읽어 확인(설계 7장)

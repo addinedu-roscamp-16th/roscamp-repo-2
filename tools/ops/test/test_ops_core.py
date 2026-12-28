@@ -13,6 +13,17 @@ from ops_core import (
     CENTRAL_NOT_RUNNING,
     CONSENT_PHRASE,
     DEFAULT_SPOTS,
+    ESTOP_EXTERNAL,
+    ESTOP_FAULT,
+    ESTOP_GONE,
+    ESTOP_NOT_ON,
+    ESTOP_NOT_READY,
+    ESTOP_PORT_BAD,
+    ESTOP_SEEN,
+    ESTOP_START_S,
+    ESTOP_URL_EMPTY,
+    ESTOP_URL_LOCAL,
+    FLEET_STILL_ON,
     FLEET_STOP_NO_ANSWER,
     REAL_WARNING,
     SPOT_YAW,
@@ -27,15 +38,22 @@ from ops_core import (
     PodeInput,
     PodeState,
     blockers,
+    bridge_notes,
     choice_of,
     dock_taken,
+    estop_port,
+    estop_readiness,
+    estop_url_for,
     history_record,
     parse_action,
     pode_history_record,
     pode_ready,
     request_refusal,
+    route_src,
     same_net_reasons,
     session_name,
+    shell_has_estop_url,
+    stand_text,
     start_notes,
     state_json,
 )
@@ -50,15 +68,30 @@ def st(db_health=Health.RUNNING, db_ready=True, db_others=(),
        bridge_health=Health.STOPPED, net=None, external=(), port_busy=False, work_state=None,
        fleet_status="꺼짐", fleet_external=(), last_choice=None, ds_ok=True,
        central=Health.STOPPED, central_net=None, central_server=None, central_external=(),
-       fleet_net=None, fleet_server=None, bridge_server=None, ds_locked=False, estop_busy=False):
+       fleet_net=None, fleet_server=None, bridge_server=None, ds_locked=False, estop_busy=False,
+       estop=None, estop_external=(), estop_url=None, arm_ship=None, age_s=None, rl=None):
     """기본: DB 켜짐 · 준비됨, 브리지 · central · 주행 관제 꺼짐, 포트 비었음 · 외부 없음, 서버 응답."""
     return OpsState(
         db=DbState(db_health, db_ready, tuple(db_others)),
-        bridge=BridgeState(bridge_health, net, tuple(external), port_busy, work_state, bridge_server),
-        fleet=FleetState(fleet_status, tuple(fleet_external), last_choice, fleet_net, fleet_server),
+        bridge=BridgeState(bridge_health, net, tuple(external), port_busy, work_state, bridge_server,
+                           estop, tuple(estop_external), estop_url, arm_ship, age_s),
+        fleet=FleetState(fleet_status, tuple(fleet_external), last_choice, fleet_net, fleet_server, rl=rl),
         ds_addr=DS, ds_ok=ds_ok, read_at=0.0,
         central=CentralState(central, central_net, central_server, tuple(central_external)),
         ds_locked=ds_locked, estop_port_busy=estop_busy)
+
+
+ESTOP_WS = {"estop": {"active": False}}   # 브리지가 비상정지 값을 받음 = 준비됨
+
+
+def up(net="local", server=None, **kw):
+    """주행 관제를 켤 수 있는 상태의 st() 인자: 같은 망의 브리지 켜짐 + 비상정지 준비됨."""
+    return {"bridge_health": Health.RUNNING, "net": net, "bridge_server": server,
+            "work_state": ESTOP_WS, **kw}
+
+
+UP = up()
+UP_REAL = up("real", DS)
 
 
 # ---- 요청 검사 (설계 2장 "요청 위조 막기") ----
@@ -286,14 +319,15 @@ def test_bridge_stop_blocked_when_running():
         ["서비스가 실행 중입니다(RUN). 관리자 화면에서 [서비스 정지]를 먼저 누르세요"]
 
 
-def test_bridge_stop_paused_ok():
+def test_bridge_stop_paused_asks():
     s = st(bridge_health=Health.RUNNING, net="local", work_state={"run_mode": "PAUSE"})
-    assert blockers(Action("bridge", "stop"), s, ENV, True) == ([], None)
+    assert blockers(Action("bridge", "stop"), s, ENV, True) == ([], "브리지를 끕니다. 비상정지도 함께 꺼집니다")
+    assert blockers(Action("bridge", "stop", None, True), s, ENV, True) == ([], None)
 
 
 def test_bridge_stop_no_answer_asks():
     s = st(bridge_health=Health.RUNNING, net="local", work_state=None)
-    assert blockers(Action("bridge", "stop"), s, ENV, True) == ([], "브리지가 응답하지 않습니다. 그래도 끌까요?")
+    assert blockers(Action("bridge", "stop"), s, ENV, True) == ([], "브리지가 응답하지 않습니다. 비상정지도 함께 꺼집니다. 그래도 끌까요?")
     assert blockers(Action("bridge", "stop", None, True), s, ENV, True) == ([], None)
 
 
@@ -422,11 +456,11 @@ def fstart(net="local", real=(), server=None):
 
 
 def test_fleet_start_ok_local():
-    assert blockers(fstart(), st(), ENV, True) == ([], None)
+    assert blockers(fstart(), st(**UP), ENV, True) == ([], None)
 
 
 def test_fleet_start_local_real_device_blocked():
-    assert blockers(fstart(real=("pode1",)), st(), ENV, True) == \
+    assert blockers(fstart(real=("pode1",)), st(**UP), ENV, True) == \
         (["개인 망(local)에서는 실물 장치를 쓸 수 없습니다(Pode1)"], None)
 
 
@@ -452,56 +486,73 @@ def test_fleet_start_blocked_when_unknown():
 
 
 def test_fleet_start_blocked_by_other_server():
-    s = st(bridge_health=Health.RUNNING, net="real", bridge_server=DS)
+    s = st(bridge_health=Health.RUNNING, net="real", bridge_server=DS, work_state=ESTOP_WS)
     assert blockers(fstart("real", server=DS2), s, ENV, True)[0] == \
         [f"이미 켜진 브리지(실물 망 {DS})와 망 · 주소가 다릅니다. 같은 망 · 주소로 켜세요"]
 
 
 def test_fleet_start_blocked_by_other_net():
-    s = st(bridge_health=Health.RUNNING, net="local")
+    s = st(bridge_health=Health.RUNNING, net="local", work_state=ESTOP_WS)
     assert blockers(fstart("real", server=DS2), s, ENV, True)[0] == \
         ["이미 켜진 브리지(개인 망)와 망 · 주소가 다릅니다. 같은 망 · 주소로 켜세요"]
 
 
 def test_fleet_start_same_server_ok():
-    s = st(bridge_health=Health.RUNNING, net="real", bridge_server=DS)
+    s = st(bridge_health=Health.RUNNING, net="real", bridge_server=DS, work_state=ESTOP_WS)
     assert blockers(fstart("real", server=DS), s, ENV, True) == ([], None)
 
 
-def test_fleet_start_estop_port_busy():
-    assert blockers(fstart(), st(estop_busy=True), ENV, True)[0] == \
-        ["비상정지 포트 8100을 다른 프로그램이 쓰고 있습니다"]
+def test_fleet_start_needs_bridge_estop():
+    assert blockers(fstart(), st(), ENV, True) == ([ESTOP_NOT_ON], None)
+    starting = st(bridge_health=Health.RUNNING, net="local", work_state={"estop": {"active": None}}, age_s=10)
+    assert blockers(fstart(), starting, ENV, True) == ([ESTOP_NOT_READY], None)
+    silent = st(bridge_health=Health.RUNNING, net="local", work_state=None)
+    assert blockers(fstart(), silent, ENV, True) == ([ESTOP_NOT_READY], None)
+    off = st(bridge_health=Health.RUNNING, net="local", work_state={"estop": {"active": None}}, estop=False)
+    assert blockers(fstart(), off, ENV, True) == ([ESTOP_NOT_ON], None)
+    assert blockers(fstart(), st(**UP), ENV, True) == ([], None)
 
 
-def test_fleet_start_estop_port_unknown():
-    assert blockers(fstart(), st(estop_busy=None), ENV, True)[0] == \
-        ["비상정지 포트 8100을 확인하지 못했습니다"]
+def test_fleet_start_refused_when_estop_process_gone_but_value_kept():
+    s = st(**up(estop=False))
+    assert blockers(fstart(), s, ENV, True) == ([ESTOP_NOT_ON], None)
+
+
+def test_fleet_start_during_db_check_is_not_ready():
+    s = st(bridge_health=Health.RUNNING, net="local", work_state=None, estop=False)
+    assert blockers(fstart(), s, ENV, True) == ([ESTOP_NOT_READY], None)
+    assert bridge_notes(s) == []
+
+
+def test_fleet_start_bridge_unknown_is_not_ready():
+    s = st(bridge_health=Health.UNKNOWN)
+    assert blockers(fstart(), s, ENV, True) == ([ESTOP_NOT_READY], None)
 
 
 def test_fleet_start_needs_domain_when_local():
-    assert blockers(fstart(), st(), {}, True)[0] == ["운영 화면을 띄운 셸에 IPONIC_MY_DOMAIN이 없습니다"]
+    assert blockers(fstart(), st(**UP), {}, True)[0] == ["운영 화면을 띄운 셸에 IPONIC_MY_DOMAIN이 없습니다"]
 
 
 def test_fleet_start_real_devices_asks():
     a = fstart("real", real=("pode1", "phony"), server=DS)
-    assert blockers(a, st(), ENV, True) == \
+    assert blockers(a, st(**UP_REAL), ENV, True) == \
         ([], "실물 장치를 움직입니다: Pode1, 출고 팔(Phony). 계속할까요?")
     confirmed = Action(a.target, a.verb, a.net, True, a.server, a.devices)
-    assert blockers(confirmed, st(), ENV, True) == ([], None)
+    assert blockers(confirmed, st(**UP_REAL), ENV, True) == ([], None)
 
 
 def test_fleet_start_real_device_names():
     a = fstart("real", real=("phody", "pode3"), server=DS)
-    assert blockers(a, st(), ENV, True)[1] == "실물 장치를 움직입니다: Pode3, 작업셀 팔(Phody). 계속할까요?"
+    assert blockers(a, st(**UP_REAL), ENV, True)[1] == "실물 장치를 움직입니다: Pode3, 작업셀 팔(Phody). 계속할까요?"
 
 
 def test_fleet_start_all_mock_no_question():
-    assert blockers(fstart("real", server=DS), st(), ENV, True) == ([], None)
+    assert blockers(fstart("real", server=DS), st(**UP_REAL), ENV, True) == ([], None)
 
 
 def test_fleet_start_no_question_when_blocked():
-    reasons, q = blockers(fstart("real", real=("pode1",), server=DS), st(estop_busy=True), ENV, True)
-    assert reasons and q is None
+    reasons, q = blockers(fstart("real", real=("pode1",), server=DS), st(), ENV, True)
+    assert reasons == [ESTOP_NOT_ON] and q is None
 
 
 # ---- 막는 조건: central 켜기 ----
@@ -615,8 +666,8 @@ def test_local_start_bad_domain(target, value):
 @pytest.mark.parametrize("value", ["047", "0", "000", "101"])
 def test_local_start_domain_ok(value):
     env = {**ENV, "IPONIC_MY_DOMAIN": value}
-    assert blockers(fstart(), st(), env, True) == ([], None)
-    assert blockers(cstart(), st(), env, True) == ([], None)
+    assert blockers(fstart(), st(**UP), env, True) == ([], None)
+    assert blockers(cstart(), st(**UP), env, True) == ([], None)
 
 
 def test_central_stop_external_refused():
@@ -940,7 +991,7 @@ ASK1 = "실물 장치를 움직입니다: Pode1. 계속할까요?"
 
 
 def test_fleet_start_blocked_no_ready_pode():
-    s = pst((("pode1", WAIT), ("pode2", {})))
+    s = pst((("pode1", WAIT), ("pode2", {})), **UP_REAL)
     devices = fstart(real=REAL12).devices
     for consent in (None, CONSENT_PHRASE):
         a = Action("fleet", "start", "real", consent is not None, DS, devices, consent=consent)
@@ -954,7 +1005,7 @@ STALE_CONSENT = ("Pode 연결이 멈춰 표시된 준비 상태는 마지막으�
 
 def dead(robots, phase):
     """연결 스크립트가 죽은 세션."""
-    s = pst(robots, phase=phase)
+    s = pst(robots, phase=phase, **UP_REAL)
     return replace(s, pode=replace(s.pode, runner_alive=False))
 
 
@@ -1005,7 +1056,7 @@ def test_fleet_start_stale_with_none_ready_blocked():
 
 
 def test_fleet_start_no_stale_line_while_runner_alive():
-    s = pst((("pode1", READY), ("pode2", WAIT)), phase="failed")
+    s = pst((("pode1", READY), ("pode2", WAIT)), phase="failed", **UP_REAL)
     assert state_json(s)["pode"]["stale"] is False
     q = blockers(fstart("real", real=REAL12, server=DS), s, ENV, True)[1]
     assert q["phrase"] == CONSENT_PHRASE and STALE_CONSENT not in q["text"]
@@ -1018,34 +1069,34 @@ def test_fleet_start_stopped_session_never_stale():
 
 
 def test_fleet_start_no_pode_block_after_stopped_session():
-    s = pst((("pode1", {"STEP": "stop", "RESULT": "ok"}),), phase="stopped")
+    s = pst((("pode1", {"STEP": "stop", "RESULT": "ok"}),), phase="stopped", **UP_REAL)
     a = fstart("real", real=("pode1",), server=DS)
     assert blockers(a, s, ENV, True) == ([], ASK1)
 
 
 def test_fleet_start_ready_count_only_real_podes():
     # 준비된 Pode가 목업으로 고른 것뿐이면 0대
-    s = pst((("pode1", READY), ("pode2", WAIT)))
+    s = pst((("pode1", READY), ("pode2", WAIT)), **UP_REAL)
     assert blockers(fstart("real", real=("pode2",), server=DS), s, ENV, True) == \
         (["준비된 Pode가 없습니다. Pode 연결이 끝난 뒤 켜세요"], None)
 
 
 def test_fleet_start_no_pode_rules_without_real_pode_in_session():
-    s = pst((("pode1", WAIT), ("pode2", ESTOP_FAIL)))
+    s = pst((("pode1", WAIT), ("pode2", ESTOP_FAIL)), **UP_REAL)
     assert blockers(fstart("real", server=DS), s, ENV, True) == ([], None)
     assert blockers(fstart("real", real=("pode3",), server=DS), s, ENV, True) == \
         ([], "실물 장치를 움직입니다: Pode3. 계속할까요?")
 
 
 def test_fleet_start_mock_choice_clears_consent():
-    s = pst((("pode1", READY), ("pode2", WAIT)))
+    s = pst((("pode1", READY), ("pode2", WAIT)), **UP_REAL)
     assert blockers(fstart("real", real=("pode1",), server=DS), s, ENV, True) == ([], ASK1)
     q = blockers(fstart("real", real=REAL12, server=DS), s, ENV, True)[1]
     assert q["phrase"] == CONSENT_PHRASE and "Pode2 READY 기다리는 중" in q["text"]
 
 
 def test_fleet_start_consent_lists_only_real_podes():
-    s = pst((("pode1", READY), ("pode2", WAIT), ("pode3", ESTOP_FAIL)))
+    s = pst((("pode1", READY), ("pode2", WAIT), ("pode3", ESTOP_FAIL)), **UP_REAL)
     q = blockers(fstart("real", real=("pode1", "pode3", "phony"), server=DS), s, ENV, True)[1]
     assert q["text"] == (f"Pode3 비상정지 설정 확인에서 멈춤\n\n{GUIDE}\n\n"
                          "실물 장치를 움직입니다: Pode1, Pode3, 출고 팔(Phony)")
@@ -1063,7 +1114,7 @@ GUIDE = ("준비 안 된 Pode는 주행 관제가 위치를 받지 못해 바구
     ({"STEP": "stop", "RESULT": "run"}, "Pode2 정지 중"),
 ])
 def test_fleet_start_consent_when_some_not_ready(state, line):
-    s = pst((("pode1", READY), ("pode2", state)))
+    s = pst((("pode1", READY), ("pode2", state)), **UP_REAL)
     expected = {"text": f"{line}\n\n{GUIDE}\n\n실물 장치를 움직입니다: Pode1, Pode2",
                 "phrase": "준비 안 된 Pode 확인"}
     a = fstart("real", real=REAL12, server=DS)
@@ -1073,7 +1124,7 @@ def test_fleet_start_consent_when_some_not_ready(state, line):
 
 
 def test_fleet_start_consent_when_stopping():
-    s = pst((("pode1", READY),), phase="stopping")
+    s = pst((("pode1", READY),), phase="stopping", **UP_REAL)
     assert blockers(fstart("real", real=("pode1",), server=DS), s, ENV, True)[0] == \
         ["준비된 Pode가 없습니다. Pode 연결이 끝난 뒤 켜세요"]
 
@@ -1083,7 +1134,7 @@ def test_fleet_start_consent_when_stopping():
     ("준비 안된 Pode 확인", False), ("", False),
 ])
 def test_fleet_start_consent_accepted(consent, ok):
-    s = pst((("pode1", READY), ("pode2", WAIT)))
+    s = pst((("pode1", READY), ("pode2", WAIT)), **up("real", "10.0.0.5:11811"))
     body = fleet_body(consent=consent)
     body["devices"].update(pode1="real", pode2="real")
     a, err = parse_action(body)
@@ -1094,7 +1145,7 @@ def test_fleet_start_consent_accepted(consent, ok):
 
 
 def test_fleet_start_all_ready_no_consent():
-    s = pst((("pode1", READY), ("pode2", {"STEP": "camera", "RESULT": "fail"})), phase="ready")
+    s = pst((("pode1", READY), ("pode2", {"STEP": "camera", "RESULT": "fail"})), phase="ready", **UP_REAL)
     assert blockers(fstart("real", real=("pode1",), server=DS), s, ENV, True) == \
         ([], "실물 장치를 움직입니다: Pode1. 계속할까요?")
 
@@ -1117,7 +1168,7 @@ def test_parse_consent_only_fleet_start(body):
 
 def test_fleet_start_note_unconnected_real():
     a = fstart("real", real=("pode2", "pode3", "phony"), server=DS)
-    s = pst((("pode2", READY),), central=Health.RUNNING)
+    s = pst((("pode2", READY),), central=Health.RUNNING, **UP_REAL)
     note = "Pode3은 이 화면에서 연결하지 않았습니다. 따로 띄웠다면 무시하세요"
     assert start_notes(a, s) == [note]
     assert blockers(a, s, ENV, True)[0] == []
@@ -1202,26 +1253,26 @@ def rlstart(rl, net="real", real=()):
 
 
 def test_fleet_start_local_rl_real_blocked():
-    assert blockers(rlstart("real", "local"), st(), ENV, True) == \
+    assert blockers(rlstart("real", "local"), st(**UP), ENV, True) == \
         (["개인 망(local)에서는 고래밥 실물 세우기를 쓸 수 없습니다"], None)
 
 
 def test_fleet_start_local_rl_mock_ok():
-    assert blockers(rlstart("mock", "local"), st(), ENV, True) == ([], None)
+    assert blockers(rlstart("mock", "local"), st(**UP), ENV, True) == ([], None)
 
 
 def test_fleet_start_rl_real_asks():
-    assert blockers(rlstart("real"), st(), ENV, True) == ([], f"{RL_NOTE}. 계속할까요?")
-    assert blockers(replace(rlstart("real"), confirmed=True), st(), ENV, True) == ([], None)
+    assert blockers(rlstart("real"), st(**UP_REAL), ENV, True) == ([], f"{RL_NOTE}. 계속할까요?")
+    assert blockers(replace(rlstart("real"), confirmed=True), st(**UP_REAL), ENV, True) == ([], None)
 
 
 def test_fleet_start_rl_real_with_real_devices_asks_both():
-    q = blockers(rlstart("real", real=("pode1",)), st(), ENV, True)[1]
+    q = blockers(rlstart("real", real=("pode1",)), st(**UP_REAL), ENV, True)[1]
     assert q == f"실물 장치를 움직입니다: Pode1.\n{RL_NOTE}. 계속할까요?"
 
 
 def test_fleet_start_rl_mock_no_question():
-    assert blockers(rlstart("mock"), st(), ENV, True) == ([], None)
+    assert blockers(rlstart("mock"), st(**UP_REAL), ENV, True) == ([], None)
 
 
 def test_fleet_start_rl_real_consent_text_has_note():
@@ -1241,3 +1292,194 @@ def test_state_json_fleet_rl():
     s = replace(s, fleet=replace(s.fleet, rl="real"))
     assert state_json(s)["fleet"]["rl"] == "real"
     assert state_json(st())["fleet"]["rl"] is None
+
+
+# ---- 비상정지를 브리지와 함께(설계 2026-12-28-estop-with-bridge) ----
+
+def test_estop_strings():
+    assert ESTOP_URL_EMPTY == "관리자 화면 [비상정지] 주소가 없습니다. 브리지를 운영 화면에서 다시 켜세요"
+    assert ESTOP_URL_LOCAL == "[비상정지] 주소가 이 PC 안 주소입니다. 다른 PC의 관리자 화면에서는 동작하지 않습니다"
+    assert ESTOP_EXTERNAL.format(where="x") == "호스트에서 띄운 비상정지가 돌고 있습니다(x). 그 세션을 먼저 끄세요"
+    assert ESTOP_SEEN == "망에 이미 비상정지가 떠 있습니다(다른 PC일 수 있음). 먼저 그쪽을 끄세요"
+    assert ESTOP_NOT_ON == "비상정지가 켜져 있지 않습니다. 브리지를 먼저 켜세요"
+    assert ESTOP_NOT_READY == "비상정지가 아직 준비되지 않았습니다. 잠시 뒤 다시 누르세요"
+    assert FLEET_STILL_ON == "주행 관제가 켜져 있습니다. 주행 관제를 먼저 끄세요"
+    assert ESTOP_GONE == ("비상정지가 꺼졌습니다. 관리자 화면 [비상정지]가 동작하지 않습니다. "
+                          "주행 관제를 끄고 브리지부터 다시 켜세요")
+    assert ESTOP_FAULT == "비상정지가 꺼져 있습니다(이상)"
+    assert ESTOP_PORT_BAD == "운영 화면을 띄운 셸의 IPONIC_ESTOP_PORT는 1 ~ 65535의 정수여야 합니다"
+    assert ESTOP_START_S == 30
+
+
+def test_estop_url_for_local():
+    assert estop_url_for("local", None, 8100) == "http://127.0.0.1:8100/estop"
+
+
+def test_estop_url_for_real():
+    assert estop_url_for("real", "192.168.2.19", 8101) == "http://192.168.2.19:8101/estop"
+
+
+def test_estop_url_for_real_no_src():
+    assert estop_url_for("real", None, 8100) is None
+
+
+def test_route_src():
+    text = "192.168.2.19 dev wlp2s0 src 192.168.2.10 uid 1000 \n    cache"
+    assert route_src(text) == "192.168.2.10"
+    assert route_src("") is None
+
+
+def test_shell_has_estop_url():
+    assert shell_has_estop_url({"IPONIC_BRIDGE_ARGS": "-p estop_url:=http://x:8100/estop"}) is True
+    assert shell_has_estop_url({"IPONIC_BRIDGE_ARGS": "-p a:=1"}) is False
+    assert shell_has_estop_url({"IPONIC_ESTOP_URL": "http://x:8100/estop"}) is False
+
+
+@pytest.mark.parametrize("env, port", [
+    ({}, 8100), ({"IPONIC_ESTOP_PORT": ""}, 8100), ({"IPONIC_ESTOP_PORT": "8101"}, 8101),
+    ({"IPONIC_ESTOP_PORT": "0"}, None), ({"IPONIC_ESTOP_PORT": "abc"}, None),
+    ({"IPONIC_ESTOP_PORT": "70000"}, None)])
+def test_estop_port(env, port):
+    assert estop_port(env) == port
+
+
+BSTART = Action("bridge", "start", "local")
+
+
+def test_bridge_start_blocked_by_host_estop():
+    assert blockers(BSTART, st(estop_external=("fleet-run",)), ENV, True) == \
+        (["호스트에서 띄운 비상정지가 돌고 있습니다(fleet-run). 그 세션을 먼저 끄세요"], None)
+
+
+def test_bridge_start_estop_port_busy():
+    assert blockers(BSTART, st(estop_busy=True), ENV, True) == \
+        (["비상정지 포트 8100을 다른 프로그램이 쓰고 있습니다"], None)
+
+
+def test_bridge_start_estop_port_unknown():
+    assert blockers(BSTART, st(estop_busy=None), ENV, True) == (["비상정지 포트 8100을 확인하지 못했습니다"], None)
+
+
+def test_bridge_start_bad_estop_port():
+    env = {**ENV, "IPONIC_ESTOP_PORT": "abc"}
+    assert blockers(BSTART, st(), env, True) == ([ESTOP_PORT_BAD], None)
+
+
+def test_bridge_start_estop_port_8101():
+    env = {**ENV, "IPONIC_ESTOP_PORT": "8101"}
+    assert blockers(BSTART, st(estop_busy=True), env, True) == \
+        (["비상정지 포트 8101을 다른 프로그램이 쓰고 있습니다"], None)
+
+
+BSTOP = Action("bridge", "stop")
+
+
+@pytest.mark.parametrize("status", ["켜짐", "켜는 중"])
+def test_bridge_stop_blocked_when_fleet_on(status):
+    s = st(bridge_health=Health.RUNNING, net="local", work_state=ESTOP_WS, fleet_status=status)
+    assert blockers(BSTOP, s, ENV, True) == ([FLEET_STILL_ON], None)
+
+
+def test_bridge_stop_blocked_when_fleet_unknown():
+    s = st(bridge_health=Health.RUNNING, net="local", work_state=ESTOP_WS, fleet_status="확인 불가")
+    assert blockers(BSTOP, s, ENV, True) == (["주행 관제 상태를 확인하지 못해 브리지를 끄지 않습니다"], None)
+
+
+def test_bridge_stop_ok_when_fleet_off():
+    s = st(bridge_health=Health.RUNNING, net="local", work_state=ESTOP_WS)
+    assert blockers(BSTOP, s, ENV, True) == ([], "브리지를 끕니다. 비상정지도 함께 꺼집니다")
+
+
+@pytest.mark.parametrize("kw, expected", [
+    ({"bridge_health": Health.STOPPED}, None),
+    ({"work_state": None}, "확인 못 함"),
+    ({"work_state": {"estop": {"active": True}}}, "준비됨"),
+    ({"work_state": {"estop": {"active": False}}}, "준비됨"),
+    ({"work_state": {"estop": {"active": None}}, "age_s": 10}, "준비 중"),
+    ({"work_state": {"estop": {"active": None}}, "age_s": 31}, "꺼짐"),
+    ({"work_state": {"estop": {"active": None}}, "estop": False}, "꺼짐"),
+    # 브리지는 마지막 값을 계속 들고 있으므로, 프로세스가 없으면 값이 있어도 꺼짐
+    ({"work_state": {"estop": {"active": True}}, "estop": False}, "꺼짐"),
+    ({"work_state": {"estop": {"active": False}}, "estop": False}, "꺼짐"),
+    # DB 확인(check_db) 중: 브리지가 아직 안 떠 있어 프로세스가 없어도 꺼짐으로 보지 않음(설계 5-1)
+    ({"work_state": None, "estop": False}, "확인 못 함")])
+def test_estop_readiness_cases(kw, expected):
+    assert estop_readiness(st(**{"bridge_health": Health.RUNNING, **kw}).bridge) == expected
+
+
+NULL_WS = {"estop": {"active": None}}
+
+
+def test_bridge_notes_fault():
+    old = st(bridge_health=Health.RUNNING, work_state=NULL_WS, age_s=31)
+    assert bridge_notes(old) == [ESTOP_FAULT]
+    assert bridge_notes(st(bridge_health=Health.RUNNING, work_state=NULL_WS, age_s=10)) == []
+
+
+@pytest.mark.parametrize("status", ["켜짐", "켜는 중", "끄는 중", "이상"])
+def test_bridge_notes_estop_gone(status):
+    assert bridge_notes(st(fleet_status=status)) == [ESTOP_GONE]
+
+
+def test_bridge_notes_no_gone_when_fleet_off():
+    assert bridge_notes(st()) == []
+
+
+def test_bridge_notes_url_empty():
+    kw = {"bridge_health": Health.RUNNING, "net": "local", "work_state": ESTOP_WS}
+    assert bridge_notes(st(estop_url="", **kw)) == [ESTOP_URL_EMPTY]
+    assert bridge_notes(st(estop_url=None, **kw)) == []
+
+
+@pytest.mark.parametrize("host", ["localhost", "127.0.0.1"])
+def test_bridge_notes_url_local(host):
+    kw = {"bridge_health": Health.RUNNING, "work_state": ESTOP_WS, "estop_url": f"http://{host}:8100/estop"}
+    assert bridge_notes(st(net="real", **kw)) == [ESTOP_URL_LOCAL]
+    assert bridge_notes(st(net="local", **kw)) == []
+
+
+def test_bridge_notes_order():
+    s = st(bridge_health=Health.RUNNING, net="real", work_state=NULL_WS, age_s=31, estop_url="")
+    assert bridge_notes(s) == [ESTOP_FAULT, ESTOP_URL_EMPTY]
+
+
+@pytest.mark.parametrize("value", ["x", [1], True, 3])
+def test_estop_readiness_malformed_estop(value):
+    b = st(bridge_health=Health.RUNNING, work_state={"estop": value}, age_s=10).bridge
+    assert estop_readiness(b) == "준비 중"
+
+
+def test_bridge_notes_malformed_url():
+    s = st(bridge_health=Health.RUNNING, net="real", work_state=ESTOP_WS, estop_url="http://[x")
+    assert bridge_notes(s) == []
+
+
+ARM = {"fault": "", "fsm_state": "BUSY"}
+
+
+def test_stand_text_hidden():
+    assert stand_text(st(rl="real", arm_ship=ARM, work_state=ESTOP_WS)) is None
+    assert stand_text(st(fleet_status="켜짐", rl="mock", arm_ship=ARM, work_state=ESTOP_WS)) is None
+
+
+@pytest.mark.parametrize("work_state, arm_ship, text", [
+    (None, ARM, "세우기 노드 상태 모름"),
+    (ESTOP_WS, None, "세우기 노드 상태 모름"),
+    (ESTOP_WS, {"fault": "COMM_LOST", "fsm_state": "IDLE"}, "세우기 노드 연결 안 됨"),
+    (ESTOP_WS, ARM, "세우기 노드 연결됨(BUSY)")])
+def test_stand_text_real(work_state, arm_ship, text):
+    s = st(fleet_status="켜짐", rl="real", work_state=work_state, arm_ship=arm_ship)
+    assert stand_text(s) == text
+
+
+def test_state_json_has_bridge_notes_and_stand():
+    s = st(bridge_health=Health.RUNNING, net="local", work_state=ESTOP_WS, estop_url="",
+           fleet_status="켜짐", rl="real", arm_ship=ARM, age_s=5.0)
+    rec = state_json(s)
+    json.loads(json.dumps(rec))
+    assert rec["bridge"]["notes"] == [ESTOP_URL_EMPTY]
+    assert rec["bridge"]["estop_ready"] == "준비됨"
+    assert rec["fleet"]["stand"] == "세우기 노드 연결됨(BUSY)"
+    off = state_json(st())
+    assert off["bridge"]["notes"] == [] and off["bridge"]["estop_ready"] is None
+    assert off["fleet"]["stand"] is None

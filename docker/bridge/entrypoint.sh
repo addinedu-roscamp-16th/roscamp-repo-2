@@ -1,6 +1,7 @@
 #!/bin/bash
 # 브리지 컨테이너의 시작 스크립트 (이미지 ENTRYPOINT).
-#   (인자 없음)                 망 · 모드 · DSN 검사 → source → check_db → 브리지(service_bridge.main)
+#   (인자 없음)                 망 · 모드 · DSN 검사 → source → check_db → 비상정지 + 브리지
+#                               (estop_node와 service_bridge.main을 함께 띄우고, 하나가 끝나면 다른 하나도 끔)
 #   tool <이름> [인자…]         같은 검사 → source → 정해진 시험 도구(service_bridge.tools.<이름>)
 # 검사에 걸리면 종료 코드 1, 알림은 표준 오류에 "entrypoint: " 머리를 붙인다.
 # 설계: docs/superpowers/specs/2026-12-17-bridge-docker-design.md 4.5
@@ -169,21 +170,40 @@ ep_web_url() {
   printf 'http://%s:%s\n' "$host" "${IPONIC_WEB_PORT:-8000}"
 }
 
-# 신호를 받았을 때(ep_wait_child): 자식에게 같은 신호 → 최대 10초 → 살아 있으면 KILL → 130 · 143
-ep__forward() {
-  local sig=$1 code=143 i
-  [ "$sig" = INT ] && code=130
-  trap '' INT TERM
-  kill -s "$sig" "$EP_CHILD" 2>/dev/null
+# 자식들(PID 여럿)에게 SIG를 함께 보냄 → 공통으로 최대 10초 → 살아 있는 것만 KILL → 모두 기다림
+ep__stop_pids() {
+  local sig=$1 i p alive; shift
+  [ "$#" -eq 0 ] && return 0
+  kill -s "$sig" "$@" 2>/dev/null
   for ((i = 0; i < 100; i++)); do
-    kill -0 "$EP_CHILD" 2>/dev/null || break
+    alive=0
+    for p in "$@"; do kill -0 "$p" 2>/dev/null && alive=1; done
+    [ "$alive" = 0 ] && break
     sleep 0.1
   done
-  if kill -0 "$EP_CHILD" 2>/dev/null; then
-    ep_err "자식(PID $EP_CHILD)이 $sig 뒤 10초 안에 끝나지 않아 KILL합니다"
-    kill -KILL "$EP_CHILD" 2>/dev/null
-  fi
-  wait "$EP_CHILD" 2>/dev/null
+  for p in "$@"; do
+    if kill -0 "$p" 2>/dev/null; then
+      ep_err "자식(PID $p)이 $sig 뒤 10초 안에 끝나지 않아 KILL합니다"
+      kill -KILL "$p" 2>/dev/null
+    fi
+  done
+  wait "$@" 2>/dev/null
+  return 0
+}
+
+# 신호를 받았을 때(ep_wait_child · ep_wait_pair): EP_CHILD(빈칸으로 나눈 PID들)와 띄운 작업 모두에게 같은 신호 →
+# 공통 10초 → 살아 있으면 KILL → 130 · 143
+ep__forward() {
+  local sig=$1 code=143 p pids=()
+  [ "$sig" = INT ] && code=130
+  trap '' INT TERM
+  # fork와 EP_CHILD 대입 사이에 신호가 오면 EP_CHILD에 빠진 자식이 있으므로 jobs -p를 더한다.
+  # 같은 PID에 두 번 보내지 않는다(두 번째 INT는 강제 종료로 받는 자식이 있음)
+  # shellcheck disable=SC2086,SC2046
+  for p in $EP_CHILD $(jobs -p); do
+    [[ " ${pids[*]} " == *" $p "* ]] || pids+=("$p")
+  done
+  ep__stop_pids "$sig" "${pids[@]}"
   exit "$code"
 }
 
@@ -201,20 +221,85 @@ ep_wait_child() {
   return "$rc"
 }
 
-# 브리지: check_db(TEST면 시험 DB도) → exec service_bridge.main
+# 비상정지 + 브리지: ep_wait_pair <비상정지 명령…> -- <브리지 명령…>
+# 두 자식을 띄워 먼저 끝난 쪽의 코드로 돌아온다. 남은 자식은 TERM → 10초 → KILL.
+# 끄기 신호(INT · TERM)는 두 자식에 함께 넘기고 공통 10초 뒤 남은 것만 KILL, 130 · 143으로 끝낸다.
+# 자식은 ep_wait_child처럼 하위 셸에서 신호 처리를 되돌린 뒤 exec한다. wait -n -p는 bash 5.1 이상.
+ep_wait_pair() {
+  local est=() estop bridge first='' rc
+  while [ "$#" -gt 0 ] && [ "$1" != -- ]; do est+=("$1"); shift; done
+  [ "$#" -gt 0 ] && shift
+  EP_CHILD=
+  trap 'ep__forward INT' INT
+  trap 'ep__forward TERM' TERM
+  ( trap - INT QUIT TERM; exec "${est[@]}" ) &
+  estop=$!
+  EP_CHILD=$estop
+  ( trap - INT QUIT TERM; exec "$@" ) &
+  bridge=$!
+  EP_CHILD="$estop $bridge"
+  # 여기(fork와 wait -n 사이)에는 바깥 명령을 두지 않는다. bash는 바깥 명령을 기다릴 때 이미 끝난
+  # 백그라운드 작업을 작업 목록에서 지울 수 있어, 먼저 끝난 자식(예: 바로 죽은 비상정지)을 wait -n이 놓친다
+  wait -n -p first "$estop" "$bridge"; rc=$?
+  # 남은 자식은 이미 TERM을 받고 10초 안에 끝나므로, 그동안 오는 끄기 신호는 무시한다
+  trap '' INT TERM
+  if [ "$first" = "$estop" ]; then
+    ep_err "비상정지가 끝나 브리지도 끕니다(코드 $rc)"
+    ep__stop_pids TERM "$bridge"
+  else
+    ep__stop_pids TERM "$estop"
+  fi
+  trap - INT TERM
+  return "$rc"
+}
+
+# 비상정지 HTTP 포트(IPONIC_ESTOP_PORT, 빈 값 = 8100). 1 ~ 65535 정수가 아니면 1. 전역 EP_ESTOP_PORT를 정한다
+ep_check_estop_port() {
+  local v=${IPONIC_ESTOP_PORT:-8100}
+  EP_ESTOP_PORT=
+  if ! [[ $v =~ ^[0-9]{1,5}$ ]] || [ "$((10#$v))" -lt 1 ] || [ "$((10#$v))" -gt 65535 ]; then
+    ep_err "IPONIC_ESTOP_PORT는 1 ~ 65535의 정수여야 합니다(지금 값: $v)"
+    return 1
+  fi
+  EP_ESTOP_PORT=$((10#$v))
+  return 0
+}
+
+# 브리지에 더할 estop_url 인자(표준 출력, "-p"와 "estop_url:=값" 두 줄). IPONIC_ESTOP_URL이 비었거나
+# IPONIC_BRIDGE_ARGS에 estop_url:=이 있으면(사용자 값이 이김) 아무것도 찍지 않는다. 모양이 틀리면 1
+ep_estop_url_args() {
+  local url=${IPONIC_ESTOP_URL:-}
+  [ -z "$url" ] && return 0
+  [[ ${IPONIC_BRIDGE_ARGS:-} == *estop_url:=* ]] && return 0
+  if ! [[ $url =~ ^https?://[^[:space:]]+$ ]]; then
+    ep_err "IPONIC_ESTOP_URL은 http:// 또는 https://로 시작하고 빈칸이 없어야 합니다"
+    return 1
+  fi
+  printf -- '-p\nestop_url:=%s\n' "$url"
+}
+
+# 브리지: check_db(TEST면 시험 DB도) → 포트 · 주소 검사 → 비상정지 + service_bridge.main (TT-185)
 ep_run_bridge() {
-  local extra=()
+  local repo=${IPONIC_REPO:-/opt/iponic} extra=() url=() out
   ep_wait_child python -m service_bridge.tools.check_db --wait 15 || exit $?
   if [ "${IPONIC_MODE:-}" = TEST ]; then
     ep_wait_child env "IPONIC_DB_DSN=${IPONIC_DB_DSN_TEST:-}" python -m service_bridge.tools.check_db --wait 15 || exit $?
   fi
+  ep_check_estop_port || exit 1
+  out=$(ep_estop_url_args) || exit 1
+  [ -n "$out" ] && mapfile -t url <<< "$out"
   # IPONIC_BRIDGE_ARGS는 빈칸으로만 나눈다(글롭 없음). 빈칸이 든 값은 넘기지 못한다(설계 4.5 5단계)
   if [ -n "${IPONIC_BRIDGE_ARGS:-}" ]; then
     set -f
     read -r -d '' -a extra <<< "$IPONIC_BRIDGE_ARGS"
     set +f
   fi
-  exec python -m service_bridge.main --ros-args -p "mode:=${IPONIC_MODE:-}" -p "comm_log_dir:=$EP_COMM_DIR" "${extra[@]}"
+  # 비상정지는 ros2 run을 거치지 않고 실행 파일을 바로 띄운다(ros2 run은 TERM을 노드에 넘기지 않음)
+  ep_wait_pair "$repo/install/estop/lib/estop/estop_node" --ros-args -p http_host:=0.0.0.0 \
+      -p "http_port:=$EP_ESTOP_PORT" -p state_file:=/run/iponic_ros/estop_state.json \
+    -- python -m service_bridge.main --ros-args -p "mode:=${IPONIC_MODE:-}" -p "comm_log_dir:=$EP_COMM_DIR" \
+      "${url[@]}" "${extra[@]}"
+  exit $?
 }
 
 # 도구: order · ws_watch · switch_roundtrip은 맨 앞에 --url(사용자 --url이 뒤에서 이김),

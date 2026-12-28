@@ -343,6 +343,18 @@ def test_network_real_notes():
     assert not any("실물 Pode" in n for n in notes)
 
 
+def test_network_verdict_estop_expected_skips_estop():
+    # 비상정지가 브리지에 이미 있어야 하는 경우: 그 노드는 거절이 아니다
+    assert network_verdict({"/estop"}, svc(), ALL_MOCK, estop_expected=True) == ([], [])
+    blockers, _ = network_verdict({"/estop"}, svc(), ALL_MOCK)
+    assert blockers == [ALWAYS_NODES["/estop"]]
+
+
+def test_network_verdict_estop_expected_keeps_fleet():
+    blockers, _ = network_verdict({"/fleet_manager", "/estop"}, svc(), ALL_MOCK, estop_expected=True)
+    assert blockers == [ALWAYS_NODES["/fleet_manager"]]
+
+
 def test_network_verdict_per_pode():
     c = Choice(pode1_mock=False)
     blockers, _ = network_verdict(BRIDGE, svc("/pode2/move_to"), c)

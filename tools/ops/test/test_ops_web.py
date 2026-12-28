@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from fleet_launcher_core import Choice
 from ops_core import (
     CENTRAL_NOT_RUNNING,
+    ESTOP_FAULT,
     REAL_WARNING,
     SPOTS,
     Action,
@@ -33,10 +34,16 @@ ENV = {"IPONIC_DB_DSN": "service=ifp_test", "IPONIC_MY_DOMAIN": "45"}
 ORIGIN = {"origin": "http://127.0.0.1:50001"}
 
 
-def state(bridge_health=Health.STOPPED, work_state=None):
-    return OpsState(DbState(Health.RUNNING, True), BridgeState(bridge_health, None, (), False, work_state),
+def state(bridge_health=Health.STOPPED, work_state=None, net=None, server=None):
+    return OpsState(DbState(Health.RUNNING, True),
+                    BridgeState(bridge_health, net, (), False, work_state, server),
                     FleetState("꺼짐", (), None), DS, True, 1.0,
                     central=CentralState(Health.STOPPED, None, None, ()), estop_port_busy=False)
+
+
+def fleet_up(net="real", server=DS):
+    """주행 관제를 켤 수 있는 상태: 같은 망의 브리지 켜짐 + 비상정지 준비됨."""
+    return state(Health.RUNNING, {"estop": {"active": False}}, net, server if net == "real" else None)
 
 
 class FakeProbe:
@@ -192,7 +199,7 @@ def test_confirm_then_accept(hist):
     p = FakeProbe(state(bridge_health=Health.RUNNING, work_state=None))
     c = client(p, hist)
     r = post(c, {"target": "bridge", "verb": "stop"})
-    assert r.status_code == 200 and r.json() == {"confirm": "브리지가 응답하지 않습니다. 그래도 끌까요?", "notes": []}
+    assert r.status_code == 200 and r.json() == {"confirm": "브리지가 응답하지 않습니다. 비상정지도 함께 꺼집니다. 그래도 끌까요?", "notes": []}
     assert p.actions == []
     r = post(c, {"target": "bridge", "verb": "stop", "confirmed": True})
     assert r.status_code == 202 and r.json() == {"accepted": True, "notes": []}
@@ -258,15 +265,23 @@ REAL_FLEET = {"target": "fleet", "verb": "start", "net": "real", "server": DS,
 
 
 def test_fleet_start_real_runs_network_check_then_asks(hist):
-    p = FakeProbe()
+    p = FakeProbe(fleet_up())
     r = post(client(p, hist), REAL_FLEET)
     assert r.status_code == 200
     assert r.json()["confirm"].startswith("실물 장치를 움직입니다: Pode1")
     assert len(p.net_calls) == 1 and p.actions == []
 
 
-def test_fleet_start_network_blocked(hist):
+def test_bridge_start_real_runs_network_check(hist):
     p = FakeProbe()
+    p.net_reasons = ["망에 이미 비상정지가 있습니다"]
+    r = post(client(p, hist), {"target": "bridge", "verb": "start", "net": "real", "server": DS})
+    assert r.json() == {"blocked": ["망에 이미 비상정지가 있습니다"]}
+    assert len(p.net_calls) == 1 and p.actions == []
+
+
+def test_fleet_start_network_blocked(hist):
+    p = FakeProbe(fleet_up())
     p.net_reasons = ["망에 이미 주행 관제가 있습니다"]
     r = post(client(p, hist), REAL_FLEET)
     assert r.json() == {"blocked": ["망에 이미 주행 관제가 있습니다"]}
@@ -274,7 +289,7 @@ def test_fleet_start_network_blocked(hist):
 
 
 def test_fleet_start_rechecks_state_after_network_check(hist):
-    p = FakeProbe()
+    p = FakeProbe(fleet_up())
     ext = OpsState(p.s.db, p.s.bridge, FleetState("외부 실행", ("tmux",), None), DS, True, 1.0,
                    central=p.s.central, estop_port_busy=False)
     reads = []
@@ -306,7 +321,7 @@ def test_local_start_skips_server_check(hist):
 
 
 def test_network_check_runs_again_when_confirmed(hist):
-    p = FakeProbe()
+    p = FakeProbe(fleet_up())
     c = client(p, hist)
     post(c, REAL_FLEET)
     r = post(c, {**REAL_FLEET, "confirmed": True})
@@ -316,7 +331,7 @@ def test_network_check_runs_again_when_confirmed(hist):
 
 
 def test_start_notes_in_response(hist):
-    p = FakeProbe()
+    p = FakeProbe(fleet_up("local"))
     r = post(client(p, hist), {"target": "fleet", "verb": "start", "net": "local",
                                "devices": {k: "mock" for k in ("pode1", "pode2", "pode3", "phody", "phony")}})
     assert r.status_code == 202
@@ -324,14 +339,14 @@ def test_start_notes_in_response(hist):
 
 
 def test_notes_in_confirm_response(hist):
-    r = post(client(FakeProbe(), hist), REAL_FLEET)
+    r = post(client(FakeProbe(fleet_up()), hist), REAL_FLEET)
     assert r.json()["notes"] == [CENTRAL_NOT_RUNNING,
                                  "Pode1은 이 화면에서 연결하지 않았습니다. 따로 띄웠다면 무시하세요"]
 
 
 def test_slow_network_check_keeps_lock(hist):
     ev = threading.Event()
-    p = FakeProbe()
+    p = FakeProbe(fleet_up())
     p.net_wait = ev
     c = client(p, hist)
     result = {}
@@ -569,7 +584,7 @@ def test_api_video(hist):
 
 
 def test_fleet_start_consent_flow(hist):
-    p = FakeProbe()
+    p = FakeProbe(fleet_up())
     p.s = OpsState(p.s.db, p.s.bridge, p.s.fleet, DS, True, 1.0, central=p.s.central, estop_port_busy=False,
                    pode=pode_state(pode1={"STEP": "camera", "RESULT": "ok"},
                                    pode2={"STEP": "ready", "RESULT": "run"}))
@@ -637,6 +652,11 @@ def test_imports_without_pythonpath():
 # ---- 시작 자리 지도 ----
 
 OPS_STATIC = Path(ops_web.__file__).resolve().parent / "static"
+
+
+def test_estop_fault_text_matches_core():
+    js = (OPS_STATIC / "ops.js").read_text(encoding="utf-8")
+    assert f'const ESTOP_FAULT = "{ESTOP_FAULT}";' in js
 
 
 def test_spot_map_coordinates_match_core():

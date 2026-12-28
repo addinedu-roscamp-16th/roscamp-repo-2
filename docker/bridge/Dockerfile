@@ -12,10 +12,11 @@ RUN apt-get update \
 COPY interfaces/fleet_interfaces/package.xml interfaces/fleet_interfaces/package.xml
 COPY pc/fleet_core/package.xml pc/fleet_core/package.xml
 COPY pc/service_bridge/package.xml pc/service_bridge/package.xml
+COPY pc/estop/package.xml pc/estop/package.xml
 RUN apt-get update \
  && rosdep update --rosdistro jazzy \
  && rosdep install -y --rosdistro jazzy --ignore-src \
-    --from-paths interfaces/fleet_interfaces pc/fleet_core pc/service_bridge \
+    --from-paths interfaces/fleet_interfaces pc/fleet_core pc/service_bridge pc/estop \
     -t buildtool -t build -t exec \
     --skip-keys "rviz2 nav2_rviz_plugins python3-fastapi python3-uvicorn python3-websockets python3-httpx" \
  && rm -rf /var/lib/apt/lists/*
@@ -36,6 +37,10 @@ RUN source /opt/ros/jazzy/setup.bash && source install/setup.bash \
 COPY pc/service_bridge pc/service_bridge
 RUN source /opt/ros/jazzy/setup.bash && source install/setup.bash \
  && colcon build --packages-select service_bridge
+# 비상정지 노드: 브리지와 함께 띄움(TT-185, entrypoint.sh ep_run_bridge)
+COPY pc/estop pc/estop
+RUN source /opt/ros/jazzy/setup.bash && source install/setup.bash \
+ && colcon build --packages-select estop
 
 COPY tools/net/net_ds.sh tools/net/net_ds.sh
 COPY design/db/order_db.sql design/db/order_db.sql

@@ -11,7 +11,13 @@
 #   sigrun 명령 [인자…]    INT · QUIT · TERM을 기본 처리로 되돌리고 setsid한 뒤 exec (신호 시험용)
 #   python                 가짜. 부를 때마다 $T/python.log에 "ARGV: …"와 "DSN=… URL=…" 두 줄.
 #                          service_bridge.tools.check_db면 FAKE_CHECK_FAIL_DSN · FAKE_CHECK_SLEEP ·
-#                          FAKE_CHECK_IGNORE_TERM · FAKE_CHECK_RC를 따름(아래 make_fakes)
+#                          FAKE_CHECK_IGNORE_TERM · FAKE_CHECK_RC를 따름(아래 make_fakes).
+#                          service_bridge.main이면 PID를 $T/main.pid에, FAKE_MAIN_SLEEP(초)만큼 기다린 뒤
+#                          FAKE_MAIN_RC(기본 0)로 끝남. 기다리는 중 TERM을 받으면 $T/main.term에 적고 143
+#   $T/eprepo              시험용 IPONIC_REPO. install/estop/lib/estop/estop_node는 가짜 비상정지 노드:
+#                          $T/estop.log에 "ARGV: …", PID를 $T/estop.pid에. FAKE_ESTOP_SLEEP(초, 기본 30) 뒤
+#                          FAKE_ESTOP_RC(기본 0). TERM을 받으면 $T/estop.term에 적고 143
+#                          (FAKE_ESTOP_IGNORE_TERM=1이면 적기만 하고 계속 기다림)
 #   docker                 가짜. 부를 때마다 $T/docker.log에 "ARGS: $*", $T/docker.env에 "## ARGS: $*"와
 #                          env의 IPONIC_* · PG* 줄(정렬)을 덧붙임. 받는 모양 밖이면 "UNEXPECTED: $*"를 log에
 #                          남기고 97. 받는 모양과 조종 값:
@@ -27,7 +33,7 @@
 #                            compose -p iponic-bridge -f $ROOT/docker/bridge/compose.yaml <up|run|down|logs> …
 #                                 → $IPONIC_PG_DIR의 두 파일 내용을 $T/pgdir.seen에, 자기 SigIgn을
 #                                 $T/compose.sigign에, 자기 표준 입력(readlink /proc/$$/fd/0)을
-#                                 $T/compose.stdin에. down은 종료 FAKE_DOWN_RC, 그 밖은 FAKE_RUN_RC.
+#                                 $T/compose.stdin에, 그때 ~/.ros가 있었는지(yes · no)를 $T/compose.ros에. down은 종료 FAKE_DOWN_RC, 그 밖은 FAKE_RUN_RC.
 #                                 up · run에 FAKE_COMPOSE_SLEEP(초)이 있으면 PID를 $T/compose.pid에 쓰고
 #                                 그만큼 기다림. 받은 INT · TERM을 $T/signals에 한 줄씩. INT 한 번이면
 #                                 1초 뒤 0(두 번째 INT는 130), TERM이면 143(FAKE_COMPOSE_IGNORE_TERM=1이면
@@ -43,7 +49,9 @@
 #   t_skip  이름 까닭
 #   t_case  이름 '본문'           본문을 하위 셸에서 eval. 0이 아닌 코드로 끝났거나 결과 줄을 하나도
 #                                 남기지 않았으면 "FAIL 이름 (중단)"
-#   py_reset / py_log             $T/python.log 지우기 / 읽기 (없으면 빈 글)
+#   py_reset / py_log             $T/python.log(와 가짜 비상정지 · 브리지 기록) 지우기 / python.log 읽기
+#   es_log                        $T/estop.log 읽기 (없으면 빈 글)
+#   pid_alive 파일                PID 파일의 프로세스가 남았으면 0
 #   bd_reset                      bridge_docker.sh 시험 한 경우 전: 가짜 기록 · 접속 폴더 · ~/iponic_logs를
 #                                 지우고 모의 ~/.pg_service.conf · ~/.pgpass를 새로 씀(bd_fix)
 #   d_log / d_env                 $T/docker.log / $T/docker.env 읽기
@@ -118,8 +126,34 @@ if [ "${2:-}" = service_bridge.tools.check_db ]; then
   fi
   exit "${FAKE_CHECK_RC:-0}"
 fi
+if [ "${2:-}" = service_bridge.main ]; then
+  [ -n "${FAKE_MAIN_SLEEP:-}" ] && trap 'echo TERM >> "$T/main.term"; exit 143' TERM
+  echo "$$" > "$T/main.pid.tmp" && mv "$T/main.pid.tmp" "$T/main.pid"
+  if [ -n "${FAKE_MAIN_SLEEP:-}" ]; then
+    exec 3<> "$T/never.fifo"
+    left=$((FAKE_MAIN_SLEEP * 5))
+    while [ "$left" -gt 0 ]; do read -r -t 0.2 -u 3 _; left=$((left - 1)); done
+  fi
+  exit "${FAKE_MAIN_RC:-0}"
+fi
 exit 0
 EOF
+  mkdir -p "$T/eprepo/install/estop/lib/estop"
+  cat > "$T/eprepo/install/estop/lib/estop/estop_node" <<'EOF'
+#!/bin/bash
+# 가짜 비상정지 노드: 부른 인자를 남기고 FAKE_ESTOP_SLEEP(초, 기본 30) 뒤 FAKE_ESTOP_RC로 끝난다.
+# TERM을 받으면 $T/estop.term에 적고 143(FAKE_ESTOP_IGNORE_TERM=1이면 적기만 하고 계속 기다림)
+if [ "${FAKE_ESTOP_IGNORE_TERM:-}" = 1 ]; then trap 'echo TERM >> "$T/estop.term"' TERM
+else trap 'echo TERM >> "$T/estop.term"; exit 143' TERM; fi
+printf 'ARGV: %s\n' "$*" >> "$T/estop.log"
+echo "$$" > "$T/estop.pid.tmp" && mv "$T/estop.pid.tmp" "$T/estop.pid"
+exec 3<> "$T/never.fifo"
+left=$((${FAKE_ESTOP_SLEEP:-30} * 5))
+while [ "$left" -gt 0 ]; do read -r -t 0.2 -u 3 _; left=$((left - 1)); done
+exit "${FAKE_ESTOP_RC:-0}"
+EOF
+  chmod 755 "$T/eprepo/install/estop/lib/estop/estop_node"
+  [ -p "$T/never.fifo" ] || mkfifo "$T/never.fifo"
   cat > "$T/bin/docker" <<'EOF'
 #!/bin/bash
 # 가짜 docker: 받는 모양만 처리한다 (시험 틀 머리 주석)
@@ -161,6 +195,7 @@ case ${1:-} in
     case $sub in up|run|down|logs) ;; *) unexpected "$@" ;; esac
     sed -n 's/^SigIgn:[[:space:]]*//p' "/proc/$$/status" > "$T/compose.sigign"
     readlink "/proc/$$/fd/0" > "$T/compose.stdin"
+    if [ -d "$HOME/.ros" ]; then echo yes > "$T/compose.ros"; else echo no > "$T/compose.ros"; fi
     cat "${IPONIC_PG_DIR:-/nonexistent}/pg_service.conf" "${IPONIC_PG_DIR:-/nonexistent}/pgpass" > "$T/pgdir.seen" 2>/dev/null
     [ "$sub" = down ] && exit "${FAKE_DOWN_RC:-0}"
     if [ -n "${FAKE_COMPOSE_SLEEP:-}" ] && [ "$sub" != logs ]; then
@@ -228,15 +263,18 @@ t_case() {
   if [ "$rc" != 0 ] || [ "$after" = "$before" ]; then t_rec FAIL "$name (중단)"; fi
   return 0
 }
-py_reset() { rm -f -- "$T/python.log"; }
+py_reset() { rm -f -- "$T/python.log" "$T/estop.log" "$T/estop.term" "$T/estop.pid" "$T/main.term" "$T/main.pid"; }
 py_log() { cat -- "$T/python.log" 2>/dev/null; }
+es_log() { cat -- "$T/estop.log" 2>/dev/null; }
+# PID 파일($1)의 프로세스가 남았으면 0
+pid_alive() { [ -s "$1" ] && kill -0 "$(cat "$1")" 2>/dev/null; }
 
 # 신호 시험: 뒤에서 sigrun ep_call ep_run_bridge를 띄우고 가짜 check_db가 잠들면 SIG를 보낸다.
 #   sig_case 이름 SIG 기대코드 최대초 [env 값…]
 sig_case() {
   local name=$1 sig=$2 want=$3 maxs=$4 pid i rc t0 t1 ms cpid; shift 4
   rm -f -- "$T/check.pid" "$T/check.sigign" "$T/sig.ms"; py_reset
-  env IPONIC_MODE=NORMAL IPONIC_DB_DSN=service=ifp_test FAKE_CHECK_SLEEP=30 "$@" \
+  env IPONIC_MODE=NORMAL IPONIC_DB_DSN=service=ifp_test IPONIC_REPO="$T/eprepo" FAKE_CHECK_SLEEP=30 "$@" \
     sigrun ep_call ep_run_bridge > "$T/sig.out" 2>&1 &
   pid=$!
   echo "$pid" >> "$T/bg.pids"
@@ -263,6 +301,43 @@ sig_case() {
   if kill -0 "$cpid" 2>/dev/null; then t_rec FAIL "$name: 자식 남음 (PID $cpid)"; kill -KILL "$cpid" 2>/dev/null
   else t_rec PASS "$name: 자식 없음"; fi
   t_lacks "$name: main 안 부름" "service_bridge.main" "$(py_log)"
+  t_eq "$name: 비상정지 안 부름" "" "$(es_log)"
+  echo "$ms" > "$T/sig.ms"
+  return 0
+}
+
+# 신호 시험(비상정지 + 브리지): 뒤에서 sigrun ep_call ep_run_bridge를 띄우고 가짜 비상정지 · 브리지가
+# 둘 다 뜨면 SIG를 보낸다. 시간은 $T/sig.ms에.
+#   pair_sig_case 이름 SIG 기대코드 최대초 [env 값…]
+pair_sig_case() {
+  local name=$1 sig=$2 want=$3 maxs=$4 pid i rc t0 t1 ms; shift 4
+  py_reset; rm -f -- "$T/sig.ms"
+  env IPONIC_MODE=NORMAL IPONIC_DB_DSN=service=ifp_test IPONIC_REPO="$T/eprepo" FAKE_MAIN_SLEEP=30 "$@" \
+    sigrun ep_call ep_run_bridge > "$T/sig.out" 2>&1 &
+  pid=$!
+  echo "$pid" >> "$T/bg.pids"
+  for ((i = 0; i < 100; i++)); do
+    [ -s "$T/estop.pid" ] && [ -s "$T/main.pid" ] && break
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 0.1
+  done
+  if ! { [ -s "$T/estop.pid" ] && [ -s "$T/main.pid" ]; }; then
+    kill -KILL "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+    t_rec FAIL "$name (가짜 비상정지 · 브리지가 뜨지 않음 · 출력 '$(t_one "$(head -c 300 "$T/sig.out")")')"
+    return 0
+  fi
+  cat "$T/estop.pid" "$T/main.pid" >> "$T/bg.pids"
+  t0=${EPOCHREALTIME/./}
+  kill -s "$sig" "$pid"
+  timeout 30 tail --pid="$pid" -f /dev/null
+  wait "$pid"; rc=$?
+  t1=${EPOCHREALTIME/./}
+  ms=$(( (t1 - t0) / 1000 ))
+  t_eq "$name: 종료 코드" "$want" "$rc"
+  if [ "$ms" -le $((maxs * 1000)) ]; then t_rec PASS "$name: ${maxs}초 안에 끝남"
+  else t_rec FAIL "$name: ${maxs}초 안에 끝남 (실제 ${ms}ms)"; fi
+  if pid_alive "$T/estop.pid"; then t_rec FAIL "$name: 비상정지 남음"; else t_rec PASS "$name: 비상정지 없음"; fi
+  if pid_alive "$T/main.pid"; then t_rec FAIL "$name: 브리지 남음"; else t_rec PASS "$name: 브리지 없음"; fi
   echo "$ms" > "$T/sig.ms"
   return 0
 }
@@ -392,7 +467,8 @@ sec_entrypoint() {
 
   # ---- ep_run_tool (가짜 python, python.log 전체 비교) ----
   local W=(env IPONIC_NET=local IPONIC_DB_DSN=service=ifp_test IPONIC_WEB_HOST=0.0.0.0 IPONIC_WEB_PORT=18080)
-  py_reset; "${W[@]}" ep_call ep_run_tool order --account 1 >/dev/null 2>&1
+  py_reset; "${W[@]}" IPONIC_REPO="$T/eprepo" ep_call ep_run_tool order --account 1 >/dev/null 2>&1
+  t_eq "tool order → 비상정지 안 부름" "" "$(es_log)"
   t_eq "tool order 주소 넣기" $'ARGV: -m service_bridge.tools.order --url http://127.0.0.1:18080 --account 1\nDSN=service=ifp_test URL=' "$(py_log)"
   py_reset; "${W[@]}" ep_call ep_run_tool order --url http://h:9 --account 1 >/dev/null 2>&1
   t_eq "tool order 사용자 --url이 뒤" $'ARGV: -m service_bridge.tools.order --url http://127.0.0.1:18080 --url http://h:9 --account 1\nDSN=service=ifp_test URL=' "$(py_log)"
@@ -410,7 +486,7 @@ sec_entrypoint() {
 
   # ---- ep_run_bridge (가짜 python, 실행 폴더에 a:=zz · b:=xy가 있어도 글롭하지 않음) ----
   mkdir -p "$T/cwd"; : > "$T/cwd/a:=zz"; : > "$T/cwd/b:=xy"
-  local B=(env IPONIC_DB_DSN=service=ifp_test
+  local B=(env IPONIC_DB_DSN=service=ifp_test IPONIC_REPO="$T/eprepo"
            IPONIC_BRIDGE_ARGS='-p estop_url:=http://127.0.0.1:18199/estop -p a:=* -p b:=x?')
   py_reset; (cd "$T/cwd" && "${B[@]}" IPONIC_MODE=NORMAL ep_call ep_run_bridge >/dev/null 2>&1); rc=$?
   t_eq "bridge NORMAL 종료 0" 0 "$rc"
@@ -418,12 +494,12 @@ sec_entrypoint() {
 DSN=service=ifp_test URL=
 ARGV: -m service_bridge.main --ros-args -p mode:=NORMAL -p comm_log_dir:=/run/iponic_logs/comm -p estop_url:=http://127.0.0.1:18199/estop -p a:=* -p b:=x?
 DSN=service=ifp_test URL=" "$(py_log)"
-  py_reset; (cd "$T/cwd" && env IPONIC_DB_DSN=service=ifp_test IPONIC_MODE=NORMAL ep_call ep_run_bridge >/dev/null 2>&1)
+  py_reset; (cd "$T/cwd" && env IPONIC_DB_DSN=service=ifp_test IPONIC_REPO="$T/eprepo" IPONIC_MODE=NORMAL ep_call ep_run_bridge >/dev/null 2>&1)
   t_eq "bridge 추가 인자 없음" "ARGV: -m service_bridge.tools.check_db --wait 15
 DSN=service=ifp_test URL=
 ARGV: -m service_bridge.main --ros-args -p mode:=NORMAL -p comm_log_dir:=/run/iponic_logs/comm
 DSN=service=ifp_test URL=" "$(py_log)"
-  py_reset; (cd "$T/cwd" && env IPONIC_DB_DSN=service=ifp_test IPONIC_MODE=NORMAL \
+  py_reset; (cd "$T/cwd" && env IPONIC_DB_DSN=service=ifp_test IPONIC_REPO="$T/eprepo" IPONIC_MODE=NORMAL \
       IPONIC_BRIDGE_ARGS=$'  -p\tx:=1\n -p y:=2  ' ep_call ep_run_bridge >/dev/null 2>&1)
   t_has "bridge 탭 · 줄바꿈도 나눔" "-p mode:=NORMAL -p comm_log_dir:=/run/iponic_logs/comm -p x:=1 -p y:=2
 " "$(py_log)"
@@ -442,10 +518,77 @@ DSN=service=ifp_test URL=" "$(py_log)"
 DSN=service=ifp_test URL=
 ARGV: -m service_bridge.tools.check_db --wait 15
 DSN=service=ifp_mode_test URL=" "$(py_log)"
+  t_eq "bridge TEST 시험 DB 실패 → 비상정지 안 부름" "" "$(es_log)"
   py_reset; (cd "$T/cwd" && "${B[@]}" IPONIC_MODE=NORMAL FAKE_CHECK_RC=1 ep_call ep_run_bridge >/dev/null 2>&1); rc=$?
   t_eq "bridge check_db 실패 → 1" 1 "$rc"
   t_eq "bridge check_db 실패 호출" "ARGV: -m service_bridge.tools.check_db --wait 15
 DSN=service=ifp_test URL=" "$(py_log)"
+  t_eq "bridge check_db 실패 → 비상정지 안 부름" "" "$(es_log)"
+
+  # ---- 비상정지 포트 · 주소 (TT-185) ----
+  t_eq "비상정지 포트 빈 값 → 8100" "0 8100" "$(IPONIC_ESTOP_PORT='' ep_call eval 'ep_check_estop_port; echo "$? $EP_ESTOP_PORT"')"
+  t_eq "비상정지 포트 없음 → 8100" "0 8100" "$(ep_call eval 'ep_check_estop_port; echo "$? $EP_ESTOP_PORT"')"
+  t_eq "비상정지 포트 8101" "0 8101" "$(IPONIC_ESTOP_PORT=8101 ep_call eval 'ep_check_estop_port; echo "$? $EP_ESTOP_PORT"')"
+  t_rc "비상정지 포트 65535 통과" 0 env IPONIC_ESTOP_PORT=65535 ep_call ep_check_estop_port
+  for bad in 0 65536 abc -1 " 8100" 99999999999999999999; do
+    t_rc "비상정지 포트 '$bad' 거절" 1 env IPONIC_ESTOP_PORT="$bad" ep_call ep_check_estop_port
+  done
+  t_has "비상정지 포트 거절 문구" "entrypoint: IPONIC_ESTOP_PORT는 1 ~ 65535의 정수여야 합니다(지금 값: abc)" \
+    "$(IPONIC_ESTOP_PORT=abc ep_call ep_check_estop_port 2>&1)"
+  t_eq "비상정지 주소 → 두 줄" $'-p\nestop_url:=http://192.168.2.19:8100/estop' \
+    "$(IPONIC_ESTOP_URL=http://192.168.2.19:8100/estop ep_call ep_estop_url_args)"
+  t_eq "비상정지 주소 https" $'-p\nestop_url:=https://h/estop' "$(IPONIC_ESTOP_URL=https://h/estop ep_call ep_estop_url_args)"
+  t_eq "비상정지 주소 없음 → 빈 출력" "" "$(ep_call ep_estop_url_args)"
+  t_rc "비상정지 주소 없음 → 0" 0 ep_call ep_estop_url_args
+  t_eq "IPONIC_BRIDGE_ARGS에 estop_url:= → 빈 출력" "" \
+    "$(IPONIC_ESTOP_URL=http://192.168.2.19:8100/estop IPONIC_BRIDGE_ARGS='-p estop_url:=http://x/estop' ep_call ep_estop_url_args)"
+  for bad in ftp://x "http://a b" "http://" "x http://a" $'http://a\tb'; do
+    t_rc "비상정지 주소 '$bad' 거절" 1 env IPONIC_ESTOP_URL="$bad" ep_call ep_estop_url_args
+  done
+  t_has "비상정지 주소 거절 문구" "entrypoint: IPONIC_ESTOP_URL은 http:// 또는 https://로 시작하고 빈칸이 없어야 합니다" \
+    "$(IPONIC_ESTOP_URL=ftp://x ep_call ep_estop_url_args 2>&1)"
+
+  # ---- ep_run_bridge: 비상정지 + 브리지 ----
+  local E=(env IPONIC_DB_DSN=service=ifp_test IPONIC_REPO="$T/eprepo" IPONIC_MODE=NORMAL)
+  py_reset; (cd "$T/cwd" && "${E[@]}" FAKE_MAIN_SLEEP=1 IPONIC_ESTOP_URL=http://192.168.2.19:8100/estop \
+      IPONIC_BRIDGE_ARGS='-p a:=1' ep_call ep_run_bridge >/dev/null 2>&1); rc=$?
+  t_eq "비상정지+브리지 종료 0" 0 "$rc"
+  t_eq "비상정지 명령" "ARGV: --ros-args -p http_host:=0.0.0.0 -p http_port:=8100 -p state_file:=/run/iponic_ros/estop_state.json" "$(es_log)"
+  t_has "브리지 줄: estop_url 뒤에 사용자 인자" "ARGV: -m service_bridge.main --ros-args -p mode:=NORMAL -p comm_log_dir:=/run/iponic_logs/comm -p estop_url:=http://192.168.2.19:8100/estop -p a:=1
+" "$(py_log)"
+  t_has "브리지가 끝나면 비상정지에 TERM" TERM "$(cat "$T/estop.term" 2>/dev/null)"
+  t_case "브리지가 끝나면 비상정지 남지 않음" 'if pid_alive "$T/estop.pid"; then t_rec FAIL "브리지가 끝나면 비상정지 남지 않음"; else t_rec PASS "브리지가 끝나면 비상정지 남지 않음"; fi'
+  py_reset; (cd "$T/cwd" && "${E[@]}" FAKE_MAIN_SLEEP=1 IPONIC_ESTOP_PORT=8101 IPONIC_ESTOP_URL=http://h/estop \
+      IPONIC_BRIDGE_ARGS='-p estop_url:=http://x/estop' ep_call ep_run_bridge >/dev/null 2>&1)
+  t_has "비상정지 포트 8101" "-p http_port:=8101 " "$(es_log)"
+  t_has "사용자 estop_url만 넘김" "-p comm_log_dir:=/run/iponic_logs/comm -p estop_url:=http://x/estop
+" "$(py_log)"
+  t_lacks "IPONIC_ESTOP_URL은 넣지 않음" "http://h/estop" "$(py_log)"
+
+  py_reset; out=$(cd "$T/cwd" && "${E[@]}" FAKE_ESTOP_SLEEP=1 FAKE_ESTOP_RC=3 FAKE_MAIN_SLEEP=30 \
+      ep_call ep_run_bridge 2>&1 >/dev/null); rc=$?
+  t_eq "비상정지가 먼저 끝남 → 그 코드" 3 "$rc"
+  t_has "비상정지가 먼저 끝남 안내" "entrypoint: 비상정지가 끝나 브리지도 끕니다(코드 3)" "$out"
+  t_has "비상정지가 먼저 끝남 → 브리지에 TERM" TERM "$(cat "$T/main.term" 2>/dev/null)"
+  t_case "비상정지가 먼저 끝남 → 브리지 남지 않음" 'if pid_alive "$T/main.pid"; then t_rec FAIL "비상정지가 먼저 끝남 → 브리지 남지 않음"; else t_rec PASS "비상정지가 먼저 끝남 → 브리지 남지 않음"; fi'
+  py_reset; out=$(cd "$T/cwd" && "${E[@]}" FAKE_ESTOP_SLEEP=0 FAKE_ESTOP_RC=3 FAKE_MAIN_SLEEP=30 \
+      ep_call ep_run_bridge 2>&1 >/dev/null); rc=$?
+  t_eq "비상정지가 바로 죽음 → 그 코드" 3 "$rc"
+  t_has "비상정지가 바로 죽음 안내" "entrypoint: 비상정지가 끝나 브리지도 끕니다(코드 3)" "$out"
+  t_case "비상정지가 바로 죽음 → 남지 않음" 'if pid_alive "$T/main.pid" || pid_alive "$T/estop.pid"; then t_rec FAIL "비상정지가 바로 죽음 → 남지 않음"; else t_rec PASS "비상정지가 바로 죽음 → 남지 않음"; fi'
+
+  py_reset; out=$(cd "$T/cwd" && "${E[@]}" FAKE_MAIN_SLEEP=1 FAKE_MAIN_RC=5 ep_call ep_run_bridge 2>&1 >/dev/null); rc=$?
+  t_eq "브리지가 먼저 끝남 → 그 코드" 5 "$rc"
+  t_lacks "브리지가 먼저 끝남 → 비상정지 안내 없음" "비상정지가 끝나" "$out"
+  t_has "브리지가 먼저 끝남 → 비상정지에 TERM" TERM "$(cat "$T/estop.term" 2>/dev/null)"
+  t_case "브리지가 먼저 끝남 → 비상정지 남지 않음" 'if pid_alive "$T/estop.pid"; then t_rec FAIL "브리지가 먼저 끝남 → 비상정지 남지 않음"; else t_rec PASS "브리지가 먼저 끝남 → 비상정지 남지 않음"; fi'
+
+  py_reset; t_rc "비상정지 주소 틀림 → 1" 1 "${E[@]}" IPONIC_ESTOP_URL=ftp://x ep_call ep_run_bridge
+  t_eq "비상정지 주소 틀림 → 비상정지 안 부름" "" "$(es_log)"
+  t_lacks "비상정지 주소 틀림 → 브리지 안 부름" "service_bridge.main" "$(py_log)"
+  py_reset; t_rc "비상정지 포트 틀림 → 1" 1 "${E[@]}" IPONIC_ESTOP_PORT=0 ep_call ep_run_bridge
+  t_eq "비상정지 포트 틀림 → 비상정지 안 부름" "" "$(es_log)"
+  t_lacks "비상정지 포트 틀림 → 브리지 안 부름" "service_bridge.main" "$(py_log)"
 
   # ---- 신호 전달 (ep_wait_child) ----
   sig_case "TERM 전달" TERM 143 3
@@ -458,6 +601,32 @@ DSN=service=ifp_test URL=" "$(py_log)"
   else t_rec FAIL "자식 SIGINT 무시 안 함(INT 경우) (sigign 없음)"; fi
   sig_case "TERM 무시하는 자식 → KILL" TERM 143 15 FAKE_CHECK_IGNORE_TERM=1
   t_case "KILL은 10초 뒤" '[ "$(cat "$T/sig.ms")" -ge 9500 ] && t_rec PASS "KILL은 10초 뒤"'
+
+  # ---- 신호 전달 (비상정지 + 브리지, ep_wait_pair) ----
+  pair_sig_case "둘 도는 중 TERM" TERM 143 3
+  t_has "둘 도는 중 TERM: 비상정지가 받음" TERM "$(cat "$T/estop.term" 2>/dev/null)"
+  t_has "둘 도는 중 TERM: 브리지가 받음" TERM "$(cat "$T/main.term" 2>/dev/null)"
+  pair_sig_case "둘 도는 중 INT" INT 130 3
+  pair_sig_case "TERM 무시하는 비상정지 → KILL" TERM 143 12 FAKE_ESTOP_IGNORE_TERM=1
+  t_case "비상정지 KILL은 10초 뒤" '[ "$(cat "$T/sig.ms")" -ge 9500 ] && t_rec PASS "비상정지 KILL은 10초 뒤"'
+  t_has "비상정지 KILL 안내" "TERM 뒤 10초 안에 끝나지 않아 KILL합니다" "$(cat "$T/sig.out")"
+  t_has "TERM 무시: 브리지는 받음" TERM "$(cat "$T/main.term" 2>/dev/null)"
+
+  # ---- fork와 EP_CHILD 대입 사이에 온 신호: EP_CHILD에 아직 없는 자식에게도 넘김 ----
+  local gap first_set
+  for first_set in '' '$a'; do
+    if [ -n "$first_set" ]; then gap="ep__forward, EP_CHILD에 첫 자식만"
+    else gap="ep__forward, EP_CHILD 비어 있음"; fi
+    rm -f -- "$T/gap.pids"
+    t_rc "$gap: 143" 143 timeout 20 ep_call eval 'sleep 30 >/dev/null 2>&1 & a=$!
+      sleep 30 >/dev/null 2>&1 & b=$!
+      echo "$a $b" > "'"$T"'/gap.pids"; EP_CHILD='"$first_set"'; ep__forward TERM'
+    for p in $(cat "$T/gap.pids" 2>/dev/null); do
+      echo "$p" >> "$T/bg.pids"
+      if kill -0 "$p" 2>/dev/null; then t_rec FAIL "$gap: 자식 남음 (PID $p)"; kill -KILL "$p" 2>/dev/null
+      else t_rec PASS "$gap: 자식 없음"; fi
+    done
+  done
 
   # ---- 직접 실행 (ep_main): 검사에서 멈추면 아무것도 부르지 않음 ----
   py_reset
@@ -491,8 +660,8 @@ bd_fix() {
 # 경우마다: 가짜 기록 · 접속 폴더 · comm 폴더를 지우고 모의 파일을 새로 씀
 bd_reset() {
   rm -f -- "$T/docker.log" "$T/docker.env" "$T/pgdir.seen" "$T/compose.sigign" "$T/signals" "$T/ss.log" "$T/compose.pid" \
-    "$T/compose.stdin"
-  rm -rf -- "$T/run"/iponic-bridge-* "$HOME/iponic_logs"
+    "$T/compose.stdin" "$T/compose.ros"
+  rm -rf -- "$T/run"/iponic-bridge-* "$HOME/iponic_logs" "$HOME/.ros"
   bd_fix
 }
 d_log() { cat -- "$T/docker.log" 2>/dev/null; }
@@ -679,6 +848,7 @@ sec_bridge_docker() {
   t_has "도메인 문구" "개인 도메인 번호(6 아님, 팀 안에서 겹치지 않게, 예 41 ~ 49)를 export하세요" "$out"
   t_rc "real 도메인 없음 통과" 0 env IPONIC_DB_DSN=service=ifp_test bd_call eval 'BD_NET=real; bd_preflight'
   t_rc "통과하면 ~/iponic_logs/comm 생김" 0 test -d "$HOME/iponic_logs/comm"
+  t_rc "통과하면 ~/.ros 생김" 0 test -d "$HOME/.ros"
 
   # ---- bd_check_docker ----
   bd_reset
@@ -771,8 +941,9 @@ sec_bridge_docker() {
 
   # ---- bd_git_rev (임시 git 저장소) ----
   R="$T/repo"
-  mkdir -p "$R/docker/bridge" "$R/pc/service_bridge"
-  for f in docker/bridge/README.md docker/bridge/test_bridge_docker.sh docker/bridge/entrypoint.sh pc/service_bridge/a.py; do
+  mkdir -p "$R/docker/bridge" "$R/pc/service_bridge" "$R/pc/estop"
+  for f in docker/bridge/README.md docker/bridge/test_bridge_docker.sh docker/bridge/entrypoint.sh pc/service_bridge/a.py \
+           pc/estop/b.py; do
     echo v1 > "$R/$f"
   done
   git -C "$R" init -q 2>/dev/null; git -C "$R" add -A
@@ -788,6 +959,9 @@ sec_bridge_docker() {
   t_eq "entrypoint 고침 → +dirty" "$v+dirty" "$(bd_call bd_git_rev "$R")"; bd_git_reset
   echo new > "$R/pc/service_bridge/새파일.py"
   t_eq "새 파일 → +dirty" "$v+dirty" "$(bd_call bd_git_rev "$R")"; bd_git_reset
+  echo v2 >> "$R/pc/estop/b.py"
+  t_eq "pc/estop만 고침 → +dirty" "$v+dirty" "$(bd_call bd_git_rev "$R")"; bd_git_reset
+  t_has "이미지 입력에 pc/estop" " pc/estop " " $(bd_call eval 'echo "${BD_IMAGE_PATHS[*]}"') "
   t_eq "git 아님 → unknown" unknown "$(bd_call bd_git_rev "$T/home")"
 
   # ======== bd_main 끝까지 (가짜 docker · ss) ========
@@ -799,6 +973,7 @@ $VER_L
 ARGS: $CF up --build
 $PS_L" "$(d_log)"
   e=$(d_env)
+  t_eq "main local up: compose 전에 ~/.ros 있음" yes "$(cat "$T/compose.ros" 2>/dev/null)"
   t_rc "main local up: IPONIC_UID" 0 grep -qx "IPONIC_UID=$(id -u)" "$T/docker.env"
   t_rc "main local up: IPONIC_GID" 0 grep -qx "IPONIC_GID=$(id -g)" "$T/docker.env"
   t_rc "main local up: IPONIC_NET" 0 grep -qx "IPONIC_NET=local" "$T/docker.env"
@@ -1078,6 +1253,7 @@ sec_image_files() {
 !docker/fleet
 !pode/pode_dock
 !pode/pode_vision
+!pode/podeamr
 !config/robots.yaml
 # 허용한 폴더 안에서도 다시 막음
 **/__pycache__
@@ -1104,7 +1280,16 @@ EOF
   t_has  "ENTRYPOINT JSON" 'ENTRYPOINT ["/opt/iponic/docker/bridge/entrypoint.sh"]' "$dtxt"
   t_has  "rosdep 범위"   "-t buildtool -t build -t exec" "$dtxt"
   t_has  "skip-keys"     '--skip-keys "rviz2 nav2_rviz_plugins python3-fastapi python3-uvicorn python3-websockets python3-httpx"' "$dtxt"
-  t_has  "rosdep 경로"   "--from-paths interfaces/fleet_interfaces pc/fleet_core pc/service_bridge" "$dtxt"
+  t_has  "rosdep 경로"   "--from-paths interfaces/fleet_interfaces pc/fleet_core pc/service_bridge pc/estop" "$dtxt"
+  t_has  "estop package.xml 먼저 복사" "COPY pc/estop/package.xml pc/estop/package.xml" "$dtxt"
+  t_has  "estop 복사"    "COPY pc/estop pc/estop" "$dtxt"
+  t_has  "estop 빌드"    "colcon build --packages-select estop" "$dtxt"
+  # compose 정적 검사 (비상정지, TT-185)
+  local ctxt; ctxt=$(cat "$C" 2>/dev/null)
+  t_has  "compose IPONIC_ESTOP_PORT" 'IPONIC_ESTOP_PORT: ${IPONIC_ESTOP_PORT:-8100}' "$ctxt"
+  t_has  "compose IPONIC_ESTOP_URL"  'IPONIC_ESTOP_URL: ${IPONIC_ESTOP_URL:-}' "$ctxt"
+  t_has  "compose 상태 파일 마운트"  '${HOME}/.ros:/run/iponic_ros' "$ctxt"
+  t_lacks "compose /tmp/home/.ros 안 붙임" "/tmp/home/.ros" "$ctxt"
   t_has  "python3-venv"  "python3-venv" "$dtxt"
   t_has  "venv 위치"     "--system-site-packages /opt/venv" "$dtxt"
   t_has  "시험 의존 뺌"  "grep -vE '^(pytest|httpx)" "$dtxt"
@@ -1142,6 +1327,8 @@ EOF
   t_has "접속 폴더 마운트"    "target: /run/pg" "$cfg"
   t_has "접속 폴더 읽기 전용" "read_only: true" "$cfg"
   t_has "comm 마운트"         "target: /run/iponic_logs/comm" "$cfg"
+  t_has "비상정지 상태 마운트" "target: /run/iponic_ros" "$cfg"
+  t_rc  "IPONIC_ESTOP_PORT 기본" 0 grep -qE 'IPONIC_ESTOP_PORT: "?8100"?$' <<< "$cfg"
   t_lacks "restart 없음"      "restart:" "$cfg"
   t_lacks "depends_on 없음"   "depends_on" "$cfg"
   t_lacks "ROS_DOMAIN_ID 안 넘김" "ROS_DOMAIN_ID" "$cfg"
