@@ -1,0 +1,51 @@
+[INFO] [1798421632.058835698] [pode3.dock_relay]: dock_relay: /pode3/dock -> /pode3/dock_exec, wheels via /pode3/drive_source
+[INFO] [1798421632.649614446] [pode3.dock_server]: dock_server for pode3: action /pode3/dock, dry_run=False, debug_image=False, side_approach=visual, dock_markers=[]
+[INFO] [1798421807.982198826] [pode3.dock_relay]: [DOCK RELAY] goal dock_id=WORK
+[INFO] [1798421808.002495233] [pode3.dock_relay]: [DOCK RELAY] drive source -> STOP
+[INFO] [1798421808.443199551] [pode3.dock_relay]: [DOCK RELAY] drive source -> DOCK
+[INFO] [1798421808.444974041] [pode3.dock_server]: DOCK goal accepted robot=/pode3 dock_id=WORK dry_run=False
+[INFO] [1798421808.447607105] [pode3.dock_server]: DOCK phase=SEARCH robot=/pode3 dock_id=WORK
+[INFO] [1798421808.747292049] [pode3.dock_server]: DOCK phase=APPROACH robot=/pode3 dock_id=WORK
+[INFO] [1798421813.047187080] [pode3.dock_server]: DOCK phase=ALIGN_WALL robot=/pode3 dock_id=WORK
+[INFO] [1798421816.803436112] [pode3.dock_server]: DOCK phase=MOVE_WALL robot=/pode3 dock_id=WORK
+[INFO] [1798421819.896916732] [pode3.dock_server]: DOCK phase=TURN_SIDE robot=/pode3 dock_id=WORK
+[INFO] [1798421832.547090021] [pode3.dock_server]: DOCK phase=MOVE_SIDE robot=/pode3 dock_id=WORK
+[INFO] [1798421836.147055950] [pode3.dock_server]: DOCK phase=SETTLE robot=/pode3 dock_id=WORK
+[INFO] [1798421836.596600259] [pode3.dock_server]: DOCK_OK robot=/pode3 dock_id=WORK phase=SETTLE error_x_cm=-0.41 error_y_cm=-0.14 error_yaw_deg=+0.07 dry_run=False
+[INFO] [1798421836.617042217] [pode3.dock_relay]: [DOCK RELAY] done dock_id=WORK success=True status=4 err=(-0.41cm, -0.14cm, +0.07deg)
+[INFO] [1798421836.703382606] [pode3.dock_relay]: [DOCK RELAY] drive source -> STOP
+[INFO] [1798421836.722541484] [pode3.dock_relay]: [DOCK RELAY] drive source -> NAV
+[INFO] [1798421931.881724482] [pode3.dock_relay]: [DOCK RELAY] goal dock_id=OUTBOUND
+[INFO] [1798421931.909142719] [pode3.dock_relay]: [DOCK RELAY] drive source -> STOP
+[INFO] [1798421932.468012170] [pode3.dock_relay]: [DOCK RELAY] drive source -> DOCK
+[INFO] [1798421932.471282980] [pode3.dock_server]: DOCK goal accepted robot=/pode3 dock_id=OUTBOUND dry_run=False
+[INFO] [1798421932.484156781] [pode3.dock_server]: DOCK phase=SEARCH robot=/pode3 dock_id=OUTBOUND
+[INFO] [1798421932.526917836] [pode3.dock_server]: DOCK phase=APPROACH robot=/pode3 dock_id=OUTBOUND
+[INFO] [1798421935.277046067] [pode3.dock_server]: DOCK phase=ALIGN_WALL robot=/pode3 dock_id=OUTBOUND
+[INFO] [1798421938.276759040] [pode3.dock_server]: DOCK phase=MOVE_WALL robot=/pode3 dock_id=OUTBOUND
+[INFO] [1798421941.526824370] [pode3.dock_server]: DOCK phase=TURN_SIDE robot=/pode3 dock_id=OUTBOUND
+[INFO] [1798421954.227012367] [pode3.dock_server]: DOCK phase=MOVE_SIDE robot=/pode3 dock_id=OUTBOUND
+[INFO] [1798421957.326836812] [pode3.dock_server]: DOCK phase=SETTLE robot=/pode3 dock_id=OUTBOUND
+[INFO] [1798421957.826485014] [pode3.dock_server]: DOCK_OK robot=/pode3 dock_id=OUTBOUND phase=SETTLE error_x_cm=-0.45 error_y_cm=-0.19 error_yaw_deg=+0.11 dry_run=False
+[INFO] [1798421957.831763003] [pode3.dock_relay]: [DOCK RELAY] done dock_id=OUTBOUND success=True status=4 err=(-0.45cm, -0.19cm, +0.11deg)
+[INFO] [1798421957.968735184] [pode3.dock_relay]: [DOCK RELAY] drive source -> STOP
+[INFO] [1798421957.981830380] [pode3.dock_relay]: [DOCK RELAY] drive source -> NAV
+[INFO] [1798421976.782483383] [pode3.dock_relay]: [DOCK RELAY] goal dock_id=P-1
+[INFO] [1798421976.799463760] [pode3.dock_relay]: [DOCK RELAY] drive source -> STOP
+[INFO] [1798421977.244756756] [pode3.dock_relay]: [DOCK RELAY] drive source -> DOCK
+[INFO] [1798421977.246490435] [pode3.dock_server]: DOCK goal accepted robot=/pode3 dock_id=P-1 dry_run=False
+[INFO] [1798421977.249747183] [pode3.dock_server]: DOCK phase=SEARCH robot=/pode3 dock_id=P-1
+[INFO] [1798421977.298214226] [pode3.dock_server]: DOCK phase=WAIT_MARKER robot=/pode3 dock_id=P-1
+[INFO] [1798421977.348358376] [pode3.dock_server]: DOCK phase=APPROACH robot=/pode3 dock_id=P-1
+[INFO] [1798421983.499065940] [pode3.dock_server]: DOCK phase=ROTATE_90 robot=/pode3 dock_id=P-1
+[INFO] [1798421990.698282210] [pode3.dock_server]: DOCK phase=MOVE_LATERAL robot=/pode3 dock_id=P-1
+[INFO] [1798421992.800487006] [pode3.dock_server]: DOCK phase=RETURN_ROTATE robot=/pode3 dock_id=P-1
+[INFO] [1798422000.748421787] [pode3.dock_server]: DOCK phase=FINAL_HEADING_ALIGN robot=/pode3 dock_id=P-1
+[INFO] [1798422001.549128230] [pode3.dock_server]: DOCK phase=ADJUST_FORWARD robot=/pode3 dock_id=P-1
+[INFO] [1798422002.148233362] [pode3.dock_server]: DOCK phase=ROTATE_180 robot=/pode3 dock_id=P-1
+[INFO] [1798422016.448428875] [pode3.dock_server]: DOCK phase=REVERSE_PARKING robot=/pode3 dock_id=P-1
+[INFO] [1798422019.898389168] [pode3.dock_server]: DOCK phase=SETTLE robot=/pode3 dock_id=P-1
+[INFO] [1798422020.449271461] [pode3.dock_server]: DOCK_OK robot=/pode3 dock_id=P-1 phase=SETTLE error_x_cm=+0.10 error_y_cm=+0.87 error_yaw_deg=-0.07 dry_run=False
+[INFO] [1798422020.496473069] [pode3.dock_relay]: [DOCK RELAY] done dock_id=P-1 success=True status=4 err=(+0.10cm, +0.87cm, -0.07deg)
+[INFO] [1798422020.510292523] [pode3.dock_relay]: [DOCK RELAY] drive source -> STOP
+[INFO] [1798422020.536724805] [pode3.dock_relay]: [DOCK RELAY] drive source -> NAV
