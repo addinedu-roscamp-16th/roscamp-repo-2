@@ -23,7 +23,7 @@ BD_MOUNT_FMT='{{range .Mounts}}{{if eq .Destination "/run/pg"}}{{.Source}}{{end}
 BD_INFO_FMT='{{.OperatingSystem}} | {{json .SecurityOptions}}'
 BD_USAGE='쓰는 법: bridge_docker.sh <local|real> up [-d] | real up [-d] [--confirmed-real] | [local|real] down | [local|real] logs [-f] | <local|real> tool <이름> [인자…]'
 # 이미지에 들어가는 입력(계획 P-10). 여기가 바뀌었으면 커밋 표시에 +dirty
-BD_IMAGE_PATHS=(interfaces/fleet_interfaces pc/fleet_core pc/service_bridge pc/requirements.txt
+BD_IMAGE_PATHS=(interfaces/fleet_interfaces pc/fleet_core pc/service_bridge pc/estop pc/requirements.txt
   tools/net/net_ds.sh design/db/order_db.sql design/db/order_db_extra.sql
   docker/bridge/Dockerfile docker/bridge/entrypoint.sh)
 
