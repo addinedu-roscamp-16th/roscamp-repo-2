@@ -233,6 +233,8 @@ ep_wait_pair() {
   ( trap - INT QUIT TERM; exec "$@" ) &
   bridge=$!
   EP_CHILD="$estop $bridge"
+  # 여기(fork와 wait -n 사이)에는 바깥 명령을 두지 않는다. bash는 바깥 명령을 기다릴 때 이미 끝난
+  # 백그라운드 작업을 작업 목록에서 지울 수 있어, 먼저 끝난 자식(예: 바로 죽은 비상정지)을 wait -n이 놓친다
   wait -n -p first "$estop" "$bridge"; rc=$?
   # 남은 자식은 이미 TERM을 받고 10초 안에 끝나므로, 그동안 오는 끄기 신호는 무시한다
   trap '' INT TERM

@@ -33,7 +33,7 @@
 #                            compose -p iponic-bridge -f $ROOT/docker/bridge/compose.yaml <up|run|down|logs> …
 #                                 → $IPONIC_PG_DIR의 두 파일 내용을 $T/pgdir.seen에, 자기 SigIgn을
 #                                 $T/compose.sigign에, 자기 표준 입력(readlink /proc/$$/fd/0)을
-#                                 $T/compose.stdin에. down은 종료 FAKE_DOWN_RC, 그 밖은 FAKE_RUN_RC.
+#                                 $T/compose.stdin에, 그때 ~/.ros가 있었는지(yes · no)를 $T/compose.ros에. down은 종료 FAKE_DOWN_RC, 그 밖은 FAKE_RUN_RC.
 #                                 up · run에 FAKE_COMPOSE_SLEEP(초)이 있으면 PID를 $T/compose.pid에 쓰고
 #                                 그만큼 기다림. 받은 INT · TERM을 $T/signals에 한 줄씩. INT 한 번이면
 #                                 1초 뒤 0(두 번째 INT는 130), TERM이면 143(FAKE_COMPOSE_IGNORE_TERM=1이면
@@ -195,6 +195,7 @@ case ${1:-} in
     case $sub in up|run|down|logs) ;; *) unexpected "$@" ;; esac
     sed -n 's/^SigIgn:[[:space:]]*//p' "/proc/$$/status" > "$T/compose.sigign"
     readlink "/proc/$$/fd/0" > "$T/compose.stdin"
+    if [ -d "$HOME/.ros" ]; then echo yes > "$T/compose.ros"; else echo no > "$T/compose.ros"; fi
     cat "${IPONIC_PG_DIR:-/nonexistent}/pg_service.conf" "${IPONIC_PG_DIR:-/nonexistent}/pgpass" > "$T/pgdir.seen" 2>/dev/null
     [ "$sub" = down ] && exit "${FAKE_DOWN_RC:-0}"
     if [ -n "${FAKE_COMPOSE_SLEEP:-}" ] && [ "$sub" != logs ]; then
@@ -570,6 +571,11 @@ DSN=service=ifp_test URL=" "$(py_log)"
   t_has "비상정지가 먼저 끝남 안내" "entrypoint: 비상정지가 끝나 브리지도 끕니다(코드 3)" "$out"
   t_has "비상정지가 먼저 끝남 → 브리지에 TERM" TERM "$(cat "$T/main.term" 2>/dev/null)"
   t_case "비상정지가 먼저 끝남 → 브리지 남지 않음" 'if pid_alive "$T/main.pid"; then t_rec FAIL "비상정지가 먼저 끝남 → 브리지 남지 않음"; else t_rec PASS "비상정지가 먼저 끝남 → 브리지 남지 않음"; fi'
+  py_reset; out=$(cd "$T/cwd" && "${E[@]}" FAKE_ESTOP_SLEEP=0 FAKE_ESTOP_RC=3 FAKE_MAIN_SLEEP=30 \
+      ep_call ep_run_bridge 2>&1 >/dev/null); rc=$?
+  t_eq "비상정지가 바로 죽음 → 그 코드" 3 "$rc"
+  t_has "비상정지가 바로 죽음 안내" "entrypoint: 비상정지가 끝나 브리지도 끕니다(코드 3)" "$out"
+  t_case "비상정지가 바로 죽음 → 남지 않음" 'if pid_alive "$T/main.pid" || pid_alive "$T/estop.pid"; then t_rec FAIL "비상정지가 바로 죽음 → 남지 않음"; else t_rec PASS "비상정지가 바로 죽음 → 남지 않음"; fi'
 
   py_reset; out=$(cd "$T/cwd" && "${E[@]}" FAKE_MAIN_SLEEP=1 FAKE_MAIN_RC=5 ep_call ep_run_bridge 2>&1 >/dev/null); rc=$?
   t_eq "브리지가 먼저 끝남 → 그 코드" 5 "$rc"
@@ -638,8 +644,8 @@ bd_fix() {
 # 경우마다: 가짜 기록 · 접속 폴더 · comm 폴더를 지우고 모의 파일을 새로 씀
 bd_reset() {
   rm -f -- "$T/docker.log" "$T/docker.env" "$T/pgdir.seen" "$T/compose.sigign" "$T/signals" "$T/ss.log" "$T/compose.pid" \
-    "$T/compose.stdin"
-  rm -rf -- "$T/run"/iponic-bridge-* "$HOME/iponic_logs"
+    "$T/compose.stdin" "$T/compose.ros"
+  rm -rf -- "$T/run"/iponic-bridge-* "$HOME/iponic_logs" "$HOME/.ros"
   bd_fix
 }
 d_log() { cat -- "$T/docker.log" 2>/dev/null; }
@@ -826,6 +832,7 @@ sec_bridge_docker() {
   t_has "도메인 문구" "개인 도메인 번호(6 아님, 팀 안에서 겹치지 않게, 예 41 ~ 49)를 export하세요" "$out"
   t_rc "real 도메인 없음 통과" 0 env IPONIC_DB_DSN=service=ifp_test bd_call eval 'BD_NET=real; bd_preflight'
   t_rc "통과하면 ~/iponic_logs/comm 생김" 0 test -d "$HOME/iponic_logs/comm"
+  t_rc "통과하면 ~/.ros 생김" 0 test -d "$HOME/.ros"
 
   # ---- bd_check_docker ----
   bd_reset
@@ -950,6 +957,7 @@ $VER_L
 ARGS: $CF up --build
 $PS_L" "$(d_log)"
   e=$(d_env)
+  t_eq "main local up: compose 전에 ~/.ros 있음" yes "$(cat "$T/compose.ros" 2>/dev/null)"
   t_rc "main local up: IPONIC_UID" 0 grep -qx "IPONIC_UID=$(id -u)" "$T/docker.env"
   t_rc "main local up: IPONIC_GID" 0 grep -qx "IPONIC_GID=$(id -g)" "$T/docker.env"
   t_rc "main local up: IPONIC_NET" 0 grep -qx "IPONIC_NET=local" "$T/docker.env"

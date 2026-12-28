@@ -133,7 +133,7 @@ bd_pgpass_for_port() {
 }
 
 # up · tool 전 검사. 전역 BD_PGSERVICE_SRC · BD_PGPASS_SRC · BD_SERVICE · BD_SERVICE_TEST를 정하고
-# ~/iponic_logs/comm을 내 계정으로 만든다(docker가 root로 만들지 않게)
+# ~/iponic_logs/comm과 ~/.ros(비상정지 상태 파일, TT-185)를 내 계정으로 만든다(docker가 root로 만들지 않게)
 bd_preflight() {
   local f
   BD_PGSERVICE_SRC=${PGSERVICEFILE:-$HOME/.pg_service.conf}
@@ -163,6 +163,10 @@ bd_preflight() {
   fi
   if ! mkdir -p "$HOME/iponic_logs/comm"; then
     bd_err "~/iponic_logs/comm을 만들지 못했습니다"
+    return 1
+  fi
+  if ! mkdir -p "$HOME/.ros"; then
+    bd_err "~/.ros를 만들지 못했습니다"
     return 1
   fi
   return 0

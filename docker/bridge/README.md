@@ -98,7 +98,7 @@
 - 끄기가 15초를 넘고 `docker compose -p iponic-bridge ps -a`에 `Exited (137)`: 강제로 끈 것입니다. 로그 끝에 `브리지 끝`이 있는지 보세요.
 - 접속 설정은 호출마다 `${XDG_RUNTIME_DIR:-/tmp}/iponic-bridge-<uid>.XXXXXXXX`에 새로 만들고 `down`이 지웁니다. 터미널을 닫아 남은 폴더는 지워도 됩니다.
 - `up`과 `down`은 같은 `XDG_RUNTIME_DIR`의 셸에서 치세요(예: `up`은 ssh, `down`은 데스크톱 터미널이면 안 됨). 다르면 `down`이 그 접속 폴더를 못 찾아 남겨 둡니다. 안전한 쪽이니 `down` 뒤에 직접 지우면 됩니다. "접속 폴더를 쓰는 컨테이너가 아직 있어 남겨 둡니다"가 보여도 같습니다.
-- `~/iponic_logs/comm`은 `bridge_docker.sh`가 `up` 전에 내 계정으로 만듭니다(docker가 root로 만들지 않게).
+- `~/iponic_logs/comm`과 `~/.ros`는 `bridge_docker.sh`가 `up` 전에 내 계정으로 만듭니다(docker가 root로 만들지 않게).
 - 비상정지 포트 사용 중(호스트 실행 창이나 예전 주행 관제 컨테이너의 비상정지가 떠 있음): 그쪽을 먼저 끄거나 `IPONIC_ESTOP_PORT`를 바꿉니다. 포트를 바꾸면 `IPONIC_ESTOP_URL`의 포트도 맞춥니다.
 
 ## 고칠 때
