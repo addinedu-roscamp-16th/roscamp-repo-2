@@ -15,7 +15,7 @@
 | 로그 서버(받는 서비스 · 보내는 도구) 설치 · 실행 | `pc/log_ingest/README.md` |
 | 통신 기록 `comm_log` 붙이기 · 기록 파일 확인 · 로그 서버(HTTP + JWT) 연결 준비 | `docs/로그_서버_연결_및_comm_log_사용_안내.md` |
 | 주문 · 운영 백엔드에서 무엇이 정해졌고 무엇이 열렸는지 (알림 · 재연결 · 마감 · 주문 흐름) | `docs/설계/백엔드_검토_목록.md` (목록일 뿐 원본이 아님. 원래 번호로 원본 문서를 찾아 읽음) |
-| 기능 번호(`SCR` · `OMS` · `BRG` · `CEN` · `FLT` · `PDE` · `PHD` · `PHN` · `COM`-nn)의 뜻 · 범위 확인 | `docs/기능_목록/기능_목록.csv` (원본은 Google 시트, 이 파일은 사본. 고칠 일이 있으면 사용자에게 시트 수정을 요청) |
+| 기능 번호(`SCR` · `OMS` · `BRG` · `CEN` · `FLT` · `PDE` · `PHD` · `PHN` · `COM`-nn)의 뜻 · 범위 확인 | `docs/기능_목록/기능_목록.csv` (전체 탭은 같은 폴더의 엑셀 파일. Google 시트는 12-28로 닫음. 고칠 일이 있으면 사용자에게 물은 뒤 CSV와 엑셀을 함께 고침) |
 | 브랜치 · PR · 병합 · 버전 · 태그 | `docs/브랜치_운영_안내.md` (기준 브랜치 `dev`, PR로만 병합) |
 | CI(GitHub Actions) · `ci.yml` · ruff · gitleaks · contract 준수 검사 · ROS 공식 린트 설정과 실패 대처 · ROS 빌드 · 시험을 PR 전에 내 PC에서 돌리기 | `docs/CI_안내.md` |
 | 실물 망 통신 설정 · 디스커버리 서버 · 도메인 | `docs/설계/디스커버리_서버_안내.md` (설정은 `tools/net/net_ds.sh` 한 곳) |
