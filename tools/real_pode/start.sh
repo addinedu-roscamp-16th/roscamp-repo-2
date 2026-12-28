@@ -5,14 +5,14 @@
 # 도킹 대역을 PC에서 돌리면 DOCK_STUB=1 start.sh ...  (pode_fsm Dock 서버를 /<ns>/dock_fsm으로 비킨다)
 # 고정 경로 충돌 검사는 기본 꺼짐(시뮬과 같다). 켜 두려면 FIXED_LINE_CHECK=1 start.sh ...
 # Nav2 goal 길 유지 노드(해결안 A)는 기본 켬. 끄려면 PLAN_KEEP=0 start.sh ...
-# 길 유지 시간 조건(D24 안 ①, 막힘 hold_s · 되돌아감 return_s · 막힌 자리 memory_s)은 기본 꺼짐.
-#   켜려면 KEEP_TIMED=1 start.sh ...  (PLAN_KEEP=0과 함께 주면 거절. docs/keeper_timed_1214/)
+# 길 유지 시간 조건(막힘 hold_s · 되돌아감 return_s · 막힌 자리 memory_s)은 기본 꺼짐.
+#   켜려면 KEEP_TIMED=1 start.sh ...  (PLAN_KEEP=0과 함께 주면 거절)
 # 시작 자리 확인(loc_trust)은 기본 켬. 끄려면 LOC_TRUST=0 start.sh ...
 # 비상정지(/safety/estop)를 따르게 하려면 ESTOP_REQUIRED=1 start.sh ... (estop 노드가 있어야 움직인다)
 # 청소 로봇은 CLEANER=1 start.sh ...  (FollowWall controller, pode_follow_wall이 깔려 있어야)
 # MPPI 측정은 MPPI=1 start.sh ...  (Nav2 goal을 FollowPathMPPI L1 + TimingShim으로.
-#   nav2_mppi_controller와 pode_timing_shim이 깔려 있어야. docs/mppi_real_measure_2026-12-01.md)
-# 시연 묶음(12-14, 모두 기본 꺼짐. 비우면 지금과 같다. docs/demo_nav_1214.md):
+#   nav2_mppi_controller와 pode_timing_shim이 깔려 있어야)
+# 시연 묶음(12-14, 모두 기본 꺼짐. 비우면 지금과 같다):
 #   Nav2 goal controller는 NAV_CTL=rpp|a3g|a3h1|tb start.sh ...  (a3h1은 A3g · A3h1을 다 넣고 A3g로 시작.
 #   tb는 A3g · TB(감속 회전 20° 2제곱)를 다 넣고 TB로 시작, A3g로는 controller 선택 토픽으로 되돌린다.
 #   a3g · a3h1 · tb는 nav2_mppi_controller · pode_timing_shim · pode_delay_comp이, tb는 pode_turn_band도 깔려 있어야.
@@ -45,10 +45,10 @@
 # 서 있는 동안 AMCL 다시 맞추기는 AMCL_REFRESH=1 start.sh ...  (amcl_refresh:=true, 기본 끔. 1 s 서 있으면 pode_fsm이
 #   request_nomotion_update를 2 s마다 불러 AMCL이 지금 스캔으로 다시 맞춘다. 청소 로봇도 받는다. NO_MOTION=1과는 함께 받지 않는다)
 # Nav2 진행 검사 줄이기는 NAV_PROGRESS_S=3 start.sh ...  (2 ~ 10 s, 비우면 파일 값 10 s. 제자리 회전도 진행으로 친다(PoseProgressChecker).
-#   운반 로봇만. CLEANER=1 · NO_MOTION=1과는 함께 받지 않는다. results/2026-12-18/mppi_stuck)
+#   운반 로봇만. CLEANER=1 · NO_MOTION=1과는 함께 받지 않는다)
 # MPPI 잡음 매 주기 새로 뽑기는 MPPI_REGEN=1 start.sh ...  (regenerate_noises: true, 기본 끔. 운반 로봇만. CLEANER=1 · NO_MOTION=1과는 함께 받지 않는다)
 # 바퀴 + 자이로 EKF는 NO_JSP=1 EKF=1 start.sh ...  (기본 끔. odom과 odom → base_footprint를 EKF가 내고, 바퀴 것은 odom_wheel로 비킨다.
-#   robot_localization · pode_gyro_fix · 고친 pinky_imu_bno055가 깔려 있어야. results/2026-12-17/loc_ekf_amcl/README.md)
+#   robot_localization · pode_gyro_fix · 고친 pinky_imu_bno055가 깔려 있어야)
 # 스캔 번짐 펴기는 SCAN_DESKEW=1 start.sh ...  (기본 끔. 라이다는 scan_raw로 비키고, 바퀴 TF로 편 스캔이 scan으로 나온다. 청소 로봇도 받는다)
 # 트레이 기둥 지우기는 기본 켬(라이다에 찍힌 기둥을 costmap이 장애물로 보지 않게). 끄려면 TRAY_FILTER=0 start.sh ...  (청소 로봇도 같다)
 # 비전 연결은 VISION_LINK=1 start.sh ...  (vision_link:=true, 기본 끔. PC의 검출 노드(pode_vision detector)가 같은 이름 공간에 내는 vision/detections를 받아
@@ -395,7 +395,7 @@ if [ "${VISION_LINK:-}" = 1 ]; then
   [ -n "$found" ] || { echo "VISION_LINK=1 needs ros-jazzy-vision-msgs on this robot; not started"; exit 1; }
 fi
 # 내린 바로 뒤에 다시 띄우면 launch가 Nav2 컨테이너를 못 찾아 노드가 하나도 안 실리는 일이 있다
-# (12-15 pode2: 쉼 0 s 8번 중 4번, 40 s 쉼 6번 모두 뜸. results/2026-12-15/perf_step3/raw/ds_start_rest.csv).
+# (12-15 pode2: 쉼 0 s 8번 중 4번, 40 s 쉼 6번 모두 뜸).
 # stop.sh가 실제로 내렸을 때 남긴 시각(logs/stopped_at)에서 START_REST_S(기본 40 s, 0이면 안 기다림)가 지나지 않았으면 남은 만큼 기다린다.
 # 기다리는 동안 정지 기록(logs/estop.log)이 늘면 출발하지 않는다(robots.sh stop이 다녀간 것)
 rest=${START_REST_S:-40}

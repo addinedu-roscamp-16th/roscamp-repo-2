@@ -1,4 +1,4 @@
-// TurnBandShim: 길과 어긋난 각이 29 ~ 75°일 때 서서 돌지 않고 감속하며 돈다(설계 docs/turn_band_shim_2026-12-12.md)
+// TurnBandShim: 길과 어긋난 각이 29 ~ 75°일 때 서서 돌지 않고 감속하며 돈다
 #ifndef PODE_TURN_BAND__TURN_BAND_SHIM_HPP_
 #define PODE_TURN_BAND__TURN_BAND_SHIM_HPP_
 

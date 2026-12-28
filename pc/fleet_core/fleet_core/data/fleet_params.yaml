@@ -58,7 +58,7 @@ retreat_speed_mps: 0.05       # 후진(Retreat) 속도
 nav_pass_m: 0.12              # 넓은 구역 ETA: 끝 노드 이만큼 앞에서 다음 조각으로 넘어간다(pode_fsm pass_m와 같게). 0이면 끔
 nav_turn_rps: 1.0             # 넓은 구역 ETA: 끝에서 끝 방향으로 도는 각속도. 0이면 끔
 nav_goal_tolerance_m: 0.05    # 넓은 구역 ETA: 끝 노드에서 이만큼 안이면 이미 닿은 것으로 본다
-eta_profile: rpp              # ETA 프로필(Nav2 goal controller). 위 nav_eta_speed_ratio · nav_turn_rps · nav_goal_tolerance_m이 rpp 값이다. 다른 이름이면 eta_profiles의 그 값으로 덮는다(docs/eta_profile.md)
+eta_profile: rpp              # ETA 프로필(Nav2 goal controller). 위 nav_eta_speed_ratio · nav_turn_rps · nav_goal_tolerance_m이 rpp 값이다. 다른 이름이면 eta_profiles의 그 값으로 덮는다
 eta_profiles:                 # rpp 밖 프로필. 고른 프로필에 빈 값(null)이 있으면 관제가 시작하지 않는다
   mppi:                       # 아직 재지 않음. MPPI로 바꿀 때 재어 채운다
     nav_eta_speed_ratio: null
@@ -131,10 +131,10 @@ clean_tuck_rows: 3            # 좁은 통로에서 운반 로봇 길을 막으�
 clean_tuck_clear_m: 0.05      # 붙어 설 때 몸 옆면과 벽·진열대 면 사이 틈
 clean_tuck_wait_s: 30.0       # 붙어 선 뒤에도 같은 운반 로봇과 처음 만난 때부터 이만큼 지나도록 만나면 집 자리로 간다
 clean_tuck_lane_m: 0.30       # 선 청소 로봇에서 운반 로봇 쪽으로 costmap에 늘여 찍히는 띠 길이(gz.launch peer_lane_m과 같게). 띠가 운반 로봇이 갈 지점을 덮는 자리에는 붙지 않는다
-clean_edge_every: 0           # 이 바퀴 수마다 줄을 다 쓴 뒤 벽을 따라 가장자리 한 바퀴를 돈다(FollowWall, 계획 6-1). 0이면 돌지 않는다(기본, 실물 줄자 확인 전)
-clean_edge_corner_radius_m: 0  # 가장자리 다리에서 두 바깥 벽의 가장자리 선이 만나는 안쪽 모서리 점을 이 반지름(m) 원호로 보낸다(gap4 계획 8.2). 0이면 꺾인 점(기본). 0이 아니면 0.10~0.15만 받는다
+clean_edge_every: 0           # 이 바퀴 수마다 줄을 다 쓴 뒤 벽을 따라 가장자리 한 바퀴를 돈다(FollowWall). 0이면 돌지 않는다(기본, 실물 줄자 확인 전)
+clean_edge_corner_radius_m: 0  # 가장자리 다리에서 두 바깥 벽의 가장자리 선이 만나는 안쪽 모서리 점을 이 반지름(m) 원호로 보낸다. 0이면 꺾인 점(기본). 0이 아니면 0.10~0.15만 받는다
 clean_edge_gap_m: 0            # 가장자리 선에서 몸 옆과 벽 사이 틈(m). 0이면 coverage 기본 0.03(기본). 0이 아니면 0.03~0.06만 받는다. 0.03 선 위 제자리 회전은 몸 가장 먼 꼭짓점이 벽에서 1.5 mm라 닿을 수 있다(12-13 Gazebo s2 1). 0.045면 여유 16.5 mm
-clean_edge_end_in_m: 0         # 벽 모서리 바로 뒤에서 끝나는 가장자리 다리(v7 2번, 남동)의 끝점을 벽에서 이만큼(m) 더 안쪽으로 옮겨, 모서리를 나온 넘침을 받고 벽에서 떨어져 돌게 한다. 0이면 그대로(기본). 0이 아니면 0.025~0.10만 받는다. 옮긴 다리가 쓸기 검사를 못 지나면(틈 0.03에 원호) 그대로 두므로 clean_edge_gap_m 0.045와 함께 쓴다(results/2026-12-17/clean_small/d29)
+clean_edge_end_in_m: 0         # 벽 모서리 바로 뒤에서 끝나는 가장자리 다리(v7 2번, 남동)의 끝점을 벽에서 이만큼(m) 더 안쪽으로 옮겨, 모서리를 나온 넘침을 받고 벽에서 떨어져 돌게 한다. 0이면 그대로(기본). 0이 아니면 0.025~0.10만 받는다. 옮긴 다리가 쓸기 검사를 못 지나면(틈 0.03에 원호) 그대로 두므로 clean_edge_gap_m 0.045와 함께 쓴다
 clean_max_laps: 0             # 이만큼 바퀴를 마치면 집에 서서 다음 바퀴를 시작하지 않는다(CLEAN_LAPS_END). 0이면 끝없이 돈다. 관제를 띄운 동안 세고, 다시 띄우거나 reinstate면 처음부터 센다
 clean_wait_run_mode: false     # true면 첫 운영 상태(/central/orders run_mode)를 받기 전에는 바퀴를 시작하지 않는다. false면 받기 전에도 RUN으로 본다
 clean_wait_first_order: false  # true면 주문판(/central/orders)에 첫 주문이 보이기 전에는 바퀴를 시작하지 않고 집에서 기다린다(CLEAN_WAIT_ORDER). 한 번 보면 주문판이 비어도 다시 기다리지 않는다

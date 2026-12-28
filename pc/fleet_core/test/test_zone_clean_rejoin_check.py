@@ -1,6 +1,6 @@
 """clean_rejoin_check: 우회 · 줄 시작까지 가기 · 바퀴 끝 다시 시도를 보내기 전에 복귀점에서 줄 앞을 본다.
 
-12-18 Gazebo 네 판(results/2026-12-18/real1217_gz README 10.2 F): 복귀점 앞 줄이 막힌 것을 보낼 때 이미 알았는데
+12-18 Gazebo 네 판: 복귀점 앞 줄이 막힌 것을 보낼 때 이미 알았는데
 도착한 뒤에야 보고 헛걸음을 했다. 켜면 지금 비용 지도와 앞서 본 물체 칸(avoid_seen)으로 미리 보고 건너뜀으로 적는다.
 장면은 test_zone_clean_avoid · test_zone_clean_nav2_avoid의 것을 그대로 쓴다.
 """

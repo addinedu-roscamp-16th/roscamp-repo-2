@@ -1,7 +1,6 @@
 """청소 로봇 앞 띠 나눠 쓰기(clean_share): 넓은 곳 판정, 앞 띠 쥐기, 보내기 · 만남 검사, 운반 로봇 길 막기.
 
 v7 교통 층에 운반 pode1과 청소 pode3을 놓고 다리 · 자리 · goal을 손으로 정해 검사 함수를 바로 부른다.
-설계 docs/clean_share_design_2026-12-13.md.
 """
 from __future__ import annotations
 

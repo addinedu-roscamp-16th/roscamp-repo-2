@@ -82,7 +82,7 @@ ARGS = {
     "scan_filter": ("true", "좁은 띠 안에서 벽·진열대에 붙은 라이다 점을 costmap에서 지우는 거르개"
                             "(pode_scan_filter). false면 띄우지 않는다(비교용)"),
     "wall_band_m": ("0.05", "스캔 거르개: 벽·진열대에서 이만큼 안의 점을 지운다(m)."
-                            " 0.05는 D2 측정으로 고른 값(fixed_line_results.md)"),
+                            " 0.05는 D2 측정으로 고른 값(docs/주행_관제_기술_기록.md 5절)"),
     "peer_obstacles": ("true", "로봇마다 다른 로봇의 몸을 costmap에 찍는다"
                                "(pode_peer_obstacles, 임시): Nav2가 다른 로봇을 피해 길을 짠다."
                                " false면 찍지 않는다(비교용)"),

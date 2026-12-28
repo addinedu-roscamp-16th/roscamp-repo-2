@@ -1,5 +1,5 @@
 # 길 만들기 실패(D44): pode1이 선 칸이 막힌 것으로 찍혀 길을 못 만든다(12-14 실물 pode3). 0.08 m 벗어나면 풀린다.
-# plan_fail_retry 켬. 판 기준: results/2026-12-16/plan_fail_retry/criteria.md
+# plan_fail_retry 켬.
 map: v7
 seed: 7
 speed_factor: 5.0

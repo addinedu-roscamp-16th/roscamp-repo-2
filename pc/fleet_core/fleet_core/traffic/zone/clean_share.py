@@ -4,7 +4,6 @@
 넓은 곳 판정은 지도 기하로만 한다: 다리의 모든 점에서 그 구간에 수직으로 양쪽 빈 거리(벽, 진열대,
 keepout, 공유가 아닌 구역 사각형까지)를 재고, 넓은 쪽 빈 거리 + 띠 반폭이 clean_share_width_m 이상이어야
 한다(앞 띠와 운반 로봇 한 대가 한쪽에 나란히 든다). 장애물(로봇, 카트)은 넣지 않는다.
-설계 메모는 docs/clean_share_design_2026-12-13.md.
 """
 from __future__ import annotations
 

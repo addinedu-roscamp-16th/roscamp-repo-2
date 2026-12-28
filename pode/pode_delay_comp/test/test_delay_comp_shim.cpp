@@ -1,4 +1,4 @@
-// DelayCompShim 시험: 설계 문서 8절 2 · 12~14번과 요약 줄 · 예측 토픽
+// DelayCompShim 시험: 지연 보상 · 요약 줄 · 예측 토픽 · 정착 · 도착 단계
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -495,7 +495,7 @@ TEST_P(SummaryLevelTest, SummaryAtLevel)
 // ""는 파라미터를 주지 않은 경우(기본 info)
 INSTANTIATE_TEST_SUITE_P(Levels, SummaryLevelTest, ::testing::Values("", "info", "warn"));
 
-// ---- 넘김 정착(docs/mppi_settle_design_2026-12-04.md 10절) ----
+// ---- 넘김 정착 ----
 
 namespace
 {
@@ -1105,7 +1105,7 @@ TEST(Configure, RejectsBadSettleParameters)
   EXPECT_NO_THROW(shim.configure(node, "X", tf, nullptr));
 }
 
-// ---- 도착 단계(docs/mppi_v2_criteria_2026-12-09.md 8절) ----
+// ---- 도착 단계 ----
 
 namespace
 {

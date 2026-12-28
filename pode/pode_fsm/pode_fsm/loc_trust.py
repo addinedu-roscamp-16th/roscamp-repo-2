@@ -14,7 +14,7 @@ Pose = tuple[float, float, float]
 Beam = tuple[float, float]  # (거리 m, 라이다 기준 각 rad)
 
 
-# ---- 설정값: 이유는 results/2026-12-06/loc_trust/README.md ----
+# ---- 설정값 ----
 @dataclass(frozen=True)
 class TrustParams:
     hit_m: float = 0.08  # 잰 거리와 지도에서 쏜 거리 차가 이만큼 안이면 맞음

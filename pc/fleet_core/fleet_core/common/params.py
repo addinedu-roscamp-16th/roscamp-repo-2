@@ -46,7 +46,7 @@ ZERO_MEANS_OFF = frozenset({"zone_clear_m", "idle_watch_s", "silent_limit_s", "s
                             "clean_edge_gap_m", "clean_edge_end_in_m", "clean_close_margin_m",
                             "start_settle_s", "clean_order_delay_s"})
 # ETA 프로필: Nav2 controller에 따라 달라지고 ETA에만 쓰는 값. 맨 위 키가 기본 프로필 rpp의 값이고,
-# 다른 프로필(eta_profiles)은 이 키만 덮는다. 설명과 controller가 바뀔 때 할 일은 docs/eta_profile.md
+# 다른 프로필(eta_profiles)은 이 키만 덮는다. controller를 바꾸면 그 프로필의 값을 재어 채운다
 ETA_PROFILE_KEYS = ("nav_eta_speed_ratio", "nav_turn_rps", "nav_goal_tolerance_m")
 BASE_ETA_PROFILE = "rpp"
 # 값의 단위를 나타내는 키 끝말
@@ -185,8 +185,8 @@ class FleetParams:
     clean_tuck_clear_m: float = 0.05
     clean_tuck_wait_s: float = 30.0
     clean_tuck_lane_m: float = 0.30
-    clean_edge_every: int = 0  # 이 바퀴 수마다 줄 뒤 가장자리 한 바퀴(계획 6-1). 0이면 끔(기본, 키 없는 옛 파일도)
-    # 가장자리 다리의 벽-벽 안쪽 모서리 원호 반지름(coverage.edge_corner_radius_m, gap4 계획 8.2).
+    clean_edge_every: int = 0  # 이 바퀴 수마다 줄 뒤 가장자리 한 바퀴. 0이면 끔(기본, 키 없는 옛 파일도)
+    # 가장자리 다리의 벽-벽 안쪽 모서리 원호 반지름(coverage.edge_corner_radius_m).
     # 0이면 꺾인 점(기본, 키 없는 옛 파일도). 0이 아니면 0.10 ~ 0.15
     clean_edge_corner_radius_m: float = 0.0
     # 가장자리 선에서 몸 옆과 벽 사이 틈(coverage.edge_gap_m). 0이면 coverage 기본 3 cm(기본, 키 없는 옛 파일도).
@@ -209,7 +209,7 @@ class FleetParams:
     clean_order_delay_s: float = 0.0
     # 켜면 넓은 곳 줄에서 청소 로봇이 앞 띠만 쥐고 운반 로봇은 그 옆으로 지나간다(clean_share). 기본 끔(키 없는 옛 파일도).
     # 넓은 곳: 줄 다리 모든 점의 빈 폭(벽 · 진열대 · keepout · 공유 아닌 구역까지) >= width.
-    # 앞 띠: 줄 위 band 폭, 지금 자리부터 ahead 길이. 설계 docs/clean_share_design_2026-12-13.md
+    # 앞 띠: 줄 위 band 폭, 지금 자리부터 ahead 길이.
     clean_share: bool = False
     clean_share_width_m: float = 0.45
     clean_share_band_m: float = 0.20

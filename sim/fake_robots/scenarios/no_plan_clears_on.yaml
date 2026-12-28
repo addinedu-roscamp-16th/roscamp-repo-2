@@ -1,5 +1,5 @@
 # 길 만들기 실패(D44): 통로가 막혀 pode1이 길을 못 만들다 8 s 뒤 치워진다.
-# plan_fail_retry 켬. 판 기준: results/2026-12-16/plan_fail_retry/criteria.md
+# plan_fail_retry 켬.
 map: v7
 seed: 7
 speed_factor: 5.0

@@ -10,4 +10,4 @@
 
 오던 바퀴 odom(`odom_wheel`)이 1 s 넘게 끊기면 이 노드가 끝나고, 실물 launch가 모두 내려간다. 그대로 두면 EKF가 마지막 속도로 계속 나아가기 때문이다.
 
-2000도/s로 튀는 값은 여기서 거르지 않고 EKF의 `imu0_twist_rejection_threshold`(`tools/real_pode/ekf.yaml`)가 버린다. 재는 법과 결과는 `results/2026-12-17/loc_ekf_amcl/README.md`에 있다.
+2000도/s로 튀는 값은 여기서 거르지 않고 EKF의 `imu0_twist_rejection_threshold`(`tools/real_pode/ekf.yaml`)가 버린다.

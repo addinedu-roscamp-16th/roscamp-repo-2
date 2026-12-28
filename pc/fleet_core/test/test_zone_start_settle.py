@@ -1,7 +1,7 @@
 """start_settle_s: 관제를 켠 뒤 자세 보고가 한동안 끊기지 않은 로봇부터 첫 goal을 받는다.
 
 12-23 실물 3 · 4단계: 관제를 켜는 순간 로봇 보드 CPU가 튀어 자세가 끊겼고, 그때 보낸 청소 로봇의 첫 이동이
-NAV_ABORTED로 끝났다(results/2026-12-23/real_1223/result.md 3.3).
+NAV_ABORTED로 끝났다.
 """
 from __future__ import annotations
 

@@ -115,7 +115,7 @@ protected:
   std::size_t predict_over_500us_{0};
   std::string last_summary_line_;
 
-  // 넘김 정착(docs/mppi_settle_design_2026-12-04.md). 상태는 계산 스레드에서만 쓴다
+  // 넘김 정착. 상태는 계산 스레드에서만 쓴다
   struct Settle
   {
     bool enabled{false};
@@ -151,7 +151,7 @@ protected:
   double w_end_sum_{0.0};
   std::string last_settle_line_;
 
-  // 도착 단계(docs/mppi_v2_criteria_2026-12-09.md 8절). 상태는 계산 스레드에서만 쓴다
+  // 도착 단계. 상태는 계산 스레드에서만 쓴다
   struct Arrive
   {
     bool enabled{false};

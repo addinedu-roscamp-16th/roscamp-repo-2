@@ -1,4 +1,4 @@
-// TurnBandShim 시험: 설계 docs/turn_band_shim_2026-12-12.md 3절
+// TurnBandShim 시험
 #include <gtest/gtest.h>
 
 #include <array>
@@ -25,7 +25,7 @@ constexpr double kInnerW = -0.222;
 
 double deg(double d) {return d * M_PI / 180.0;}
 
-// 설계 1절 직선: 29° 0.12 → 75° 0.03
+// 직선: 29° 0.12 → 75° 0.03
 double lineV(double a_deg) {return 0.12 - 0.09 * (a_deg - 29.0) / 46.0;}
 
 class FakeController : public nav2_core::Controller
@@ -177,7 +177,7 @@ protected:
 
 }  // namespace
 
-// 3절 1: 꺼짐이면 같은 객체 · 같은 출력, 모든 호출을 넘긴다
+// 1: 꺼짐이면 같은 객체 · 같은 출력, 모든 호출을 넘긴다
 TEST_F(TurnBandTest, DisabledPassesEverything)
 {
   make({});
@@ -223,7 +223,7 @@ TEST_F(TurnBandTest, DisabledIgnoresNumericParameters)
       {n + ".angular_dist_threshold", 0.5}}));
 }
 
-// 3절 2: 각도별 속도
+// 2: 각도별 속도
 TEST_F(TurnBandTest, SpeedFollowsAngle)
 {
   makeOn();
@@ -360,7 +360,7 @@ TEST(BandSpeed, Line)
   EXPECT_LT(pode_turn_band::TurnBandShim::bandSpeed(p, deg(75.1)), 0.0);
 }
 
-// 3절 3: 회전 상한 · 방향 · 가속 한계
+// 3: 회전 상한 · 방향 · 가속 한계
 TEST_F(TurnBandTest, TurnTowardPathCappedAndRateLimited)
 {
   makeOn();
@@ -380,7 +380,7 @@ TEST_F(TurnBandTest, TurnTowardPathCappedAndRateLimited)
   EXPECT_NEAR(shim_->computeVelocityCommands(p, v, nullptr).twist.angular.z, -1.0, 1e-9);
 }
 
-// 3절 4: 원호가 254에 닿으면 감속
+// 4: 원호가 254에 닿으면 감속
 TEST_F(TurnBandTest, ArcHitSlowsDown)
 {
   makeOn();
@@ -438,7 +438,7 @@ TEST_F(TurnBandTest, InscribedIsNotHit)
   EXPECT_NEAR(at(30.0).twist.linear.x, lineV(30.0), 1e-9);
 }
 
-// 3절 5: goal 가까이 · 빈 경로 · 틀을 못 옮김은 안쪽
+// 5: goal 가까이 · 빈 경로 · 틀을 못 옮김은 안쪽
 TEST_F(TurnBandTest, GoalNearEmptyPlanOrNoTransformPassesToInner)
 {
   makeOn();
@@ -610,7 +610,7 @@ TEST_F(TurnBandTest, SpeedLimitCapsBand)
   EXPECT_NEAR(at(30.0).twist.linear.x, lineV(30.0), 1e-9);
 }
 
-// 몸 직사각형(설계 1.1절 2번)
+// 몸 직사각형
 TEST_F(TurnBandTest, BodyRectangle)
 {
   makeOn();
