@@ -14,7 +14,9 @@ import pytest
 from fleet_launcher_core import ALWAYS_NODES, Choice, default_server
 from fleet_launcher_sys import NET_ERROR
 from ops_core import (
+    BRIDGE_CONTAINER,
     CENTRAL_CONTAINER,
+    ESTOP_SEEN,
     FLEET_CONTAINER,
     NO_SESSION,
     REAL_WARNING,
@@ -30,6 +32,7 @@ from ops_core import (
 from ops_sys import OpsProbe, is_bridge_argv
 
 REPO = Path("/r")
+LOCAL_URL = "http://127.0.0.1:8100/estop"
 COMPOSE = ["docker", "compose", "-f", "/r/design/db/compose.yaml"]
 SCRIPT = "/r/tools/run/bridge_docker.sh"
 ENV = {"IPONIC_DB_DSN": "service=ifp_test", "IPONIC_MY_DOMAIN": "45"}
@@ -195,14 +198,14 @@ def test_docker_timeout_is_unknown(tmp_path):
 # ---- 브리지 ----
 
 def test_bridge_container_running_reads_net(tmp_path):
-    out = "running|PATH=/usr/bin\nIPONIC_NET=real\nIPONIC_WEB_PORT=8000\n\n"
-    p, _, _ = make(tmp_path, {("docker", "inspect"): (0, out, "")})
+    env = "PATH=/usr/bin\nIPONIC_NET=real\nIPONIC_WEB_PORT=8000"
+    p, _, _ = make(tmp_path, bridge_up(env))
     b = p.read_state(ENV).bridge
     assert (b.health, b.net, b.external) == (Health.RUNNING, "real", ())
 
 
 def test_bridge_container_exited_is_stopped(tmp_path):
-    p, _, _ = make(tmp_path, {("docker", "inspect"): (0, "exited|IPONIC_NET=local\n", "")})
+    p, _, _ = make(tmp_path, {box(BRIDGE_CONTAINER): up(0, "IPONIC_NET=local", status="exited")})
     assert p.read_state(ENV).bridge.health is Health.STOPPED
 
 
@@ -226,7 +229,7 @@ def test_host_bridge_is_external(tmp_path):
 def test_container_bridge_process_not_external(tmp_path):
     tree = [(200, 100, ["bash"]), (700, 650, BRIDGE)]   # 컨테이너 안 프로세스: tmux 자손 아님
     p, _, _ = make(tmp_path, {("tmux", "list-panes", "-a"): (0, "200 iponic-fleet\n", ""),
-                              ("docker", "inspect"): (0, "running|IPONIC_NET=local\n", "")}, tree=tree)
+                              **bridge_up("IPONIC_NET=local")}, tree=tree)
     b = p.read_state(ENV).bridge
     assert (b.health, b.external) == (Health.RUNNING, ())
 
@@ -383,7 +386,7 @@ def test_run_bridge_start_stdin_devnull(tmp_path):
     assert p.run_action(Action("bridge", "start", "local"), ENV) == (True, "켰습니다")
     cmd, timeout, env = ex.calls[0]
     assert cmd == [SCRIPT, "local", "up", "-d"] and timeout == 900
-    assert env == ENV   # 값을 더하거나 빼지 않음
+    assert env == {**ENV, "IPONIC_ESTOP_URL": LOCAL_URL}   # 비상정지 주소만 더함
 
 
 def test_default_exec_uses_devnull_and_env(tmp_path, monkeypatch):
@@ -396,7 +399,7 @@ def test_default_exec_uses_devnull_and_env(tmp_path, monkeypatch):
     monkeypatch.setattr(subprocess, "run", fake_run)
     p = OpsProbe(REPO, FakeRun(BASE), proc_root=tmp_path, home=tmp_path)
     p.run_action(Action("bridge", "start", "local"), ENV)
-    assert seen["stdin"] is subprocess.DEVNULL and seen["env"] == ENV
+    assert seen["stdin"] is subprocess.DEVNULL and seen["env"] == {**ENV, "IPONIC_ESTOP_URL": LOCAL_URL}
     assert seen["timeout"] == 900 and seen["cwd"] == REPO
 
 
@@ -636,9 +639,7 @@ def test_central_running_without_net_is_unknown(tmp_path):
 
 
 def test_bridge_server_read(tmp_path):
-    out = f"running|IPONIC_NET=real\nIPONIC_FLEET_DS= {SERVER} \n"
-    p, _, _ = make(tmp_path, {("docker", "inspect", "-f", "{{.State.Status}}|{{range .Config.Env}}{{println .}}{{end}}"):
-                              (0, out, "")})
+    p, _, _ = make(tmp_path, bridge_up(f"IPONIC_NET=real\nIPONIC_FLEET_DS= {SERVER} "))
     b = p.read_state(ENV).bridge
     assert (b.net, b.server) == ("real", SERVER)
 
@@ -649,15 +650,8 @@ def test_estop_port_busy(tmp_path):
     assert make(sub(tmp_path, "b"), {("ss",): (1, "", "oops")})[0].read_state(ENV).estop_port_busy is None
 
 
-def test_estop_port_busy_by_container_is_not_blocking(tmp_path):
-    busy = {("ss",): (0, "LISTEN 0 5 0.0.0.0:8100 0.0.0.0:*\n", ""), **fleet_up()}
-    assert make(tmp_path, busy, tree=FLEET_TREE)[0].read_state(ENV).estop_port_busy is False
-
-
 def test_ds_locked_by_running_real_bridge(tmp_path):
-    out = f"running|IPONIC_NET=real\nIPONIC_FLEET_DS={SERVER}\n"
-    p, _, _ = make(tmp_path, {("docker", "inspect", "-f", "{{.State.Status}}|{{range .Config.Env}}{{println .}}{{end}}"):
-                              (0, out, "")}, host=Host(True))
+    p, _, _ = make(tmp_path, bridge_up(f"IPONIC_NET=real\nIPONIC_FLEET_DS={SERVER}"), host=Host(True))
     s = p.read_state(ENV)
     assert (s.ds_addr, s.ds_locked, s.ds_ok) == (SERVER, True, True)
 
@@ -787,7 +781,8 @@ def test_network_blockers_central_seen(tmp_path):
 def test_network_blockers_local_skipped(tmp_path):
     p, _, ex = make(tmp_path)
     assert p.network_blockers(Action("fleet", "start", "local", True, None, DEVS), ENV) == []
-    assert p.network_blockers(Action("bridge", "start", "real", True, SERVER), ENV) == []
+    assert p.network_blockers(Action("bridge", "start", "local", True), ENV) == []
+    assert p.network_blockers(Action("bridge", "stop", None, True), ENV) == []
     assert p.network_blockers(Action("fleet", "stop"), ENV) == []
     assert ex.calls == []
 
@@ -1302,3 +1297,190 @@ def test_run_fleet_start_rl_real_unconfirmed_refused(tmp_path):
     devs = tuple((k, "mock") for k, _ in DEVS)
     ok, text = p.run_action(Action("fleet", "start", "real", False, SERVER, devs, rl="real"), ENV)
     assert (ok, text) == (False, "고래밥 실물 세우기 확인이 없어 켜지 않습니다") and ex.calls == []
+
+
+# ---- 브리지 컨테이너의 비상정지 ----
+
+def bridge_up(env="IPONIC_NET=local", started=STARTED_90):
+    return {box(BRIDGE_CONTAINER): up(600, env, started=started)}
+
+
+def panes(text):
+    return {("tmux", "list-panes", "-a"): (0, text, "")}
+
+
+def test_bridge_estop_seen_in_container(tmp_path):
+    tree = [(600, 550, ["tini"]), (610, 600, BRIDGE), (620, 600, ["/usr/bin/python3", ESTOP])]
+    p, _, _ = make(tmp_path, bridge_up(), tree=tree)
+    b = p.read_state(ENV).bridge
+    assert (b.health, b.estop, b.estop_external) == (Health.RUNNING, True, ())
+
+
+def test_bridge_estop_missing(tmp_path):
+    p, _, _ = make(tmp_path, bridge_up(), tree=[(600, 550, ["tini"]), (610, 600, BRIDGE)])
+    b = p.read_state(ENV).bridge
+    assert b.estop is False and b.age_s == pytest.approx(9.876544)
+
+
+def test_bridge_estop_unknown_without_container(tmp_path):
+    b = make(tmp_path)[0].read_state(ENV).bridge
+    assert (b.estop, b.age_s, b.estop_external) == (None, None, ())
+
+
+def test_bridge_host_estop_is_external(tmp_path):
+    tree = [(200, 100, ["bash"]), (500, 200, [ESTOP]), (600, 550, ["tini"])]
+    p, _, _ = make(tmp_path, {**bridge_up(), **panes("200 iponic-real\n")}, tree=tree)
+    b = p.read_state(ENV).bridge
+    assert (b.estop, b.estop_external) == (False, ("iponic-real",))
+    p, _, _ = make(sub(tmp_path, "off"), panes("200 iponic-real\n"), tree=tree)
+    b = p.read_state(ENV).bridge
+    assert (b.health, b.estop_external) == (Health.STOPPED, ("iponic-real",))
+
+
+def test_bridge_inspect_failure_claims_no_external_estop(tmp_path):
+    # 컨테이너를 못 읽으면 그 안의 비상정지를 외부로 세지 않음
+    p, _, _ = make(tmp_path, {box(BRIDGE_CONTAINER): NO_DAEMON}, tree=[(620, 600, [ESTOP])])
+    b = p.read_state(ENV).bridge
+    assert (b.health, b.estop, b.estop_external) == (Health.UNKNOWN, None, ())
+
+
+def test_bridge_snapshot_estop_url_and_arm_ship(tmp_path):
+    http = Http({"work_state": {"run_mode": "RUN"}, "estop_url": "",
+                 "robots": ["x", {"robot_id": "pode1"},
+                            {"robot_id": "arm_ship", "fault": "COMM_LOST", "fsm_state": "IDLE"}]})
+    b = make(tmp_path, http=http)[0].read_state(ENV).bridge
+    assert b.estop_url == "" and b.arm_ship["fault"] == "COMM_LOST"
+    b = make(sub(tmp_path, "none"), http=Http(None))[0].read_state(ENV).bridge
+    assert (b.estop_url, b.arm_ship) == (None, None)
+
+
+def test_bridge_snapshot_malformed_estop_url_and_robots(tmp_path):
+    b = make(tmp_path, http=Http({"estop_url": 3, "robots": 5}))[0].read_state(ENV).bridge
+    assert (b.estop_url, b.arm_ship) == (None, None)
+
+
+def busy_on(port):
+    return {("ss", "-ltnH", f"sport = :{port}"): (0, f"LISTEN 0 5 0.0.0.0:{port} 0.0.0.0:*\n", "")}
+
+
+def test_estop_port_busy_checked_when_bridge_off(tmp_path):
+    p, _, _ = make(tmp_path, {**busy_on(8100), **fleet_up()}, tree=FLEET_TREE)
+    assert p.read_state(ENV).estop_port_busy is True   # 주행 관제 컨테이너는 8100을 쓰지 않음
+
+
+def test_estop_port_busy_false_when_bridge_on(tmp_path):
+    p, _, _ = make(tmp_path, {**busy_on(8100), **bridge_up()})
+    assert p.read_state(ENV).estop_port_busy is False
+
+
+def test_estop_port_busy_uses_shell_port(tmp_path):
+    env = {**ENV, "IPONIC_ESTOP_PORT": "8101"}
+    assert make(tmp_path, busy_on(8100))[0].read_state(env).estop_port_busy is False
+    assert make(sub(tmp_path, "b"), busy_on(8101))[0].read_state(env).estop_port_busy is True
+
+
+def test_estop_port_busy_bad_shell_port_not_probed(tmp_path):
+    p, run, _ = make(tmp_path)
+    assert p.read_state({**ENV, "IPONIC_ESTOP_PORT": "abc"}).estop_port_busy is None
+    assert [c[0][-1] for c in run.calls if c[0][0] == "ss"] == ["sport = :8000"]
+
+
+def test_fleet_on_without_estop_in_container(tmp_path):
+    p, _, _ = make(tmp_path, fleet_up(), tree=[(700, 650, ["sleep"]), (710, 700, ["/usr/bin/python3", FM])])
+    assert p.read_state(ENV).fleet.status == "켜짐"
+
+
+def test_fleet_external_ignores_bridge_estop(tmp_path):
+    p, _, _ = make(tmp_path, bridge_up(), tree=[(600, 550, ["tini"]), (620, 600, [ESTOP])])
+    f = p.read_state(ENV).fleet
+    assert (f.status, f.external) == ("꺼짐", ())
+
+
+# ---- 브리지 켜기: 비상정지 주소 ----
+
+ROUTE = ("ip", "route", "get", "192.168.2.19")
+ROUTE_OK = {ROUTE: (0, "192.168.2.19 dev x src 192.168.2.10 uid 1000\n    cache\n", "")}
+REAL_BRIDGE = Action("bridge", "start", "real", True, "192.168.2.19:11811")
+OLD_URL = "http://old:8100/estop"
+
+
+def start_env(tmp_path, a, env, answers=None):
+    """브리지를 켤 때 실행에 넘긴 환경과 상태 읽기 실행기."""
+    p, run, ex = make(tmp_path, answers)
+    before = dict(env)
+    assert p.run_action(a, env)[0] is True
+    assert env == before   # 받은 환경은 고치지 않음
+    return ex.calls[0][2], run
+
+
+def ip_calls(run):
+    return [c[0] for c in run.calls if c[0][0] == "ip"]
+
+
+def test_bridge_start_env_real_estop_url(tmp_path):
+    env, run = start_env(tmp_path, REAL_BRIDGE, ENV, ROUTE_OK)
+    assert env["IPONIC_ESTOP_URL"] == "http://192.168.2.10:8100/estop"
+    assert env["FLEET_DS"] == "192.168.2.19:11811" and ip_calls(run) == [list(ROUTE)]
+
+
+def test_bridge_start_env_local_estop_url(tmp_path):
+    env, run = start_env(tmp_path, Action("bridge", "start", "local"), ENV)
+    assert env["IPONIC_ESTOP_URL"] == LOCAL_URL and ip_calls(run) == []
+
+
+def test_bridge_start_env_shell_url_wins(tmp_path):
+    shell = {**ENV, "IPONIC_BRIDGE_ARGS": "-p estop_url:=http://a/estop", "IPONIC_ESTOP_URL": OLD_URL}
+    env, run = start_env(tmp_path, REAL_BRIDGE, shell, ROUTE_OK)
+    assert "IPONIC_ESTOP_URL" not in env and ip_calls(run) == []
+    assert env["IPONIC_BRIDGE_ARGS"] == "-p estop_url:=http://a/estop"
+
+
+def test_bridge_start_env_route_fails(tmp_path):
+    env, run = start_env(tmp_path, REAL_BRIDGE, {**ENV, "IPONIC_ESTOP_URL": OLD_URL},
+                         {ROUTE: (2, "", "RTNETLINK answers: Network is unreachable\n")})
+    assert "IPONIC_ESTOP_URL" not in env and len(ip_calls(run)) == 1
+
+
+def test_bridge_start_env_route_command_missing(tmp_path):
+    env, _ = start_env(tmp_path, REAL_BRIDGE, ENV, {ROUTE: FileNotFoundError("ip")})
+    assert "IPONIC_ESTOP_URL" not in env
+
+
+def test_bridge_start_env_empty_server(tmp_path):
+    env, run = start_env(tmp_path, Action("bridge", "start", "real", True), ENV)
+    assert "IPONIC_ESTOP_URL" not in env and ip_calls(run) == []
+
+
+def test_bridge_start_env_shell_url_dropped(tmp_path):
+    env, _ = start_env(tmp_path, REAL_BRIDGE, {**ENV, "IPONIC_ESTOP_URL": OLD_URL}, ROUTE_OK)
+    assert env["IPONIC_ESTOP_URL"] == "http://192.168.2.10:8100/estop"
+
+
+def test_bridge_start_env_estop_port_from_shell(tmp_path):
+    env, _ = start_env(tmp_path, REAL_BRIDGE, {**ENV, "IPONIC_ESTOP_PORT": "8101"}, ROUTE_OK)
+    assert env["IPONIC_ESTOP_URL"] == "http://192.168.2.10:8101/estop"
+
+
+def test_bridge_start_env_bad_shell_port(tmp_path):
+    env, _ = start_env(tmp_path, Action("bridge", "start", "local"),
+                       {**ENV, "IPONIC_ESTOP_PORT": "x", "IPONIC_ESTOP_URL": OLD_URL})
+    assert "IPONIC_ESTOP_URL" not in env
+
+
+# ---- 망 검사: 비상정지 ----
+
+def test_network_blockers_bridge_real_estop_seen(tmp_path):
+    p, _, ex = make(tmp_path, exec_answers={CHECK: (0, "/estop\n---SERVICES---\n", "")})
+    assert p.network_blockers(REAL_BRIDGE, ENV) == [ESTOP_SEEN]
+    assert ex.calls[0][0] == [FD, "real", "check"]
+
+
+def test_network_blockers_bridge_real_estop_not_seen(tmp_path):
+    out = "/fleet_manager\n/central\n---SERVICES---\n"
+    p, _, _ = make(tmp_path, exec_answers={CHECK: (0, out, "")})
+    assert p.network_blockers(REAL_BRIDGE, ENV) == []
+
+
+def test_network_blockers_fleet_allows_estop(tmp_path):
+    p, _, _ = make(tmp_path, exec_answers={CHECK: (0, "/estop\n---SERVICES---\n", "")})
+    assert p.network_blockers(REAL_FLEET, ENV) == []

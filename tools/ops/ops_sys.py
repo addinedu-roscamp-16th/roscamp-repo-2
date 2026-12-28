@@ -25,7 +25,6 @@ if _RUN_DIR not in sys.path:
     sys.path.insert(0, _RUN_DIR)
 
 from fleet_launcher_core import (  # noqa: E402
-    ESTOP_PORT,
     PODES,
     SETTINGS_REL,
     Choice,
@@ -60,6 +59,7 @@ from ops_core import (  # noqa: E402
     CENTRAL_CONTAINER,
     DB_VOLUME,
     DEFAULT_SPOTS,
+    ESTOP_SEEN,
     FLEET_CONTAINER,
     LOG_TAIL,
     NETS,
@@ -77,7 +77,11 @@ from ops_core import (  # noqa: E402
     PodeState,
     choice_of,
     dock_taken,
+    estop_port,
+    estop_url_for,
+    route_src,
     session_name,
+    shell_has_estop_url,
 )
 
 _CONTAINER_UP = (Status.ON.value, Status.STARTING.value, Status.STOPPING.value, Status.FAULT.value)
@@ -114,7 +118,7 @@ _VIDEO_SCRIPT = ("source /opt/iponic/docker/fleet/entrypoint.sh; EP_MODE=check; 
                  "timeout 5 ros2 topic echo --once --no-arr /{}/camera/image_raw sensor_msgs/msg/Image")
 _PORT_RE = re.compile(r"^(pode[123]):.*udp_port:\s*(\d+)", re.MULTILINE)
 _IPV4_RE = re.compile(r"[0-9]{1,3}(\.[0-9]{1,3}){3}")
-# 컨테이너 상태 · 시작 시각 · 환경(주행 관제 · central은 init PID도). 환경은 줄마다 이름=값
+# 컨테이너 상태 · init PID · 시작 시각 · 환경. 환경은 줄마다 이름=값
 INSPECT_FMT = ("{{.State.Status}}|{{.State.Pid}}|{{.State.StartedAt}}|"
                "{{range .Config.Env}}{{println .}}{{end}}")
 
@@ -220,6 +224,14 @@ def _host_ok(addr: str, timeout: float) -> bool:
     return r.returncode == 0
 
 
+def _arm_ship(snap: Mapping) -> dict | None:
+    """스냅샷 robots의 arm_ship 줄. 줄이 없거나 모양이 틀리면 None."""
+    rows = snap.get("robots")
+    if not isinstance(rows, list):
+        return None
+    return next((x for x in rows if isinstance(x, dict) and x.get("robot_id") == "arm_ship"), None)
+
+
 def _tail(text: str, n: int) -> str:
     return "\n".join(text.splitlines()[-n:])
 
@@ -318,7 +330,7 @@ class OpsProbe:
             ds_addr=ds_addr,
             ds_ok=self.host_ok(ds_addr, PING_TIMEOUT_S) if ds_addr else None,
             read_at=self.clock(), central=central, ds_locked=ds_locked,
-            estop_port_busy=self._estop_port_busy(fleet), pode=self.read_pode())
+            estop_port_busy=self._estop_port_busy(bridge, estop_port(env)), pode=self.read_pode())
 
     def _ds(self, bridge: BridgeState, central: CentralState, fleet: FleetState) -> tuple[str, bool]:
         """(주소, 잠김). 켜진 real 컨테이너의 주소가 먼저(브리지 → central → 주행 관제), 없으면 저장값 · 기본값."""
@@ -332,11 +344,13 @@ class OpsProbe:
         path = self.home / SETTINGS_REL
         return (load_settings(path, default).server if path.is_file() else default), False
 
-    def _estop_port_busy(self, fleet: FleetState) -> bool | None:
-        if fleet.status in _CONTAINER_UP:
-            return False   # 8100은 이 컨테이너가 쓰는 것이 정상(켜기는 "이미 켜져 있음"으로 막힘)
+    def _estop_port_busy(self, bridge: BridgeState, port: int | None) -> bool | None:
+        if bridge.health is Health.RUNNING:
+            return False   # 비상정지 포트는 브리지 컨테이너가 쓰는 것이 정상
+        if port is None:
+            return None    # 셸의 포트 값이 틀려 검사할 포트를 모름
         try:
-            return Probe(self.repo, self.run, self.proc_root).port_busy(ESTOP_PORT)
+            return Probe(self.repo, self.run, self.proc_root).port_busy(port)
         except (CheckError, subprocess.TimeoutExpired, OSError):
             return None
 
@@ -366,21 +380,16 @@ class OpsProbe:
         return DbState(Health.RUNNING, ready.returncode == 0, others)
 
     def _bridge(self, procs: list[Proc] | None, panes: dict[int, str] | None) -> BridgeState:
-        r = self._read(["docker", "inspect", "-f",
-                        "{{.State.Status}}|{{range .Config.Env}}{{println .}}{{end}}", BRIDGE_CONTAINER])
+        box = self._inspect(BRIDGE_CONTAINER)
         net = server = None
-        if r.returncode == 0:
-            status, _, envs = r.stdout.partition("|")
-            container = Health.RUNNING if status.strip() == "running" else Health.STOPPED
-            cenv = _env_map(envs)
-            net = _env_net(cenv)
-            server = _env_server(cenv, net)
+        if box is None:
+            container = Health.UNKNOWN
+        else:
+            container = Health.RUNNING if box.running else Health.STOPPED
+            net = _env_net(box.env)
+            server = _env_server(box.env, net)
             if container is Health.RUNNING and net is None:
                 container = Health.UNKNOWN   # 켜져 있는데 망을 모르면 같은 망 비교를 할 수 없다
-        elif NO_OBJECT in r.stderr.lower():
-            container = Health.STOPPED
-        else:
-            container = Health.UNKNOWN
 
         external: list[str] = []
         if procs is not None and panes is not None:
@@ -409,8 +418,23 @@ class OpsProbe:
             port_busy = None
         snap = self.http_get(SNAPSHOT_URL, HTTP_TIMEOUT_S)
         ws = snap.get("work_state") if isinstance(snap, dict) else None
+        estop = age = None
+        estop_external: tuple[str, ...] = ()
+        if box is not None:   # 컨테이너를 못 읽으면 그 안의 비상정지를 외부로 셀 수 있어 판단하지 않음
+            mine = descendants([box.pid], procs) if box.running and procs is not None else set()
+            if box.running:
+                if procs is not None:
+                    estop = any(is_exe(p.argv, ESTOP_EXE) for p in procs if p.pid in mine)
+                if box.started is not None:
+                    age = max(0.0, self.clock() - box.started)
+            if procs is not None and panes is not None:
+                estop_external = self._outside((ESTOP_EXE,), mine, procs, panes)
+        url = snap.get("estop_url") if isinstance(snap, dict) else None
         return BridgeState(health, net, tuple(dict.fromkeys(external)), port_busy,
-                           ws if isinstance(ws, dict) else None, server)
+                           ws if isinstance(ws, dict) else None, server,
+                           estop=estop, estop_external=estop_external,
+                           estop_url=url if isinstance(url, str) else None,
+                           arm_ship=_arm_ship(snap) if isinstance(snap, dict) else None, age_s=age)
 
     def _inspect(self, name: str) -> _Box | None:
         """컨테이너 하나. 없으면 state None인 _Box, 읽지 못하면 None."""
@@ -439,7 +463,7 @@ class OpsProbe:
         box = self._inspect(FLEET_CONTAINER)
         if box is None or procs is None or panes is None:
             return unknown
-        exes = (FLEET_EXE, ESTOP_EXE)
+        exes = (FLEET_EXE,)   # 비상정지는 브리지 컨테이너의 것이라 외부 실행 판단에 넣지 않음
         if not box.running:
             external = self._outside(exes, set(), procs, panes)
             return FleetState(Health.EXTERNAL.value if external else Status.OFF.value, external, last)
@@ -449,8 +473,8 @@ class OpsProbe:
         mine = descendants([box.pid], procs)
         argvs = [p.argv for p in procs if p.pid in mine]
         age = max(0.0, self.clock() - box.started) if box.started is not None else None
-        obs = Observation(True, any(is_exe(a, FLEET_EXE) for a in argvs),
-                          any(is_exe(a, ESTOP_EXE) for a in argvs), age)
+        # 이 컨테이너는 비상정지를 띄우지 않으므로 비상정지 칸은 참으로 넘김
+        obs = Observation(True, any(is_exe(a, FLEET_EXE) for a in argvs), True, age)
         server = _env_server(box.env, net)
         return FleetState(status_from(obs, None, self.clock()).value,
                           self._outside(exes, mine, procs, panes), last, net, server,
@@ -520,17 +544,40 @@ class OpsProbe:
             return [fd, "down", a.target], BRIDGE_TIMEOUT_S
         return None
 
-    @staticmethod
-    def _command_env(a: Action, env: Mapping[str, str]) -> dict[str, str]:
-        """env 복사본. real로 켜면 입력한 서버를 FLEET_DS로 덮는다(다른 값은 더하거나 빼지 않음)."""
+    def _command_env(self, a: Action, env: Mapping[str, str]) -> dict[str, str]:
+        """env 복사본. real로 켜면 입력한 서버를 FLEET_DS로 덮는다.
+
+        브리지를 켤 때는 셸의 IPONIC_ESTOP_URL을 버리고 여기서 정한 주소만 넘긴다(사용자 12-28).
+        IPONIC_BRIDGE_ARGS에 estop_url:=이 있으면 그 값이 이기므로 넘기지 않는다.
+        """
         out = dict(env)
         if a.verb == "start" and a.net == "real" and a.server:
             out["FLEET_DS"] = a.server
+        if a.target == "bridge" and a.verb == "start" and a.net in NETS:
+            out.pop("IPONIC_ESTOP_URL", None)
+            if not shell_has_estop_url(env):
+                url = self._estop_url(a, env)
+                if url:
+                    out["IPONIC_ESTOP_URL"] = url
         return out
 
+    def _estop_url(self, a: Action, env: Mapping[str, str]) -> str | None:
+        """브리지에 넘길 [비상정지] 주소. 포트나 이 PC의 주소를 모르면 None(예외를 내지 않음)."""
+        port = estop_port(env)
+        if port is None:
+            return None
+        src = None
+        if a.net == "real":
+            host = (a.server or "").rsplit(":", 1)[0]
+            if not host:
+                return None
+            r = self._read(["ip", "route", "get", host])   # 서버로 가는 경로의 내 주소
+            src = route_src(r.stdout) if r.returncode == 0 else None
+        return estop_url_for(a.net, src, port)
+
     def network_blockers(self, a: Action, env: Mapping[str, str]) -> list[str]:
-        """real로 주행 관제 · central을 켤 때 망 검사로 막는 까닭. 그 밖은 []. 예외를 내지 않는다."""
-        if a.target not in ("fleet", "central") or a.verb != "start" or a.net != "real":
+        """real로 브리지 · 주행 관제 · central을 켤 때 망 검사로 막는 까닭. 그 밖은 []. 예외를 내지 않는다."""
+        if a.target not in ("bridge", "fleet", "central") or a.verb != "start" or a.net != "real":
             return []
         cmd = [str(self.repo / "tools/run/fleet_docker.sh"), "real", "check"]
         try:
@@ -545,11 +592,15 @@ class OpsProbe:
         seen, seen_services = parse_names(nodes), parse_names(services)
         if a.target == "central":
             return [CENTRAL_SEEN] if "/central" in seen else []
+        if a.target == "bridge":
+            return [ESTOP_SEEN] if "/estop" in seen else []
         choice = choice_of(a)
-        return network_verdict(seen, seen_services, choice)[0] + dock_taken(seen_services, choice)
+        # 브리지의 비상정지가 먼저 떠 있으므로 /estop은 막지 않음
+        verdict = network_verdict(seen, seen_services, choice, estop_expected=True)[0]
+        return verdict + dock_taken(seen_services, choice)
 
     def run_action(self, a: Action, env: Mapping[str, str]) -> tuple[bool, str]:
-        """(성공, 마지막 출력 20줄). env는 복사해 쓴다(real로 켤 때 FLEET_DS만 입력한 서버로 덮음)."""
+        """(성공, 마지막 출력 20줄). env는 복사해 쓴다(바꾸는 값은 _command_env)."""
         if a.target == "pode":
             return self._run_pode(a, env)
         if a.target == "bridge" and a.verb == "start" and a.net == "real" and not a.confirmed:

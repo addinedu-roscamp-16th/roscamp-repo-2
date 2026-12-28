@@ -481,11 +481,20 @@ def estop_readiness(b: BridgeState) -> str | None:
         return None
     if b.work_state is None:
         return "확인 못 함"
-    if isinstance((b.work_state.get("estop") or {}).get("active"), bool):
+    estop = b.work_state.get("estop")
+    if isinstance(estop, dict) and isinstance(estop.get("active"), bool):
         return "준비됨"
     if b.estop is False or (b.age_s is not None and b.age_s >= ESTOP_START_S):
         return "꺼짐"
     return "준비 중"
+
+
+def _url_host(url: str) -> str | None:
+    """주소의 호스트. 모양이 틀린 주소는 None(상태 화면이 예외로 죽지 않게)."""
+    try:
+        return urlsplit(url).hostname
+    except ValueError:
+        return None
 
 
 def bridge_notes(s: OpsState) -> list[str]:
@@ -497,7 +506,7 @@ def bridge_notes(s: OpsState) -> list[str]:
     if b.health is Health.RUNNING and b.estop_url is not None:
         if b.estop_url == "":
             notes.append(ESTOP_URL_EMPTY)
-        elif b.net == "real" and urlsplit(b.estop_url).hostname in ("127.0.0.1", "localhost"):
+        elif b.net == "real" and _url_host(b.estop_url) in ("127.0.0.1", "localhost"):
             notes.append(ESTOP_URL_LOCAL)
     return notes
 

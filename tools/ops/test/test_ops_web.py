@@ -271,6 +271,14 @@ def test_fleet_start_real_runs_network_check_then_asks(hist):
     assert len(p.net_calls) == 1 and p.actions == []
 
 
+def test_bridge_start_real_runs_network_check(hist):
+    p = FakeProbe()
+    p.net_reasons = ["망에 이미 비상정지가 있습니다"]
+    r = post(client(p, hist), {"target": "bridge", "verb": "start", "net": "real", "server": DS})
+    assert r.json() == {"blocked": ["망에 이미 비상정지가 있습니다"]}
+    assert len(p.net_calls) == 1 and p.actions == []
+
+
 def test_fleet_start_network_blocked(hist):
     p = FakeProbe(fleet_up())
     p.net_reasons = ["망에 이미 주행 관제가 있습니다"]

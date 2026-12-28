@@ -1421,6 +1421,17 @@ def test_bridge_notes_order():
     assert bridge_notes(s) == [ESTOP_FAULT, ESTOP_URL_EMPTY]
 
 
+@pytest.mark.parametrize("value", ["x", [1], True, 3])
+def test_estop_readiness_malformed_estop(value):
+    b = st(bridge_health=Health.RUNNING, work_state={"estop": value}, age_s=10).bridge
+    assert estop_readiness(b) == "준비 중"
+
+
+def test_bridge_notes_malformed_url():
+    s = st(bridge_health=Health.RUNNING, net="real", work_state=ESTOP_WS, estop_url="http://[x")
+    assert bridge_notes(s) == []
+
+
 ARM = {"fault": "", "fsm_state": "BUSY"}
 
 
