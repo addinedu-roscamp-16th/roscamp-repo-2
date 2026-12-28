@@ -612,6 +612,22 @@ DSN=service=ifp_test URL=" "$(py_log)"
   t_has "비상정지 KILL 안내" "TERM 뒤 10초 안에 끝나지 않아 KILL합니다" "$(cat "$T/sig.out")"
   t_has "TERM 무시: 브리지는 받음" TERM "$(cat "$T/main.term" 2>/dev/null)"
 
+  # ---- fork와 EP_CHILD 대입 사이에 온 신호: EP_CHILD에 아직 없는 자식에게도 넘김 ----
+  local gap first_set
+  for first_set in '' '$a'; do
+    if [ -n "$first_set" ]; then gap="ep__forward, EP_CHILD에 첫 자식만"
+    else gap="ep__forward, EP_CHILD 비어 있음"; fi
+    rm -f -- "$T/gap.pids"
+    t_rc "$gap: 143" 143 timeout 20 ep_call eval 'sleep 30 >/dev/null 2>&1 & a=$!
+      sleep 30 >/dev/null 2>&1 & b=$!
+      echo "$a $b" > "'"$T"'/gap.pids"; EP_CHILD='"$first_set"'; ep__forward TERM'
+    for p in $(cat "$T/gap.pids" 2>/dev/null); do
+      echo "$p" >> "$T/bg.pids"
+      if kill -0 "$p" 2>/dev/null; then t_rec FAIL "$gap: 자식 남음 (PID $p)"; kill -KILL "$p" 2>/dev/null
+      else t_rec PASS "$gap: 자식 없음"; fi
+    done
+  done
+
   # ---- 직접 실행 (ep_main): 검사에서 멈추면 아무것도 부르지 않음 ----
   py_reset
   t_rc "직접 실행: IPONIC_NET 없음 → 1" 1 bash "$EP"

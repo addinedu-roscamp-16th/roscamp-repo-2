@@ -191,14 +191,19 @@ ep__stop_pids() {
   return 0
 }
 
-# 신호를 받았을 때(ep_wait_child · ep_wait_pair): EP_CHILD(빈칸으로 나눈 PID들)에게 같은 신호 →
+# 신호를 받았을 때(ep_wait_child · ep_wait_pair): EP_CHILD(빈칸으로 나눈 PID들)와 띄운 작업 모두에게 같은 신호 →
 # 공통 10초 → 살아 있으면 KILL → 130 · 143
 ep__forward() {
-  local sig=$1 code=143
+  local sig=$1 code=143 p pids=()
   [ "$sig" = INT ] && code=130
   trap '' INT TERM
-  # shellcheck disable=SC2086
-  ep__stop_pids "$sig" $EP_CHILD
+  # fork와 EP_CHILD 대입 사이에 신호가 오면 EP_CHILD에 빠진 자식이 있으므로 jobs -p를 더한다.
+  # 같은 PID에 두 번 보내지 않는다(두 번째 INT는 강제 종료로 받는 자식이 있음)
+  # shellcheck disable=SC2086,SC2046
+  for p in $EP_CHILD $(jobs -p); do
+    [[ " ${pids[*]} " == *" $p "* ]] || pids+=("$p")
+  done
+  ep__stop_pids "$sig" "${pids[@]}"
   exit "$code"
 }
 

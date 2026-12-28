@@ -480,12 +480,15 @@ def estop_readiness(b: BridgeState) -> str | None:
     """브리지 줄의 비상정지 표시. 브리지가 켜져 있지 않으면 None."""
     if b.health is not Health.RUNNING:
         return None
+    # 브리지는 마지막 /safety/estop 값을 계속 들고 있으므로 프로세스부터 본다(None = 못 읽음은 값으로 판단)
+    if b.estop is False:
+        return "꺼짐"
     if b.work_state is None:
         return "확인 못 함"
     estop = b.work_state.get("estop")
     if isinstance(estop, dict) and isinstance(estop.get("active"), bool):
         return "준비됨"
-    if b.estop is False or (b.age_s is not None and b.age_s >= ESTOP_START_S):
+    if b.age_s is not None and b.age_s >= ESTOP_START_S:
         return "꺼짐"
     return "준비 중"
 
@@ -574,7 +577,9 @@ def _fleet_start(a: Action, s: OpsState, env: Mapping[str, str]) -> list[str]:
         return [f"호스트에서 띄운 주행 관제가 돌고 있습니다({where}). 그 세션을 먼저 끄세요"]
     reasons = []
     ready = estop_readiness(s.bridge)
-    if ready in (None, "꺼짐"):
+    if s.bridge.health is Health.UNKNOWN:
+        reasons.append(ESTOP_NOT_READY)
+    elif ready in (None, "꺼짐"):
         reasons.append(ESTOP_NOT_ON)
     elif ready != "준비됨":
         reasons.append(ESTOP_NOT_READY)
