@@ -47,6 +47,8 @@ const PHASE = {
 };
 const STOP_TEXT = { run: "정지 중", ok: "정지됨", fail: "정지 실패", skip: "내릴 것 없음" };
 const COUNT = ["", "한 대", "두 대", "세 대"];
+// ops_core.ESTOP_FAULT와 같은 글. 이 알림이 있으면 브리지 칸을 나쁨 색으로
+const ESTOP_FAULT = "비상정지가 꺼져 있습니다(이상)";
 
 let busy = null;      // 서버가 알려 준 진행 중 조작
 let sending = false;  // 이 화면이 요청을 보내는 중
@@ -335,7 +337,8 @@ function render(s) {
 
   const b = s.bridge;
   const ws = b.work_state;
-  const bridge = setCard("card-bridge", b.health);
+  const notes = b.notes || [];
+  const bridge = setCard("card-bridge", b.health, notes.includes(ESTOP_FAULT) ? "bad" : null);
   setDetail(bridge, [
     ["실행 망", b.net],
     ["호스트 실행", b.external.length ? b.external.join(", ") : null],
@@ -343,14 +346,18 @@ function render(s) {
     ["응답", b.health === "켜짐" && !ws ? "없음" : null],
     ["운영 모드", ws ? (SYSTEM_MODE[ws.system_mode] || ws.system_mode) : null],
     ["서비스 실행", ws ? (RUN_MODE[ws.run_mode] || ws.run_mode) : null],
+    ["비상정지", b.estop_ready],
   ]);
+  bridge.querySelector("[data-field=notes]").replaceChildren(...notes.map((t) => el("p", t, "warn")));
+  bridge.querySelector("[data-field=off]").hidden = b.health !== "꺼짐";
 
   const f = s.fleet;
   const fleet = setCard("card-fleet", f.status);
   setDetail(fleet, [
     ["다른 곳에서 실행", f.external.length ? f.external.join(", ") : null],
+    // 항목 이름과 겹치는 앞말은 뺌
+    ["세우기 노드", f.stand ? f.stand.replace(/^세우기 노드 /, "") : null],
   ]);
-  fleet.querySelector("[data-field=warn]").hidden = f.status !== "꺼짐";
 
   const cs = s.central;
   const central = ws && CENTRAL[ws.central];

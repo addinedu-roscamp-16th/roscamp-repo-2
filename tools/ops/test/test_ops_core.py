@@ -319,9 +319,10 @@ def test_bridge_stop_blocked_when_running():
         ["서비스가 실행 중입니다(RUN). 관리자 화면에서 [서비스 정지]를 먼저 누르세요"]
 
 
-def test_bridge_stop_paused_ok():
+def test_bridge_stop_paused_asks():
     s = st(bridge_health=Health.RUNNING, net="local", work_state={"run_mode": "PAUSE"})
-    assert blockers(Action("bridge", "stop"), s, ENV, True) == ([], None)
+    assert blockers(Action("bridge", "stop"), s, ENV, True) == ([], "브리지를 끕니다. 비상정지도 함께 꺼집니다")
+    assert blockers(Action("bridge", "stop", None, True), s, ENV, True) == ([], None)
 
 
 def test_bridge_stop_no_answer_asks():
@@ -1370,7 +1371,7 @@ def test_bridge_stop_blocked_when_fleet_unknown():
 
 def test_bridge_stop_ok_when_fleet_off():
     s = st(bridge_health=Health.RUNNING, net="local", work_state=ESTOP_WS)
-    assert blockers(BSTOP, s, ENV, True) == ([], None)
+    assert blockers(BSTOP, s, ENV, True) == ([], "브리지를 끕니다. 비상정지도 함께 꺼집니다")
 
 
 @pytest.mark.parametrize("kw, expected", [

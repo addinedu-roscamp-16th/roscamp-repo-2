@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from fleet_launcher_core import Choice
 from ops_core import (
     CENTRAL_NOT_RUNNING,
+    ESTOP_FAULT,
     REAL_WARNING,
     SPOTS,
     Action,
@@ -651,6 +652,11 @@ def test_imports_without_pythonpath():
 # ---- 시작 자리 지도 ----
 
 OPS_STATIC = Path(ops_web.__file__).resolve().parent / "static"
+
+
+def test_estop_fault_text_matches_core():
+    js = (OPS_STATIC / "ops.js").read_text(encoding="utf-8")
+    assert f'const ESTOP_FAULT = "{ESTOP_FAULT}";' in js
 
 
 def test_spot_map_coordinates_match_core():

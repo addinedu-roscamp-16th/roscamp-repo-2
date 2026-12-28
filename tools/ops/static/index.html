@@ -88,6 +88,8 @@
       <h2>서비스 브리지</h2>
       <p class="health" data-field="health">-</p>
       <dl data-field="detail"></dl>
+      <div data-field="notes"></div>
+      <p class="warn" data-field="off" hidden>브리지가 꺼져 있는 동안 비상정지 장치도 꺼져 있어 주행 관제를 켤 수 없습니다.</p>
       <div class="buttons">
         <label>망
           <select id="bridge-net">
@@ -126,7 +128,6 @@
       <p class="health" data-field="health">-</p>
       <dl data-field="detail"></dl>
       <p class="note">호스트에서 직접 띄울 때는 주행 관제 실행 창(<code>python3 tools/run/fleet_launcher.py</code>)을 씁니다.</p>
-      <p class="warn" data-field="warn" hidden>주행 관제가 꺼져 있는 동안 비상정지 장치도 꺼져, 관리자 화면에서 [작업 시작]이 막힙니다.</p>
       <div class="buttons">
         <label>망
           <select id="fleet-net">

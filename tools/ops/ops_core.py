@@ -75,6 +75,7 @@ REAL_WARNING = ("실물 망(도메인 {domain}, 서버 {server})에 붙습니다
                 "학원 망에서 켜면 진짜 브리지와 같은 이름의 서비스가 하나 더 생겨 "
                 "주문 보고가 이 PC의 DB로 갈 수 있습니다. 계속할까요?")
 NO_ANSWER_STOP = "브리지가 응답하지 않습니다. 비상정지도 함께 꺼집니다. 그래도 끌까요?"
+BRIDGE_STOP_QUESTION = "브리지를 끕니다. 비상정지도 함께 꺼집니다"
 REAL_DEVICES = "실물 장치를 움직입니다: {names}"
 FLEET_STOP_NO_ANSWER = "브리지가 응답하지 않아 운반 중인지 모릅니다. 그래도 끌까요?"
 CENTRAL_NOT_RUNNING = "주문 처리(central)가 실행 중이 아니라 주문이 흐르지 않습니다"
@@ -224,7 +225,7 @@ class OpsState:
     read_at: float
     central: CentralState = field(default_factory=lambda: _NO_CENTRAL)
     ds_locked: bool = False
-    estop_port_busy: bool | None = None   # 브리지가 꺼져 있을 때 8100, None = 못 읽음
+    estop_port_busy: bool | None = None   # 브리지가 꺼져 있을 때 셸의 비상정지 포트(IPONIC_ESTOP_PORT, 기본 8100), None = 못 읽음
     pode: PodeState = field(default_factory=lambda: _NO_PODE_STATE)
 
 
@@ -834,9 +835,11 @@ def blockers(a: Action, s: OpsState, env: Mapping[str, str],
         return [], None
     reasons = {"bridge": _bridge_stop, "fleet": _fleet_stop, "central": _central_stop}[a.target]
     reasons = reasons(s)
-    if reasons or s.bridge.work_state is not None or a.confirmed:
+    if reasons or a.confirmed:
         return reasons, None
-    return [], NO_ANSWER_STOP if a.target == "bridge" else FLEET_STOP_NO_ANSWER
+    if s.bridge.work_state is None:
+        return [], NO_ANSWER_STOP if a.target == "bridge" else FLEET_STOP_NO_ANSWER
+    return [], BRIDGE_STOP_QUESTION if a.target == "bridge" else None
 
 
 DOCK_TAKEN = ("{label}의 도킹이 이미 망에 보입니다. 로봇이 PC 도킹 모드로 시작되지 않았습니다. "
