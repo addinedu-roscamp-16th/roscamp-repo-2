@@ -17,6 +17,9 @@ ros2 launch iponic_bringup estop_it.launch.py estop_state_file:=/tmp/it/estop_st
   다 있어야 한다(영상이 없으면 CAMERA_LOST). 로봇은 DOCK_STUB=1로 시작하고 camera_tx.sh <이 PC 주소>로 영상을 보낸다.
   영상 받기는 config/robots.yaml을 robots_file 인자 또는 $IPONIC_REPO에서 찾는다.
 - estop_state_file을 비우면 노드 기본값(~/.ros/estop_state.json)을 쓴다. 시험 실행은 임시 경로를 명시한다.
+- with_estop(기본 true). false: 브리지 컨테이너가 비상정지를 띄울 때, 설계 2026-12-28. estop 노드와 그 시작 · 종료
+  처리 없이 pc.launch.py · 영상 받기를 바로 포함한다(estop_required는 true 그대로, 로봇은 브리지 쪽 비상정지를 받음).
+  estop_* 노드 인자(state_file · http_host · http_port)는 쓰지 않는다.
 """
 from launch import LaunchDescription
 from launch.actions import (
@@ -46,6 +49,7 @@ DEFAULTS = {
     "contract_file": "",
     "dock_node_robots": "",  # 실물 Pode: PC 도킹 노드 + 영상 받기. fake_robots와 겹치면 pc.launch.py가 거절
     "fake_stand_box": "true",  # false: 가짜 출고 팔이 stand_box를 열지 않음(고래밥 RL 실물 운영, 실물 세우기 노드)
+    "with_estop": "true",  # false: estop 노드를 띄우지 않음(브리지 컨테이너가 띄움)
 }
 
 
@@ -97,7 +101,17 @@ def vision_includes(get) -> list:
 
 
 def build_actions(get) -> list:
-    """estop 노드 -> (시작 뒤) pc.launch.py · 영상 받기 포함, estop 노드가 죽으면 전체 종료."""
+    """estop 노드 -> (시작 뒤) pc.launch.py · 영상 받기 포함, estop 노드가 죽으면 전체 종료.
+
+    with_estop=false면 estop 노드 없이 pc.launch.py · 영상 받기만 바로 포함.
+    """
+    pc = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(PathJoinSubstitution(
+            [FindPackageShare("iponic_bringup"), "launch", "pc.launch.py"])),
+        launch_arguments=include_arguments(get).items(),
+    )
+    if get("with_estop").lower() == "false":
+        return [pc, *vision_includes(get)]
     params = {
         "http_host": get("estop_http_host"),
         "http_port": int(get("estop_http_port")),
@@ -110,11 +124,6 @@ def build_actions(get) -> list:
         name="estop",
         output="screen",
         parameters=[params],
-    )
-    pc = IncludeLaunchDescription(
-        PythonLaunchDescriptionSource(PathJoinSubstitution(
-            [FindPackageShare("iponic_bringup"), "launch", "pc.launch.py"])),
-        launch_arguments=include_arguments(get).items(),
     )
     return [
         estop_node,

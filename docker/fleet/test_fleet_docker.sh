@@ -457,23 +457,30 @@ sec_entrypoint() {
   t_eq "도킹 노드: pode1 · pode3 가짜" "pode2" "$(IPONIC_FAKE_ROBOTS="pode3 pode1" ep_call ep_dock_robots)"
   # fleet launch 인자(한 줄에 하나)
   # 실물 Pode가 없으면 dock_node_robots 줄을 내지 않음(ros2 launch는 "이름:="처럼 값이 빈 인자를 거절)
-  t_eq "fleet 인자: 모두 가짜(기본)" "fake_robots:=pode1 pode2 pode3
+  t_eq "fleet 인자: 모두 가짜(기본)" "with_estop:=false
+fake_robots:=pode1 pode2 pode3
 fake_arms:=arm_left arm_right arm_ship" "$(ep_call ep_fleet_args)"
-  t_eq "fleet 인자: 모두 가짜(명시)" "fake_robots:=pode1 pode2 pode3
+  t_eq "fleet 인자: 모두 가짜(명시)" "with_estop:=false
+fake_robots:=pode1 pode2 pode3
 fake_arms:=none" "$(IPONIC_FAKE_ROBOTS="pode1 pode2 pode3" IPONIC_FAKE_ARMS=none ep_call ep_fleet_args)"
-  t_eq "fleet 인자: 실물 pode1 · pode3" "fake_robots:=pode2
+  t_eq "fleet 인자: 실물 pode1 · pode3" "with_estop:=false
+fake_robots:=pode2
 fake_arms:=none
 dock_node_robots:=pode1 pode3" "$(IPONIC_FAKE_ROBOTS=pode2 IPONIC_FAKE_ARMS=none ep_call ep_fleet_args)"
-  t_eq "fleet 인자: 모두 실물" "fake_robots:=none
+  t_eq "fleet 인자: 모두 실물" "with_estop:=false
+fake_robots:=none
 fake_arms:=none
 dock_node_robots:=pode1 pode2 pode3" "$(IPONIC_FAKE_ROBOTS=none IPONIC_FAKE_ARMS=none ep_call ep_fleet_args)"
   # 고래밥(RL): 목업은 RL 설정 파일, 실물은 그에 더해 가짜 출고 팔의 세우기를 끔(설계 2026-12-25 4-1)
-  t_eq "fleet 인자: RL off" "fake_robots:=pode1 pode2 pode3
+  t_eq "fleet 인자: RL off" "with_estop:=false
+fake_robots:=pode1 pode2 pode3
 fake_arms:=arm_left arm_right arm_ship" "$(IPONIC_RL=off ep_call ep_fleet_args)"
-  t_eq "fleet 인자: RL mock" "fake_robots:=pode1 pode2 pode3
+  t_eq "fleet 인자: RL mock" "with_estop:=false
+fake_robots:=pode1 pode2 pode3
 fake_arms:=arm_left arm_right arm_ship
 params_file:=/tmp/fleet_params_rl.yaml" "$(IPONIC_RL=mock ep_call ep_fleet_args)"
-  t_eq "fleet 인자: RL real" "fake_robots:=pode1 pode2 pode3
+  t_eq "fleet 인자: RL real" "with_estop:=false
+fake_robots:=pode1 pode2 pode3
 fake_arms:=arm_left arm_right arm_ship
 params_file:=/tmp/fleet_params_rl.yaml
 fake_stand_box:=false" "$(IPONIC_RL=real ep_call ep_fleet_args)"
@@ -504,8 +511,8 @@ b: 2" "$got"
   if [ -r /opt/ros/jazzy/setup.bash ]; then
     for fr in "pode1 pode2 pode3" "pode2" "none" ""; do
       out=$(IPONIC_FAKE_ROBOTS="$fr" ep_call ep_fleet_args | bash -c 'source /opt/ros/jazzy/setup.bash >/dev/null 2>&1
-        python3 -c "import sys; from ros2launch.api.api import parse_launch_arguments as p; print(len(p(sys.stdin.read().splitlines())))"' 2>&1)
-      t_eq "launch 인자 해석 통과(가짜 '$fr')" 1 "$([[ $out =~ ^[23]$ ]] && echo 1 || echo "$out")"
+        python3 -c "import sys; from ros2launch.api.api import parse_launch_arguments as p; r = p(sys.stdin.read().splitlines()); print(len(r), *[k for k, _ in r if k == \"with_estop\"])"' 2>&1)
+      t_eq "launch 인자 해석 통과(가짜 '$fr')" 1 "$([[ $out =~ ^[34]\ with_estop$ ]] && echo 1 || echo "$out")"
     done
   else
     t_rec SKIP "launch 인자 해석(ROS Jazzy 없음)"

@@ -5,7 +5,7 @@ x-fleet-common: &common
     dockerfile: docker/fleet/Dockerfile
     args: { IPONIC_GIT_REV: "${IPONIC_GIT_REV:-unknown}" }
   image: iponic/fleet:dev
-  network_mode: host             # 호스트 노드와 같은 망 · 비상정지 HTTP 포트(8100)
+  network_mode: host             # 호스트 노드와 같은 망
   ipc: host                      # Fast DDS 공유 메모리 전송을 호스트 노드와 함께
   init: true
   user: "${IPONIC_UID:?}:${IPONIC_GID:?}"   # fleet_docker.sh가 늘 넣음(down · logs 포함)
@@ -18,7 +18,7 @@ x-fleet-common: &common
     HOME: /tmp/home
     ROS_LOG_DIR: /tmp/home/.ros/log
   volumes:
-    - ${HOME}/.ros:/tmp/home/.ros                       # estop_state.json (기본 ~/.ros) · ROS 로그
+    - ${HOME}/.ros:/tmp/home/.ros                       # ROS 로그
     - ${HOME}/iponic_logs/comm:/tmp/home/iponic_logs/comm  # comm_log (기본 ~/iponic_logs/comm)
   # restart 없음 (비목표). depends_on 없음
 services:
