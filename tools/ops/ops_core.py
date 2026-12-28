@@ -13,6 +13,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
+from urllib.parse import urlsplit
 
 # 주행 관제 실행 창의 판단 코드(tools/run)를 그대로 쓴다. PYTHONPATH 없이 띄워도 찾게 한다
 _RUN_DIR = str(Path(__file__).resolve().parents[1] / "run")
@@ -73,7 +74,7 @@ NEED_NET = "망(local · real)을 고르세요"
 REAL_WARNING = ("실물 망(도메인 {domain}, 서버 {server})에 붙습니다.\n"
                 "학원 망에서 켜면 진짜 브리지와 같은 이름의 서비스가 하나 더 생겨 "
                 "주문 보고가 이 PC의 DB로 갈 수 있습니다. 계속할까요?")
-NO_ANSWER_STOP = "브리지가 응답하지 않습니다. 그래도 끌까요?"
+NO_ANSWER_STOP = "브리지가 응답하지 않습니다. 비상정지도 함께 꺼집니다. 그래도 끌까요?"
 REAL_DEVICES = "실물 장치를 움직입니다: {names}"
 FLEET_STOP_NO_ANSWER = "브리지가 응답하지 않아 운반 중인지 모릅니다. 그래도 끌까요?"
 CENTRAL_NOT_RUNNING = "주문 처리(central)가 실행 중이 아니라 주문이 흐르지 않습니다"
@@ -83,6 +84,23 @@ SAME_NET = "이미 켜진 {name}({net})와 망 · 주소가 다릅니다. 같은
 RL_PHONY_REAL = "고래밥(RL) 처리를 켜면 출고 팔(Phony)은 목업만 씁니다"
 RL_LOCAL_REAL = "개인 망(local)에서는 고래밥 실물 세우기를 쓸 수 없습니다"
 RL_REAL_NOTE = "고래밥 실물 세우기: 세우기 노드는 따로 켜야 하고, 출고 팔 바구니 교환은 사람이 합니다"
+
+# ---- 비상정지를 브리지와 함께(설계 docs/superpowers/specs/2026-12-28-estop-with-bridge-design.md) ----
+
+ESTOP_START_S = 30   # 브리지 컨테이너를 켠 뒤 이 시간이 지나도 값이 없으면 꺼짐으로 본다
+ESTOP_EXTERNAL = "호스트에서 띄운 비상정지가 돌고 있습니다({where}). 그 세션을 먼저 끄세요"
+ESTOP_SEEN = "망에 이미 비상정지가 떠 있습니다(다른 PC일 수 있음). 먼저 그쪽을 끄세요"
+ESTOP_NOT_ON = "비상정지가 켜져 있지 않습니다. 브리지를 먼저 켜세요"
+ESTOP_NOT_READY = "비상정지가 아직 준비되지 않았습니다. 잠시 뒤 다시 누르세요"
+ESTOP_PORT_BAD = "운영 화면을 띄운 셸의 IPONIC_ESTOP_PORT는 1 ~ 65535의 정수여야 합니다"
+FLEET_STILL_ON = "주행 관제가 켜져 있습니다. 주행 관제를 먼저 끄세요"
+FLEET_UNKNOWN_BRIDGE_STOP = "주행 관제 상태를 확인하지 못해 브리지를 끄지 않습니다"
+ESTOP_GONE = ("비상정지가 꺼졌습니다. 관리자 화면 [비상정지]가 동작하지 않습니다. "
+              "주행 관제를 끄고 브리지부터 다시 켜세요")
+ESTOP_URL_EMPTY = "관리자 화면 [비상정지] 주소가 없습니다. 브리지를 운영 화면에서 다시 켜세요"
+ESTOP_URL_LOCAL = "[비상정지] 주소가 이 PC 안 주소입니다. 다른 PC의 관리자 화면에서는 동작하지 않습니다"
+ESTOP_FAULT = "비상정지가 꺼져 있습니다(이상)"
+_ROUTE_SRC_RE = re.compile(r"\bsrc ([0-9]{1,3}(?:\.[0-9]{1,3}){3})\b")
 
 # ---- Pode 연결 준비(설계 docs/superpowers/specs/2026-12-24-pode-connect-design.md 4-3 · 5-2) ----
 
@@ -142,6 +160,11 @@ class BridgeState:
     port_busy: bool | None         # 8000을 누가 듣는가, None = 못 읽음
     work_state: dict | None        # /api/snapshot?view=admin 의 work_state, None = 응답 없음
     server: str | None = None      # 컨테이너 IPONIC_FLEET_DS(real일 때)
+    estop: bool | None = None      # 컨테이너 자손에 estop_node가 있나, None = 못 읽음 · 컨테이너 없음
+    estop_external: tuple[str, ...] = ()   # 컨테이너 자손이 아닌 estop_node의 주인
+    estop_url: str | None = None   # 스냅샷 estop_url, None = 스냅샷 못 읽음
+    arm_ship: dict | None = None   # 스냅샷 robots의 arm_ship 줄, None = 줄 없음 · 못 읽음
+    age_s: float | None = None     # 컨테이너가 시작된 지 몇 초
 
 
 @dataclass(frozen=True)
@@ -201,7 +224,7 @@ class OpsState:
     read_at: float
     central: CentralState = field(default_factory=lambda: _NO_CENTRAL)
     ds_locked: bool = False
-    estop_port_busy: bool | None = None   # 8100, None = 못 읽음
+    estop_port_busy: bool | None = None   # 브리지가 꺼져 있을 때 8100, None = 못 읽음
     pode: PodeState = field(default_factory=lambda: _NO_PODE_STATE)
 
 
@@ -425,6 +448,72 @@ def _domain_reasons(env: Mapping[str, str]) -> list[str]:
     return [DOMAIN_BAD] if d > 101 or d == 6 else []
 
 
+def estop_port(env: Mapping[str, str]) -> int | None:
+    """셸의 IPONIC_ESTOP_PORT. 비었으면 기본 포트, 1 ~ 65535 정수가 아니면 None."""
+    raw = env.get("IPONIC_ESTOP_PORT")
+    if not raw:
+        return ESTOP_PORT
+    if not (raw.isascii() and raw.isdigit()):
+        return None
+    port = int(raw)
+    return port if 1 <= port <= 65535 else None
+
+
+def estop_url_for(net: str, src: str | None, port: int) -> str | None:
+    """브리지에 넘길 [비상정지] 주소. real에서 이 PC의 주소를 모르면 None."""
+    host = "127.0.0.1" if net == "local" else src
+    return f"http://{host}:{port}/estop" if host else None
+
+
+def route_src(text: str) -> str | None:
+    """`ip route get` 출력의 src 주소."""
+    m = _ROUTE_SRC_RE.search(text)
+    return m.group(1) if m else None
+
+
+def shell_has_estop_url(env: Mapping[str, str]) -> bool:
+    return "estop_url:=" in env.get("IPONIC_BRIDGE_ARGS", "")
+
+
+def estop_readiness(b: BridgeState) -> str | None:
+    """브리지 줄의 비상정지 표시. 브리지가 켜져 있지 않으면 None."""
+    if b.health is not Health.RUNNING:
+        return None
+    if b.work_state is None:
+        return "확인 못 함"
+    if isinstance((b.work_state.get("estop") or {}).get("active"), bool):
+        return "준비됨"
+    if b.estop is False or (b.age_s is not None and b.age_s >= ESTOP_START_S):
+        return "꺼짐"
+    return "준비 중"
+
+
+def bridge_notes(s: OpsState) -> list[str]:
+    """브리지 줄의 알림(막지 않음)."""
+    b = s.bridge
+    notes = [ESTOP_FAULT] if estop_readiness(b) == "꺼짐" else []
+    if b.health is Health.STOPPED and s.fleet.status in _RUNNING_FLEET:
+        notes.append(ESTOP_GONE)
+    if b.health is Health.RUNNING and b.estop_url is not None:
+        if b.estop_url == "":
+            notes.append(ESTOP_URL_EMPTY)
+        elif b.net == "real" and urlsplit(b.estop_url).hostname in ("127.0.0.1", "localhost"):
+            notes.append(ESTOP_URL_LOCAL)
+    return notes
+
+
+def stand_text(s: OpsState) -> str | None:
+    """세우기 노드 연결 표시. 주행 관제가 켜져 있고 고래밥이 real일 때만."""
+    if s.fleet.status not in _RUNNING_FLEET or s.fleet.rl != "real":
+        return None
+    arm = s.bridge.arm_ship
+    if s.bridge.work_state is None or arm is None:
+        return "세우기 노드 상태 모름"
+    if arm.get("fault") == "COMM_LOST":
+        return "세우기 노드 연결 안 됨"
+    return f"세우기 노드 연결됨({arm.get('fsm_state')})"
+
+
 def _bridge_start(a: Action, s: OpsState, env: Mapping[str, str]) -> list[str]:
     b = s.bridge
     if b.health is Health.RUNNING:
@@ -434,11 +523,20 @@ def _bridge_start(a: Action, s: OpsState, env: Mapping[str, str]) -> list[str]:
     if b.external or b.health is Health.EXTERNAL:
         where = ", ".join(b.external) or "외부 실행"
         return [f"호스트에서 띄운 브리지가 돌고 있습니다({where}). 그 세션을 먼저 끄세요"]
+    if b.estop_external:
+        return [ESTOP_EXTERNAL.format(where=", ".join(b.estop_external))]
     reasons = []
     if b.port_busy is None:
         reasons.append(f"웹 포트 {BRIDGE_PORT}을 확인하지 못했습니다")
     elif b.port_busy:
         reasons.append(f"웹 포트 {BRIDGE_PORT}을 다른 프로그램이 쓰고 있습니다")
+    port = estop_port(env)
+    if port is None:
+        reasons.append(ESTOP_PORT_BAD)
+    elif s.estop_port_busy is None:
+        reasons.append(f"비상정지 포트 {port}을 확인하지 못했습니다")
+    elif s.estop_port_busy:
+        reasons.append(f"비상정지 포트 {port}을 다른 프로그램이 쓰고 있습니다")
     if s.db.health is not Health.RUNNING or s.db.ready is not True:
         reasons.append("DB가 응답하지 않습니다. DB를 먼저 켜세요")
     if not env.get("IPONIC_DB_DSN"):
@@ -465,10 +563,11 @@ def _fleet_start(a: Action, s: OpsState, env: Mapping[str, str]) -> list[str]:
         where = ", ".join(f.external) or "외부 실행"
         return [f"호스트에서 띄운 주행 관제가 돌고 있습니다({where}). 그 세션을 먼저 끄세요"]
     reasons = []
-    if s.estop_port_busy is None:
-        reasons.append(f"비상정지 포트 {ESTOP_PORT}을 확인하지 못했습니다")
-    elif s.estop_port_busy:
-        reasons.append(f"비상정지 포트 {ESTOP_PORT}을 다른 프로그램이 쓰고 있습니다")
+    ready = estop_readiness(s.bridge)
+    if ready in (None, "꺼짐"):
+        reasons.append(ESTOP_NOT_ON)
+    elif ready != "준비됨":
+        reasons.append(ESTOP_NOT_READY)
     if a.net == "local":
         reasons += _domain_reasons(env)
         real = choice_of(a).real_devices()
@@ -531,6 +630,11 @@ def _bridge_stop(s: OpsState) -> list[str]:
         return ["브리지 상태를 확인하지 못했습니다"]
     if b.health is not Health.RUNNING:
         return ["브리지 컨테이너가 켜져 있지 않습니다"]
+    # 비상정지가 브리지와 함께 꺼지므로 주행 관제를 먼저 끈다
+    if s.fleet.status == Health.UNKNOWN.value:
+        return [FLEET_UNKNOWN_BRIDGE_STOP]
+    if _fleet_on(s.fleet):
+        return [FLEET_STILL_ON]
     return _run_block(b)
 
 
@@ -778,8 +882,9 @@ def state_json(s: OpsState) -> dict:
     """화면에 보내는 상태(JSON으로 바꿀 수 있는 값만)."""
     return {
         "db": _plain(asdict(s.db)),
-        "bridge": _plain(asdict(s.bridge)),
-        "fleet": _plain(asdict(s.fleet)),
+        "bridge": {**_plain(asdict(s.bridge)), "notes": bridge_notes(s),
+                   "estop_ready": estop_readiness(s.bridge)},
+        "fleet": {**_plain(asdict(s.fleet)), "stand": stand_text(s)},
         "central": _plain(asdict(s.central)),
         "ds": {"addr": s.ds_addr, "ok": s.ds_ok, "locked": s.ds_locked},
         "pode": {"session": s.pode.session, "phase": s.pode.phase,
