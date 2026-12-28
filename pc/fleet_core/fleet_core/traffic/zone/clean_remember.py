@@ -18,6 +18,14 @@ class Kept:
     hits: tuple
 
 
+def _line_box(line, reach: float) -> tuple:
+    """줄을 감싼 상자를 reach만큼 넓힌 것. 이 상자 밖 칸은 줄에서도 reach 넘게 떨어진다(거리를 셈하지 않고 건너뛴다).
+    여유는 좌표 크기와 reach(받을 칸 좌표가 그만큼 커질 수 있다)에 비례해 point_segment_distance의 부동소수점 오차보다 넓다."""
+    (ax, ay), (bx, by) = line[0][:2], line[1][:2]
+    pad = reach + 1e-9 * (1.0 + max(abs(ax), abs(ay), abs(bx), abs(by), abs(reach)))
+    return (min(ax, bx) - pad, min(ay, by) - pad, max(ax, bx) + pad, max(ay, by) + pad)
+
+
 class CleanRemember:
     def _kept_place(self, seg) -> tuple | None:
         """seg가 놓인 (계획 줄 번호, 그 줄 시작에서 seg 시작 · 끝까지 길이). 계획 줄 위가 아니면 None."""
@@ -38,8 +46,10 @@ class CleanRemember:
         line = self._clean_plan.lines[found[0]]
         reach = self.params.footprint_radius_m + self.params.clean_avoid_margin_m + lmap.res
         robots, cells = self._avoid_robots(m), job.avoid_seen.setdefault(found[0], set())
+        box = _line_box(line, reach)
         cells.update((c, lmap.res / 2) for c in map(lmap.centre, lmap.cells)
-                     if point_segment_distance(c, *line) <= reach and self._avoid_new(lmap, c)
+                     if box[0] <= c[0] <= box[2] and box[1] <= c[1] <= box[3]
+                     and point_segment_distance(c, *line) <= reach and self._avoid_new(lmap, c)
                      and (c in lmap.objects or not any(math.dist(c, q) <= r for q, r in robots)))
 
     def _seen_near(self, job, line: int, q) -> bool:

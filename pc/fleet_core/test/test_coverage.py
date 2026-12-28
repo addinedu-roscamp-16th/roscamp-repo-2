@@ -507,3 +507,70 @@ def test_a_start_point_outside_the_circle_counts_even_when_its_cell_centre_is_in
     assert shut[j, i]
     i, j = grid.cell((1.8625, 0.2125))
     assert grid.free[j, i] and not shut[j, i]
+
+
+# ---- 피할 점 둘레만 깎는 마스크(_keep_away)는 격자 전체를 셈한 마스크와 같다 ----
+@pytest.mark.parametrize("layout", LAYOUTS)
+def test_keep_away_matches_the_whole_grid_mask(layout):
+    grid = CleanGrid(load_fleet_map(layout), Params())
+    x0, y0, x1, y1 = grid.box
+    rng = np.random.default_rng(7)
+    # 격자 안 · 가장자리 · 밖의 점, 칸 경계에 걸친 거리, 0 거리
+    points = [((float(x), float(y)), float(gap)) for x, y, gap in zip(
+        rng.uniform(x0 - 0.3, x1 + 0.3, 300), rng.uniform(y0 - 0.3, y1 + 0.3, 300),
+        rng.uniform(0.0, 0.4, 300), strict=True)]
+    points += [((float(grid.xs[3]), float(grid.ys[5])), grid.res * k) for k in (0.0, 0.5, 1.0, 2.0)]
+    points += [((x0, y0), 0.1), ((x1, y1), 0.1), ((x0 - 0.2, y0), 0.25)]
+    xs, ys = np.meshgrid(grid.xs, grid.ys)
+    whole = grid.free.copy()
+    for q, gap in points:
+        whole &= np.hypot(xs - q[0], ys - q[1]) > gap
+    assert np.array_equal(cov._keep_away(grid, grid.free, points), whole)
+    # 점마다 따로도 같다(쌓은 마스크에서는 한 점의 차이를 뒤의 점이 가릴 수 있다)
+    everywhere = np.ones_like(grid.free)
+    for q, gap in points:
+        alone = np.hypot(xs - q[0], ys - q[1]) > gap
+        assert np.array_equal(cov._outside(grid, grid.free, q, gap), grid.free & alone)
+        assert np.array_equal(cov._keep_away(grid, everywhere, [(q, gap)]), alone)
+    mesh = cov._mesh(grid)
+    assert not mesh[0].flags.writeable and not mesh[1].flags.writeable and cov._mesh(grid) is mesh
+    assert "mesh" not in vars(grid)  # 계획 기록(vars(grid))에 들지 않는다
+
+
+def _old_passes_wide(grid, a, b):
+    for rect, need in grid.blocked:
+        near = cov._segment_rect(a, b, rect)
+        if near < min(need + grid.way_slack, cov._point_rect(a, rect), cov._point_rect(b, rect)) - cov._SAME_M:
+            return False
+    return True
+
+
+# ---- 빨리 끝내는 길 검사(_segment_clear · _passes_wide)는 끝까지 셈한 옛 판정과 같다 ----
+@pytest.mark.parametrize("layout", LAYOUTS)
+def test_fast_segment_checks_match_the_full_distance_checks(layout):
+    grid = CleanGrid(load_fleet_map(layout), Params())
+    x0, y0, x1, y1 = grid.box
+    rng = np.random.default_rng(11)
+    ends = [(float(x), float(y)) for x, y in zip(rng.uniform(x0, x1, 400), rng.uniform(y0, y1, 400),
+                                               strict=True)]
+    # 사각형마다 떨어질 거리 · 넓은 길 여유 경계 바로 안팎(1e-7 m)의 점
+    for rect, need in grid.blocked:
+        for gap in (need, need + grid.way_slack):
+            for d in (-1e-7, 0.0, 1e-7):
+                ends += [(rect[0] - gap - d, (rect[1] + rect[3]) / 2), (rect[2] + gap + d, rect[1]),
+                         ((rect[0] + rect[2]) / 2, rect[3] + gap + d), (rect[2], rect[1] - gap - d)]
+    pairs = [(ends[k], ends[(k * 7 + 3) % len(ends)]) for k in range(len(ends))]
+    pairs += [(p, p) for p in ends[:50]] + [(p, (p[0] + 0.05, p[1])) for p in ends[400:]]
+    # 사각형 옆을 지나는 선분: 가운데가 두 끝점보다 가깝고, 그 거리가 경계 바로 안팎이다
+    beside = []
+    for rect, need in grid.blocked:
+        for gap in (need, need + grid.way_slack):
+            for d in (-2e-6, -1e-6, -1e-7, 0.0, 1e-7, 1e-6, 2e-6):
+                beside += [((rect[0] - 0.3, rect[3] + gap + d), (rect[2] + 0.3, rect[3] + gap + d)),
+                           ((rect[0] - gap - d, rect[1] - 0.3), (rect[0] - gap - d, rect[3] + 0.3)),
+                           ((rect[2] + 0.3, rect[1] - gap - d), (rect[0] - 0.3, rect[1] - gap - d))]
+    for a, b in pairs + beside:
+        assert cov._segment_clear(grid, a, b) == (cov.segment_slack(grid, a, b) >= -cov._EPS), (a, b)
+        assert cov._passes_wide(grid, a, b) == _old_passes_wide(grid, a, b), (a, b)
+    # 옆을 지나는 선분은 경계 양쪽 판정을 모두 낸다(시험이 경계를 실제로 밟는다)
+    assert {_old_passes_wide(grid, a, b) for a, b in beside} == {True, False}

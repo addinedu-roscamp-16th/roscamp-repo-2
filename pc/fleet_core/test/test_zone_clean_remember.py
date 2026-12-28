@@ -5,13 +5,15 @@
 from __future__ import annotations
 
 import math
+import random
 from dataclasses import replace
 
 import pytest
 
 from fleet_core.common.params import load_params
+from fleet_core.fleet_map.geometry import point_segment_distance
 from fleet_core.traffic.zone.clean_avoid import LethalMap
-from fleet_core.traffic.zone.clean_remember import Kept
+from fleet_core.traffic.zone.clean_remember import Kept, _line_box
 from fleet_core.traffic.zone.cleaning import DETOUR, LINE, LINES, Detour, Leg
 from test_zone_clean_avoid import _box, _feed, _retry_ready
 from test_zone_cleaning import CLEANER_NAME, World
@@ -74,6 +76,53 @@ def test_off_by_default_and_needs_clean_avoid():
     assert load_params().clean_avoid_remember is False
     with pytest.raises(ValueError, match="clean_avoid"):
         replace(load_params(), clean_avoid=False, clean_avoid_remember=True)
+
+
+# ---- 본 칸 모으기: 줄 둘레 상자 밖 칸을 건너뛰어도 모든 칸을 셈할 때와 같은 칸을 모은다 ----
+def test_the_seen_cells_match_checking_every_lethal_cell():
+    w = _world()
+    t, plan = w.t, w.t._clean_plan
+    m, job = t._robots[CLEANER_NAME], w.job
+    x0, y0, x1, y1 = plan.grid.box
+    res = 0.015
+    width, height = int((x1 - x0) / res) + 2, int((y1 - y0) / res) + 2
+    lmap = LethalMap(res, x0 - 0.013, y0 - 0.007, width, height, frozenset(range(width * height)))
+    reach = _reach(w) + res
+    robots = t._avoid_robots(m)
+    tried = 0
+    for k, (a, b) in enumerate(plan.lines):
+        seg = (a, ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2))
+        if t._kept_place(seg) is None or t._kept_place(seg)[0] != k:
+            continue
+        job.avoid_seen.clear()
+        t._seen_note(m, job, seg, lmap)
+        want = {(c, res / 2) for c in map(lmap.centre, lmap.cells)
+                if point_segment_distance(c, a, b) <= reach and t._avoid_new(lmap, c)
+                and (c in lmap.objects or not any(math.dist(c, q) <= r for q, r in robots))}
+        assert want and job.avoid_seen[k] == want, k
+        tried += 1
+    assert tried >= len(plan.lines) // 2
+
+
+def test_the_line_box_holds_every_cell_the_distance_check_would_keep():
+    """좌표가 커도(소거 오차로 거리가 작게 셈해져도) 거리 검사가 받을 칸은 상자 안에 있다."""
+    cases = [((-1e16, 0.0), (0.0, 0.0), (0.5, 0.0), 0.2),
+             ((1.0, 0.0), (0.9999, 0.0), (10000000000000002.0, 0.0), 1e16),
+             ((1.0, 0.0), (1.0, 0.0), (10000000000000002.0, 0.0), 1e16)]
+    rng = random.Random(3)
+    for scale in (1.0, 1e3, 1e8, 1e12, 1e16):
+        for _ in range(300):
+            a = (rng.uniform(-scale, scale), rng.uniform(-scale, scale))
+            b = (a[0] + rng.uniform(-scale, scale), a[1] + rng.uniform(-scale, scale))
+            t = rng.random()
+            c = (a[0] + t * (b[0] - a[0]) + rng.uniform(-0.5, 0.5), a[1] + t * (b[1] - a[1]) + rng.uniform(-0.5, 0.5))
+            cases.append((a, b, c, rng.uniform(0.0, 0.5)))
+            far = rng.uniform(0.0, scale)  # reach도 크게: 그 거리만큼 떨어진 칸
+            cases.append((a, b, (b[0] + far, b[1]), far))
+    for a, b, c, reach in cases:
+        x0, y0, x1, y1 = _line_box((a, b), reach)
+        if point_segment_distance(c, a, b) <= reach:
+            assert x0 <= c[0] <= x1 and y0 <= c[1] <= y1, (a, b, c, reach)
 
 
 # ---- 기억하는 때 ----

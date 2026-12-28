@@ -5,6 +5,7 @@ import argparse
 import heapq
 import math
 import time
+import weakref
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from itertools import pairwise
@@ -259,11 +260,29 @@ def _wall(box, p: Point) -> float:
     return min(p[0] - box[0], box[2] - p[0], p[1] - box[1], box[3] - p[1])
 
 
+def _far(a: Point, b: Point, rect, reach: float) -> bool:
+    """선분 a-b를 감싼 상자가 rect에서 reach보다 _SAME_M 넘게 떨어져 있는가.
+    참이면 선분과 rect 사이 거리(_segment_rect)도 reach보다 크다. _SAME_M은 부동소수 오차(1e-15 m 안팎)를 덮는 여유."""
+    gap = reach + _SAME_M
+    return (rect[0] - max(a[0], b[0]) > gap or min(a[0], b[0]) - rect[2] > gap
+            or rect[1] - max(a[1], b[1]) > gap or min(a[1], b[1]) - rect[3] > gap)
+
+
 def segment_slack(grid: CleanGrid, a: Point, b: Point) -> float:
     """선분이 떨어질 거리보다 더 떨어진 만큼. 음수면 너무 가깝다."""
     # 벽 거리는 선분 위에서 끝점이 가장 작다
     return min(_wall(grid.box, a) - grid.solid_reach, _wall(grid.box, b) - grid.solid_reach,
                *(_segment_rect(a, b, rect) - need for rect, need in grid.blocked))
+
+
+def _segment_clear(grid: CleanGrid, a: Point, b: Point) -> bool:
+    """segment_slack(grid, a, b) >= -_EPS와 같은 답을 더 빨리 낸다: 처음 걸리는 것에서 멈추고,
+    상자가 멀리 떨어진 사각형은 거리를 셈하지 않는다(_far면 그 사각형의 여유는 0보다 크다)."""
+    reach = grid.solid_reach
+    if _wall(grid.box, a) - reach < -_EPS or _wall(grid.box, b) - reach < -_EPS:
+        return False
+    return all(_far(a, b, rect, need) or _segment_rect(a, b, rect) - need >= -_EPS
+               for rect, need in grid.blocked)
 
 
 def _on_hall(grid: CleanGrid, a: Point, b: Point) -> bool:
@@ -284,13 +303,15 @@ def path_clear(grid: CleanGrid, points: Sequence[Point]) -> bool:
     pts = _dedup(points)
     if len(pts) == 1:
         pts = [pts[0], pts[0]]
-    return all(segment_slack(grid, a, b) >= -_EPS and _on_hall(grid, a, b)
+    return all(_segment_clear(grid, a, b) and _on_hall(grid, a, b)
                for a, b in pairwise(pts))
 
 
 def _passes_wide(grid: CleanGrid, a: Point, b: Point) -> bool:
     """선분이 막힌 것 옆을 지나칠 때(두 끝점보다 가까워질 때)는 way_slack만큼 더 떨어져 있는가."""
     for rect, need in grid.blocked:
+        if _far(a, b, rect, need + grid.way_slack):
+            continue  # 거리가 need + way_slack보다 커서 아래 조건이 참일 수 없다
         near = _segment_rect(a, b, rect)
         if near < min(need + grid.way_slack, _point_rect(a, rect), _point_rect(b, rect)) - _SAME_M:
             return False
@@ -402,22 +423,55 @@ def _shorten(grid: CleanGrid, pts: list[Point], radius: float, away=(), until: f
 
 
 def transit(grid: CleanGrid, free: np.ndarray, a: Point, b: Point, radius: float,
-            away=(), straighten: bool = True) -> list[Point]:
-    """straighten=False면 A* 칸 중심을 이은 길 그대로(다듬지 않음)."""
+            away=(), straighten: bool = True, kept: np.ndarray | None = None) -> list[Point]:
+    """straighten=False면 A* 칸 중심을 이은 길 그대로(다듬지 않음).
+    kept: _keep_away(grid, free, away)를 미리 셈한 마스크. 주면 다시 셈하지 않는다."""
     wide = grid.wide
-    if away:
-        xs, ys = np.meshgrid(grid.xs, grid.ys)
-        free = free.copy()
-        for q, gap in away:
-            free &= np.hypot(xs - q[0], ys - q[1]) > gap
+    if kept is not None:
+        free = kept
+    elif away:
+        free = _keep_away(grid, free, away)
     cells = astar(free, grid.cell(a), grid.cell(b), wide)
     pts = _dedup([a, *(grid.centre(c) for c in cells[1:-1]), b])
     return _shorten(grid, pts, radius, away) if straighten else pts
 
 
 def _outside(grid: CleanGrid, free: np.ndarray, centre: Point, radius: float) -> np.ndarray:
-    xs, ys = np.meshgrid(grid.xs, grid.ys)
-    return free & (np.hypot(xs - centre[0], ys - centre[1]) > radius)
+    return _keep_away(grid, free, [(centre, radius)])
+
+
+# CleanGrid마다 칸 중심 좌표 격자(읽기 전용). 길 찾기마다 meshgrid를 새로 만들지 않고 이것을 쓴다.
+# grid 속성에 두지 않는다: vars(grid)를 담는 계획 기록(시험 기준 파일)이 바뀌지 않게
+_MESHES: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+def _mesh(grid: CleanGrid) -> tuple[np.ndarray, np.ndarray]:
+    mesh = _MESHES.get(grid)
+    if mesh is None:
+        xs, ys = np.meshgrid(grid.xs, grid.ys)
+        xs.flags.writeable = ys.flags.writeable = False
+        mesh = _MESHES[grid] = (xs, ys)
+    return mesh
+
+
+def _keep_away(grid: CleanGrid, free: np.ndarray, away) -> np.ndarray:
+    """free에서 away의 (점, 거리)마다 그 점에서 그 거리 안인 칸을 뺀 새 마스크.
+    점마다 둘레 상자(거리 + 칸 하나) 안의 칸만 셈한다. 상자 밖 칸은 한 축 거리만으로도 그 거리보다 멀어
+    격자 전체를 셈해도 남는다."""
+    out = free.copy()
+    xs, ys = _mesh(grid)
+    x0, y0, res = grid.x0, grid.y0, grid.res
+    for q, gap in away:
+        reach = gap + res
+        # 칸 중심이 q에서 reach 안인 칸을 모두 담고 양쪽으로 한 칸 더 넓은 범위(넓으면 셈만 조금 늘고 답은 같다)
+        i0 = max(0, math.floor((q[0] - reach - x0) / res) - 1)
+        i1 = min(grid.w, math.floor((q[0] + reach - x0) / res) + 2)
+        j0 = max(0, math.floor((q[1] - reach - y0) / res) - 1)
+        j1 = min(grid.h, math.floor((q[1] + reach - y0) / res) + 2)
+        if i0 < i1 and j0 < j1:
+            box = (slice(j0, j1), slice(i0, i1))
+            out[box] &= np.hypot(xs[box] - q[0], ys[box] - q[1]) > gap
+    return out
 
 
 def _nearest(grid: CleanGrid, mask: np.ndarray, p: Point) -> Cell:

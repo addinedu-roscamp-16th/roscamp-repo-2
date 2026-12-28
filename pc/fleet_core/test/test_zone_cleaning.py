@@ -10,6 +10,7 @@ from dataclasses import replace
 import math
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 from fleet_core.common.commands import (CancelCmd, DispatchResult, EventOut, MoveCmd, MoveOrderCmd,
                                       OrderRecord)
@@ -538,6 +539,39 @@ def test_a_cell_the_start_cannot_reach_is_not_used_for_ways_or_pockets():
     assert send[0] == alone and check[-1] == pytest.approx(plan.start)
     assert plan.steps(alone)[plan.grid.cell(plan.start)[1], plan.grid.cell(plan.start)[0]] < 1e9
     assert not plan.shut_in(alone, (1.66, 0.15), 0.18)
+
+
+# ---- 같은 away로 잇달아 찾는 길: 빈칸 마스크를 한 번만 셈하고 길은 셈할 때와 같다 ----
+def test_ways_with_the_same_away_reuse_one_mask_and_find_the_same_paths():
+    plan = World().t._clean_plan
+    cov, here = plan.cov, plan.start
+    js, iz = np.nonzero(plan.free)
+    free_at = [plan.grid.centre((int(iz[k]), int(js[k]))) for k in range(0, len(js), max(1, len(js) // 12))]
+    away = [(free_at[5], 0.12), (free_at[8], 0.1)]
+    spots = [q for q in free_at if all(math.dist(q, c) > 0.25 for c, _ in away)
+             and math.dist(q, here) > 0.25][:4]
+    whole = cov._keep_away(plan.grid, plan.free, away)
+    masks, found = [], 0
+    for to in spots:
+        for straighten in (True, False):
+            try:
+                got = plan.way(here, to, away, straighten)
+            except ValueError:
+                got = None
+            masks.append(plan._kept_memo[1])
+            try:
+                pts = cov.transit(plan.grid, plan.free, here, to, plan.radius, away, straighten)
+            except ValueError:
+                pts = None
+            assert (got[1] if got else None) == pts, to
+            found += pts is not None
+    assert found >= 4  # 길을 실제로 찾은 경우를 견준다
+    assert all(mk is masks[0] for mk in masks)  # 같은 away면 다시 셈하지 않는다
+    assert np.array_equal(masks[0], whole) and not masks[0].flags.writeable
+    plan.way(here, spots[0], away[:1])  # away가 바뀌면 새로 셈한다
+    assert plan._kept_memo[1] is not masks[0]
+    assert np.array_equal(plan._kept_memo[1], cov._keep_away(plan.grid, plan.free, away[:1]))
+    assert plan.way(here, spots[0]) == plan.way(here, spots[0], ())  # away 없으면 마스크를 쓰지 않는다
 
 
 # ---- 연결 길: 멈춤 오차로 reach 안에 선 자리 ----
