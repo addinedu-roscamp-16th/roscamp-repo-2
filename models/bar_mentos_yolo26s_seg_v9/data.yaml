@@ -1,0 +1,9 @@
+# 2026-12-10 merge: v6 (~/camera_code/bar_mantos.v6i.yolo26, prefix v6_, scan-pose shots incl. all v5 + mnms)
+# + close-range near3 (~/camera_code/bar_mantos2.v3i.yolo26, prefix near3_, all near2 + mnms close-ups; same class ids 0, 1, 2)
+path: /home/ane/camera_code/bar_mantos_v9_merged
+train: train/images
+val: valid/images
+test: test/images
+
+nc: 3
+names: ['chocolate_bar', 'mentos', 'mnms']
