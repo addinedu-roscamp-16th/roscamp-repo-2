@@ -1,0 +1,35 @@
+# 배치 v7 주행 성능 판: 주문 12건이 처음 12초 안에 모두 들어온다. 고장과 장애물 없음.
+# 걸린 시간(summary.json의 duration_s)이 곧 처리 성능이다.
+#   ros2 launch fleet_gz_sim gz.launch.py layout:=v7 scenario:=gz_v7_rush sim_dock_stub:=true
+map: v7
+seed: 72
+timeout_s: 2400
+stock: {arm_left: {A: 30, B: 30}, arm_right: {C: 30, D: 30}}
+orders:
+  - {at_s: 0, id: S-001, items: {A: 1}}
+  - {at_s: 1, id: S-002, items: {C: 2, D: 1}}
+  - {at_s: 2, id: S-003, items: {B: 1}}
+  - {at_s: 3, id: S-004, items: {A: 2, C: 2}}
+  - {at_s: 4, id: S-005, items: {D: 1}}
+  - {at_s: 5, id: S-006, items: {B: 1, C: 1}}
+  - {at_s: 6, id: S-007, items: {A: 1}}
+  - {at_s: 7, id: S-008, items: {D: 2}}
+  - {at_s: 8, id: S-009, items: {B: 3}}
+  - {at_s: 9, id: S-010, items: {C: 1}}
+  - {at_s: 10, id: S-011, items: {A: 1, B: 1, C: 1, D: 1}}
+  - {at_s: 11, id: S-012, items: {D: 1}}
+robots:
+  pode1: {start: P-3}
+  pode2: {start: P-2}
+  pode3: {start: P-1}
+arm: {seconds_per_item: 4.0, swap_seconds: 8.0, fail_rate: 0.0}
+dock: {duration_s: 3.0, error_cm: 1.0}
+faults: []
+expect:
+  all_orders_finished: true
+  orders_shipped: 12
+  orders_partial: 0
+  orders_held: 0
+  parked_while_backlog: null
+  robot_idle: null
+  events_include: [ORDER_BOUND, ORDER_SHIPPED]

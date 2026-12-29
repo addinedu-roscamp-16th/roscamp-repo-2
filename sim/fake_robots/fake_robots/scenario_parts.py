@@ -6,8 +6,11 @@ import math
 import random
 
 from fake_robots.scenario_cfg import (
+    AFTER_EVENT_FAULTS,
     EXPECT_DEFAULTS,
     FAULT_TYPES,
+    FORCE_KINDS,
+    HOLD_REASONS,
     LOW_BATTERY_KEYS,
     OBJECT_KEYS,
     OBJECT_MAP_MARGIN_M,
@@ -16,6 +19,7 @@ from fake_robots.scenario_cfg import (
     RANDOM_KEYS,
     REINSTATE_BASKETS,
     ROBOT_FAULTS,
+    UNTIL_EVENT_FAULTS,
     Expect,
     Fault,
     OrderCfg,
@@ -105,12 +109,22 @@ def _parse_fault(raw: dict, robots: dict, site) -> Fault:
         raise ScenarioError(f"unknown fault type in {raw}")
     if kind in ROBOT_FAULTS and raw.get("robot") not in robots:
         raise ScenarioError(f"fault for unknown robot in {raw}")
-    if kind == "arm_fail" and raw.get("arm") not in _arms_with(site, "fill"):
-        raise ScenarioError(f"arm_fail needs a workspace arm in {raw}")
+    if kind in ("arm_fail", "operator_fault_resolved", "operator_abort") and raw.get("arm") not in _arms_with(
+            site, "fill"):
+        raise ScenarioError(f"{kind} needs a workspace arm in {raw}")
+    if kind == "operator_force":
+        targets = list(robots) + [arm for s in site.stations.values() for arm in s.arms]
+        if raw.get("robot") not in targets or raw.get("kind") not in FORCE_KINDS:
+            raise ScenarioError(f"operator_force needs a robot or arm and a kind of "
+                                f"{FORCE_KINDS}: {raw}")
     if "at_s" not in raw:
         raise ScenarioError(f"fault has no at_s: {raw}")
     if kind == "blocked":
         _positive(raw, "duration_s")  # 물체가 있는 시간
+    if kind == "no_plan":
+        _positive(raw, "duration_s")  # 길이 없는 시간
+    elif "own_cell" in raw:
+        raise ScenarioError(f"own_cell belongs to a no_plan fault: {raw}")
     if kind == "low_battery":
         _positive(raw, "duration_s")  # 충전에 걸리는 시간
     if kind == "obstacle_behind":
@@ -134,12 +148,25 @@ def _parse_fault(raw: dict, robots: dict, site) -> Fault:
     target = str(raw.get("target", ""))
     if target and (kind != "nav_abort" or target not in site.nodes):
         raise ScenarioError(f"target needs nav_abort and a node of the map in {raw}")
+    after, detail, until = (str(raw.get(k, "")) for k in
+                            ("after_event", "after_detail", "until_event"))
+    if after and (kind not in AFTER_EVENT_FAULTS or not float(raw["at_s"]) >= 0):
+        raise ScenarioError(f"after_event needs one of {AFTER_EVENT_FAULTS} and an at_s delay "
+                            f">= 0: {raw}")
+    if detail and not after:
+        raise ScenarioError(f"after_detail needs after_event: {raw}")
+    if until and kind not in UNTIL_EVENT_FAULTS:
+        raise ScenarioError(f"until_event needs one of {UNTIL_EVENT_FAULTS}: {raw}")
     return Fault(float(raw["at_s"]), raw.get("robot", ""), kind,
                  float(raw.get("duration_s", 0.0)), int(raw.get("count", 1)),
                  raw.get("arm", ""), int(raw.get("after_items", 0)),
+                 holding=bool(raw.get("holding", False)),
                  start=start, basket=basket, target=target,
                  offset_m=float(raw.get("offset_m", 0.0)),
-                 distance_m=float(raw.get("distance_m", 0.0)), x=x, y=y, radius_m=radius)
+                 distance_m=float(raw.get("distance_m", 0.0)), x=x, y=y, radius_m=radius,
+                 after_event=after, after_detail=detail, until_event=until,
+                 kind=str(raw.get("kind", "")), key=str(raw.get("key", "")),
+                 value=str(raw.get("value", "")), own_cell=bool(raw.get("own_cell", False)))
 
 
 def _object_place(raw: dict, site) -> tuple[float, float, float]:
@@ -167,6 +194,11 @@ def _object_place(raw: dict, site) -> tuple[float, float, float]:
 
 def _check_reinstates(faults: list) -> None:
     """다시 투입은 그 로봇을 치운 뒤에만 할 수 있다."""
+    for f in faults:
+        if f.type == "operator_remove" and f.after_event and sum(
+                g.type == "operator_remove" and g.robot == f.robot for g in faults) > 1:
+            raise ScenarioError(f"operator_remove of {f.robot} on an event must be its only "
+                                "operator_remove (the put-back waits for it)")
     removed: set[str] = set()
     for f in sorted(faults, key=lambda f: f.at_s):
         if f.type == "operator_remove":
@@ -188,6 +220,10 @@ def _parse_expect(data: dict, faults: list) -> Expect:
         if order not in ids or result not in ORDER_RESULTS:
             raise ScenarioError(f"order_results: {order}: {result} needs a scenario order and "
                                 f"one of {ORDER_RESULTS}")
+    for order, reason in (raw.get("hold_reasons") or {}).items():
+        if order not in ids or reason not in HOLD_REASONS:
+            raise ScenarioError(f"hold_reasons: {order}: {reason} needs a scenario order and "
+                                f"one of {HOLD_REASONS}")
     expect = Expect(**{**EXPECT_DEFAULTS, **raw})
     if faults and max(expect.orders_shipped or 0, expect.orders_shipped_min) < 1:
         raise ScenarioError("a scenario with faults must expect at least one shipped order "

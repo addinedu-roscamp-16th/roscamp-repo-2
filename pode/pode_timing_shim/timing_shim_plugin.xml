@@ -1,0 +1,5 @@
+<library path="pode_timing_shim_plugin">
+  <class type="pode_timing_shim::TimingShim" base_class_type="nav2_core::Controller">
+    <description>Wraps another controller and measures each computeVelocityCommands call</description>
+  </class>
+</library>

@@ -11,5 +11,6 @@
   <exec_depend>ament_index_python</exec_depend>
   <exec_depend>fake_robots</exec_depend>
   <exec_depend>fleet_manager</exec_depend>
+  <exec_depend>estop</exec_depend>
   <export><build_type>ament_cmake</build_type></export>
 </package>

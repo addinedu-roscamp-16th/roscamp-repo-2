@@ -1,0 +1,26 @@
+# ---- 기록할 토픽 (1차 기본, 펼친 뒤 15개) ----
+# key = contract 키(이름 틀을 모두 펼침). name = contract 밖 토픽(type · qos 모두 적음).
+# state: true = 상태 토픽(바뀔 때 + 1초마다 한 번만 기록). 생략하면 받은 것 모두 기록.
+max_topics: 50
+
+topics:
+  - key: robot_state
+    state: true     # 로봇이 주기적으로 같은 값을 계속 보냄
+  - key: arm_state
+    state: true     # 팔이 주기적으로 같은 값을 계속 보냄
+  - key: robots
+    state: true     # fleet가 5 Hz로 다시 발행
+  - key: assignments
+  - key: zones
+  - key: order_board
+    state: true     # central이 1초마다 다시 발행
+  - key: central_state
+    state: true     # central이 1초마다 다시 발행
+  - key: system_mode
+  - key: close_state
+  - key: events
+  # heartbeat는 기록하지 않음 (R-05로 뺌)
+  - name: /rosout
+    type: rcl_interfaces/msg/Log
+    qos: {reliability: reliable, durability: volatile, depth: 100}
+    min_level: 30   # WARN 이상만

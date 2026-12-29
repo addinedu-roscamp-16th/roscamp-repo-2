@@ -1,0 +1,2 @@
+# 저장소 맨 위 .gitignore의 *.pt 예외: 실행용 actor 가중치만 (약 0.6 MB)
+!arm_stand_box/assets/models/*.pt

@@ -1,8 +1,10 @@
 # ---- 로봇 단계 진행과 이동, 도킹 명령 믹스인 ----
 from __future__ import annotations
 
+import math
+
 from fleet_core.common.commands import DockCmd
-from fleet_core.fleet_map import NAV_GOAL, RETREAT
+from fleet_core.fleet_map import DOCK_IN, NAV_GOAL, RETREAT
 from fleet_core.traffic.mission import (
     DOCK,
     DOCKING,
@@ -13,8 +15,9 @@ from fleet_core.traffic.mission import (
     TO_WORK,
 )
 
+from .goals import FRONT_FACING_RAD
 from .robots import ORDER, Goal
-from .routes import move_command, retreat_command, segment_end
+from .routes import move_command, next_edge, retreat_command, segment_end
 
 
 # ---- 단계가 바뀌는 동안 step 반복과 단계별 처리 ----
@@ -26,6 +29,11 @@ class Drive:
         if self._localizing(m):
             self._wait_localizing(m)
             return
+        if self._held(m) and m.goal is None:
+            return  # 모드가 맞을 때까지(비상정지 막음 · 정지 뒤 확인 대기도) 새 goal을 내지 않는다. 보내지 않았으니 멈춤 감시도 재시도도 없다 (RQ-F2)
+        if robot in self._cleaners:
+            self._clean_step(m)
+            return
         for _ in range(4):
             before = (m.phase, m.dest)
             self._step_phase(m)
@@ -35,6 +43,8 @@ class Drive:
     def _step_phase(self, m) -> None:
         now = self._clock()
         if m.goal is not None:
+            if m.result_lost_at is not None:
+                return  # 결과 모름: 새 goal도 order 갱신도 보내지 않는다(IR-62)
             if self._leave_standby(m):
                 return
             if m.goal.mode == ORDER:
@@ -47,9 +57,38 @@ class Drive:
         elif m.phase == DOCKING:
             if m.watch.redock.key and self._reapproach(m):
                 return
-            goal_id = self._next_goal_id()
-            self._set_goal(m, Goal(DOCK, goal_id))
-            self._out.append(DockCmd(m.name, goal_id, m.dest))
+            self._send_dock(m, m.dest)
+
+    def _send_dock(self, m, dock_id: str) -> None:
+        goal_id = self._next_goal_id()
+        self._set_goal(m, Goal(DOCK, goal_id))
+        self._out.append(DockCmd(m.name, goal_id, dock_id))
+
+    # ---- 도크 앞 자리에 섰다: 마커 쪽으로 돈 채 Dock을 부른다 (S7-2) ----
+    def _dock_from_front(self, m) -> None:
+        route = m.route
+        dock = route.edges[route.sent].b
+        off = abs(math.remainder(m.yaw - self.site.fronts[dock].yaw, math.tau)) > FRONT_FACING_RAD
+        if off and not m.heard_since_success:
+            return  # 선 뒤 보고를 한 번 더 듣고 정한다(회전 전 방향일 수 있다)
+        self._drop_route(m)
+        if not self._on_node(m):
+            return  # 앞 자리에 서지 못했다: 다음 차례에 다시 짠다
+        if off:
+            m.attempts = m.front_misses  # 회전이 '도착한 셈'으로 끝나 지워진 시도 수를 잇는다
+            self._goal_failed(m, "NOT_FACING_MARKER")  # 다음 차례에 선 자리에서 다시 돈다
+            m.front_misses = m.attempts if m.attempts <= self.params.move_retry_limit else 0
+            return
+        m.front_misses = 0
+        self._stop_wanting(m)
+        m.docking_to = dock
+        self._event("INFO", "DOCK_FRONT", f"faces the marker at {m.node}, docks into {dock}",
+                    m.name)
+        if dock in self.site.parking:
+            # 주차, 또는 스테이션이 빌 때까지 기다리러 칸에 들어간다(standby). 마커 도킹 (S7-4)
+            self._send_dock(m, self.site.dock_ids[dock])
+        else:
+            self._arrive(m)
 
     # ---- route 따라 주행하고 새 route로 바꾸기 ----
     def _drive(self, m) -> None:
@@ -86,7 +125,7 @@ class Drive:
     # ---- 주차하러 가다가 대기 자리가 비면 그리로 돌리기 ----
     def _leave_standby(self, m) -> bool:
         route, goal = m.route, m.goal
-        if (route is None or not route.standby or route.finished
+        if (self._held(m) or route is None or not route.standby or route.finished
                 or m.phase not in (TO_WORK, TO_OUTBOUND)):
             return False
         mo = m.move_order
@@ -131,6 +170,12 @@ class Drive:
 
     # ---- 다음 구간을 이동 또는 물러나기 명령으로 보내기 ----
     def _send(self, m) -> None:
+        if m.route.edges[m.route.sent].mode == DOCK_IN:
+            self._dock_from_front(m)
+            return
+        m.docking_to = ""  # 앞 자리를 떠난다
+        if m.route.edges[m.route.sent].b != m.node:
+            m.front_misses = 0  # 다른 자리로 간다(선 자리 회전만 이어 센다)
         if self.params.use_order_model:
             self._send_order(m)
             return
@@ -144,7 +189,7 @@ class Drive:
             self._out.append(retreat_command(self.params, m.name, goal_id, edges, m.x, m.y))
             self._event("INFO", "RETREAT_START", f"backs to {target}", m.name)
         else:
-            after = route.edges[end] if end < len(route.edges) else None
+            after = next_edge(self.site, route, end)
             self._out.append(move_command(self.site, m.name, goal_id, edges, m.x, m.y, after,
                                           self._goal_priority(m)))
             code = "NAV_GOAL_SENT" if mode == NAV_GOAL else "FOLLOW_SENT"

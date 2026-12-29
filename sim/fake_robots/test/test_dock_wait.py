@@ -8,6 +8,7 @@ from fake_robots.dock_wait import (
     dock_done,
     dock_outcome,
     dock_phase,
+    dock_phases_between,
     dock_wait_problems,
     pose_fresh,
 )
@@ -23,6 +24,14 @@ def test_phase_goes_approach_align_done():
     assert dock_phase(1.4, 3.0) == "APPROACH"
     assert dock_phase(1.6, 3.0) == "ALIGN"
     assert dock_phase(3.0, 3.0) == "DONE"
+
+
+def test_a_late_wake_still_sends_every_phase_in_order():
+    # 부하로 늦게 깨어 ALIGN 구간을 통째로 건너뛰어도 소식은 차례대로 다 낸다
+    assert dock_phases_between("", "APPROACH") == ["APPROACH"]
+    assert dock_phases_between("APPROACH", "DONE") == ["ALIGN", "DONE"]
+    assert dock_phases_between("", "DONE") == ["APPROACH", "ALIGN", "DONE"]
+    assert dock_phases_between("ALIGN", "ALIGN") == []
 
 
 def test_done_only_after_the_wait():
@@ -101,6 +110,15 @@ def test_real_three_orders_is_v7_three_robots_wall_speed():
     assert scn.speed_factor == 1.0
     assert scn.dock.duration_s == 3.0
     assert scn.faults == []
+
+
+def test_shipped_scenarios_put_same_stock_on_both_arms():
+    """팔별 배치를 고정하지 않는다: 두 팔 재고가 같고, 주문 상품은 모두 재고에 있다."""
+    site = load_site("v7")
+    for path in (SCENARIO, THREE):
+        scn = load_scenario(str(path), site)
+        assert scn.stock["arm_left"] == scn.stock["arm_right"]
+        assert all(set(o.items) <= set(scn.stock["arm_left"]) for o in scn.orders)
 
 
 def test_real_three_orders_equal_real_two_orders_except_pode3():

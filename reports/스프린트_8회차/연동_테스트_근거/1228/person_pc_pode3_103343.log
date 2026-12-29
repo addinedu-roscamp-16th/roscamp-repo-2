@@ -1,0 +1,46 @@
+[INFO] [1798421624.313388267] [pode3.camera_rx]: robot=pode3 udp_port=4002 640x480 calibration=/home/ane/dev_ws/roscamp-avoid/install/pode_vision/share/pode_vision/calib/pode3.npz frame_id=camera_optical_frame
+[INFO] [1798421624.323529246] [pode3.camera_rx]: pipeline: udpsrc port=4002 reuse=false caps="application/x-rtp,media=video,encoding-name=H264,payload=96" ! rtph264depay ! h264parse ! avdec_h264 ! videoconvert ! video/x-raw,format=BGR,width=640,height=480 ! appsink max-buffers=1 drop=true sync=false
+[WARN] [1798421625.302448750] [pode3.camera_rx]: no image yet for 1.0 s on udp port 4002 (frames so far: 0)
+[INFO] [1798421625.595364757] [pode3.person_detector]: person_detector: model=/home/ane/dev_ws/roscamp-avoid/pode/podeamr/models/best.pt stop_distance_m=0.23 min_conf=0.5 log_conf=0.25 merge_contain=0.8 rotate_180=True
+[ WARN:0@2.196] global ./modules/videoio/src/cap_gstreamer.cpp (1405) open OpenCV | GStreamer warning: Cannot query video position: status=1, value=26, duration=-1
+[INFO] [1798421626.149214144] [pode3.camera_rx]: receiving on udp port 4002
+[INFO] [1798421690.630583701] [pode3.person_detector]: [PERSON LOW] n=1 below min_conf=0.5 stamp_ns=1798421690586752569 | conf=0.28 px=[164,0,196,250] h=0.52 ang=[-16.2,-13.1] dist=0.60
+[INFO] [1798421694.421328503] [pode3.person_detector]: [PERSON LOW] n=1 below min_conf=0.5 stamp_ns=1798421694406210131 | conf=0.27 px=[0,0,397,480] h=1.00 ang=[-30.2,+7.2] dist=0.26
+[INFO] [1798421709.375282129] [pode3.person_detector]: [PERSON LOW] n=1 below min_conf=0.5 stamp_ns=1798421709360843854 | conf=0.27 px=[0,0,72,300] h=0.62 ang=[-30.2,-24.5] dist=0.43
+[INFO] [1798421713.466479087] [pode3.person_detector]: [PERSON LOW] n=1 below min_conf=0.5 stamp_ns=1798421713453347694 | conf=0.37 px=[612,0,640,476] h=0.99 ang=[+26.9,+29.1] dist=0.15
+[INFO] [1798421722.874008266] [pode3.person_detector]: [PERSON LOW] n=1 below min_conf=0.5 stamp_ns=1798421722860481857 | conf=0.28 px=[555,0,640,262] h=0.55 ang=[+22.1,+29.2] dist=0.12
+[INFO] [1798421735.002330600] [pode3.person_detector]: [PERSON LOW] n=1 below min_conf=0.5 stamp_ns=1798421734986639357 | conf=0.28 px=[184,1,249,93] h=0.19 ang=[-14.3,-8.0] dist=1.01
+[INFO] [1798421736.044218187] [pode3.person_detector]: [PERSON LOW] n=1 below min_conf=0.5 stamp_ns=1798421736030823404 | conf=0.26 px=[182,1,248,94] h=0.20 ang=[-14.5,-8.0] dist=1.01
+[INFO] [1798421749.080537303] [pode3.person_detector]: [PERSON LOW] n=1 below min_conf=0.5 stamp_ns=1798421749064797673 | conf=0.27 px=[611,68,640,289] h=0.46 ang=[+26.8,+29.2] dist=0.34
+[INFO] [1798421751.150789737] [pode3.person_detector]: [PERSON LOW] n=1 below min_conf=0.5 stamp_ns=1798421751136960095 | conf=0.27 px=[263,0,640,480] h=1.00 ang=[-6.5,+29.2] dist=0.28
+[INFO] [1798421915.030066944] [pode3.person_detector]: [PERSON LOW] n=1 below min_conf=0.5 stamp_ns=1798421915016019193 | conf=0.31 px=[349,0,380,232] h=0.48 ang=[+2.3,+5.4] dist=0.75
+[INFO] [1798421916.162274900] [pode3.person_detector]: [PERSON LOW] n=1 below min_conf=0.5 stamp_ns=1798421916149098390 | conf=0.32 px=[314,0,349,249] h=0.52 ang=[-1.3,+2.3] dist=0.60
+[INFO] [1798421916.722680248] [pode3.person_detector]: [PERSON LOW] n=1 below min_conf=0.5 stamp_ns=1798421916708771379 | conf=0.46 px=[316,0,359,255] h=0.53 ang=[-1.1,+3.3] dist=0.53
+[INFO] [1798421916.907217485] [pode3.person_detector]: [PERSON DET] n=0->1 stamp_ns=1798421916895058598 | #0 conf=0.51 px=[314,0,360,260] ang=[-1.3,+3.4] h=0.54 dist=0.50 clip=True
+[INFO] [1798421917.031594097] [pode3.person_detector]: [PERSON DET] n=1->0 stamp_ns=1798421917018303594
+[INFO] [1798421917.257105749] [pode3.person_detector]: [PERSON LOW] n=1 below min_conf=0.5 stamp_ns=1798421917210579191 | conf=0.29 px=[313,5,359,265] h=0.54 ang=[-1.4,+3.3] dist=0.47
+[INFO] [1798421917.358115791] [pode3.person_detector]: [PERSON DET] n=0->1 stamp_ns=1798421917344586129 | #0 conf=0.51 px=[314,9,362,265] ang=[-1.4,+3.6] h=0.53 dist=0.45 clip=False
+[INFO] [1798421917.412840359] [pode3.person_detector]: [PERSON DET] n=1->0 stamp_ns=1798421917400998371
+[INFO] [1798421917.548419834] [pode3.person_detector]: [PERSON DET] n=0->1 stamp_ns=1798421917535733765 | #0 conf=0.65 px=[316,13,374,282] ang=[-1.1,+4.8] h=0.56 dist=0.43 clip=False
+[INFO] [1798421918.481882795] [pode3.person_detector]: [PERSON LOW] n=1 below min_conf=0.5 stamp_ns=1798421918467102639 | conf=0.49 px=[241,0,342,317] h=0.66 ang=[-8.7,+1.5] dist=0.32
+[INFO] [1798421918.482235226] [pode3.person_detector]: [PERSON DET] n=1->0 stamp_ns=1798421918467102639
+[INFO] [1798421918.540556345] [pode3.person_detector]: [PERSON DET] n=0->1 stamp_ns=1798421918527471535 | #0 conf=0.60 px=[240,0,415,321] ang=[-8.8,+9.0] h=0.67 dist=0.31 clip=True
+[INFO] [1798421918.803351909] [pode3.person_detector]: [PERSON DET] n=1->0 stamp_ns=1798421918789072590
+[INFO] [1798421918.977387440] [pode3.person_detector]: [PERSON DET] n=0->1 stamp_ns=1798421918965804863 | #0 conf=0.63 px=[237,0,445,368] ang=[-9.2,+11.9] h=0.77 dist=0.26 clip=True
+[INFO] [1798421919.254276433] [pode3.person_detector]: [PERSON LOW] n=1 below min_conf=0.5 stamp_ns=1798421919238921825 | conf=0.46 px=[227,0,411,388] h=0.81 ang=[-10.1,+8.5] dist=0.22
+[INFO] [1798421919.254597022] [pode3.person_detector]: [PERSON DET] n=1->0 stamp_ns=1798421919238921825
+[INFO] [1798421919.335228223] [pode3.person_detector]: [PERSON DET] n=0->1 stamp_ns=1798421919298694161 | #0 conf=0.53 px=[233,0,422,407] ang=[-9.5,+9.7] h=0.85 dist=0.22 clip=True
+[WARN] [1798421919.419914642] [pode3.person_detector]: [PERSON] stop=True people=1 dist=0.20m height_frac=1.00 conf=0.53
+[INFO] [1798421922.249040844] [pode3.person_detector]: [PERSON LOW] n=2 below min_conf=0.5 stamp_ns=1798421922235729658 | conf=0.48 px=[226,0,389,478] h=1.00 ang=[-10.2,+6.3] dist=0.18 | conf=0.38 px=[147,0,534,480] h=1.00 ang=[-17.8,+20.3] dist=0.18
+[INFO] [1798421922.249397061] [pode3.person_detector]: [PERSON DET] n=1->0 stamp_ns=1798421922235729658
+[INFO] [1798421922.459364133] [pode3.person_detector]: [PERSON DET] n=0->1 stamp_ns=1798421922447099770 | #0 conf=0.52 px=[150,0,316,479] ang=[-17.5,-1.2] h=1.00 dist=0.19 clip=True
+[INFO] [1798421922.560110580] [pode3.person_detector]: [PERSON DET] n=1->0 stamp_ns=1798421922547949988
+[INFO] [1798421922.754015106] [pode3.person_detector]: [PERSON DET] n=0->1 stamp_ns=1798421922740896400 | #0 conf=0.65 px=[0,0,71,480] ang=[-30.2,-24.6] h=1.00 dist=0.17 clip=True
+[INFO] [1798421922.810743846] [pode3.person_detector]: [PERSON LOW] n=1 below min_conf=0.5 stamp_ns=1798421922797986839 | conf=0.35 px=[0,0,62,480] h=1.00 ang=[-30.2,-25.3] dist=0.17
+[INFO] [1798421922.811289252] [pode3.person_detector]: [PERSON DET] n=1->0 stamp_ns=1798421922797986839
+[WARN] [1798421923.767466995] [pode3.person_detector]: [PERSON] stop=False people=0 dist=none(height) height_frac=0.00 conf=0.00
+[INFO] [1798422012.298422542] [pode3.person_detector]: [PERSON LOW] n=1 below min_conf=0.5 stamp_ns=1798422012283256966 | conf=0.27 px=[284,31,326,232] h=0.42 ang=[-4.4,-0.1] dist=0.73
+[INFO] [1798422014.334319390] [pode3.person_detector]: [PERSON LOW] n=1 below min_conf=0.5 stamp_ns=1798422014300191530 | conf=0.46 px=[612,2,640,236] h=0.49 ang=[+26.9,+29.2] dist=0.82
+[INFO] [1798422197.202169448] [pode3.person_detector]: [PERSON LOW] n=1 below min_conf=0.5 stamp_ns=1798422197188117065 | conf=0.34 px=[303,0,450,80] h=0.17 ang=[-2.5,+12.4] dist=0.90
+[INFO] [1798422197.895074238] [pode3.person_detector]: [PERSON LOW] n=1 below min_conf=0.5 stamp_ns=1798422197880195923 | conf=0.46 px=[392,0,639,82] h=0.17 ang=[+6.6,+29.1] dist=0.87
+[INFO] [1798422229.624222703] [pode3.person_detector]: [PERSON LOW] n=1 below min_conf=0.5 stamp_ns=1798422229610477745 | conf=0.27 px=[197,0,465,78] h=0.16 ang=[-13.1,+13.8] dist=0.90

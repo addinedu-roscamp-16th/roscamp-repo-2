@@ -2,11 +2,11 @@
 from __future__ import annotations
 
 from fleet_core.common.commands import MoveOrderCmd, SegmentOut
-from fleet_core.fleet_map import FOLLOW_PATH, NAV_GOAL, RETREAT, shortest_path
+from fleet_core.fleet_map import DOCK_IN, FOLLOW_PATH, NAV_GOAL, RETREAT, SHARED
 from fleet_core.traffic.mission import MOVE, TO_PARK
 
 from .robots import ORDER, Goal, MoveOrder
-from .routes import Route, left_s, move_command, retreat_command, segment_end, stretch_end
+from .routes import Route, move_command, next_edge, retreat_command, segment_end, stretch_end
 
 HORIZON_HOLD_S = 5.0
 UPDATE_ANSWER_S = 2.0
@@ -20,6 +20,8 @@ class MoveOrders:
         while index < len(route.edges):
             stop = stretch_end(self.site, route.edges, index)
             while index < stop:
+                if route.edges[index].mode == DOCK_IN:
+                    return cuts  # 도크 앞 자리에서 도크로는 Dock 액션이 간다 (S7-2)
                 end = segment_end(self.site, route.edges, index, stop)
                 cuts.append((seq, index, end))
                 seq, index = seq + 1, end
@@ -34,7 +36,7 @@ class MoveOrders:
         if mode == RETREAT:
             path = retreat_command(self.params, m.name, 0, edges, x, y).path
             return SegmentOut(seq, mode, node, zones, path, *path[-1], CONTROLLER[mode])
-        after = route.edges[end] if end < len(route.edges) else None
+        after = next_edge(self.site, route, end)
         cmd = move_command(self.site, m.name, 0, edges, x, y, after)
         return SegmentOut(seq, mode, node, zones, cmd.path, cmd.x, cmd.y, cmd.yaw, CONTROLLER[mode])
 
@@ -53,7 +55,7 @@ class MoveOrders:
 
     def _through(self, m, route):
         dock = self.site.stations[m.dest].dock
-        rest = shortest_path(self.site, route.goal, dock, self._cost(m))
+        rest = self._path(m, route.goal, dock)
         return Route(dock, [*route.edges, *rest]) if rest else route
 
     # ---- 첫 주문 보내기와 갱신 보내기 ----
@@ -102,19 +104,21 @@ class MoveOrders:
                 self._end_both(m, f"no answer in {UPDATE_ANSWER_S:.0f} s")
             return
         if mo.broken or route.stale:
-            # 목적이 바뀐 route: nav_goal이면 바로, 고정 경로면 넓은 구역의 노드에 섰을 때 멈춘다
-            # (고정 경로 가운데서는 끊지 않는다)
+            # 목적이 바뀐 route: nav_goal이면 바로, 고정 경로면 넓은 구역 노드에서 멈춘다
             mode = self._mode(m)
-            at_yard_node = mode != RETREAT and self._in_yard(m) and self._on_node(m)
+            at_yard_node = (mode != RETREAT and self._in_yard(m) and self._on_node(m)
+                            and self._yard_node(m.node))
             if mo.waiting or (route.stale and (mode == NAV_GOAL or at_yard_node)):
                 self._cancel_goal(m)
                 if route.stale:
                     self._drop_route(m)
             return
+        if self._held(m):
+            return  # 수동 출고 승인 대기(C-05) · 비상정지 막음(ES-09)도 같다. 모드가 맞기 전에는 order를 늘리지 않는다. base 끝에서 기다린다 (RQ-F2)
         p = self.params
         end = m.goal.edges
-        if end < route.granted:
-            left = left_s(p, route.edges[route.done:end], m.x, m.y)
+        if end < route.granted and route.edges[end].mode != DOCK_IN:
+            left = self._eta_left_s(m, route, end)
             if mo.waiting or left <= p.standby_lookahead_s:
                 self._send_update(m, (m.goal.id, end), self._fresh_base(m, route))
                 self._event("INFO", "ORDER_UPDATED",
@@ -122,7 +126,7 @@ class MoveOrders:
             return
         if route.granted >= len(route.edges) or (
                 not mo.waiting
-                and left_s(p, route.edges[route.done:route.granted], m.x, m.y) > p.lookahead_s):
+                and self._eta_left_s(m, route, route.granted) > p.lookahead_s):
             return
         if self._refresh_horizon(m):
             return
@@ -134,7 +138,7 @@ class MoveOrders:
         before = (m.goal.id, route.granted)
         want = self._take(m, route)
         if want is not None and mo.waiting and m.phase == TO_PARK:
-            # base 끝에서 기다리는 주차 로봇의 자리를 남이 잡았다: 다시 고른다
+            # 주차 자리를 남이 잡았으면 다시 고른다
             self._cancel_goal(m)
             self._drop_route(m)
             return
@@ -147,6 +151,10 @@ class MoveOrders:
         self._send_update(m, before, self._fresh_base(m, route))
         self._event("INFO", "ORDER_UPDATED",
                     f"{mo.id} update {mo.update}: base to {m.goal.end}", m.name)
+
+    def _yard_node(self, node: str) -> bool:
+        zone = self.site.zones.get(self.site.nodes[node].zone)
+        return zone is not None and zone.kind == SHARED
 
     # ---- 주차하러 가는 route: 첫 고정 경로까지만 base로 주고, 그 끝에 새 길을 잇기 ----
     def _standby_end(self, m, route) -> int | None:
@@ -167,7 +175,7 @@ class MoveOrders:
         return goal.edges
 
     def _way_after(self, m, end: int, goal: str):
-        rest = shortest_path(self.site, m.route.edges[end - 1].b, goal, self._cost(m))
+        rest = self._path(m, m.route.edges[end - 1].b, goal)
         return [*m.route.edges[:end], *rest] if rest else None
 
     def _turn_order(self, m, fresh) -> None:
@@ -194,15 +202,14 @@ class MoveOrders:
         if now - mo.horizon_at < HORIZON_HOLD_S:
             return False
         old = route.edges[route.granted:]
-        fresh = shortest_path(self.site, route.edges[route.granted - 1].b, route.goal,
-                              self._cost(m))
+        fresh = self._path(m, route.edges[route.granted - 1].b, route.goal)
         if not fresh or [(k.a, k.b) for k in fresh] == [(k.a, k.b) for k in old]:
             return False
         station = self.site.stations.get(m.dest) if m.dest else None
         if station is not None and station.line:
             spots = [[k.b for k in edges if k.b in station.queue] for edges in (old, fresh)]
             if spots[0] and spots[0] != spots[1]:
-                return False  # 줄에 서는 자리가 바뀌는 새 길은 쓰지 않는다(줄 순서가 바뀐다)
+                return False  # 줄 자리가 바뀌는 새 길은 쓰지 않는다
         route.edges[route.granted:] = fresh
         mo.cuts[mo.given:] = self._cut(route, route.granted, mo.cuts[mo.given - 1][0] + 1)
         mo.horizon_at = now

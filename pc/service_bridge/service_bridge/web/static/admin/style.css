@@ -1,0 +1,310 @@
+/* ---- 관리자 화면 (다크 톤) ---- */
+[hidden] { display: none !important; }
+:root {
+  --bg: #111418; --top: #171b21; --card: #1a1e24; --alert: #1f242b; --line: #2a3038;
+  --green: #4ade80; --red: #f87171; --blue: #6e8bff; --yellow: #fbbf24; --purple: #a78bfa; --stop: #dc2626;
+  --text: #e8ebf0; --sub: #8b93a1;
+  --c-action: #2a1a1c; --c-pause: #2a2414; --c-received: #1a2240; --c-progress: #221c33;
+}
+body { background: var(--bg); color: var(--text); min-height: 100vh; }
+
+/* ---- 머리 ---- */
+.top { min-height: 72px; padding: 0 24px; display: flex; flex-wrap: wrap; align-items: center; gap: 20px; background: var(--top); border-bottom: 1px solid var(--line); }
+.brand { display: flex; align-items: center; gap: 10px; }
+.logo { width: 12px; height: 26px; border-radius: 6px; background: var(--green); }
+.brand-name { font-size: 18px; font-weight: 700; }
+.menu { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px; background: var(--bg); border-radius: 10px; }
+.menu > *, .top button { white-space: nowrap; }
+.menu > * { padding: 9px 14px; border-radius: 8px; font-size: 14px; }
+.menu a { color: var(--text); text-decoration: none; }
+.menu a:hover { text-decoration: underline; }
+#alert-badge { border-radius: 12px; padding: 2px 6px; background: var(--yellow); color: var(--bg); }
+#alert-badge.bad { background: var(--stop); color: white; }
+.menu [aria-current] { background: var(--green); color: #07210f; font-weight: 700; }
+.m-off { color: var(--sub); opacity: .55; cursor: default; }
+.top-right { flex-wrap: wrap; margin-left: auto; display: flex; align-items: center; gap: 14px; }
+.conn, .mode { white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--sub); }
+.mode { font-weight: 700; font-size: 14px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--yellow); }
+.conn.ok .dot, .mode.ok .dot { background: var(--green); }
+.mode.ok { color: var(--green); }
+.mode.warn { color: var(--yellow); }
+.mode.bad { color: var(--red); }
+.mode.bad .dot { background: var(--red); }
+.central { white-space: nowrap; font-weight: 400; font-size: 13px; }
+.btn-pause { height: 40px; padding: 0 18px; border-radius: 6px; border: 1px solid var(--line); background: transparent; color: var(--text); }
+.btn-stop { height: 46px; padding: 0 28px; border-radius: 8px; border: 2px solid #ef4444; background: var(--stop); color: #fff; font-weight: 700; font-size: 16px; }
+.top button:disabled { opacity: .45; cursor: not-allowed; }
+
+/* ---- 배치 ---- */
+.layout { display: grid; grid-template-columns: 300px 1fr; gap: 20px; }
+main { padding: 22px 24px; }
+.sec { margin: 0 0 12px; font-size: 13px; font-weight: 400; color: var(--sub); }
+.none { margin: 0; padding: 18px 14px; background: var(--alert); border-radius: 10px; color: var(--sub); font-size: 14px; }
+.main { min-width: 0; }
+
+/* ---- 로봇 카드 ---- */
+.robots { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 170px)); gap: 10px; margin-bottom: 28px; min-height: 40px; }
+.robot { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 0 14px 14px; }
+.r-bar { height: 5px; border-radius: 3px; margin: 12px 0 14px; background: var(--blue); }
+.robot.ok .r-bar { background: var(--green); }
+.robot.bad .r-bar { background: var(--red); }
+.robot.warn .r-bar { background: #f76707; }   /* 팔 확인 필요(PAUSED). 지도 상태등과 같은 주황 */
+.r-name { font-weight: 700; font-size: 14px; }
+.r-state { font-weight: 700; font-size: 14px; margin: 6px 0 8px; color: #a5b4fc; }
+.robot.ok .r-state { color: var(--green); }
+.robot.bad .r-state { color: var(--red); }
+.robot.warn .r-state { color: #a63f00; }
+.r-sub { font-size: 12px; color: var(--sub); }
+
+/* ---- 옮겨 가기 · 강조 (TT-124) ---- */
+#robot-summary .robot { cursor: pointer; }
+.a-btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.a-btns:empty { display: none; }
+.go-btn { padding: 3px 8px; border-radius: 6px; border: 1px solid var(--line); background: transparent; color: var(--text); font-size: 12px; cursor: pointer; }
+.go-btn:hover { border-color: var(--blue); }
+.focus-flash { outline: 3px solid var(--yellow); outline-offset: 2px; }
+/* 재고 표 줄: border-collapse 표의 tr에는 outline이 안 그려질 수 있어 칸 바탕도 칠함 */
+.stock-table tr.focus-flash td { background: color-mix(in srgb, var(--yellow) 22%, transparent); }
+.focus-miss { margin: 0 0 12px; font-size: 13px; color: var(--yellow); }
+.focus-miss:empty { display: none; }
+
+/* ---- 주문 진행 칸 ---- */
+.cols { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.col { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 12px; min-height: 178px; }
+.c-head { font-weight: 700; font-size: 14px; margin-bottom: 12px; }
+.c-action .c-head { color: var(--red); }
+.c-progress .c-head { color: var(--purple); }
+.c-received .c-head { color: #a5b4fc; }
+.c-done .c-head { color: var(--green); }
+.tcard { border-radius: 6px; padding: 10px; margin-bottom: 8px; background: var(--c-progress); }
+.c-received .tcard { background: var(--c-received); }
+.c-action .tcard { background: var(--c-action); }
+.c-action .tcard[data-status="담기 일시 중지"] { background: var(--c-pause); }
+.c-done .tcard { background: #20252c; }
+.t-title { font-size: 14px; }
+.t-title { font-weight: 700; }
+.t-no { margin-top: 2px; font-size: 12px; color: #b4bbc7; word-break: break-all; }
+.t-sub { margin-top: 3px; font-size: 12px; color: var(--sub); }
+
+@media (max-width: 1100px) {
+  .layout { grid-template-columns: 220px 1fr; }
+  .cols { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .menu > * { padding: 9px 9px; }
+  .top { gap: 12px; padding: 0 14px; }
+}
+
+/* ---- 관리 명령 버튼 · 결과 글 ---- */
+.cmd { margin-top: 8px; }
+.cmd-btn { width: 100%; padding: 7px 8px; border-radius: 6px; border: 1px solid var(--yellow); background: transparent; color: var(--yellow); font-size: 13px; font-weight: 700; cursor: pointer; }
+.cmd-btn:disabled { opacity: .45; cursor: not-allowed; }
+.cmd-text { margin-top: 6px; font-size: 12px; color: var(--text); }
+.cmd-note { font-size: 12px; color: var(--sub); }
+.cmd-btns { display: flex; gap: 6px; }
+
+/* ---- 확인 창 ---- */
+.dlg { background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 20px 24px; max-width: 480px; }
+.dlg::backdrop { background: rgba(0, 0, 0, .6); }
+.dlg-title { margin: 0 0 8px; font-size: 17px; }
+.dlg-head { margin: 0 0 12px; font-size: 13px; color: var(--sub); word-break: break-all; }
+.dlg-lines { margin: 0 0 14px; padding-left: 18px; font-size: 14px; line-height: 1.6; }
+.dlg-check { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; margin-bottom: 16px; }
+.dlg-btns { display: flex; justify-content: flex-end; gap: 10px; }
+.dlg-btns button { height: 38px; padding: 0 18px; border-radius: 6px; border: 1px solid var(--line); background: transparent; color: var(--text); cursor: pointer; }
+#dlg-send { background: var(--stop); border-color: #ef4444; color: #fff; font-weight: 700; }
+#dlg-send:disabled { opacity: .45; cursor: not-allowed; }
+.dlg-error { margin: 0 0 12px; font-size: 13px; color: var(--red); }
+/* [보충 불가] 수량 칸 · "보낸 뒤" 글 */
+.dlg-rows { margin: 0 0 10px; display: grid; gap: 8px; }
+.dlg-row { display: flex; align-items: center; gap: 10px; font-size: 14px; }
+.dlg-row-name { flex: 1; }
+.dlg-num { width: 64px; height: 30px; padding: 0 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font-size: 14px; }
+.dlg-num.bad { border-color: var(--red); }
+.dlg-num:disabled { opacity: .6; }
+.dlg-row-max { color: var(--sub); font-size: 13px; }
+.dlg-preview { margin: 0 0 14px; font-size: 13px; color: var(--yellow); }
+/* 재고 반출 창 · 재고 줄 [반출] */
+.dlg-wide { max-width: 680px; }
+.ob-table { width: 100%; border-collapse: collapse; margin: 0 0 12px; font-size: 13px; }
+.ob-table th { text-align: left; font-weight: 400; color: var(--sub); padding: 4px 6px; border-bottom: 1px solid var(--line); }
+.ob-table td { padding: 6px; vertical-align: middle; }
+.ledger-bar { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+#ledger-pick { height: 30px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font-size: 13px; }
+#ledger-more { margin-top: 8px; }
+.ob-table select { height: 30px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font-size: 13px; }
+.ob-res { font-size: 12px; color: var(--sub); }
+.ob-res.ok { color: var(--green); }
+.ob-res.bad { color: var(--red); }
+.ob-note { display: flex; gap: 8px; align-items: center; margin: 0 0 12px; font-size: 13px; }
+.ob-note input { flex: 1; height: 30px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+#ob-send { background: var(--stop); border-color: #ef4444; color: #fff; font-weight: 700; }
+#ob-send:disabled { opacity: .45; cursor: not-allowed; }
+.stock-table { width: 100%; max-width: 680px; border-collapse: collapse; margin: 0 0 16px; font-size: 14px; }
+.stock-table th { text-align: left; font-weight: 400; font-size: 13px; color: var(--sub); padding: 4px 8px; border-bottom: 1px solid var(--line); }
+.stock-table td { padding: 8px; border-bottom: 1px solid var(--line); }
+.stock-table .num { width: 72px; }
+.stock-table .stock-acts { width: 130px; text-align: right; white-space: nowrap; }
+.stock-acts .stock-btn + .stock-btn { margin-left: 8px; }
+.stock-note, .stock-done { margin: 0 0 16px; font-size: 13px; color: var(--sub); }
+.stock-done { color: var(--green); }
+.stock-note:empty, .stock-done:empty { display: none; }
+.ib-field { display: flex; gap: 8px; align-items: center; margin: 0 0 10px; font-size: 13px; }
+.ib-field > span { width: 40px; }
+.ib-field input[type="text"] { flex: 1; }
+.ib-field input[type="text"], .ib-field select { height: 30px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font-size: 13px; }
+#ib { width: 420px; }
+#ib-send { background: var(--yellow); border-color: var(--yellow); color: #111418; font-weight: 700; }
+#ib-send:disabled { opacity: .45; cursor: not-allowed; }
+.ob-record { display: grid; gap: 4px; margin-top: 6px; font-size: 12px; color: var(--sub); }
+.stock-btn { padding: 4px 10px; border-radius: 6px; border: 1px solid var(--yellow); background: transparent; color: var(--yellow); font-size: 12px; font-weight: 700; cursor: pointer; }
+
+.alert { margin-bottom: 8px; padding: 10px 12px; background: var(--alert); border-radius: 10px; border-left: 4px solid var(--sub); font-size: 13px; }
+.alert.bad { border-left-color: var(--red); }
+.alert.warn { border-left-color: var(--yellow); }
+.alert.ok { border-left-color: var(--green); }
+.a-title { font-weight: 700; }
+.a-text { margin-top: 2px; color: var(--text); word-break: break-all; }
+.a-raw { margin-top: 2px; color: var(--sub); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.a-at { margin-top: 2px; color: var(--sub); font-size: 12px; }
+.t-hold { font-weight: 400; font-size: 12px; color: var(--sub); }
+.t-side { float: right; font-weight: 400; font-size: 12px; color: var(--yellow); }
+
+/* ---- 재고 마감 패널 ---- */
+.close-panel { margin-bottom: 20px; padding: 12px 14px; background: var(--alert); border-radius: 10px; font-size: 13px; }
+.cl-status { font-weight: 700; }
+.cl-note { color: var(--yellow); }
+.cl-note:empty { display: none; }
+.cl-list, .cl-blockers { margin: 6px 0 0; padding-left: 18px; color: var(--sub); }
+.cl-blockers { color: var(--yellow); }
+.cl-list:empty, .cl-blockers:empty { display: none; }
+.cl-btns { display: flex; gap: 8px; margin-top: 10px; }
+.cl-btn { padding: 5px 12px; border-radius: 6px; border: 1px solid var(--line); background: transparent; color: var(--text); font-size: 13px; cursor: pointer; }
+.cl-btn:disabled { opacity: .45; cursor: not-allowed; }
+#cl-confirm { border-color: #ef4444; font-weight: 700; }
+.cl-count { margin-top: 12px; }
+.cl-note-input { width: 160px; height: 30px; padding: 0 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+.cl-guide { color: var(--sub); margin: 0 0 8px; }
+.cl-warn { color: var(--yellow); margin: 8px 0 0; }
+.cl-result { margin-top: 10px; }
+.cl-result p { margin: 2px 0; }
+.cl-error { margin: 8px 0 0; color: var(--red); }
+.cl-alert-row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; font-size: 13px; }
+.cl-alert-msg { flex: 1; min-width: 0; }
+
+/* ---- 운영 모드 전환 (7회차 C-15): 시험 모드 띠 · 전환 버튼 · 전환 중 칸 ---- */
+.test-banner { padding: 6px 8px; background: #f97316; color: #111418; font-weight: 700; font-size: 14px; text-align: center; letter-spacing: .08em; }
+.mode-switch { display: inline-flex; gap: 8px; }
+.mode-switch:empty { display: none; }
+.btn-switch { height: 40px; padding: 0 14px; border-radius: 6px; border: 1px solid #f97316; background: transparent; color: #fdba74; font-weight: 700; cursor: pointer; }
+.switch-panel { border-left: 4px solid #f97316; }
+.cl-blockers.sw-stuck { color: var(--red); }
+
+#ab-send { background: var(--stop); border-color: #ef4444; color: #fff; font-weight: 700; }
+#ab-send:disabled { opacity: .45; cursor: not-allowed; }
+#ab-note { width: 100%; box-sizing: border-box; margin-top: 4px; }
+.sw-abort-text { color: var(--sub); font-size: 12px; margin-left: 8px; }
+
+/* ---- 시험 화면 (7회차 C-15 TM-13): 메뉴 · 로봇 여섯 줄 · 확인 창 ---- */
+
+.test-table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); border-radius: 10px; font-size: 13px; }
+.test-table th { text-align: left; font-weight: 400; color: var(--sub); padding: 8px 10px; border-bottom: 1px solid var(--line); }
+.test-table td { padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.test-forced { color: #fdba74; }
+.test-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.test-btns .cmd-btn { width: auto; }
+.test-result { margin-top: 4px; font-size: 12px; color: var(--sub); }
+#tf-send { background: var(--stop); border-color: #ef4444; color: #fff; font-weight: 700; }
+#tf-send:disabled { opacity: .45; cursor: not-allowed; }
+#tf-value, #tf-value-pick, #tf-key { height: 30px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+
+/* ---- 비상조치 판 (ES-05): 마감 칸 꼴에 빨간 줄 ---- */
+.estop-panel { border-left: 4px solid var(--red); }
+#estop-box.kind-device .estop-panel { border-left-color: var(--yellow); }
+#estop-box.kind-device .estop-head { color: var(--yellow); }
+.estop-device { font-weight: 600; margin: 4px 0; }
+.estop-head { font-weight: 700; color: var(--red); }
+.estop-robots li { margin: 2px 0; }
+.estop-robots .bad { color: var(--red); }
+.estop-trips { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; margin-top: 10px; }
+.estop-trips:empty { display: none; }
+#estop-release { border-color: #ef4444; font-weight: 700; }
+#estop-notice { margin-bottom: 12px; }
+
+/* ---- 지도 (TT-123) ---- */
+.map-tools { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin: 8px 0; color: var(--sub); font-size: 13px; }
+.map-tools select { border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; background: var(--bg); color: var(--text); font: inherit; }
+.map-box { min-height: 120px; margin-bottom: 28px; border: 1px dashed var(--line); border-radius: 10px; display: flex; align-items: center; justify-content: center; }
+.map-wait { margin: 0; color: var(--sub); font-size: 13px; }
+.map-box.map-on { min-height: 0; flex-direction: column; justify-content: flex-start; padding: 8px; gap: 4px; }
+.map-box[data-scale="1.2"] { --map-scale: 1.2; }
+.map-box[data-scale="1.5"] { --map-scale: 1.5; }
+.map-viewport { width: 100%; overflow: auto; }
+/* 1배는 기존 점유 지도의 높이 기준. 팔 표식 여백을 포함한 비율은 SVG가 넘긴다. */
+.map-svg {
+  --map-height: clamp(180px, calc(100vh - 620px), 240px);
+  display: block;
+  width: calc(min(100%, var(--map-height) * var(--map-width-ratio)) * var(--map-scale, 1));
+  height: auto;
+  margin-inline: auto;
+}
+.map-terrain, .map-station { filter: drop-shadow(.5px 1px 1px #24323b30); }
+.map-floor { fill: #f6f3ef; }
+.map-wall-top { fill: #4e718d; }
+.map-wall-side { fill: #28485f; }
+.map-shelf-top { fill: #c9c1b6; }
+.map-shelf-side { fill: #8f857a; }
+.map-station { color: #006e9e; }
+.map-station[data-station="Phody"] { color: #763667; }
+.map-plaque-front { fill: #eae4dd; stroke: #c7bdb3; stroke-width: .4px; }
+.map-plaque-side { fill: #a79c92; }
+.map-cobot { fill: none; stroke: currentColor; stroke-width: 1.05px; stroke-linecap: round; stroke-linejoin: round; }
+.map-cobot circle { fill: currentColor; }
+.map-station-name { fill: #262425; font-size: 6.8px; font-weight: 700; }
+/* 6 단위: 1366 화면 · 기본 1.2배에서 약 10px로 읽힘(4.6 단위는 약 7.8px라 작았음) */
+.map-station-state { fill: #45413e; font-size: 6px; font-weight: 700; }
+.map-beacon-core { fill: #77726d; stroke: #302e2c; stroke-width: .35px; }
+.map-beacon-halo { display: none; fill: none; stroke: #b96b10; stroke-width: .7px; }
+.map-station[data-status="active"] .map-plaque-front { fill: #fff8da; stroke: #d89b36; filter: drop-shadow(0 0 2px #fcd981b0); }
+.map-station[data-status="active"] .map-beacon-core { fill: #ffcf60; stroke: #925509; }
+.map-station[data-status="active"] .map-beacon-halo { display: inline; }
+/* 팔 확인 필요(PAUSED): 주황 고정등 · 판 테두리. 노란 깜빡임(동작 중)과 빨강(오류 · 멈춤) 사이, 사람 조치가 필요함 */
+.map-station[data-status="paused"] .map-beacon-core { fill: #f76707; stroke: #a63f00; }
+.map-station[data-status="paused"] .map-plaque-front { stroke: #f76707; stroke-width: .8px; }
+.map-station[data-status="paused"] .map-station-state { fill: #a63f00; }
+.map-station:is([data-status="fault"], [data-status="offline"], [data-status="stopped"]) .map-beacon-core {
+  fill: #ef374b;
+  stroke: #a4192b;
+}
+.map-station:is([data-status="fault"], [data-status="offline"], [data-status="stopped"]) .map-station-state { fill: #a2192b; }
+/* 장애(오류 · 통신 끊김 · 비상정지): 빨간등 천천히 점멸(사용자 12-24). 동작 중의 노란 빠른 깜빡임(1.4초, 켜짐 · 꺼짐)과
+   구분되게 2.8초 주기로 서서히 어두워졌다 밝아지고, 꺼지지는 않는다(어두울 때도 빨강이 보이게) */
+@media (prefers-reduced-motion: no-preference) {
+  .map-station[data-status="active"] .map-beacon { animation: map-beacon-blink 1.4s step-end infinite; }
+  .map-station:is([data-status="fault"], [data-status="offline"], [data-status="stopped"]) .map-beacon {
+    animation: map-beacon-alarm 2.8s ease-in-out infinite;
+  }
+}
+@keyframes map-beacon-alarm {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .25; }
+}
+@keyframes map-beacon-blink {
+  0%, 100% { opacity: 1; }
+  55% { opacity: 0; }
+}
+.map-stale .map-marks, .map-pode.dim { opacity: .45; }
+.map-img-error :is(.map-terrain, .map-station, .map-marks) { display: none; }
+.map-status, .map-missing { margin: 0; font-size: 12px; color: var(--sub); }
+.map-name, .map-last { font-size: 7px; fill: #162232; stroke: #fff; stroke-width: 1.7px; paint-order: stroke; stroke-linejoin: round; font-weight: 700; }
+.map-last { font-weight: 400; font-size: 6px; }
+.map-tire { fill: #283542; }
+.map-rover { fill: var(--rover-fill); stroke: currentColor; stroke-width: .9px; }
+.map-lidar { fill: currentColor; }
+.map-sensor, .map-heading { fill: none; stroke: currentColor; stroke-width: 1.1px; stroke-linecap: round; stroke-linejoin: round; }
+.map-driving .map-heading { stroke-width: 2px; }
+.map-bolt { fill: #08775a; stroke: #fff; stroke-width: .85px; paint-order: stroke; }
+.map-tone-ok { color: #388058; --rover-fill: #dcebdc; }
+.map-tone-busy { color: #2055a1; --rover-fill: #bbd7f8; }
+.map-tone-charge { color: #08775a; --rover-fill: #a9ebce; }
+.map-tone-warn { color: #8c5209; --rover-fill: #fae7be; }
+.map-tone-bad { color: #ad2538; --rover-fill: #f4ccd2; }

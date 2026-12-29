@@ -16,11 +16,11 @@ def write_scenario(tmp_path, **over):
         "seed": 3,
         "speed_factor": 1.0,
         "timeout_s": 600,
-        "stock": {"arm1": {"A": 3, "B": 1}, "arm2": {"C": 3}},
+        "stock": {"arm_left": {"A": 3, "B": 1}, "arm_right": {"C": 3}},
         "robots": {
-            "pode1": {"start": "P-1", "speed_mps": 1.0, "pose_noise_m": 0.0},
-            "pode2": {"start": "P-3", "speed_mps": 1.0, "pose_noise_m": 0.0},
-            "pode3": {"start": "P-2", "speed_mps": 1.0, "pose_noise_m": 0.0},
+            "pode1": {"start": "P-1", "speed_scale": 1.0, "pose_noise_m": 0.0},
+            "pode2": {"start": "P-3", "speed_scale": 1.0, "pose_noise_m": 0.0},
+            "pode3": {"start": "P-2", "speed_scale": 1.0, "pose_noise_m": 0.0},
         },
         "arm": {"seconds_per_item": 0.2, "swap_seconds": 0.4, "fail_rate": 0.0},
         "dock": {"duration_s": 0.6, "error_cm": 1.0},
@@ -48,8 +48,11 @@ def rclpy_session():
     pytest.importorskip("fleet_interfaces.msg")
     # 이 노드들은 실제 로봇처럼 /pode1/state를 발행하고 /pode1/move_to를 받는다.
     if (os.environ.get("ROS_DOMAIN_ID", "") in ("", "6")
-            or os.environ.get("ROS_AUTOMATIC_DISCOVERY_RANGE") != "LOCALHOST"):
-        pytest.skip("set ROS_DOMAIN_ID (not 6) and ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST first")
+            or os.environ.get("ROS_AUTOMATIC_DISCOVERY_RANGE") != "LOCALHOST"
+            or os.environ.get("ROS_DISCOVERY_SERVER")):
+        # 서버 설정이 남아 있으면 도메인이 달라도 실물 망에 섞인다 (IR-81 · IR-82)
+        pytest.skip("set ROS_DOMAIN_ID (not 6), ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST and no "
+                    "ROS_DISCOVERY_SERVER first (FLEET_LOCAL=1 source tools/net/net_ds.sh)")
     rclpy.init()
     yield rclpy
     rclpy.shutdown()

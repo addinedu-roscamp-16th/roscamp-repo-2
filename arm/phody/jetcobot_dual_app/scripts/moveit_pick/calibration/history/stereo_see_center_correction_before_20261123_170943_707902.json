@@ -1,0 +1,89 @@
+{
+  "frame": "right_base_link",
+  "method": "one-time same-capture ChArUco relative camera pose; LEFT world pose anchor",
+  "source_capture": "/home/ane/camera_code/state_pick/sam_yaw_output/board_capture_20261123_164244_243019",
+  "right_world_pose_left_multiply": [
+    [
+      0.9970006750577081,
+      0.03230089235246198,
+      0.07032998142834192,
+      -0.021409019530759722
+    ],
+    [
+      -0.03575751672221572,
+      0.9981849971192304,
+      0.04845731651612351,
+      -0.02133058322228243
+    ],
+    [
+      -0.06863711774496795,
+      -0.050826802765058396,
+      0.996346115658784,
+      -0.0001118306432382199
+    ],
+    [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "reference_joint_positions_rad": [
+    [
+      -2.0493656076917417,
+      0.4094542425178697,
+      -0.25446900494077324,
+      -1.2377875055143785,
+      -0.03979350694547071,
+      0.8143706289805541
+    ],
+    [
+      2.5600489468252827,
+      0.28832839242946323,
+      -0.09965830028887622,
+      -1.3882348870362897,
+      -0.0013962634015954637,
+      -0.2483603525587931
+    ]
+  ],
+  "max_joint_difference_deg": 2.0,
+  "board_detection": {
+    "left": {
+      "marker_ids": [
+        10,
+        7,
+        14,
+        11,
+        4,
+        8,
+        15,
+        5,
+        12,
+        16,
+        9,
+        13
+      ],
+      "pnp_rmse_px": 1.8957794699487711
+    },
+    "right": {
+      "marker_ids": [
+        5,
+        4,
+        2,
+        1,
+        6,
+        9,
+        8,
+        0,
+        13,
+        12,
+        7
+      ],
+      "pnp_rmse_px": 1.9221707474522376
+    },
+    "method": "same captured board, left world camera pose as anchor"
+  },
+  "scope": "fixed stereo correction near recorded joint pose",
+  "created_by": "moveit_pick/make_stereo_correction.py",
+  "created_unix": 1795419799.4146037
+}

@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""가짜 ssh: Pi에 접속하지 않고 이 PC에서 명령을 돌린다. ssh -tt처럼 터미널을 붙여 Ctrl-C가 SIGINT가 된다.
+
+FAKE_SSH_DEAF=1이면 입력을 넘기지 않는다(망이 끊겨 Ctrl-C가 닿지 않는 경우 흉내).
+-L 주소:포트:주소:포트는 실제로 이어 준다(중계용 터널).
+FAKE_SSH_DOWN=1이면 접속하지 못한 ssh처럼 바로 255로 끝난다.
+"""
+import os
+import pty
+import select
+import socket
+import sys
+import threading
+
+if os.environ.get("FAKE_SSH_DOWN"):
+    sys.exit(255)
+args = sys.argv[1:]
+tunnel = None
+while args and args[0].startswith("-"):
+    if args[0] == "-L":
+        tunnel = args[1].split(":")
+    args = args[2:] if args[0] in ("-o", "-L") else args[1:]
+
+
+def copy(a, b):
+    try:
+        while data := a.recv(65536):
+            b.sendall(data)
+    except OSError:
+        pass
+    for sock in (a, b):
+        try:
+            sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+
+def forward(server, target):
+    while True:
+        near, _ = server.accept()
+        try:
+            far = socket.create_connection(target)
+        except OSError:
+            near.close()
+            continue
+        for pair in ((near, far), (far, near)):
+            threading.Thread(target=copy, args=pair, daemon=True).start()
+
+
+command = " ".join(args[1:])                      # args[0]은 접속할 곳. 쓰지 않는다
+pid, terminal = pty.fork()
+if pid == 0:
+    os.execvp("bash", ["bash", "-c", command])
+if tunnel:
+    listening = socket.create_server((tunnel[0], int(tunnel[1])))
+    threading.Thread(target=forward, args=(listening, (tunnel[2], int(tunnel[3]))), daemon=True).start()
+watched = [terminal, 0]
+while True:
+    ready, _, _ = select.select(watched, [], [])
+    if 0 in ready:
+        data = os.read(0, 1024)
+        if not data:
+            watched.remove(0)
+        elif not os.environ.get("FAKE_SSH_DEAF"):
+            os.write(terminal, data)
+    if terminal in ready:
+        try:
+            data = os.read(terminal, 4096)
+        except OSError:
+            break
+        os.write(1, data)
+_, status = os.waitpid(pid, 0)
+sys.exit(os.waitstatus_to_exitcode(status) & 255)

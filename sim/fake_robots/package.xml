@@ -6,9 +6,12 @@
   <maintainer email="team@example.com">team-2</maintainer>
   <license>Apache-2.0</license>
   <exec_depend>rclpy</exec_depend>
+  <exec_depend>rcl_interfaces</exec_depend>
   <exec_depend>fleet_interfaces</exec_depend>
   <exec_depend>fleet_core</exec_depend>
+  <exec_depend>estop</exec_depend>
   <exec_depend>pode_fsm</exec_depend>
+  <exec_depend>pode_nav_config</exec_depend>
   <exec_depend>std_msgs</exec_depend>
   <exec_depend>geometry_msgs</exec_depend>
   <exec_depend>builtin_interfaces</exec_depend>
@@ -18,6 +21,7 @@
   <exec_depend>launch_ros</exec_depend>
   <exec_depend>python3-yaml</exec_depend>
   <test_depend>python3-pytest</test_depend>
-  <test_depend>launch_testing</test_depend>
+  <test_depend>action_msgs</test_depend>
+  <test_depend>nav_msgs</test_depend>
   <export><build_type>ament_python</build_type></export>
 </package>

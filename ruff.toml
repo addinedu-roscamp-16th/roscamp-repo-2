@@ -1,4 +1,10 @@
 line-length = 100
 target-version = "py312"
+# 검사하지 않는 폴더: design/(화면 · 다이어그램 도구), colcon 산출물, .claude/(작업 사본)
+extend-exclude = ["design", "build", "install", "log", ".claude"]
+
 [lint]
 select = ["E", "F", "I", "B"]
+# 줄 길이(E501)는 검사하지 않는다. 지금 600건이 넘고, 120자로 올려도 126건이 남는다(2026-12-09 기준).
+# 줄 길이는 나중에 `ruff format`을 들일 때 한 번에 맞춘다. (docs/CI_안내.md 6장)
+ignore = ["E501"]

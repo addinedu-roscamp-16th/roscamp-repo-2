@@ -7,11 +7,20 @@ import math
 from fleet_core.common.commands import DispatchResult, EventOut, RobotIsolated
 from fleet_core.fleet_map import SHARED
 from fleet_core.traffic.deadlock import priority
-from fleet_core.traffic.mission import AT_STATION, ERROR, FILL, LOCALIZING, NOT_AT_TARGET, RUN
+from fleet_core.traffic.mission import (
+    AT_STATION,
+    ERROR,
+    FILL,
+    LOCALIZING,
+    NOT_AT_TARGET,
+    OUT_OF_SERVICE,
+    RUN,
+)
 from fleet_core.traffic.selector import RobotSelector
 
 from .block_marks import MarkBook
 from .capacity import CapacityCheck
+from .cleaning import CLEANER, TRANSPORT, clean_jobs
 from .deadlock_watch import DeadlockWatch
 from .detours import DetourNotes
 from .grants import ZoneGrants
@@ -24,13 +33,13 @@ from .silent import SilentWatch
 from .views import ZoneViews
 
 HERE = "@"
-# LOCALIZING 보고 앞뒤로 이 안에 온 NAV_ABORTED는 위치를 잃어 끝난 것으로 본다(Pode pose_timeout_s)
+# LOCALIZING 보고 앞뒤 이 시간 안의 NAV_ABORTED는 위치를 잃어 끝난 것으로 본다
 LOCALIZING_GRACE_S = 1.0
 
 
 # ---- 로봇, 허락, 호출, 막힘 표시 상태 초기화 ----
 class ZoneBase:
-    def __init__(self, site, params, robots, clock, next_goal_id=None):
+    def __init__(self, site, params, robots, clock, next_goal_id=None, cleaners=()):
         self.site = site
         self.params = params
         self._clock = clock
@@ -39,10 +48,24 @@ class ZoneBase:
         self.lanes = LanePolicy(params)
         self.selector = RobotSelector(site, params)
         self._robots = {name: Robot(name) for name in robots}
+        # 역할: 청소 로봇은 실행부(cleaning.py)가 맡고 운반 흐름에서 빠진다
+        self._cleaners, self._clean_plan = clean_jobs(site, robots, cleaners,
+                                                      getattr(params, "clean_edge_corner_radius_m",
+                                                              0.0),
+                                                      getattr(params, "clean_private_goal_m", 0.0),
+                                                      getattr(params, "clean_edge_gap_m", 0.0),
+                                                      getattr(params, "clean_edge_end_in_m", 0.0))
+        self.roles = {name: CLEANER if name in self._cleaners else TRANSPORT for name in robots}
+        self._homes = frozenset(job.home for job in self._cleaners.values())
         self._work = next(s.id for s in site.stations.values() if s.action == FILL)
         self._open_calls: list[int] = []
         self._out: list = []
         self._run_mode = RUN
+        self._run_mode_seen = False  # 운영 상태를 한 번이라도 받았나
+        self._dispatch_open = True  # 배정 열림. 닫히면 열린 호출에 아무도 응하지 않는다 (RQ-F2)
+        self._estop_hold = False  # 비상정지 막음(정지 · 값 모름): 새 goal과 새 호출을 내지 않는다 (ES-09)
+        self._work_seen = False  # 주문판에 일이 한 번이라도 있었나
+        self._work_seen_at = 0.0  # 첫 주문을 본 시각
         self._started = None
         self._startup_warned = False
         self._no_robot_warned = False
@@ -51,8 +74,11 @@ class ZoneBase:
         self._blocked: dict = {}
         self._marks: dict = {}
         self._near: dict = {}
+        self._dock_uses: dict = {}  # 도크 노드 -> 점유 시간 기록(merge_pace.py)
         self.order_fault = ""
         self.clear_reason = ""
+        self.clear_moving = False  # 마지막 거절이 base 끝까지 가는 중이라서인지
+        self.basket_check_moving = False  # 마지막 확인 대기 길 거절이 움직이는 중이라서인지
         self._views = ZoneViews(site, self.grants, self._robots, self._joining, self._wants,
                                 self._blocked, self._marks)
         self._capacity = CapacityCheck(site, self._event)
@@ -63,6 +89,8 @@ class ZoneBase:
         self._mark_book = MarkBook(params, self._blocked, self._marks, self._robots, clock)
         self._deadlock = DeadlockWatch(params, self.grants, self._wants, self._robots,
                                        self._event)
+        for m in self._robots.values():
+            self._join_role(m)
 
     # ---- 로봇 목록, 운행 상태, 가용 여부, 쌓인 출력 꺼내기 ----
     @property
@@ -148,6 +176,15 @@ class ZoneBase:
         zone = self.site.zone_at(m.x, m.y)
         return zone is not None and self.site.zones[zone].kind == SHARED
 
+    # ---- 선 자리에서 길을 짤 수 있는가: _way처럼 경유 전용이 아닌 노드 위, 또는 SHARED 구역 안 (ES-09) ----
+    def _plannable(self, m) -> bool:
+        return (self._on_node(m) and not self.site.nodes[m.node].via) or self._in_yard(m)
+
+    # ---- 새 goal을 내지 않고 기다리는 로봇: 모드 대기 · 켠 뒤 자세 기다림 · 수동 출고 대기 · 비상정지 막음 · 정지 뒤 확인 대기 ----
+    def _held(self, m) -> bool:
+        return (m.waits_start or m.manual_hold or self._estop_hold
+                or (m.estop_stopped and m.basket_check))
+
     # ---- 현재 주행 방식과 우선순위 ----
     def _mode(self, m) -> str:
         goal, route = m.goal, m.route
@@ -158,7 +195,11 @@ class ZoneBase:
         return route.edges[route.done].mode
 
     def _priority(self, m) -> int:
-        return priority(self.params, m.phase == AT_STATION, m.dispatch is not None)
+        score = priority(self.params, m.phase == AT_STATION, m.dispatch is not None)
+        if not self._cleaners:
+            return score
+        # 청소 로봇이 있으면 청소는 0, 운반은 1씩 올린다(로봇 쪽은 낮은 값이 양보)
+        return 0 if m.name in self._cleaners else score + 1
 
     def _goal_priority(self, m) -> int:
         m.sent_priority = self._priority(m)
@@ -174,7 +215,11 @@ class ZoneBase:
         m.watch.wait.clear()
 
     # ---- 로봇 격리와 goal 실패 재시도 ----
-    def _fail(self, m, reason: str) -> None:
+    def _fail(self, m, reason: str, note: str = "") -> None:
+        # 운행 제외(OUT_OF_SERVICE)인 로봇은 다시 격리하지 않는다 (F-4)
+        if m.health.fault == OUT_OF_SERVICE:
+            return
+        m.estop_stopped = False  # 고장인 동안은 goal을 내지 않는다. 풂 뒤 이어 갈 표시를 남기지 않는다
         first = m.health.fault != ERROR
         if first:
             m.health.fault_xy = (m.x, m.y)
@@ -191,7 +236,8 @@ class ZoneBase:
                 self._cancel_goal(m)
             self._out.append(RobotIsolated(m.name, reason))
             held = list(self.grants.held_by(m.name))
-            self._event("ERROR", "ROBOT_ISOLATED", f"{reason}; holds {held}", m.name)
+            why = f"{reason} ({note})" if note else reason
+            self._event("ERROR", "ROBOT_ISOLATED", f"{why}; holds {held}", m.name)
 
     def _goal_failed(self, m, reason: str) -> None:
         m.attempts += 1

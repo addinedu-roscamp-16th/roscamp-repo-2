@@ -1,0 +1,29 @@
+/**:
+  ros__parameters:
+    camera_port: 4000
+    camera_hfov_deg: 62.0
+    yolo_image_size: 640
+    yolo_confidence: 0.5
+    cluster_distance_threshold: 0.15
+    cluster_min_points: 2
+    cluster_max_gap_deg: 1.5
+    yolo_match_margin_deg: 3.0
+    detection_timeout: 1.0
+    scan_timeout: 1.0
+    ema_alpha: 0.3
+    tracking_angle_threshold_deg: 8.0
+    tracking_distance_threshold: 0.30
+    target_switch_distance_margin: 0.07
+    linear_speed: 0.05
+    avoid_angular_speed: 0.35
+    avoid_distance: 0.15
+    release_distance: 0.20
+    person_stop_distance: 0.20
+    scan_topic: "/scan"
+    target_angle_topic: "/yolo/target_angle"
+    target_distance_topic: "/sensor_fusion/target_distance"
+    target_point_topic: "/sensor_fusion/target_point"
+    cmd_vel_topic: "cmd_vel_avoid"
+    avoidance_enable_topic: "avoidance/enable"
+    avoidance_state_topic: "avoidance/state"
+    obstacle_detected_topic: "avoidance/obstacle_detected"

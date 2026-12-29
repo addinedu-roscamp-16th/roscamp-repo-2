@@ -22,8 +22,8 @@ class NavGoalRunner(GoalRunner):
 
     def __init__(self, node, action_name: str, frame: str, on_feedback: OnFeedback,
                  on_result: OnResult, on_cancel_accepted: OnCancelAccepted,
-                 callback_group=None):
-        super().__init__(node, NavigateToPose, action_name, callback_group)
+                 callback_group=None, client_node=None):
+        super().__init__(node, NavigateToPose, action_name, callback_group, client_node)
         self._frame = frame
         self._on_feedback, self._on_result = on_feedback, on_result
         self._on_cancel_accepted = on_cancel_accepted

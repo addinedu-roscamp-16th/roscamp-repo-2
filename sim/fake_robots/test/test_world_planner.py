@@ -12,6 +12,16 @@ from fleet_core.fleet_map import FleetMap, load_fleet_map
 
 R = 0.08
 
+
+def test_free_space_keeps_clear_of_the_sim_shelves_not_the_measured_ones():
+    # 진열대 남쪽 면: 실측 0.75, 시뮬 0.78(가짜 로봇은 시뮬 진열대로 본다)
+    sim = copy.deepcopy(SMALL)
+    sim["sim_shelves"] = [[0.5, 0.78, 1.5, 0.8]]
+    real_fs, sim_fs = FreeSpace(FleetMap(SMALL), R), FreeSpace(FleetMap(sim), R)
+    cx, cy = sim_fs.centre(*sim_fs.cell(1.0, 0.69))
+    assert 0.75 - cy < R <= 0.78 - cy
+    assert sim_fs.free(sim_fs.static, cx, cy) and not real_fs.free(real_fs.static, cx, cy)
+
 # pc/fleet_core/test/test_fleet_map.py의 SMALL과 같은 작은 지도
 SMALL = {
     "name": "small",
@@ -49,9 +59,9 @@ SMALL = {
     },
     "nav": [{"nodes": ["N_W", "N_E", "W_Q", "O_Q", "P-1", "P-2"]}],
     "stations": {
-        "WORK": {"dock": "W", "queue": ["W_Q"], "server": "workcell", "arms": ["arm1", "arm2"],
-                 "action": "fill"},
-        "OUTBOUND": {"dock": "O", "queue": ["O_Q"], "server": "arm3", "arms": ["arm3"],
+        "WORK": {"dock": "W", "queue": ["W_Q"], "server": "workcell",
+                 "arms": ["arm_left", "arm_right"], "action": "fill"},
+        "OUTBOUND": {"dock": "O", "queue": ["O_Q"], "server": "arm_ship", "arms": ["arm_ship"],
                      "action": "swap"},
     },
     "parking": ["P-1", "P-2"],
@@ -110,6 +120,13 @@ def test_no_way_when_the_goal_is_in_a_keepout_zone_or_walled_off(d2):
     assert plan(space, wall, site.node_pose("N_W"), site.node_pose("N_E")) is None
 
 
+def test_layout_c_has_no_floor_way_between_north_and_south():
+    site = load_fleet_map("c")
+    space = FreeSpace(site, R)
+    assert plan(space, space.static, site.node_pose("N_W"), site.node_pose("N_E")) is not None
+    assert plan(space, space.static, site.node_pose("N_W"), site.node_pose("S_W")) is None
+
+
 def test_a_goal_inside_the_grown_wall_ends_at_the_nearest_free_cell(d2):
     _, space = d2
     goal = (0.06, 0.40)
@@ -118,7 +135,7 @@ def test_a_goal_inside_the_grown_wall_ends_at_the_nearest_free_cell(d2):
     assert space.free(space.static, *way[-1])
 
 
-@pytest.mark.parametrize("layout", ["d2"])
+@pytest.mark.parametrize("layout", ["d2", "d", "c"])
 def test_every_node_of_a_shared_zone_is_floor(layout):
     site = load_fleet_map(layout)
     space = FreeSpace(site, R)
@@ -139,10 +156,8 @@ def test_v7_a_robot_at_work_plans_its_way_out_to_the_hall():
 
 
 def test_v7_keepout_extra_is_not_floor():
-    """Nav2 마스크는 keepout_extra 사각형을 덧대지 않고 막는다(fleet_core keepout.mask). 머리 없는
-    세계도 그 안으로 길을 내지 않는다: 칸막이 1, 2 위 끝 둘레. 남쪽 진열대 사이 틈은 지름길이라
-    막지 않는다(팀 결정 2026-11-17): 머리 없는 세계에서도 바닥이다. 칸막이 3과 그 둘레는
-    없다: 그 자리도 바닥이다."""
+    """Nav2 마스크는 keepout_extra 사각형을 덧대지 않고 막는다(fleet_core keepout.mask). 칸막이 1, 2 위 끝 둘레는
+    머리 없는 세계도 막고, 남쪽 진열대 사이 틈과 칸막이 3 둘레는 바닥이다."""
     site = load_fleet_map("v7")
     space = FreeSpace(site, R)
     assert space.free(space.static, 1.12, 0.385), "the gap between the south shelves is floor"
@@ -166,7 +181,8 @@ def test_v7_keepout_extra_closes_every_cell_it_touches_like_the_mask():
     assert space.free(space.static, 1.11, 0.41), "the open gap leaks nothing either"
 
 
-V7_SOUTH_SHELF_Y = 0.365
+V7_SOUTH_SHELF_Y = 0.364  # 남쪽 진열대 남쪽 면
+V7_SOUTH_SHELF_TOP = 0.404  # 남쪽 진열대 북쪽 면
 
 
 def _parked_plan(spots):
@@ -185,14 +201,13 @@ def test_v7_a_robot_passes_a_robot_parked_in_a_west_bay_along_the_south_corridor
 
 
 def test_v7_a_robot_parked_at_p3_sends_others_through_the_crossing_gap():
-    """P-3에 주차한 로봇(y 0.10)과 남쪽 진열대 서쪽 끝 사이에는 머리 없는 세계의 계획 여유(반지름
-    둘 + 0.03)가 들어가지 않는다. 남쪽 진열대 서쪽 끝을 돌아 북쪽으로 올라갔다가, 열린 건넘 틈
-    (팀 결정 2026-11-17, 지름길)으로 다시 남쪽 통로에 내려온다. 동쪽 통로까지 돌지 않는다."""
+    """P-3에 주차한 로봇(y 0.10)과 남쪽 진열대 서쪽 끝 사이에는 계획 여유(반지름 둘 + 0.03)가 들어가지 않는다.
+    열린 건넘 틈(지름길)으로 남쪽 통로에 내려오며, 동쪽 통로까지 돌지 않는다."""
     way, _ = _parked_plan(["P-3"])
     assert way is not None, "a way is left"
-    assert max(y for _, y in way) > 0.405 + R, way
+    assert max(y for _, y in way) > V7_SOUTH_SHELF_TOP + R, way
     along = [(ax + (bx - ax) * i / 50, ay + (by - ay) * i / 50)
              for (ax, ay), (bx, by) in pairwise(way) for i in range(51)]
     # 진열대 줄을 건너는 점(서쪽 끝 x < 0.68 말고): 모두 틈 안이고 몸 반지름만큼 모서리에서 떨어진다
-    crossing = [x for x, y in along if V7_SOUTH_SHELF_Y <= y <= 0.405 and x > 0.68]
-    assert crossing and all(0.99 + R <= x <= 1.25 - R for x in crossing), way
+    crossing = [x for x, y in along if V7_SOUTH_SHELF_Y <= y <= V7_SOUTH_SHELF_TOP and x > 0.68]
+    assert crossing and all(1.014 + R <= x <= 1.264 - R for x in crossing), way

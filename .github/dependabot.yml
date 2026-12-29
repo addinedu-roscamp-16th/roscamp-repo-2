@@ -1,0 +1,8 @@
+# ci.yml에 SHA로 고정한 GitHub Action의 새 판을 한 달에 한 번 PR로 알려 준다. (docs/CI_안내.md 6장)
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    target-branch: dev

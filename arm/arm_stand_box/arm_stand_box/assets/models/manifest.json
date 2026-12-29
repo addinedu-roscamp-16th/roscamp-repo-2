@@ -1,0 +1,9 @@
+{
+ "ep20s": {
+  "file": "ep20s_actor.pt",
+  "sha256": "390164ef0721b732679cfe777521df517c224f7ecb04ffadb79dd849150aea1e",
+  "source": "gpu_ep20s_iter00000249.pt",
+  "source_sha256": "6e2d0a61fed0da274baec327e3ac41a057b5128aef773452cc6cae38a1d5d8ba",
+  "iteration": 249
+ }
+}

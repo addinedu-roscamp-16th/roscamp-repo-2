@@ -1,4 +1,5 @@
 # ---- 치운 로봇을 다시 투입하는 서비스 ----
+# 받는 로봇: 격리(OUT_OF_SERVICE)이면서 구역을 모두 놓은 로봇, 바구니 확인 대기(fault NONE · fault_reason BASKET_CHECK) 로봇 (1.8)
 
 # ---- request: basket에 넣는 값 ----
 string BASKET_EMPTY="EMPTY"
@@ -8,7 +9,12 @@ string BASKET_NONE="NONE"
 string robot_id
 string basket
 string note
+# ---- request: 칸 추가 ----
+string request_id
 ---
 # ---- response: 결과와 거부 이유 ----
 bool accepted
 string reason
+# ---- response: 칸 추가 ----
+string request_id
+string detail

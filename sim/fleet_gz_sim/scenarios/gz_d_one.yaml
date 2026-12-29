@@ -1,0 +1,19 @@
+# Gazebo 배치 D(북쪽 벽 급행 + 통로 둘): Pode 1대, 주문 3건. 고장 없음, 시각은 Gazebo 시계 0부터.
+map: d
+seed: 7
+timeout_s: 1800
+stock: {arm_left: {A: 6, B: 6}, arm_right: {C: 6, D: 6}}
+orders:
+  - {at_s: 0, id: O-001, items: {A: 1, C: 1}}
+  - {at_s: 0, id: O-002, items: {B: 1, D: 1}}
+  - {at_s: 20, id: O-003, items: {A: 2}}
+robots:
+  pode1: {start: P-1}
+arm: {seconds_per_item: 4.0, swap_seconds: 8.0, fail_rate: 0.0}
+dock: {duration_s: 3.0, error_cm: 1.0}
+faults: []
+expect:
+  all_orders_finished: true
+  orders_shipped: 3
+  orders_partial: 0
+  orders_held: 0

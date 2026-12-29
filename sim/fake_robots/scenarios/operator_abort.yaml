@@ -1,0 +1,45 @@
+# 운영자 강제 종료: 작업대 채우기가 운영자 강제 종료(OPERATOR_ABORT)로 끝나면 다시 보내지 않는다.
+# 놓은 것이 없으면 CANCELED, 하나라도 놓았으면 PARTIAL로 출고한다. 팔은 ERROR로 가지 않고 idle로 돌아온다.
+# 한 팔에서 나도 두 팔이 함께 멈춘다. 같은 팔의 고장 세 개가 주문 순서대로 한 번씩 쓰인다.
+#   O-001 A 2개, 1개 놓고 강제 종료          일부 출고(PARTIAL)
+#   O-002 A 1개, 하나도 놓기 전 강제 종료     취소(CANCELED)
+#   O-003 A 2개, 1개 놓고 두 번째를 집은 채 강제 종료  일부 출고(PARTIAL), 집은 1개는 uncertain
+#   O-004 C 1개                              정상 출고(SHIPPED): 강제 종료 뒤 작업대가 다시 열린다
+# 사유(OPERATOR_ABORT) 자체는 시나리오가 아니라 fleet 시험(Task 1 · 2 · 3)과 작업대 시험으로 확인한다.
+map: d2  # D2 배치용 시나리오(기본 배치는 v7)
+seed: 41
+speed_factor: 5.0
+timeout_s: 900
+stock: {arm_left: {A: 8, B: 6}, arm_right: {C: 6, D: 6}}
+orders:
+  - {at_s: 0, id: O-001, items: {A: 2}}
+  - {at_s: 5, id: O-002, items: {A: 1}}
+  - {at_s: 10, id: O-003, items: {A: 2}}
+  - {at_s: 15, id: O-004, items: {C: 1}}
+robots:
+  pode1: {start: P-1, speed_scale: 1.0, pose_noise_m: 0.03}
+  pode2: {start: P-2, speed_scale: 0.9, pose_noise_m: 0.03}
+  pode3: {start: P-3, speed_scale: 1.0, pose_noise_m: 0.03}
+arm: {seconds_per_item: 4.0, swap_seconds: 8.0, fail_rate: 0.0}
+dock: {duration_s: 1.0, error_cm: 1.0}
+faults:
+  # 어느 주문이 어느 고장을 쓰는지는 시각이 아니라 목록 순서와 after_items로 정해진다.
+  # 1번은 O-001, 2번(after_items 0)은 1개짜리 O-002, 3번(after_items 1)은 1개짜리에는 맞지 않아 O-003이 쓴다.
+  - {at_s: 0, arm: arm_left, type: operator_abort, count: 1, after_items: 1}
+  - {at_s: 0, arm: arm_left, type: operator_abort, count: 1, after_items: 0}
+  - {at_s: 0, arm: arm_left, type: operator_abort, count: 1, after_items: 1, holding: true}
+expect:
+  robot_idle: null  # 고장 시나리오는 ROBOT_IDLE을 세지 않는다
+  all_orders_finished: true
+  orders_shipped: 1
+  orders_partial: 2
+  orders_canceled: 1
+  orders_held: 0
+  robots_isolated: 0
+  fifo_violations: 0
+  zone_holder_max: 1
+  released_without_position_check: 0
+  unheld_zone_pose: 0
+  events_include: [FILL_ABORTED]
+  event_counts: {FILL_ABORTED: 3, ARM_ERROR: 0}
+  order_results: {O-001: PARTIAL, O-002: CANCELED, O-003: PARTIAL, O-004: SHIPPED}

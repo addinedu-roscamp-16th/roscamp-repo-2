@@ -1,8 +1,4 @@
-"""로봇의 감시 일화(Robot.watch의 각 Episode 묶음)는 정해 둔 모듈만 쓴다.
-
-일화를 새 모듈이 건드리기 시작하면 그 일화를 누가 열고 닫는지가 다시 흩어진다. 늘리려면 이 표를
-고치며 이유를 남긴다. `m.watch` 자체를 변수에 받아 돌려 쓰면 이 검사를 피하므로 그것도 막는다.
-"""
+"""로봇의 감시 일화(Robot.watch의 각 Episode 묶음)는 정해 둔 모듈만 쓴다. 늘리려면 이 표를 고치며 이유를 남긴다."""
 import ast
 from collections import defaultdict
 from dataclasses import fields
@@ -18,10 +14,12 @@ USERS = {
     "idle": {"silent.py"},
     "stall": {"goal_life.py", "watch.py"},
     "outside": {"watch.py"},
-    "wait": {"base.py", "goals.py", "silent.py", "turns.py", "views.py"},
+    # spot_wait.py: 곧 비워질 대기 자리를 기다리는 동안 _stay처럼 대기 일화를 세운다
+    "wait": {"base.py", "goals.py", "silent.py", "spot_wait.py", "turns.py", "views.py"},
     "local_episode": {"blocked.py"},
     "redock": {"calls.py", "deadlock_watch.py", "drive.py", "redock.py"},
-    "blocked": {"blocked.py", "yard_retreat.py"},
+    # stand_wait.py: 막힘이 시작된 시각을 읽기만 한다(물체에 막혔을 때 판정까지 남은 시간)
+    "blocked": {"blocked.py", "stand_wait.py", "yard_retreat.py"},
 }
 
 

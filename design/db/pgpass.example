@@ -1,0 +1,3 @@
+# ~/.pgpass 예시 (권한 600). 마지막 칸이 비밀번호이며 저장소에는 비워 둔다.
+# host:port:dbname:user:password
+127.0.0.1:55432:*:postgres:

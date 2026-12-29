@@ -14,7 +14,24 @@ from fake_robots.scenario import (
 from fleet_core.fleet_map import load_fleet_map
 
 SCENARIOS = Path(__file__).parents[1] / "scenarios"
-SHIPPED = {"real_two_orders", "real_three_orders"}
+SIX = {"basic_orders", "order_burst", "shared_lane_failure", "stock_shortage", "stuck_robot",
+       "operator_recovery", "blocked_lane", "auto_isolation", "reinstate",
+       # real_*: 실물 두/세 대 시험, 가짜 로봇 없이
+       "real_two_orders", "real_three_orders", "arm_fault", "operator_abort",
+       # 강제 입력 키마다 하나(RQ-F4)
+       "force_nav_fail_2", "force_nav_fail_3", "force_pode_error", "force_arm_error",
+       "force_swap_fail", "force_unknown_key",
+       # Dock 실패(S7-6): 재시도로 회복, 세 번 실패로 격리
+       "dock_fail_retry", "dock_fail_isolation",
+       # 도크 앞 자리 도킹(S7-2 · 4): 성공, 작업대 · 출고 · 주차 실패 한 번씩
+       "dock_front_orders", "dock_front_fail_retry",
+       "no_plan_clears_off", "no_plan_clears_on", "no_plan_own_cell_off", "no_plan_own_cell_on",
+       "no_plan_stays_off", "no_plan_stays_on",
+       "no_plan_stays_early_off", "no_plan_stays_early_on",
+       "no_plan_clears_early_off", "no_plan_clears_early_on"}
+# 시간 초과로 끝나는 시나리오: 돌아오지 않는 로봇, 격리된 채 서 있는 Pode, 출고 도크에 남는 Pode,
+# 운영자 결정을 기다리는 보류 주문
+TIMED_OUT = {"stuck_robot", "force_pode_error", "force_swap_fail", "dock_fail_isolation"}
 
 
 @pytest.fixture(scope="module")
@@ -27,9 +44,9 @@ def minimal(**over):
         "seed": 1,
         "speed_factor": 2.0,
         "timeout_s": 100,
-        "stock": {"arm1": {"A": 2}, "arm2": {"C": 1}},
+        "stock": {"arm_left": {"A": 2}, "arm_right": {"C": 1}},
         "orders": [{"at_s": 0, "id": "O-1", "items": {"A": 1}}],
-        "robots": {"pode1": {"start": "P-1", "speed_mps": 0.2, "pose_noise_m": 0.0}},
+        "robots": {"pode1": {"start": "P-1", "speed_scale": 1.0, "pose_noise_m": 0.0}},
     }
     data.update(over)
     return data
@@ -43,6 +60,36 @@ def test_defaults_are_filled(site):
     assert sc.expect.orders_shipped is None and sc.expect.orders_shipped_min == 0
     assert sc.expect.fifo_violations == 0
     assert sc.robots["pode1"].report_delay_s == 0.0 and sc.robots["pode1"].stop_error_m == 0.0
+
+
+def test_the_ship_arm_stand_settings(site):
+    """설계 6판 9장: 가짜 출고 팔 StandBox의 시간 하나와 결과 순서 목록. 기본은 20 s, 모두 ok."""
+    sc = parse_scenario(minimal(), site)
+    assert (sc.arm.stand_seconds, sc.arm.stand_outcomes) == (20.0, ())
+    sc = parse_scenario(minimal(arm={"stand_seconds": 3, "stand_outcomes": ["STAND_FAILED", "ok"]}), site)
+    assert (sc.arm.stand_seconds, sc.arm.stand_outcomes) == (3.0, ("STAND_FAILED", "ok"))
+
+
+@pytest.mark.parametrize("arm", [{"stand_seconds": 0}, {"stand_outcomes": ["PLACE_FAILED"]},
+                                 {"stand_outcomes": "ok"}])
+def test_bad_stand_settings_are_refused(site, arm):
+    with pytest.raises(ScenarioError):
+        parse_scenario(minimal(arm=arm), site)
+
+
+def test_a_robot_can_fail_its_first_dockings_at_a_station(site):
+    """S7-6: dock.fails = 로봇 · 스테이션마다 처음 몇 번의 도킹을 success=false로 끝낼지. 기본은 없다."""
+    assert parse_scenario(minimal(), site).dock.fails == {}
+    assert parse_scenario(minimal(dock={"fails": None}), site).dock.fails == {}
+    sc = parse_scenario(minimal(dock={"fails": {"pode1": {"OUTBOUND": 3, "WORK": 0}}}), site)
+    assert sc.dock.fails == {"pode1": {"OUTBOUND": 3, "WORK": 0}} and sc.dock.duration_s == 3.0
+    # 주차 칸도 dock_id다(주차 마커 도킹, S7-4)
+    assert parse_scenario(minimal(dock={"fails": {"pode1": {"P-2": 1}}}), site).dock.fails == {
+        "pode1": {"P-2": 1}}
+    for bad in ({"pode9": {"WORK": 1}}, {"pode1": {"WORK": -1}}, {"pode1": {"WORK": 1.5}},
+                {"pode1": {"HALL": 1}}, {"pode1": 2}, ["pode1"], [], False, 0):
+        with pytest.raises(ScenarioError):
+            parse_scenario(minimal(dock={"fails": bad}), site)
 
 
 def test_a_robot_can_report_late_and_stop_off_target(site):
@@ -59,7 +106,7 @@ def test_a_negative_delay_or_stop_error_is_refused(site, key):
 
 
 def test_inventory_defaults_to_the_stock_total(site):
-    sc = parse_scenario(minimal(stock={"arm1": {"A": 2, "B": 1}, "arm2": {"A": 3}}), site)
+    sc = parse_scenario(minimal(stock={"arm_left": {"A": 2, "B": 1}, "arm_right": {"A": 3}}), site)
     assert sc.inventory == {"A": 5, "B": 1}
 
 
@@ -95,8 +142,8 @@ def test_a_zone_a_node_to_pass_through_or_a_cell_is_not_a_valid_start(site, star
 @pytest.mark.parametrize("bad", [
     {"stations": {"X": 1}},
     {"arrivals": []},
-    {"stock": {"arm3": {"A": 1}}},
-    {"stock": {"arm1": {"A": -1}}},
+    {"stock": {"arm_ship": {"A": 1}}},
+    {"stock": {"arm_left": {"A": -1}}},
     {"inventory": {"A": -1}},
     {"orders": [{"at_s": 0, "items": {"A": 1}}]},
     {"orders": [{"at_s": 0, "id": "O-1", "items": {}}]},
@@ -108,7 +155,7 @@ def test_a_zone_a_node_to_pass_through_or_a_cell_is_not_a_valid_start(site, star
      "expect": {"orders_shipped_min": 1}},
     {"faults": [{"at_s": 5, "robot": "pode1", "type": "explode"}],
      "expect": {"orders_shipped_min": 1}},
-    {"faults": [{"at_s": 5, "arm": "arm3", "type": "arm_fail"}],
+    {"faults": [{"at_s": 5, "arm": "arm_ship", "type": "arm_fail"}],
      "expect": {"orders_shipped_min": 1}},
     {"faults": [{"at_s": 5, "robot": "pode9", "type": "operator_remove"}],
      "expect": {"orders_shipped_min": 1}},
@@ -149,11 +196,11 @@ def test_a_failure_scenario_expecting_shipped_orders_is_fine(site, expect):
 
 def test_fault_fields_for_arms(site):
     sc = parse_scenario(minimal(expect={"orders_shipped_min": 1}, faults=[
-        {"at_s": 1, "arm": "arm1", "type": "arm_fail", "count": 3, "after_items": 1},
+        {"at_s": 1, "arm": "arm_left", "type": "arm_fail", "count": 3, "after_items": 1},
         {"at_s": 2, "type": "swap_partial", "count": 2},
     ]), site)
     fail, partial = sc.faults
-    assert (fail.arm, fail.count, fail.after_items) == ("arm1", 3, 1)
+    assert (fail.arm, fail.count, fail.after_items) == ("arm_left", 3, 1)
     assert (partial.type, partial.count) == ("swap_partial", 2)
 
 
@@ -217,6 +264,18 @@ def test_a_robot_removed_again_after_its_reinstate_is_gone(site):
     assert parse_scenario(data, site).gone_robots == {"pode1"}
 
 
+def test_the_reinstate_scenario_clears_puts_back_and_expects_work_from_the_robot(site):
+    sc = load_scenario(SCENARIOS / "reinstate.yaml", site)
+    remove = next(f for f in sc.faults if f.type == "operator_remove")
+    back = next(f for f in sc.faults if f.type == "operator_reinstate")
+    assert back.robot == remove.robot and back.at_s > remove.at_s
+    assert sc.expect.orders_shipped == len(sc.orders)
+    assert sc.expect.bound_after_reinstate_min >= 1
+    assert sc.expect.shipped_after_reinstate_min >= 1
+    assert sc.expect.event_counts.get("ROBOT_REINSTATED") == 1
+    assert sc.expect.event_counts.get("ROBOT_NOT_REPORTING") == 0
+
+
 def shipped():
     return {f.stem: f for f in sorted(SCENARIOS.glob("*.yaml"))}
 
@@ -227,8 +286,8 @@ def site_of(path, default):
     return load_fleet_map(chosen) if chosen else default
 
 
-def test_exactly_these_scenarios_are_shipped(site):
-    assert set(shipped()) == SHIPPED
+def test_exactly_the_six_scenarios_are_shipped(site):
+    assert set(shipped()) == SIX
     for f in shipped().values():
         load_scenario(f, site_of(f, site))
 
@@ -263,14 +322,14 @@ def test_an_unknown_map_name_is_refused(tmp_path):
         scenario_map_file(path)
 
 
-@pytest.mark.parametrize("name", sorted(SHIPPED))
+@pytest.mark.parametrize("name", sorted(SIX))
 def test_every_robot_starts_in_a_waiting_cell(site, name):
     chosen = site_of(SCENARIOS / f"{name}.yaml", site)
     sc = load_scenario(SCENARIOS / f"{name}.yaml", chosen)
     assert {r.start for r in sc.robots.values()} <= set(chosen.parking)
 
 
-@pytest.mark.parametrize("name", sorted(SHIPPED))
+@pytest.mark.parametrize("name", sorted(SIX))
 def test_every_scenario_checks_order_of_work(site, name):
     path = SCENARIOS / f"{name}.yaml"
     raw = load_scenario(path, site_of(path, site)).expect
@@ -278,9 +337,26 @@ def test_every_scenario_checks_order_of_work(site, name):
     assert max(raw.orders_shipped or 0, raw.orders_shipped_min) >= 1
 
 
+def test_basic_orders_is_six_orders_without_faults(site):
+    sc = load_scenario(SCENARIOS / "basic_orders.yaml", site)
+    assert len(sc.orders) == 6 and not sc.faults and sc.expect.orders_shipped == 6
+
+
+def test_order_burst_is_eight_at_once_and_more_later(site):
+    sc = load_scenario(SCENARIOS / "order_burst.yaml", site)
+    at_start = [o for o in sc.orders if o.at_s == 0]
+    assert len(at_start) == 8 and len(sc.orders) > 8
+    assert sc.expect.direct_returns_min >= 1 and sc.expect.parked_while_backlog == 0
+
+
+def test_shared_lane_failure_has_both_faults(site):
+    sc = load_scenario(SCENARIOS / "shared_lane_failure.yaml", site)
+    assert {f.type for f in sc.faults} == {"comm_loss", "nav_abort"}
+
+
 def test_nav_abort_target_must_be_a_node_and_only_for_nav_abort(site):
     def with_fault(fault):
-        robots = {"pode1": {"start": "P-3", "speed_mps": 0.2, "pose_noise_m": 0.0}}
+        robots = {"pode1": {"start": "P-3", "speed_scale": 1.0, "pose_noise_m": 0.0}}
         return minimal(robots=robots, faults=[fault], expect={"orders_shipped": 1})
     sc = parse_scenario(with_fault({"at_s": 0, "robot": "pode1", "type": "nav_abort",
                                     "target": "W"}), site)
@@ -293,27 +369,133 @@ def test_nav_abort_target_must_be_a_node_and_only_for_nav_abort(site):
                                    "target": "W"}), site)
 
 
+def fillable(sc, order):
+    """다른 주문은 무시하고 선반이 이 주문에 줄 수 있는 것."""
+    return {k: min(c, sum(s.get(k, 0) for s in sc.stock.values())) for k, c in order.items.items()}
+
+
+def test_stock_shortage_derivation_matches_the_expected_counts(site):
+    sc = load_scenario(SCENARIOS / "stock_shortage.yaml", site)
+    capacity = load_fleet_params()["basket_capacity"]
+    outcome = {"SHIPPED": 0, "PARTIAL": 0, "CANCELED": 0, "OVER_CAPACITY": 0}
+    for order in sc.orders:
+        got = fillable(sc, order)
+        if sum(order.items.values()) > capacity:
+            outcome["OVER_CAPACITY"] += 1  # 보고 없이 ORDER_OVER_CAPACITY
+        elif not any(got.values()):
+            outcome["CANCELED"] += 1
+        elif got == order.items:
+            outcome["SHIPPED"] += 1
+        else:
+            outcome["PARTIAL"] += 1
+    ex = sc.expect
+    assert outcome == {"SHIPPED": ex.orders_shipped, "PARTIAL": ex.orders_partial,
+                       "CANCELED": ex.orders_canceled,
+                       "OVER_CAPACITY": list(ex.order_results.values()).count("OVER_CAPACITY")}
+    assert ex.orders_held == 0
+    on_shelf = {k for s in sc.stock.values() for k in s}
+    wanted = {k for o in sc.orders for k in o.items}
+    gone = wanted - on_shelf
+    assert {k for k in gone if sc.inventory.get(k, 0) == 0}, "no OUT_OF_STOCK case"
+    assert {k for k in gone if sc.inventory.get(k, 0) > 0}, "no STOCK_MISMATCH case"
+    assert {"OUT_OF_STOCK", "STOCK_MISMATCH"} <= set(ex.events_include)
+    assert (ex.event_counts["OUT_OF_STOCK"], ex.event_counts["STOCK_MISMATCH"]) == (2, 2)
+
+
+def test_stuck_scenario_expects_warnings_and_unfinished_orders(site):
+    sc = load_scenario(SCENARIOS / "stuck_robot.yaml", site)
+    assert sc.expect.all_orders_finished is False and sc.expect.orders_shipped == 2
+    assert {"COMM_LOST", "DOCK_QUEUED"} <= set(sc.expect.events_include)  # D2: 출고 도크 앞 줄
+
+
+def resolved_after_the_error(sc, arm):
+    """ARM_FAULT는 다시 보내지 않으므로 한 번 실패, 팔은 [장애 처리 완료]까지 ERROR."""
+    fix = next(f for f in sc.faults if f.type == "operator_fault_resolved")
+    assert sc.arm.error_until_resolved and fix.arm == arm and fix.after_event == "ARM_ERROR"
+    ex = sc.expect
+    assert ex.event_counts["ARM_ERROR"] == 1 and ex.event_counts["FILL_RETRY"] == 0
+    assert ex.fill_dispatch_while_arm_error == 0 and ex.fill_dispatch_after_resolved_min >= 1
+
+
+def test_operator_recovery_fails_once_is_resolved_then_clears(site):
+    sc = load_scenario(SCENARIOS / "operator_recovery.yaml", site)
+    fail = next(f for f in sc.faults if f.type == "arm_fail")
+    remove = next(f for f in sc.faults if f.type == "operator_remove")
+    assert fail.count == 1 and remove.at_s > fail.at_s
+    resolved_after_the_error(sc, fail.arm)
+    assert sc.expect.orders_shipped == len(sc.orders)
+    assert sc.expect.all_orders_finished is True
+    assert "ORDER_REQUEUED" in sc.expect.events_include
+    # 팔 고장은 격리하지 않고 HELD ARM_FAULT. 치울 때 빈 바구니라 되돌린다
+    counts = sc.expect.event_counts
+    assert (counts["ROBOT_ISOLATED"], counts["ORDER_HELD"], counts["ORDER_REQUEUED"]) == (0, 1, 2)
+    assert sc.force_ship_after_s is None
+    assert sc.expect.robots_isolated == 0 and sc.expect.hold_reasons == {"O-001": "ARM_FAULT"}
+
+
+def test_auto_isolation_ships_before_the_operator_and_requeues_once(site):
+    """팔 고장은 격리하지 않는다. O-002는 HELD ARM_FAULT로 묶였다가 운영자가 치울 때 한 번 되돌려져 출고된다."""
+    sc = load_scenario(SCENARIOS / "auto_isolation.yaml", site)
+    fail = next(f for f in sc.faults if f.type == "arm_fail")
+    remove = next(f for f in sc.faults if f.type == "operator_remove")
+    assert fail.count == 1 and remove.at_s > fail.at_s
+    resolved_after_the_error(sc, fail.arm)
+    assert sc.force_ship_after_s is None, "the operator clears it, nobody force-ships"
+    first = sc.orders[0]
+    assert all(sc.stock[fail.arm].get(kind, 0) == 0 for kind in first.items), \
+        "the first order needs no item of the failing arm"
+    counts = sc.expect.event_counts
+    assert (counts["ROBOT_ISOLATED"], counts["ORDER_HELD"]) == (0, 1)
+    assert sc.expect.robots_isolated == 0
+    assert sc.expect.hold_reasons == {"O-002": "ARM_FAULT"}
+    assert counts["ORDER_REQUEUED"] == 1 and counts["ZONES_CLEARED"] == 1
+    assert sc.expect.orders_shipped == len(sc.orders) and sc.expect.orders_held == 0
+    assert sc.expect.shipped_before_operator_min >= 1  # O-001은 묶인 pode1을 치우기 전에 나간다
+
+
 def test_params_file_gives_the_basket_capacity():
     assert load_fleet_params()["basket_capacity"] >= 1
 
 
 def test_fake_arms_together_or_not_at_all(site):
-    assert split_fake_arms("arm1 arm2 arm3", site) == (True, ["arm1", "arm2"], ["arm3"])
-    assert split_fake_arms("arm3", site) == (False, [], ["arm3"])
-    assert split_fake_arms("arm1 arm2", site) == (True, ["arm1", "arm2"], [])
+    assert split_fake_arms("arm_left arm_right arm_ship", site) == (
+        True, ["arm_left", "arm_right"], ["arm_ship"])
+    assert split_fake_arms("arm_ship", site) == (False, [], ["arm_ship"])
+    assert split_fake_arms("arm_left arm_right", site) == (True, ["arm_left", "arm_right"], [])
     assert split_fake_arms("", site) == (False, [], [])
 
 
-@pytest.mark.parametrize("bad", ["arm1", "arm2 arm3", "arm9", "arm1 arm2 workcell"])
+@pytest.mark.parametrize("none", ["none", "None", "NONE", " none "])
+def test_fake_arms_none_means_no_fake_arms(site, none):
+    assert split_fake_arms(none, site) == (False, [], [])
+
+
+@pytest.mark.parametrize("bad", ["arm_left", "arm_right arm_ship", "arm9",
+                                 "arm_left arm_right workcell"])
 def test_fake_arms_rejects_half_a_workcell_and_unknown_names(site, bad):
     with pytest.raises(ValueError):
         split_fake_arms(bad, site)
 
 
-def test_no_shipped_scenario_expects_to_run_out_of_time(site):
+def test_stock_shortage_results_are_tied_to_each_order(site):
+    sc = load_scenario(SCENARIOS / "stock_shortage.yaml", site)
+    capacity = load_fleet_params()["basket_capacity"]
+    derived = {}
+    for order in sc.orders:
+        got = fillable(sc, order)
+        if sum(order.items.values()) > capacity:
+            derived[order.id] = "OVER_CAPACITY"
+        elif not any(got.values()):
+            derived[order.id] = "CANCELED"
+        else:
+            derived[order.id] = "SHIPPED" if got == order.items else "PARTIAL"
+    assert sc.expect.order_results == derived
+
+
+def test_only_the_stuck_scenario_may_run_out_of_time(site):
     declared = {path.stem for path in SCENARIOS.glob("*.yaml")
                 if load_scenario(path, site_of(path, site)).expect.timed_out}
-    assert declared == set()
+    assert declared == TIMED_OUT
 
 
 def test_order_results_must_name_a_scenario_order_and_a_known_result(site):
@@ -322,6 +504,12 @@ def test_order_results_must_name_a_scenario_order_and_a_known_result(site):
     for bad in ({"O-9": "SHIPPED"}, {"O-1": "LOST"}):
         with pytest.raises(ScenarioError):
             parse_scenario({**data, "expect": {"order_results": bad}}, site)
+
+
+def test_a_slow_cancel_is_an_arm_option(site):
+    sc = load_scenario(SCENARIOS / "operator_recovery.yaml", site)
+    assert sc.arm.cancel_seconds > 0
+    assert parse_scenario({"robots": {"pode1": {"start": "P-1"}}}, site).arm.cancel_seconds == 0.0
 
 
 def test_blocked_and_localizing_are_read(site):
@@ -345,6 +533,18 @@ def test_an_obstacle_behind_is_read(site):
     assert not sc.gone_robots
 
 
+def test_blocked_lane_blocks_one_robot_long_enough_to_mark_the_way(site):
+    sc = load_scenario(SCENARIOS / "blocked_lane.yaml", site)
+    (block,) = sc.faults
+    params = load_fleet_params()
+    assert block.type == "blocked"
+    # 물체가 나타난 뒤 로봇이 자가 복구를 끝내고 BLOCKED를 보고하기까지 6.4 s까지 걸렸다(WSL)
+    assert block.duration_s > params["blocked_mark_s"] + 8.0
+    assert block.duration_s < params["blocked_timeout_s"]
+    assert any(r.localizing_s > 0 for r in sc.robots.values())
+    assert "ZONE_MARKED_BLOCKED" in sc.expect.events_include
+
+
 def test_drift_fields_are_read(site):
     sc = parse_scenario(minimal(expect={"orders_shipped_min": 1}, faults=[
         {"at_s": 5, "robot": "pode1", "type": "drift", "duration_s": 8, "offset_m": -0.3}]), site)
@@ -364,7 +564,7 @@ SOME_SHIPPED = {"orders_shipped_min": 1}
 
 def random_data(**random):
     return minimal(orders=[dict(o) for o in FIVE_ORDERS], robots=dict(THREE_ROBOTS),
-                   stock={"arm1": {"A": 9}, "arm2": {"C": 1}}, expect=SOME_SHIPPED,
+                   stock={"arm_left": {"A": 9}, "arm_right": {"C": 1}}, expect=SOME_SHIPPED,
                    random=random or {"order_gap_s": [5, 40],
                                      "low_battery": {"from_s": 20, "to_s": 150,
                                                      "charge_s": 30}})
@@ -561,3 +761,60 @@ def test_the_shipped_scenarios_parse_as_before_with_no_object(site):
         for fault in load_scenario(f, site_of(f, site)).faults:
             assert fault.type != "object", name
             assert (fault.x, fault.y, fault.radius_m) == (0.0, 0.0, OBJECT_RADIUS_M), name
+
+
+def test_arm_fault_holds_for_the_arm_then_force_ships_into_partial(site):
+    path = SCENARIOS / "arm_fault.yaml"
+    sc = load_scenario(path, site_of(path, site))
+    capacity = load_fleet_params()["basket_capacity"]
+    held = sc.orders[0]
+    fail = next(f for f in sc.faults if f.type == "arm_fail")
+    # ARM_FAULT는 다시 보내지 않는다: 일부를 놓은 뒤 한 번 실패
+    assert fail.count == 1 and fail.after_items >= 1
+    units = held.items.get("A", 0) + held.items.get("B", 0)
+    assert capacity >= units > fail.after_items, "the attempt must reach the fault"
+    resolved_after_the_error(sc, fail.arm)
+    assert sc.force_ship_after_s is not None and sc.force_ship_after_s > 0
+    ex = sc.expect
+    assert ex.order_results[held.id] == "PARTIAL"
+    assert ex.hold_reasons == {held.id: "ARM_FAULT"}
+    assert ex.robots_isolated == 0 and ex.orders_held == 0
+    assert {"ORDER_HELD", "FORCE_SHIP", "ORDER_PARTIAL"} <= set(ex.events_include)
+    assert ex.event_counts["ROBOT_ISOLATED"] == 0
+
+
+def test_force_ship_after_s_must_not_be_negative(site):
+    assert parse_scenario(minimal(), site).force_ship_after_s is None
+    assert parse_scenario(minimal(force_ship_after_s=5), site).force_ship_after_s == 5.0
+    with pytest.raises(ScenarioError, match="force_ship_after_s"):
+        parse_scenario(minimal(force_ship_after_s=-1), site)
+
+
+def test_hold_reasons_need_a_scenario_order_and_a_known_reason(site):
+    for bad in ({"O-9": "ARM_FAULT"}, {"O-1": "LOST"}):
+        with pytest.raises(ScenarioError):
+            parse_scenario(minimal(expect={"hold_reasons": bad}), site)
+    ok = parse_scenario(minimal(expect={"hold_reasons": {"O-1": "ARM_FAULT"}}), site)
+    assert ok.expect.hold_reasons == {"O-1": "ARM_FAULT"}
+
+
+def test_order_results_accept_canceled_held_and_over_capacity(site):
+    data = {"robots": {"pode1": {"start": "P-1"}},
+            "orders": [{"id": "O-1", "items": {"A": 1}}]}
+    for result in ("CANCELED", "HELD", "OVER_CAPACITY"):
+        parse_scenario({**data, "expect": {"order_results": {"O-1": result}}}, site)
+
+
+SHIPPED = SIX
+
+
+def test_exactly_these_scenarios_are_shipped(site):
+    assert set(shipped()) == SHIPPED
+    for f in shipped().values():
+        load_scenario(f, site_of(f, site))
+
+
+def test_only_the_stuck_robot_scenario_expects_to_run_out_of_time(site):
+    declared = {path.stem for path in SCENARIOS.glob("*.yaml")
+                if load_scenario(path, site_of(path, site)).expect.timed_out}
+    assert declared == TIMED_OUT

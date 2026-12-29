@@ -23,12 +23,15 @@ int32 priority -1
 ---
 # ---- result: reason에 넣는 값 ----
 string REASON_NAV_ABORTED="NAV_ABORTED"
+string REASON_NAV_UNAVAILABLE="NAV_UNAVAILABLE"
 string REASON_CANCELED="CANCELED"
 string REASON_TIMEOUT="TIMEOUT"
 string REASON_HEARTBEAT_LOST="HEARTBEAT_LOST"
 string REASON_PATH_NOT_CONNECTED="PATH_NOT_CONNECTED"
 string REASON_SUPERSEDED="SUPERSEDED"
 string REASON_ORDER_UPDATE_REJECTED="ORDER_UPDATE_REJECTED"
+# 비상정지로 멈춤(또는 비상정지 중 · 값 모름이라 시작하지 않음). fleet은 실패로 세지 않고 재시도 · 격리하지 않음 (1.10)
+string REASON_ESTOP="ESTOP"
 
 # ---- result: 결과 ----
 bool success

@@ -1,0 +1,751 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>시험 모드 개요</title>
+<link rel="icon" href="data:,">
+<style>
+/* ── 공통 시각 언어 (세 문서 같게 유지) ─────────────────────────────
+   바닥: 매장 바닥 · 작업장 도면. 구성요소마다 고정 색.
+   --web 손님·관리자 화면 / --bridge 서비스 브리지 / --central 주문 처리
+   --fleet 주행 관제·로봇 / --db 데이터베이스 / --stop 비상정지·장애
+   --test 시험 모드(주황, 관리자 화면 주황 띠와 같음) / --human 사람 조치 필요(노랑 테두리 + 손 아이콘)
+   점선 화살표 = 보고·알림 전용, 실선 = 요청·지시. 제안(앞으로)은 빗금 채움 + .tag-proposal
+*/
+:root{
+  --floor:#e6eaee; --sheet:#ffffff; --ink:#1d2731; --muted:#55616d; --rule:#cdd4db;
+  --person:#5b6470;
+  --web:#2f6fd0; --web-s:#e8f1fd;
+  --bridge:#7a52c7; --bridge-s:#f0eafd;
+  --db:#1f8a80; --db-s:#e3f5f3;
+  --central:#3b4a9a; --central-s:#e9ecf8;
+  --fleet:#3c8a3a; --fleet-s:#e7f4e6;
+  --robot:#6b7280; --robot-s:#f1f2f4;
+  --stop:#c93c37; --stop-s:#fbe6e5;      /* 장애·비상정지 전용 */
+  --test:#e07a10; --test-s:#fdf0e1;      /* 시험 모드 전용 */
+  --human:#f6c945; --human-s:#fff8dd;    /* 사람 조치 필요 */
+  --font:"Pretendard","IBM Plex Sans KR","Noto Sans KR","Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif;
+  --mono:"D2Coding","IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--floor);color:var(--ink);font-family:var(--font)}
+body{display:flex;flex-direction:column;align-items:center;justify-content:center;overflow:hidden}
+/* 16:9 무대. JS가 화면에 맞게 비율 유지하며 확대·축소 */
+.deck{position:relative;width:1280px;height:720px;transform-origin:center center}
+.slide{position:absolute;inset:0;background:var(--sheet);border-radius:6px;padding:56px 72px 72px;
+  display:none;flex-direction:column;box-shadow:0 1px 0 var(--rule),0 12px 32px -18px rgba(24,34,45,.35);overflow:hidden}
+.slide.on{display:flex}
+.slide h2{padding-right:170px}
+.slide h1{font-size:52px;line-height:1.2;font-weight:700;margin:0 0 20px;letter-spacing:-.01em;max-width:22em}
+.slide h2{font-size:36px;line-height:1.25;font-weight:700;margin:0 0 8px;letter-spacing:-.005em}
+.slide .lead{font-size:22px;line-height:1.55;color:var(--muted);margin:0 0 28px;max-width:46em}
+.slide p,.slide li{font-size:21px;line-height:1.6}
+.slide ul{margin:0;padding-left:1.1em}
+.slide li+li{margin-top:6px}
+.slide code{font-family:var(--mono);font-size:.86em;background:var(--db-s);padding:1px 6px;border-radius:4px}
+.body{flex:1;display:flex;gap:40px;align-items:center;min-height:0}
+.body>.col{flex:1;min-width:0}
+.fig{flex:1.4;display:flex;justify-content:center;align-items:center;min-width:0}
+.fig svg{width:100%;height:auto;max-height:500px}
+svg text{font-family:var(--font)}
+.note{font-size:17px;color:var(--muted);margin-top:auto}
+/* 표지 */
+.slide.cover{background:var(--ink);color:#fff;justify-content:flex-end}
+.slide.cover h1{color:#fff;font-size:64px}
+.slide.cover .lead{color:#c7d0d8}
+/* 시험 모드용 테이프 띠 */
+.tape{height:14px;background:repeating-linear-gradient(-45deg,var(--test) 0 14px,#fff 14px 28px)}
+/* 제안(앞으로) 표시: 점선 + 꼬리표 */
+.proposal{border:1.5px solid var(--muted);border-radius:8px;background:repeating-linear-gradient(-45deg,#f3f4f6 0 6px,#fff 6px 12px)}
+.tag-proposal{display:inline-block;font-size:15px;font-weight:600;color:var(--muted);border:1.5px solid var(--muted);border-radius:4px;padding:0 8px;background:#fff;vertical-align:middle;margin-left:10px}
+/* 오른쪽 위 전체 지도 축소판 */
+.mini{position:absolute;top:22px;right:28px;width:150px;height:72px}
+/* 하단 띠: 전체 지도에서 지금 위치 + 쪽수 */
+.foot{position:absolute;left:72px;right:72px;bottom:22px;display:flex;align-items:center;gap:16px;font-size:14px;color:var(--muted)}
+.foot .pg{margin-left:auto;font-variant-numeric:tabular-nums}
+/* 조작 */
+.nav{position:fixed;bottom:12px;right:16px;display:flex;gap:8px}
+.nav button{font:inherit;font-size:15px;border:1px solid var(--rule);background:#fff;color:var(--ink);border-radius:6px;padding:6px 14px;cursor:pointer}
+.nav button:focus-visible{outline:3px solid var(--web);outline-offset:2px}
+@media (prefers-reduced-motion:no-preference){.slide.on{animation:in .25s ease-out}@keyframes in{from{opacity:.4}to{opacity:1}}}
+@media print{body{display:block;overflow:visible;background:#fff}.deck{transform:none!important;width:auto;height:auto}
+  .slide{position:relative;display:flex!important;width:1280px;height:720px;page-break-after:always;box-shadow:none}.nav{display:none}}
+/* ── 덱 C(시험 모드) 고유 ── */
+.fig svg{max-height:440px}
+.slide.cover .tape{position:absolute;top:0;left:0;right:0;height:18px}
+.slide.cover .kicker{font-size:22px;color:#f0b46a;margin:0 0 10px;letter-spacing:.02em}
+svg .t{font-size:19px;fill:var(--ink)}
+svg .tb{font-size:19px;font-weight:700;fill:var(--ink)}
+svg .s{font-size:16.5px;fill:var(--muted)}
+svg .h{font-size:22px;font-weight:700;fill:var(--ink)}
+svg .w{fill:#fff}
+svg .ptag{font-size:15px;font-weight:600;fill:var(--muted)}
+.tbl{width:100%;border-collapse:collapse;font-size:18.5px;line-height:1.5}
+.tbl th{font-size:16px;text-align:left;color:var(--muted);font-weight:600;padding:8px 12px;border-bottom:2px solid var(--rule)}
+.tbl td{vertical-align:top;padding:14px 12px;border-bottom:1px solid var(--rule)}
+.tbl td.need{background:#f1f2f4;border-left:3px solid var(--muted);font-weight:600}
+.tbl .when{display:inline-block;font-size:14px;color:var(--muted);border:1px solid var(--rule);border-radius:4px;padding:0 6px;margin-bottom:4px}
+.gloss{display:grid;grid-template-columns:1fr 1fr;gap:4px 48px;margin:8px 0 0}
+.gloss div{display:flex;gap:14px;padding:5px 0;border-bottom:1px solid var(--rule);font-size:17px;line-height:1.4}
+.gloss dt{flex:0 0 9.5em;font-weight:700}
+.gloss dd{margin:0;color:var(--ink)}
+.slide{word-break:keep-all;overflow-wrap:break-word}
+.cover .sib{font-size:17px;color:#c7d0d8;margin:18px 0 0}
+.cover .sib a{color:#fff}
+@page{size:1280px 720px;margin:0}
+@media print{*{-webkit-print-color-adjust:exact;print-color-adjust:exact}html,body{height:auto;margin:0}.slide{border-radius:0;break-inside:avoid}.slide:last-of-type{page-break-after:auto}}
+.tbl.map td.stage{background:repeating-linear-gradient(-45deg,#f3f4f6 0 6px,#fff 6px 12px);font-weight:700}
+</style>
+</head>
+<body>
+<!-- 공통 SVG 정의: 제안(앞으로) 빗금 채움, 화살촉. 그림에서 fill="url(#hatch)", marker-end="url(#arr)" 로 사용 -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <pattern id="hatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="8" height="8" fill="#fff"/><line x1="0" y1="0" x2="0" y2="8" stroke="#d5d9de" stroke-width="3"/></pattern>
+  <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4a5562"/></marker>
+  <symbol id="hand" viewBox="0 0 24 26"><g fill="#f6c945" stroke="#8a6a00" stroke-width="1.3"><rect x="5.5" y="3" width="3" height="12" rx="1.5"/><rect x="9" y="1" width="3" height="13" rx="1.5"/><rect x="12.5" y="2" width="3" height="12" rx="1.5"/><rect x="16" y="4.5" width="3" height="10" rx="1.5"/><path d="M5,12 H19 V19 C19,23 16,25 12,25 C8,25 5,23 5,19 Z"/><path d="M5.5,15 L2.2,11.6 C1.2,10.6 2.4,9 3.6,9.8 L7,13"/></g></symbol>
+<symbol id="person" viewBox="0 0 30 36"><circle cx="15" cy="9" r="7" fill="#fff" stroke="#5b6470" stroke-width="2.4"/><path d="M3,35 C3,23 27,23 27,35 Z" fill="#fff" stroke="#5b6470" stroke-width="2.4"/></symbol>
+</defs></svg>
+<main class="deck" id="deck" aria-live="polite">
+
+<section class="slide cover" aria-label="표지">
+  <div class="tape"></div>
+  <div style="margin-bottom:auto;padding-top:34px">
+    <svg viewBox="0 0 1136 150" role="img" aria-label="가정이 결과표로 바뀌는 그림">
+      <rect x="40" y="25" width="300" height="100" rx="10" fill="none" stroke="#8a97a5" stroke-width="2" stroke-dasharray="0"/>
+      <text x="190" y="70" text-anchor="middle" style="font-size:24px;font-weight:700;fill:#c7d0d8">될 것이다?</text>
+      <text x="190" y="102" text-anchor="middle" style="font-size:16px;fill:#9aa6b2">가정</text>
+      <line x1="360" y1="75" x2="470" y2="75" stroke="#c7d0d8" stroke-width="3"/><path d="M470,66 L486,75 L470,84 z" fill="#c7d0d8"/>
+      <rect x="500" y="20" width="420" height="110" rx="10" fill="none" stroke="#f0b46a" stroke-width="2"/>
+      <g fill="none" stroke="#6d7c8b" stroke-width="1.5">
+        <rect x="700" y="34" width="60" height="22" rx="3"/><rect x="770" y="34" width="60" height="22" rx="3"/><rect x="840" y="34" width="60" height="22" rx="3"/>
+        <rect x="700" y="64" width="60" height="22" rx="3"/><rect x="770" y="64" width="60" height="22" rx="3"/><rect x="840" y="64" width="60" height="22" rx="3"/>
+        <rect x="700" y="94" width="60" height="22" rx="3"/><rect x="770" y="94" width="60" height="22" rx="3"/><rect x="840" y="94" width="60" height="22" rx="3"/>
+      </g>
+      <text x="520" y="70" style="font-size:22px;font-weight:700;fill:#f0b46a">결과표</text>
+      <text x="520" y="100" style="font-size:16px;fill:#9aa6b2">시나리오 × 환경</text>
+    </svg>
+  </div>
+  <p style="margin:0 0 14px"><span style="display:inline-block;font-size:17px;font-weight:700;color:#1d2731;background:#fdf0e1;border-radius:4px;padding:2px 10px">시험 모드 개요</span></p>
+  <h1>가정이 아니라 결과로</h1>
+  <p class="lead">시험 모드가 지금 하는 일을 보고, 설치 엔지니어가 현장마다 장애 대응을 결과로 확인하는 방향을 정리했습니다.</p>
+  <p class="sib">함께 보는 문서: <a href="주문_운영_시스템_개요.html">주문-운영 시스템 개요</a> · <a href="서비스_브리지_개요.html">서비스 브리지 개요</a> · <a href="시험_모드_개요_AI.md">작업자용 개요(AI용)</a> · <a href="../시험_모드_실행_안내.md">시험 모드 실행 안내(확인 목록)</a> &nbsp;|&nbsp; 기준: 2026-12-27</p>
+</section>
+
+<section class="slide" data-map="test">
+  <h2>장애 대응은 일으켜 봐야 결과가 됩니다</h2>
+  <p class="lead">설치 엔지니어가 현장마다 어떤 장애에서 무엇이 나와야 하는지 먼저 적습니다. 그 장애를 일으켜 보고 기록을 증거로 판정하면, 가정이 아니라 결과로 말할 수 있습니다.</p>
+  <div class="body"><div class="fig">
+    <svg viewBox="0 0 1136 340" role="img" aria-label="가정으로 하는 말과 결과로 하는 말 예시 비교">
+      <rect x="10" y="10" width="470" height="320" rx="12" fill="#f6f7f8" stroke="var(--rule)" stroke-width="2"/>
+      <text x="40" y="54" class="h">가정으로 하는 말</text>
+      <circle cx="440" cy="46" r="20" fill="#fff" stroke="var(--muted)" stroke-width="2"/><text x="440" y="54" text-anchor="middle" class="h" style="fill:var(--muted)">?</text>
+      <text x="40" y="120" class="t">Pode가 멈추면 운반 건이 보류될 것이다</text>
+      <text x="40" y="180" class="t">관리자 화면에 알림이 뜰 것이다</text>
+      <text x="40" y="240" class="t">다른 Pode가 남은 주문을 이어 갈 것이다</text>
+      <text x="40" y="300" class="s">일으켜 보기 전에는 가정으로 남는다</text>
+      <line x1="492" y1="175" x2="640" y2="175" stroke="#4a5562" stroke-width="3" marker-end="url(#arr)"/>
+      <text x="566" y="160" text-anchor="middle" class="tb">일으켜 본다</text>
+      <rect x="656" y="10" width="470" height="320" rx="12" fill="#fff" stroke="var(--ink)" stroke-width="2"/>
+      <text x="686" y="54" class="h">결과로 하는 말 <tspan class="s">(예시)</tspan></text>
+      <rect x="686" y="102" width="22" height="22" rx="4" fill="#fff" stroke="var(--ink)" stroke-width="2"/>
+      <text x="722" y="120" class="t">보류됐는가</text><text x="900" y="120" class="s">→ 상태 이력으로 확인</text>
+      <rect x="686" y="162" width="22" height="22" rx="4" fill="#fff" stroke="var(--ink)" stroke-width="2"/>
+      <text x="722" y="180" class="t">알림이 떴는가</text><text x="900" y="180" class="s">→ 알림 기록으로 확인</text>
+      <rect x="686" y="222" width="22" height="22" rx="4" fill="#fff" stroke="var(--ink)" stroke-width="2"/>
+      <text x="722" y="240" class="t">이어 갔는가</text><text x="900" y="240" class="s">→ 출고 기록으로 확인</text>
+      <text x="686" y="300" class="s">몇 초 만에 그랬는지도 기록의 시각으로 잰다</text>
+    </svg>
+  </div></div>
+</section>
+
+<section class="slide" data-map="web bridge central fleet robot test">
+  <h2>운영 장부를 복제한 시험 장부로 바꿉니다</h2>
+  <p class="lead">복제는 정상 운영 중에만 사람이 하고, 이전 시험 장부는 지우고 새로 만듭니다. [시험 모드로] 버튼은 준비된 시험 장부로 바꾸기만 합니다. 로봇과 상품은 실물 그대로입니다.</p>
+  <div class="body"><div class="fig">
+    <svg viewBox="0 0 1136 400" role="img" aria-label="전체 구성에서 장부만 운영과 시험 둘로 갈라진 그림">
+      <rect x="10" y="40" width="170" height="64" rx="8" fill="var(--web-s)" stroke="var(--web)" stroke-width="2"/>
+      <text x="95" y="68" text-anchor="middle" class="tb">화면</text><text x="95" y="92" text-anchor="middle" class="s">주문 · 관리자</text>
+      <line x1="180" y1="72" x2="240" y2="72" stroke="var(--muted)" stroke-width="2.5"/>
+      <polygon points="240,72 270,34 340,34 370,72 340,110 270,110" fill="var(--bridge-s)" stroke="var(--bridge)" stroke-width="2.5"/>
+      <text x="305" y="68" text-anchor="middle" class="tb">서비스</text><text x="305" y="92" text-anchor="middle" class="tb">브리지</text>
+      <line x1="370" y1="72" x2="410" y2="72" stroke="var(--muted)" stroke-width="2.5"/>
+      <rect x="410" y="40" width="170" height="64" rx="8" fill="var(--central-s)" stroke="var(--central)" stroke-width="2"/>
+      <text x="495" y="79" text-anchor="middle" class="tb">주문 처리</text>
+      <line x1="580" y1="72" x2="610" y2="72" stroke="var(--muted)" stroke-width="2.5"/>
+      <rect x="610" y="40" width="170" height="64" rx="8" fill="var(--fleet-s)" stroke="var(--fleet)" stroke-width="2"/>
+      <text x="695" y="79" text-anchor="middle" class="tb">주행 관제</text>
+      <line x1="780" y1="72" x2="810" y2="72" stroke="var(--muted)" stroke-width="2.5"/>
+      <!-- 브리지 → 운영 장부: 끊김 -->
+      <line x1="280" y1="110" x2="175" y2="206" stroke="var(--rule)" stroke-width="4"/>
+      <path d="M217,148 l16,16 M233,148 l-16,16" stroke="var(--muted)" stroke-width="3"/>
+      <!-- 브리지 → 시험 장부: 연결 -->
+      <line x1="330" y1="110" x2="445" y2="206" stroke="var(--bridge)" stroke-width="5"/>
+      <text x="310" y="180" text-anchor="middle" class="s">한 번에 한쪽만</text>
+      <g transform="translate(150,0)">
+        <path d="M-70,214 v84 a70,15 0 0 0 140,0 v-84" fill="var(--db-s)" stroke="var(--db)" stroke-width="2.5"/>
+        <ellipse cx="0" cy="214" rx="70" ry="15" fill="var(--db-s)" stroke="var(--db)" stroke-width="2.5"/>
+        <text x="0" y="262" text-anchor="middle" class="tb">운영 장부</text>
+        <text x="0" y="286" text-anchor="middle" class="s">실제 주문 · 재고</text>
+      </g>
+      <g transform="translate(470,0)">
+        <path d="M-70,214 v84 a70,15 0 0 0 140,0 v-84" fill="var(--test-s)" stroke="var(--test)" stroke-width="2.5"/>
+        <ellipse cx="0" cy="214" rx="70" ry="15" fill="var(--test-s)" stroke="var(--test)" stroke-width="2.5"/>
+        <text x="0" y="262" text-anchor="middle" class="tb">시험 장부</text>
+        <text x="0" y="286" text-anchor="middle" class="s">운영 장부의 사본</text>
+      </g>
+      <line x1="226" y1="244" x2="392" y2="244" stroke="#4a5562" stroke-width="3" marker-end="url(#arr)"/>
+      <text x="309" y="232" text-anchor="middle" class="t">시험 전마다 복제</text>
+      <text x="309" y="268" text-anchor="middle" class="s">사람이 직접,</text><text x="309" y="290" text-anchor="middle" class="s">정상 운영일 때만</text>
+      <rect x="230" y="326" width="480" height="70" rx="8" fill="#fff" stroke="var(--test)" stroke-width="1.5"/>
+      <text x="470" y="354" text-anchor="middle" class="t">사본 속 끝나지 않은 기록: 취소 · 알림 닫음</text>
+      <text x="470" y="381" text-anchor="middle" class="s">이전 시험 장부는 지움 · 운영 장부는 그대로 · 정지로 시작</text>
+      <!-- 로봇 · 상품 -->
+      <rect x="810" y="20" width="316" height="374" rx="12" fill="var(--robot-s)" stroke="var(--robot)" stroke-width="2"/>
+      <text x="968" y="58" text-anchor="middle" class="tb">로봇 · 상품은 실물 그대로</text>
+      <g transform="translate(830,90)"><rect width="64" height="36" rx="6" fill="#fff" stroke="var(--robot)" stroke-width="2"/><circle cx="14" cy="40" r="6" fill="var(--robot)"/><circle cx="50" cy="40" r="6" fill="var(--robot)"/></g>
+      <g transform="translate(936,90)"><rect width="64" height="36" rx="6" fill="#fff" stroke="var(--robot)" stroke-width="2"/><circle cx="14" cy="40" r="6" fill="var(--robot)"/><circle cx="50" cy="40" r="6" fill="var(--robot)"/></g>
+      <g transform="translate(1042,90)"><rect width="64" height="36" rx="6" fill="#fff" stroke="var(--robot)" stroke-width="2"/><circle cx="14" cy="40" r="6" fill="var(--robot)"/><circle cx="50" cy="40" r="6" fill="var(--robot)"/></g>
+      <g transform="translate(850,160)"><rect x="0" y="50" width="44" height="12" fill="var(--robot)"/><polyline points="22,50 22,20 58,6 74,24" fill="none" stroke="var(--robot)" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></g>
+      <g transform="translate(960,160)"><rect x="0" y="50" width="44" height="12" fill="var(--robot)"/><polyline points="22,50 22,20 58,6 74,24" fill="none" stroke="var(--robot)" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></g>
+      <rect x="1060" y="196" width="22" height="22" fill="#fff" stroke="var(--robot)" stroke-width="2"/><rect x="1086" y="196" width="22" height="22" fill="#fff" stroke="var(--robot)" stroke-width="2"/><rect x="1073" y="174" width="22" height="22" fill="#fff" stroke="var(--robot)" stroke-width="2"/>
+      <rect x="826" y="270" width="284" height="106" rx="8" fill="var(--human-s)" stroke="var(--human)" stroke-width="3"/>
+      <use href="#hand" x="840" y="300" width="30" height="32"/>
+      <text x="880" y="310" class="t">시험에 쓴 상품은</text>
+      <text x="880" y="338" class="t">돌아온 뒤 실사로</text>
+      <text x="880" y="366" class="t">재고를 맞춤</text>
+    </svg>
+  </div></div>
+</section>
+
+<section class="slide" data-map="web bridge central fleet test">
+  <h2>멈춘 채로 바꾸고 멈춘 채로 끝납니다</h2>
+  <p class="lead">개발자 계정으로 [시험 모드로]를 누르면 네 걸음을 거칩니다. 끝나도 서비스는 멈춰 있고, [작업 시작]은 사람이 확인 목록(시험 모드 실행 안내 6 · 7절)을 본 뒤 누릅니다.</p>
+  <div class="body"><div class="fig">
+    <svg viewBox="0 0 1136 400" role="img" aria-label="모드 전환 네 단계">
+      <rect x="20" y="6" width="320" height="44" rx="6" fill="#eef0f2" stroke="var(--rule)" stroke-width="2"/>
+      <text x="180" y="35" text-anchor="middle" class="t">관리자 화면 위쪽: 정상 운영</text>
+      <line x1="350" y1="28" x2="420" y2="28" stroke="#4a5562" stroke-width="3" marker-end="url(#arr)"/>
+      <rect x="430" y="6" width="320" height="44" rx="6" fill="var(--test)"/>
+      <text x="590" y="35" text-anchor="middle" class="tb" style="fill:#fff">시험 모드</text>
+      <g>
+        <rect x="20" y="96" width="240" height="124" rx="10" fill="#fff" stroke="var(--ink)" stroke-width="2"/>
+        <circle cx="48" cy="124" r="16" fill="var(--ink)"/><text x="48" y="130" text-anchor="middle" class="tb" style="fill:#fff">1</text>
+        <text x="74" y="131" class="tb">서비스 정지</text>
+        <text x="40" y="172" class="s">새 배정을 멈춤</text>
+
+        <rect x="300" y="96" width="240" height="124" rx="10" fill="#fff" stroke="var(--ink)" stroke-width="2"/>
+        <circle cx="328" cy="124" r="16" fill="var(--ink)"/><text x="328" y="130" text-anchor="middle" class="tb" style="fill:#fff">2</text>
+        <text x="354" y="131" class="tb">하던 운반 마무리</text>
+        <text x="320" y="166" class="s">끝날 때까지 기다림</text>
+        <text x="320" y="194" class="s">[전환 취소]는 여기서만</text>
+
+        <rect x="580" y="96" width="240" height="124" rx="10" fill="#fff" stroke="var(--ink)" stroke-width="2"/>
+        <circle cx="608" cy="124" r="16" fill="var(--ink)"/><text x="608" y="130" text-anchor="middle" class="tb" style="fill:#fff">3</text>
+        <text x="634" y="131" class="tb">장부 바꾸기</text>
+        <text x="600" y="172" class="s">운영 장부 ↔ 시험 장부</text>
+
+        <rect x="860" y="96" width="256" height="124" rx="10" fill="#fff" stroke="var(--ink)" stroke-width="2"/>
+        <circle cx="888" cy="124" r="16" fill="var(--ink)"/><text x="888" y="130" text-anchor="middle" class="tb" style="fill:#fff">4</text>
+        <text x="914" y="131" class="tb">모두 따라왔나 확인</text>
+        <text x="880" y="166" class="s">주문 처리 · 주행 관제 · 로봇</text>
+        <text x="880" y="194" class="s">60초 넘으면 빠진 쪽 표시</text>
+      </g>
+      <line x1="262" y1="158" x2="296" y2="158" stroke="#4a5562" stroke-width="3" marker-end="url(#arr)"/>
+      <line x1="542" y1="158" x2="576" y2="158" stroke="#4a5562" stroke-width="3" marker-end="url(#arr)"/>
+      <line x1="822" y1="158" x2="856" y2="158" stroke="#4a5562" stroke-width="3" marker-end="url(#arr)"/>
+      <line x1="988" y1="222" x2="988" y2="262" stroke="#4a5562" stroke-width="3" marker-end="url(#arr)"/>
+      <rect x="600" y="268" width="516" height="110" rx="10" fill="var(--human-s)" stroke="var(--human)" stroke-width="3"/>
+      <use href="#hand" x="620" y="294" width="32" height="34"/>
+      <text x="670" y="308" class="tb">끝나도 여전히 정지</text>
+      <text x="670" y="338" class="t">확인 목록을 본 뒤 사람이 [작업 시작]</text>
+      <text x="670" y="366" class="s">정상으로 돌아올 때는 그 전에 마감으로 재고 실사</text>
+      <rect x="20" y="268" width="540" height="110" rx="10" fill="var(--web-s)" stroke="var(--web)" stroke-width="2"/>
+      <circle cx="40" cy="286" r="4" fill="var(--web)"/><circle cx="54" cy="286" r="4" fill="var(--web)"/><circle cx="68" cy="286" r="4" fill="var(--web)"/>
+      <text x="90" y="292" class="s">손님 화면 (시험 모드 동안)</text>
+      <text x="40" y="340" class="t">"점검 중입니다. 잠시 뒤 다시 주문해 주세요."</text>
+    </svg>
+  </div></div>
+</section>
+
+<section class="slide" data-map="web robot test">
+  <h2>로봇에게 고장을 흉내 내게 합니다</h2>
+  <p class="lead">시험 모드에서 개발자 계정만, 정해 둔 고장만 넣을 수 있습니다. 넣은 고장은 [강제 해제] 버튼으로 풉니다. Phody에 강제로 넣은 오류는 [복구]로 풉니다.</p>
+  <div class="body"><div class="fig">
+    <svg viewBox="0 0 1136 330" role="img" aria-label="로봇 종류별로 넣을 수 있는 고장">
+      <text x="40" y="22" class="s">로봇</text><text x="300" y="22" class="s">넣을 수 있는 고장 (화면에 보이는 이름)</text>
+      <line x1="20" y1="34" x2="1116" y2="34" stroke="var(--rule)" stroke-width="2"/>
+      <g transform="translate(40,62)"><rect width="64" height="36" rx="6" fill="var(--robot-s)" stroke="var(--robot)" stroke-width="2"/><circle cx="14" cy="40" r="6" fill="var(--robot)"/><circle cx="50" cy="40" r="6" fill="var(--robot)"/></g>
+      <text x="128" y="84" class="tb">Pode</text><text x="128" y="108" class="s">운반 로봇 3대</text>
+      <rect x="300" y="62" width="190" height="44" rx="22" fill="var(--stop-s)" stroke="var(--stop)" stroke-width="2"/><text x="395" y="90" text-anchor="middle" class="t">이동 실패 n회</text>
+      <rect x="510" y="62" width="110" height="44" rx="22" fill="var(--stop-s)" stroke="var(--stop)" stroke-width="2"/><text x="565" y="90" text-anchor="middle" class="t">고장</text>
+      <line x1="20" y1="134" x2="1116" y2="134" stroke="var(--rule)"/>
+      <g transform="translate(40,150)"><rect x="0" y="50" width="44" height="12" fill="var(--robot)"/><polyline points="22,50 22,20 58,6 74,24" fill="none" stroke="var(--robot)" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></g>
+      <text x="128" y="184" class="tb">담는 팔</text><text x="128" y="208" class="s">작업대 2대</text>
+      <rect x="300" y="162" width="110" height="44" rx="22" fill="var(--stop-s)" stroke="var(--stop)" stroke-width="2"/><text x="355" y="190" text-anchor="middle" class="t">고장</text>
+      <rect x="430" y="162" width="140" height="44" rx="22" fill="var(--stop-s)" stroke="var(--stop)" stroke-width="2"/><text x="500" y="190" text-anchor="middle" class="t">일시 정지</text>
+      <rect x="590" y="162" width="170" height="44" rx="22" fill="var(--stop-s)" stroke="var(--stop)" stroke-width="2"/><text x="675" y="190" text-anchor="middle" class="t">상품 숨기기</text>
+      <line x1="20" y1="234" x2="1116" y2="234" stroke="var(--rule)"/>
+      <g transform="translate(40,250)"><rect x="0" y="50" width="44" height="12" fill="var(--robot)"/><polyline points="22,50 22,20 58,6 74,24" fill="none" stroke="var(--robot)" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></g>
+      <text x="128" y="284" class="tb">출고 팔</text><text x="128" y="308" class="s">출고대 1대</text>
+      <rect x="300" y="262" width="150" height="44" rx="22" fill="var(--stop-s)" stroke="var(--stop)" stroke-width="2"/><text x="375" y="290" text-anchor="middle" class="t">교환 실패</text>
+      <text x="800" y="290" class="s">바구니를 바꾸는 단계에서 실패</text>
+    </svg>
+  </div></div>
+  <p class="note">실물 로봇에서 어디까지 실제 동작으로 이어지는지는 아직 확인 중입니다.</p>
+</section>
+
+<section class="slide" data-map="web bridge db robot test">
+  <h2>시험 모드에서는 일으키기만 되고 판정은 사람이 합니다</h2>
+  <p class="lead">실제 장부 · 화면 · 로봇으로 도는 시험 모드를 정의 · 시험 · 평가 세 칸으로 보면, 시험 칸의 일부만 채워져 있습니다.</p>
+  <div class="body"><div class="fig">
+    <svg viewBox="0 0 1136 350" role="img" aria-label="시험 모드의 정의 시험 평가 세 칸 채움 정도">
+      <text x="20" y="56" class="h">정의</text>
+      <rect x="130" y="26" width="360" height="46" rx="8" fill="#fff" stroke="var(--ink)" stroke-width="2"/>
+      <text x="530" y="56" class="tb">아직</text>
+      <text x="590" y="56" class="t">상황 · 나와야 할 결과를 적는 양식이 없음</text>
+
+      <text x="20" y="176" class="h">시험</text>
+      <rect x="130" y="146" width="360" height="46" rx="8" fill="#fff" stroke="var(--ink)" stroke-width="2"/>
+      <rect x="132" y="148" width="140" height="42" rx="6" fill="#9aa3ad"/>
+      <text x="530" y="162" class="tb">된다</text>
+      <text x="590" y="162" class="t">고장을 하나씩 손으로 넣기</text>
+      <text x="530" y="194" class="tb">아직</text>
+      <text x="590" y="194" class="t">정해 둔 순서대로 자동 실행</text>
+
+      <text x="20" y="296" class="h">평가</text>
+      <rect x="130" y="266" width="360" height="46" rx="8" fill="#fff" stroke="var(--ink)" stroke-width="2"/>
+      <text x="530" y="286" class="tb">아직</text>
+      <text x="590" y="286" class="t">통과 · 실패로 매기는 장치가 없음</text>
+      <text x="590" y="316" class="s">지금은 사람이 화면과 장부를 보고 판단</text>
+    </svg>
+  </div></div>
+  <p class="note">가상 시나리오(화면 · 장부 없이 가짜 로봇만 돌려 보는 시험)에는 상황 · 나와야 할 결과 칸과 자동 판정이 이미 있지만, 시험 모드와는 이어져 있지 않습니다.</p>
+</section>
+
+<section class="slide" data-map="robot">
+  <h2>겪어 보니 가정과 달랐던 것</h2>
+  <p class="lead">실물 시험과 그 준비에서 기록한 세 가지입니다. 세 가지 모두 시험 전에 자동으로 확인해 주는 절차가 없었습니다.</p>
+  <table class="tbl">
+    <thead><tr><th style="width:23%">가정</th><th style="width:50%">실제 결과</th><th style="width:27%">그래서 필요한 것</th></tr></thead>
+    <tbody>
+      <tr><td><span class="when">12-17</span><br>실물 Pode에 이동 실패를 넣으면 이동이 실패한다</td>
+        <td>'받음'이 왔지만 주행은 그대로였습니다. 로봇에 올라간 프로그램 판은 확인하지 못했고, 이후 실물로 다시 확인한 기록은 없습니다.</td>
+        <td class="need">'받음'이 아니라 로봇 상태 변화로 판정</td></tr>
+      <tr><td><span class="when">12-23</span><br>기본 설정으로 실물 바구니 교환이 끝난다</td>
+        <td>교환 제한 시간(60초)이 앞서 잰 실제 시간(65~82초, 12-19)보다 짧아, 교환이 60초 만에 결과 모름으로 취소됐습니다. 기록은 '출고됨'으로 닫혀 바구니는 사람이 바꿨습니다(닫는 방식은 확인 중). 지금 기본 설정은 출고 팔만 120초입니다(12-23 반영).</td>
+        <td class="need">설치 환경마다 설정값을 실측과 대조</td></tr>
+      <tr><td><span class="when">12-18 · 19</span><br>가짜 로봇 환경은 시험 장부만 쓴다</td>
+        <td>막힌 주문을 끝낼 관리 기능이 없어, 가짜 로봇 환경이 운영 장부를 쓴 채로 마무리했더니 운영 장부에 꺼내지 않은 출고가 남았습니다.</td>
+        <td class="need">시험 환경이 분리됐는지 사람의 약속이 아니라 프로그램이 확인</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section class="slide">
+  <h2>현장이 바뀌면 가정도 바뀝니다<span class="tag-proposal">제안</span></h2>
+  <p class="lead">여기부터는 이 프로젝트를 벗어나, 이런 시스템을 여러 현장에 설치하는 경우를 생각합니다. 현장마다 망 · 로봇 · 타사 연동 시스템 · 설정값이 달라, 한 현장에서 맞았던 가정이 깨질 수 있습니다.</p>
+  <div class="body"><div class="fig">
+    <svg viewBox="0 0 1136 400" role="img" aria-label="같은 시스템이 서로 다른 세 현장에 설치되는 그림">
+      <rect x="418" y="6" width="300" height="64" rx="10" fill="#fff" stroke="var(--ink)" stroke-width="2"/>
+      <text x="568" y="45" text-anchor="middle" class="tb">같은 로봇 운영 시스템</text>
+      <path d="M500,70 L188,122 M568,70 V122 M636,70 L948,122" stroke="#4a5562" stroke-width="2.5" fill="none"/>
+      <g>
+        <rect x="20" y="124" width="336" height="168" rx="10" fill="url(#hatch)" stroke="var(--muted)" stroke-width="2"/>
+        <rect x="34" y="136" width="308" height="144" rx="6" fill="#fff"/>
+        <text x="50" y="166" class="tb">현장 A <tspan class="s">(가상의 예)</tspan></text>
+        <text x="50" y="200" class="t">PC 한 대 · 로봇 3대</text>
+        <text x="50" y="230" class="t">작은 매장</text>
+        <text x="50" y="260" class="s">타사 연동 시스템 없음</text>
+      </g>
+      <g>
+        <rect x="400" y="124" width="336" height="168" rx="10" fill="url(#hatch)" stroke="var(--muted)" stroke-width="2"/>
+        <rect x="414" y="136" width="308" height="144" rx="6" fill="#fff"/>
+        <text x="430" y="166" class="tb">현장 B <tspan class="s">(가상의 예)</tspan></text>
+        <text x="430" y="200" class="t">PC 두 대 · 로봇 6대</text>
+        <text x="430" y="230" class="t">매장 재고 시스템과 연결</text>
+        <text x="430" y="260" class="s">제한 시간을 길게 바꿈</text>
+      </g>
+      <g>
+        <rect x="780" y="124" width="336" height="168" rx="10" fill="url(#hatch)" stroke="var(--muted)" stroke-width="2"/>
+        <rect x="794" y="136" width="308" height="144" rx="6" fill="#fff"/>
+        <text x="810" y="166" class="tb">현장 C <tspan class="s">(가상의 예)</tspan></text>
+        <text x="810" y="200" class="t">다른 망 · 다른 종류 로봇</text>
+        <text x="810" y="230" class="t">결제 · 주문 채널과 연결</text>
+        <text x="810" y="260" class="s">비상정지 장치를 따로 둠</text>
+      </g>
+      <rect x="20" y="312" width="1096" height="84" rx="10" fill="#fff" stroke="var(--ink)" stroke-width="2"/>
+      <text x="40" y="342" class="s">이 프로젝트에서도 본 일</text>
+      <text x="40" y="376" class="t">설정값이 실측과 달라 교환이 취소됨 (12-23, 7장)</text>
+      <text x="560" y="376" class="t">주행 관제를 다른 PC에 켜자 비상정지가 빠짐 (12-26)</text>
+    </svg>
+  </div></div>
+</section>
+
+<section class="slide">
+  <h2>설치 엔지니어의 일: 흔한 방식과 제안<span class="tag-proposal">제안</span></h2>
+  <p class="lead">확인 목록과 눈으로 본 것만으로 넘기면 "될 것입니다"에 머뭅니다. 제안하는 방식은 정의 · 시험 · 평가를 거쳐, 현장에서 일으켜 본 결과를 보고서로 넘깁니다.</p>
+  <div class="body"><div class="fig">
+    <svg viewBox="0 0 1136 380" role="img" aria-label="설치 엔지니어의 일, 확인 목록만 있을 때와 제안하는 방식 비교">
+      <use href="#person" x="30" y="150" width="80" height="96"/>
+      <text x="70" y="276" text-anchor="middle" class="tb">설치 엔지니어</text>
+      <text x="150" y="40" class="h">확인 목록만 있을 때</text>
+      <rect x="150" y="56" width="270" height="100" rx="10" fill="#fff" stroke="var(--ink)" stroke-width="2"/>
+      <text x="285" y="112" text-anchor="middle" class="t">확인 목록 채우기</text>
+      <rect x="470" y="56" width="270" height="100" rx="10" fill="#fff" stroke="var(--ink)" stroke-width="2"/>
+      <text x="605" y="112" text-anchor="middle" class="t">눈으로 동작 확인</text>
+      <rect x="790" y="56" width="330" height="100" rx="10" fill="#f6f7f8" stroke="var(--ink)" stroke-width="2"/>
+      <text x="955" y="100" text-anchor="middle" class="t">"장애가 나도</text>
+      <text x="955" y="128" text-anchor="middle" class="t">대응될 것입니다"</text>
+      <line x1="422" y1="106" x2="466" y2="106" stroke="#4a5562" stroke-width="3" marker-end="url(#arr)"/>
+      <line x1="742" y1="106" x2="786" y2="106" stroke="#4a5562" stroke-width="3" marker-end="url(#arr)"/>
+      <text x="150" y="226" class="h">제안하는 방식</text>
+      <rect x="150" y="242" width="270" height="110" rx="10" fill="url(#hatch)" stroke="var(--muted)" stroke-width="2"/>
+      <rect x="162" y="254" width="246" height="86" rx="6" fill="#fff"/>
+      <text x="285" y="292" text-anchor="middle" class="t">현장 정보 · 시나리오</text>
+      <text x="285" y="320" text-anchor="middle" class="s">정의 (10 · 11장)</text>
+      <rect x="470" y="242" width="270" height="110" rx="10" fill="url(#hatch)" stroke="var(--muted)" stroke-width="2"/>
+      <rect x="482" y="254" width="246" height="86" rx="6" fill="#fff"/>
+      <text x="605" y="292" text-anchor="middle" class="t">시나리오 묶음 실행</text>
+      <text x="605" y="320" text-anchor="middle" class="s">시험 (12장)</text>
+      <rect x="790" y="242" width="330" height="110" rx="10" fill="url(#hatch)" stroke="var(--muted)" stroke-width="2"/>
+      <rect x="802" y="254" width="306" height="86" rx="6" fill="#fff"/>
+      <text x="955" y="292" text-anchor="middle" class="t">결과 보고서로 넘김</text>
+      <text x="955" y="320" text-anchor="middle" class="s">평가 (13장)</text>
+      <line x1="422" y1="297" x2="466" y2="297" stroke="#4a5562" stroke-width="3" marker-end="url(#arr)"/>
+      <line x1="742" y1="297" x2="786" y2="297" stroke="#4a5562" stroke-width="3" marker-end="url(#arr)"/>
+    </svg>
+  </div></div>
+</section>
+
+<section class="slide">
+  <h2>정의 ①: 현장 정보 한 장<span class="tag-proposal">제안</span></h2>
+  <p class="lead">현장에 따라 달라지는 것을 한 장에 적습니다. 어떤 장애 시나리오를 돌릴지는 이 정보를 보고 고릅니다.</p>
+  <div class="body"><div class="fig">
+    <svg viewBox="0 0 1136 400" role="img" aria-label="현장 정보 양식과 시나리오 고르기">
+      <rect x="10" y="6" width="720" height="388" rx="14" fill="url(#hatch)" stroke="var(--muted)" stroke-width="2"/>
+      <text x="36" y="44" class="h">현장 정보 (예시 양식)</text>
+      <rect x="30" y="62" width="216" height="314" rx="8" fill="#fff"/>
+      <text x="46" y="94" class="tb">설치 환경</text>
+      <text x="46" y="136" class="t">망 · PC 배치</text>
+      <text x="46" y="172" class="t">로봇 수와 종류</text>
+      <text x="46" y="208" class="t">매장 배치</text>
+      <text x="46" y="244" class="t">비상정지 장치 자리</text>
+      <rect x="262" y="62" width="216" height="314" rx="8" fill="#fff"/>
+      <text x="278" y="94" class="tb">연동 서비스</text>
+      <text x="278" y="118" class="s">타사 연동 시스템</text>
+      <text x="278" y="156" class="t">매장 재고 시스템</text>
+      <text x="278" y="192" class="t">결제</text>
+      <text x="278" y="228" class="t">주문 채널</text>
+      <text x="278" y="264" class="t">알림 받는 곳</text>
+      <rect x="494" y="62" width="216" height="314" rx="8" fill="#fff"/>
+      <text x="510" y="94" class="tb">설정값</text>
+      <text x="510" y="136" class="t">제한 시간</text>
+      <text x="510" y="172" class="t">다시 시도 횟수</text>
+      <text x="510" y="208" class="t">배터리 기준</text>
+      <text x="510" y="244" class="s">실측값과 나란히 적음</text>
+      <line x1="738" y1="200" x2="790" y2="200" stroke="#4a5562" stroke-width="3" marker-end="url(#arr)"/>
+      <rect x="798" y="60" width="328" height="280" rx="12" fill="url(#hatch)" stroke="var(--muted)" stroke-width="2"/>
+      <rect x="812" y="74" width="300" height="252" rx="8" fill="#fff"/>
+      <text x="830" y="106" class="tb">시나리오 고르기</text>
+      <text x="830" y="146" class="s">예</text>
+      <text x="830" y="178" class="t">재고 시스템이 있으면</text>
+      <text x="830" y="206" class="t">→ "재고 시스템 응답 없음"</text>
+      <text x="830" y="246" class="t">PC가 두 대면</text>
+      <text x="830" y="274" class="t">→ "한쪽 PC 꺼짐"</text>
+      <text x="830" y="308" class="s">을 묶음에 더함</text>
+    </svg>
+  </div></div>
+</section>
+
+<section class="slide">
+  <h2>정의 ②: 장애 시나리오 목록<span class="tag-proposal">제안</span></h2>
+  <p class="lead">모든 현장에 쓰는 표준 묶음에 현장별 시나리오를 더합니다. 장애는 다섯 곳에서 생긴다고 보고 고릅니다.</p>
+  <div class="body"><div class="fig">
+    <svg viewBox="0 0 1136 400" role="img" aria-label="장애가 생기는 다섯 곳, 시나리오 목록, 카드 예시">
+      <text x="10" y="18" class="s">장애가 생기는 곳</text>
+      <g>
+        <rect x="10" y="30" width="430" height="64" rx="8" fill="url(#hatch)" stroke="var(--muted)" stroke-width="2"/><rect x="20" y="40" width="410" height="44" rx="5" fill="#fff"/>
+        <text x="32" y="70" class="tb">장치</text><text x="170" y="70" class="t">로봇 · 팔 고장</text>
+        <rect x="10" y="102" width="430" height="64" rx="8" fill="url(#hatch)" stroke="var(--muted)" stroke-width="2"/><rect x="20" y="112" width="410" height="44" rx="5" fill="#fff"/>
+        <text x="32" y="142" class="tb">통신</text><text x="170" y="142" class="t">끊김 · 늦음</text>
+        <rect x="10" y="174" width="430" height="64" rx="8" fill="url(#hatch)" stroke="var(--muted)" stroke-width="2"/><rect x="20" y="184" width="410" height="44" rx="5" fill="#fff"/>
+        <text x="32" y="214" class="tb">프로그램</text><text x="170" y="214" class="t">꺼짐 · 다시 켜짐</text>
+        <rect x="10" y="246" width="430" height="64" rx="8" fill="url(#hatch)" stroke="var(--muted)" stroke-width="2"/><rect x="20" y="256" width="410" height="44" rx="5" fill="#fff"/>
+        <text x="32" y="286" class="tb">연동 서비스</text><text x="170" y="286" class="t">타사 연동 시스템 응답 없음</text>
+        <rect x="10" y="318" width="430" height="64" rx="8" fill="url(#hatch)" stroke="var(--muted)" stroke-width="2"/><rect x="20" y="328" width="410" height="44" rx="5" fill="#fff"/>
+        <text x="32" y="358" class="tb">사람 조작</text><text x="170" y="358" class="t">순서를 바꿔 누름</text>
+      </g>
+      <path d="M443,62 H454 V350 H443" fill="none" stroke="#4a5562" stroke-width="2.5"/>
+      <line x1="454" y1="206" x2="480" y2="206" stroke="#4a5562" stroke-width="3" marker-end="url(#arr)"/>
+      <rect x="488" y="60" width="240" height="292" rx="10" fill="url(#hatch)" stroke="var(--muted)" stroke-width="2"/>
+      <rect x="500" y="72" width="216" height="268" rx="6" fill="#fff"/>
+      <text x="516" y="104" class="tb">시나리오 목록</text>
+      <text x="516" y="142" class="t">표준 묶음</text>
+      <text x="516" y="168" class="s">모든 현장에서 돌림</text>
+      <line x1="516" y1="190" x2="700" y2="190" stroke="var(--rule)" stroke-width="2"/>
+      <text x="516" y="226" class="t">+ 현장 추가</text>
+      <text x="516" y="252" class="s">현장 정보를 보고 더함</text>
+      <line x1="734" y1="206" x2="768" y2="206" stroke="#4a5562" stroke-width="3" marker-end="url(#arr)"/>
+      <rect x="776" y="30" width="350" height="352" rx="12" fill="url(#hatch)" stroke="var(--muted)" stroke-width="2"/>
+      <rect x="788" y="42" width="326" height="328" rx="8" fill="#fff"/>
+      <text x="804" y="72" class="s">카드 한 장 (예시)</text>
+      <text x="804" y="104" class="tb">운반 중 Pode 이동 실패</text>
+      <text x="804" y="142" class="s">나와야 할 결과</text>
+      <text x="804" y="168" class="t">운반 건 보류 · 격리 알림</text>
+      <text x="804" y="194" class="t">다른 Pode는 계속</text>
+      <rect x="796" y="210" width="310" height="88" rx="8" fill="var(--human-s)" stroke="var(--human)" stroke-width="2"/>
+      <use href="#hand" x="1076" y="216" width="24" height="26"/>
+      <text x="804" y="232" class="s">사람 조치</text>
+      <text x="804" y="258" class="t">[운행 복귀 확인] →</text>
+      <text x="804" y="284" class="t">보류 건 정리 → [다시 투입]</text>
+      <text x="804" y="322" class="s">합격 기준 (시간은 정할 값)</text>
+      <text x="804" y="348" class="t">위 결과가 정한 시간 안에 나옴</text>
+    </svg>
+  </div></div>
+</section>
+
+<section class="slide">
+  <h2>시험: 현장에서 안전하게 일으키고 되돌립니다<span class="tag-proposal">제안</span></h2>
+  <p class="lead">운영 장부와 분리된 시험 장부에서 일으키고, 끝나면 원래 상태로 돌아왔는지까지 확인합니다.</p>
+  <div class="body"><div class="fig">
+    <svg viewBox="0 0 1136 400" role="img" aria-label="현장 시험 네 걸음과 원상 복구 확인">
+      <g>
+        <rect x="10" y="20" width="250" height="200" rx="10" fill="#fff" stroke="var(--ink)" stroke-width="2"/>
+        <text x="40" y="66" class="tb">① 시험 장부로</text>
+        <g transform="translate(135,0)"><path d="M-40,100 v52 a40,10 0 0 0 80,0 v-52" fill="var(--test-s)" stroke="var(--test)" stroke-width="2"/><ellipse cx="0" cy="100" rx="40" ry="10" fill="var(--test-s)" stroke="var(--test)" stroke-width="2"/></g>
+        <text x="40" y="196" class="s">운영 장부는 건드리지 않음</text>
+
+        <rect x="294" y="20" width="250" height="200" rx="10" fill="url(#hatch)" stroke="var(--muted)" stroke-width="2"/><rect x="306" y="32" width="226" height="176" rx="6" fill="#fff"/>
+        <text x="324" y="66" class="tb">② 실물 · 가짜 고르기</text>
+        <g transform="translate(340,100)"><rect width="64" height="36" rx="6" fill="var(--robot-s)" stroke="var(--robot)" stroke-width="2"/><circle cx="14" cy="40" r="6" fill="var(--robot)"/><circle cx="50" cy="40" r="6" fill="var(--robot)"/></g>
+        <g transform="translate(436,100)"><rect width="64" height="36" rx="6" fill="#fff" stroke="var(--robot)" stroke-width="2" stroke-dasharray="5 4"/><circle cx="14" cy="40" r="6" fill="#fff" stroke="var(--robot)" stroke-width="2"/><circle cx="50" cy="40" r="6" fill="#fff" stroke="var(--robot)" stroke-width="2"/></g>
+        <text x="324" y="196" class="s">로봇마다 실물 또는 가짜</text>
+
+        <rect x="578" y="20" width="250" height="200" rx="10" fill="url(#hatch)" stroke="var(--muted)" stroke-width="2"/><rect x="590" y="32" width="226" height="176" rx="6" fill="#fff"/>
+        <text x="608" y="66" class="tb">③ 묶음 실행</text>
+        <text x="608" y="112" class="t">시나리오를 차례로</text>
+        <text x="608" y="140" class="t">일으키고 기록</text>
+        <text x="608" y="196" class="s">하나 끝날 때마다 되돌림</text>
+
+        <rect x="862" y="20" width="264" height="200" rx="10" fill="url(#hatch)" stroke="var(--muted)" stroke-width="2"/><rect x="874" y="32" width="240" height="176" rx="6" fill="#fff"/>
+        <text x="892" y="66" class="tb">④ 원상 복구 확인</text>
+        <text x="892" y="108" class="t">넣은 고장이 모두 풀림</text>
+        <text x="892" y="136" class="t">운영 장부로 돌아옴</text>
+        <text x="892" y="164" class="t">재고 실사로 맞춤</text>
+      </g>
+      <line x1="262" y1="120" x2="290" y2="120" stroke="#4a5562" stroke-width="3" marker-end="url(#arr)"/>
+      <line x1="546" y1="120" x2="574" y2="120" stroke="#4a5562" stroke-width="3" marker-end="url(#arr)"/>
+      <line x1="830" y1="120" x2="858" y2="120" stroke="#4a5562" stroke-width="3" marker-end="url(#arr)"/>
+      <rect x="10" y="256" width="560" height="110" rx="10" fill="var(--human-s)" stroke="var(--human)" stroke-width="3"/>
+      <use href="#hand" x="30" y="290" width="32" height="34"/>
+      <text x="80" y="300" class="tb">사람이 현장 안전을 먼저 확인</text>
+      <text x="80" y="336" class="t">실물이 움직이는 시험은 주변을 비운 뒤</text>
+      <rect x="600" y="256" width="526" height="110" rx="10" fill="#fff" stroke="var(--ink)" stroke-width="2"/>
+      <text x="620" y="296" class="s">이 프로젝트에서 이미 있는 것</text>
+      <text x="620" y="332" class="t">①은 시험 모드 전환, ③의 일부는 고장 흉내</text>
+    </svg>
+  </div></div>
+</section>
+
+<section class="slide">
+  <h2>평가: 합격 기준과 증거로 결과 보고서를 씁니다<span class="tag-proposal">제안</span></h2>
+  <p class="lead">기록을 합격 기준과 대조해 보고서 칸을 채웁니다. 하지 않은 시험도 까닭과 함께 "안 함"으로 남깁니다.</p>
+  <div class="body"><div class="fig">
+    <svg viewBox="0 0 1136 400" role="img" aria-label="증거 네 가지에서 설치 결과 보고서로">
+      <text x="10" y="18" class="s">증거 (기록)</text>
+      <rect x="10" y="30" width="220" height="70" rx="8" fill="#fff" stroke="var(--ink)" stroke-width="2"/><text x="28" y="60" class="tb">상태 이력</text><text x="28" y="86" class="s">무엇이 언제 바뀌었나</text>
+      <rect x="10" y="116" width="220" height="70" rx="8" fill="#fff" stroke="var(--ink)" stroke-width="2"/><text x="28" y="146" class="tb">알림 기록</text><text x="28" y="172" class="s">무엇이 언제 떴나</text>
+      <rect x="10" y="202" width="220" height="70" rx="8" fill="#fff" stroke="var(--ink)" stroke-width="2"/><text x="28" y="232" class="tb">통신 기록</text><text x="28" y="258" class="s">누가 불렀고 얼마나 걸렸나</text>
+      <rect x="10" y="288" width="220" height="70" rx="8" fill="#fff" stroke="var(--ink)" stroke-width="2"/><text x="28" y="318" class="tb">걸린 시간</text><text x="28" y="344" class="s">기록의 시각으로 잼</text>
+      <path d="M232,65 L268,194 M232,151 L268,194 M232,237 L268,194 M232,323 L268,194" stroke="var(--muted)" stroke-width="2" fill="none"/>
+      <line x1="268" y1="194" x2="286" y2="194" stroke="#4a5562" stroke-width="3" marker-end="url(#arr)"/>
+      <rect x="292" y="144" width="180" height="100" rx="10" fill="url(#hatch)" stroke="var(--muted)" stroke-width="2"/>
+      <rect x="302" y="154" width="160" height="80" rx="6" fill="#fff"/>
+      <text x="382" y="188" text-anchor="middle" class="tb">판정</text>
+      <text x="382" y="216" text-anchor="middle" class="s">합격 기준과 대조</text>
+      <line x1="476" y1="194" x2="510" y2="194" stroke="#4a5562" stroke-width="3" marker-end="url(#arr)"/>
+      <g>
+        <rect x="518" y="6" width="608" height="388" rx="10" fill="url(#hatch)" stroke="var(--muted)" stroke-width="2"/><rect x="530" y="18" width="584" height="364" rx="6" fill="#fff"/>
+        <text x="540" y="42" class="h">설치 결과 보고서 (예시)</text>
+        <text x="540" y="78" class="s">현장 이름 · 날짜 · 확인한 사람</text>
+        <text x="540" y="104" class="s">현장 정보 요약</text>
+        <line x1="540" y1="120" x2="1104" y2="120" stroke="var(--rule)" stroke-width="2"/>
+        <text x="540" y="148" class="s">시나리오</text><text x="866" y="148" text-anchor="middle" class="s">결과</text><text x="1010" y="148" text-anchor="middle" class="s">증거</text>
+        <text x="540" y="192" class="t">운반 중 Pode 이동 실패</text>
+        <text x="540" y="246" class="t">재고 시스템 응답 없음</text>
+        <text x="540" y="300" class="t">한쪽 PC 꺼짐</text>
+        <g fill="url(#hatch)" stroke="var(--rule)">
+          <rect x="822" y="166" width="88" height="40" rx="4"/><rect x="950" y="166" width="120" height="40" rx="4"/>
+          <rect x="822" y="220" width="88" height="40" rx="4"/><rect x="950" y="220" width="120" height="40" rx="4"/>
+          <rect x="822" y="274" width="88" height="40" rx="4"/><rect x="950" y="274" width="120" height="40" rx="4"/>
+        </g>
+        <text x="540" y="346" class="s">결과 칸: 통과 · 부분 · 실패 · 안 함(까닭)</text>
+        <text x="540" y="374" class="s">하지 않은 시험과 남은 위험</text>
+        <text x="900" y="270" text-anchor="middle" transform="rotate(-16 900 230)" style="font-size:88px;font-weight:700;fill:#c9ced4;opacity:.55">예시</text>
+      </g>
+    </svg>
+  </div></div>
+</section>
+
+<section class="slide">
+  <h2>설치 뒤에도 같은 묶음을 되풀이합니다<span class="tag-proposal">제안</span></h2>
+  <p class="lead">업데이트나 설정을 바꿀 때 같은 묶음을 다시 돌리고, 현장끼리 결과를 견줍니다. 한 현장에서 찾은 장애는 표준 묶음에 더해집니다.</p>
+  <div class="body"><div class="fig">
+    <svg viewBox="0 0 1136 400" role="img" aria-label="설치 뒤 반복 고리와 현장 사이 비교">
+      <rect x="40" y="20" width="230" height="80" rx="10" fill="url(#hatch)" stroke="var(--muted)" stroke-width="2"/><rect x="50" y="30" width="210" height="60" rx="6" fill="#fff"/>
+      <text x="155" y="68" text-anchor="middle" class="tb">설치 시험</text>
+      <rect x="400" y="20" width="230" height="80" rx="10" fill="#fff" stroke="var(--ink)" stroke-width="2"/>
+      <text x="515" y="68" text-anchor="middle" class="tb">운영</text>
+      <rect x="400" y="290" width="230" height="80" rx="10" fill="#fff" stroke="var(--ink)" stroke-width="2"/>
+      <text x="515" y="326" text-anchor="middle" class="tb">업데이트 ·</text><text x="515" y="352" text-anchor="middle" class="tb">설정 변경</text>
+      <rect x="40" y="290" width="230" height="80" rx="10" fill="url(#hatch)" stroke="var(--muted)" stroke-width="2"/><rect x="50" y="300" width="210" height="60" rx="6" fill="#fff"/>
+      <text x="155" y="326" text-anchor="middle" class="tb">같은 묶음</text><text x="155" y="352" text-anchor="middle" class="tb">다시 실행</text>
+      <line x1="272" y1="60" x2="396" y2="60" stroke="#4a5562" stroke-width="3" marker-end="url(#arr)"/>
+      <line x1="515" y1="102" x2="515" y2="286" stroke="#4a5562" stroke-width="3" marker-end="url(#arr)"/>
+      <line x1="398" y1="330" x2="274" y2="330" stroke="#4a5562" stroke-width="3" marker-end="url(#arr)"/>
+      <line x1="200" y1="286" x2="414" y2="106" stroke="#4a5562" stroke-width="3" marker-end="url(#arr)"/>
+      <text x="318" y="218" class="s">통과하면 운영으로</text>
+      <g>
+        <rect x="700" y="20" width="420" height="200" rx="10" fill="url(#hatch)" stroke="var(--muted)" stroke-width="2"/><rect x="712" y="32" width="396" height="176" rx="6" fill="#fff"/>
+        <text x="730" y="64" class="tb">현장끼리 견주기</text>
+        <text x="730" y="104" class="t">현장 A</text><text x="850" y="104" class="t">현장 B</text><text x="970" y="104" class="t">현장 C</text>
+        <g fill="url(#hatch)" stroke="var(--rule)">
+          <rect x="730" y="120" width="90" height="28" rx="3"/><rect x="850" y="120" width="90" height="28" rx="3"/><rect x="970" y="120" width="90" height="28" rx="3"/>
+          <rect x="730" y="156" width="90" height="28" rx="3"/><rect x="850" y="156" width="90" height="28" rx="3"/><rect x="970" y="156" width="90" height="28" rx="3"/>
+        </g>
+      </g>
+      <line x1="910" y1="224" x2="910" y2="276" stroke="#4a5562" stroke-width="3" marker-end="url(#arr)"/>
+      <text x="924" y="256" class="s">새로 찾은 장애</text>
+      <path d="M700,350 H672 V392 H155 V376" fill="none" stroke="#4a5562" stroke-width="3" marker-end="url(#arr)"/>
+      <rect x="700" y="284" width="420" height="96" rx="10" fill="url(#hatch)" stroke="var(--muted)" stroke-width="2"/><rect x="712" y="296" width="396" height="72" rx="6" fill="#fff"/>
+      <text x="730" y="326" class="tb">표준 시나리오 묶음</text>
+      <text x="730" y="354" class="s">한 현장에서 찾은 장애를 더함</text>
+    </svg>
+  </div></div>
+</section>
+
+<section class="slide">
+  <h2>도달점: "될 것입니다" 대신 확인한 결과를 건넵니다<span class="tag-proposal">제안</span></h2>
+  <p class="lead">설치 환경이 달라도 엔지니어가 현장에서 장애를 일으켜 보고 평가하면, 가정이 아니라 결과를 넘겨줄 수 있습니다.</p>
+  <div class="body"><div class="fig">
+    <svg viewBox="0 0 1136 380" role="img" aria-label="설치 엔지니어가 결과 보고서를 운영하는 사람에게 건네는 그림">
+      <use href="#person" x="30" y="150" width="80" height="96"/>
+      <text x="70" y="276" text-anchor="middle" class="tb">설치 엔지니어</text>
+      <path d="M128,108 L92,146 L170,118" fill="#f6f7f8" stroke="var(--rule)" stroke-width="2"/>
+      <rect x="110" y="40" width="260" height="80" rx="40" fill="#f6f7f8" stroke="var(--rule)" stroke-width="2"/>
+      <text x="240" y="88" text-anchor="middle" class="t" style="fill:var(--muted)">"대응될 것입니다"</text>
+      <path d="M148,82 H332" stroke="var(--muted)" stroke-width="3"/>
+      <line x1="140" y1="210" x2="380" y2="210" stroke="#4a5562" stroke-width="3" marker-end="url(#arr)"/>
+      <g>
+        <rect x="390" y="20" width="420" height="350" rx="10" fill="url(#hatch)" stroke="var(--muted)" stroke-width="2"/><rect x="402" y="32" width="396" height="326" rx="6" fill="#fff"/>
+        <text x="410" y="58" class="tb">이 현장에서 이렇게 확인했습니다</text>
+        <line x1="400" y1="74" x2="800" y2="74" stroke="var(--rule)" stroke-width="2"/>
+        <text x="410" y="110" class="t">운반 중 Pode 이동 실패</text>
+        <text x="410" y="170" class="t">재고 시스템 응답 없음</text>
+        <text x="410" y="230" class="t">한쪽 PC 꺼짐</text>
+        <text x="410" y="290" class="t">비상정지 장치 누름</text>
+        <g fill="#fff" stroke="var(--ink)" stroke-width="1.5">
+          <rect x="690" y="88" width="96" height="34" rx="4"/><rect x="690" y="148" width="96" height="34" rx="4"/><rect x="690" y="208" width="96" height="34" rx="4"/><rect x="690" y="268" width="96" height="34" rx="4"/>
+        </g>
+        <text x="738" y="111" text-anchor="middle" class="t">통과</text><text x="738" y="171" text-anchor="middle" class="t">부분</text><text x="738" y="231" text-anchor="middle" class="t">실패</text><text x="738" y="291" text-anchor="middle" class="t">안 함</text>
+        <text x="410" y="346" class="s">결과마다 증거 기록이 붙음</text>
+        <text x="600" y="240" text-anchor="middle" transform="rotate(-15 600 200)" style="font-size:80px;font-weight:700;fill:#c9ced4;opacity:.55">예시</text>
+      </g>
+      <line x1="820" y1="210" x2="960" y2="210" stroke="#4a5562" stroke-width="3" marker-end="url(#arr)"/>
+      <use href="#person" x="990" y="150" width="80" height="96"/>
+      <text x="1030" y="276" text-anchor="middle" class="tb">운영하는 사람</text>
+    </svg>
+  </div></div>
+</section>
+
+<section class="slide" data-map="web bridge db robot test">
+  <h2>이 프로젝트에서 시작할 수 있는 것<span class="tag-proposal">제안</span></h2>
+  <p class="lead">몇 단계는 재료가 이미 있습니다. 다만 서로 이어지지 않았고, 현장 정보는 실마리뿐이며 설치 뒤 반복은 없습니다.</p>
+  <table class="tbl map">
+    <thead><tr><th style="width:26%">단계 (제안)</th><th style="width:52%">이 프로젝트의 지금 재료</th><th style="width:22%">상태</th></tr></thead>
+    <tbody>
+      <tr><td class="stage">현장 정보 정의</td><td>시험 모드 실행 안내의 확인 목록, 설정 파일</td><td>실마리만</td></tr>
+      <tr><td class="stage">장애 시나리오 정의</td><td>가상 시나리오의 장애 · 나와야 할 결과 칸</td><td>가상에만 있음</td></tr>
+      <tr><td class="stage">현장 시험</td><td>시험 장부 전환(시험 모드), 고장 흉내</td><td>손으로 하나씩</td></tr>
+      <tr><td class="stage">평가 · 보고서</td><td>가상 시나리오 자동 판정, 통신 기록, 상태 이력 · 알림, 전환 왕복 확인</td><td>따로따로 있음</td></tr>
+      <tr><td class="stage">설치 뒤 반복</td><td>—</td><td>없음</td></tr>
+    </tbody>
+  </table>
+  <p class="note">가상 시나리오(화면 · 장부 없이 가짜 로봇만 돌려 보는 시험)는 시험 모드와 이어져 있지 않습니다. 일정과 담당은 정하지 않았습니다.</p>
+</section>
+
+<section class="slide">
+  <h2>이 문서의 말</h2>
+  <dl class="gloss">
+    <div><dt>가정 · 결과</dt><dd>확인하기 전의 "될 것이다" · 일으켜 보고 기록으로 확인한 것</dd></div>
+    <div><dt>장부</dt><dd>주문 · 재고 기록을 담는 데이터베이스(DB)</dd></div>
+    <div><dt>운영 장부 · 시험 장부</dt><dd>실제 영업에 쓰는 DB · 시험 전에 운영 장부를 복제해 만든 DB</dd></div>
+    <div><dt>시험 모드 · 정상 운영</dt><dd>관리자 화면에서 바꾸는 두 운영 모드. 시험 모드에는 주황 띠</dd></div>
+    <div><dt>서비스 정지</dt><dd>새 배정을 멈춘 상태. [작업 시작]으로 다시 엶</dd></div>
+    <div><dt>서비스 브리지</dt><dd>웹 화면과 로봇 쪽 프로그램을 잇고 장부를 쥔 프로그램</dd></div>
+    <div><dt>주문 처리 · 주행 관제</dt><dd>운반 건 목록을 든 프로그램(central) · Pode의 길을 정하는 프로그램(fleet)</dd></div>
+    <div><dt>운반 건 · 보류 · 격리</dt><dd>바구니 하나 분량의 일 · 사람 확인을 기다리는 멈춤 · Pode를 운행에서 빼 둠</dd></div>
+    <div><dt>장애 · 고장 흉내</dt><dd>정상으로 일하지 못하는 상황 · 그중 로봇에 일부러 넣는 것(강제 입력)</dd></div>
+    <div><dt>가짜 로봇 · 가상 시나리오</dt><dd>실물 대신 답하는 프로그램 · 화면 · 장부 없이 가짜 로봇만 돌려 보는 시험 파일</dd></div>
+    <div><dt>설치 엔지니어</dt><dd>이런 시스템을 현장마다 설치하고 넘기는 사람</dd></div>
+    <div><dt>연동 서비스</dt><dd>함께 붙어 일하는 타사 연동 시스템(매장 재고 · 결제 · 주문 채널 등)</dd></div>
+    <div><dt>현장 정보</dt><dd>설치 환경 · 연동 서비스 · 설정값을 적은 한 장 (제안)</dd></div>
+    <div><dt>시나리오 묶음</dt><dd>표준 묶음 + 현장 추가 시나리오 (제안)</dd></div>
+    <div><dt>합격 기준</dt><dd>나와야 할 결과(상태 · 알림)가 정한 시간 안에 나오는지 (제안)</dd></div>
+    <div><dt>설치 결과 보고서</dt><dd>시나리오별 결과와 증거를 적어 넘기는 문서 (제안)</dd></div>
+    <div><dt>빗금 칸</dt><dd>아직 없는 것(제안)을 그린 칸</dd></div>
+  </dl>
+</section>
+
+</main>
+<nav class="nav" aria-label="슬라이드 넘기기">
+  <button id="prev" type="button">이전</button>
+  <button id="next" type="button">다음</button>
+</nav>
+<script>
+(()=>{
+  const deck=document.getElementById('deck');
+  const slides=[...deck.querySelectorAll('.slide')];
+  let i=Math.max(0,Math.min(slides.length-1,(parseInt(location.hash.slice(1),10)||1)-1));
+  // 하단 띠(문서 제목 · 쪽수)와 오른쪽 위 전체 지도 축소판을 자동으로 붙임.
+  // <section class="slide" data-map="bridge db"> 처럼 이번 장의 구성요소를 적으면 그것만 원색으로 칠함.
+  // 쓸 수 있는 이름: web bridge db central fleet robot stop test
+  const NODES={web:[4,22,22,16,'rect'],bridge:[38,30,0,0,'hex'],db:[38,58,0,0,'cyl'],central:[62,22,22,16,'rect'],
+    fleet:[96,22,22,16,'rect'],robot:[130,22,16,16,'rect'],stop:[130,52,0,0,'oct']};
+  const mini=here=>{
+    const on=k=>here.includes(k)||(k==='db'&&here.includes('test'));
+    const col=k=>on(k)?(k==='db'&&here.includes('test')?'var(--test)':'var(--'+k+')'):'var(--rule)';
+    let g='<line x1="26" y1="30" x2="130" y2="30" stroke="var(--rule)" stroke-width="2"/><line x1="49" y1="30" x2="49" y2="50" stroke="var(--rule)" stroke-width="2"/>';
+    for(const[k,[x,y,w,h,t]] of Object.entries(NODES)){
+      const c=col(k),f=on(k)?c:'#fff';
+      if(t==='rect')g+=`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="3" fill="${f}" stroke="${c}" stroke-width="2"/>`;
+      if(t==='hex'){const cx=x+11,cy=y;g+=`<polygon points="${cx-11},${cy} ${cx-5},${cy-9} ${cx+5},${cy-9} ${cx+11},${cy} ${cx+5},${cy+9} ${cx-5},${cy+9}" fill="${f}" stroke="${c}" stroke-width="2"/>`;}
+      if(t==='cyl')g+=`<rect x="${x}" y="${y-6}" width="22" height="16" rx="5" fill="${f}" stroke="${c}" stroke-width="2"/>`;
+      if(t==='oct')g+=`<circle cx="${x+8}" cy="${y}" r="8" fill="${f}" stroke="${c}" stroke-width="2"/>`;
+    }
+    return '<svg class="mini" viewBox="0 0 150 72" aria-hidden="true">'+g+'</svg>';
+  };
+  slides.forEach((s,k)=>{
+    if(s.classList.contains('cover'))return;
+    const here=(s.dataset.map||'').split(/\s+/).filter(Boolean);
+    if(here.length)s.insertAdjacentHTML('beforeend',mini(here));
+    const f=document.createElement('div');f.className='foot';
+    f.innerHTML='<span>'+document.title+'</span><span class="pg">'+(k+1)+' / '+slides.length+'</span>';
+    s.appendChild(f);
+  });
+  const show=n=>{i=Math.max(0,Math.min(slides.length-1,n));slides.forEach((s,k)=>s.classList.toggle('on',k===i));history.replaceState(null,'','#'+(i+1));};
+  const fit=()=>{const s=Math.min(innerWidth/1280,(innerHeight-92)/720);deck.style.transform='scale('+s+')';};
+  addEventListener('resize',fit);fit();show(i);
+  addEventListener('keydown',e=>{
+    if(['ArrowRight','PageDown',' '].includes(e.key)){e.preventDefault();show(i+1);}
+    if(['ArrowLeft','PageUp'].includes(e.key)){e.preventDefault();show(i-1);}
+    if(e.key==='Home')show(0); if(e.key==='End')show(slides.length-1);
+  });
+  document.getElementById('prev').onclick=()=>show(i-1);
+  document.getElementById('next').onclick=()=>show(i+1);
+  addEventListener('hashchange',()=>show((parseInt(location.hash.slice(1),10)||1)-1));
+})();
+</script>
+</body>
+</html>

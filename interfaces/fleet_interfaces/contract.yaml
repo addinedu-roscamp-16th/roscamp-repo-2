@@ -1,11 +1,64 @@
 # ---- 관제와 로봇 사이 연결의 이름, 타입, QoS 원본 ----
+# 구역: 로봇 ↔ fleet(E) · 브리지 ↔ central(B) · 브리지 ↔ fleet(C) · central ↔ fleet(D) · 상태판 · 알림 · 안전(estop 노드, 1.10)
+# not_in_fake: true = 브리지 · central · 팔 노드 몫이거나 아직 아무도 열지 않아 가짜 시스템(시험 · 시뮬)에는 없는 항목.
+#   fake 모드 검사(scripts/check_interfaces.py --mode fake)는 건너뛰고 real 모드는 검사한다.
+# SubmitOrder.srv(0.6 파일)는 쓰지 않는다. SubmitTrip으로 대신한다.
 
-version: 0.6
+version: "1.12"   # 따옴표 필수: 없으면 YAML이 수 1.1로 읽어 1.1판과 같아짐
+
+# ---- 변경 이력 (IR-02: 바꾼 구역) ----
+# 1.12 (2026-12-25): 브리지 ↔ fleet(C) · 로봇 ↔ fleet(E) — 칸 · 타입 · 이름 변경 없음, fleet_interfaces만 다시 빌드.
+#   사유 코드 표 event에 ARM_RESTARTED(팔 재시작, fleet이 이미 냄. WARN · 작업대 팔이면 담기가 [복구]를 기다림 → 브리지 관리자 알림,
+#   검토_팔복구_화면 2판 K-1). 주석만: StandBox request_id(trip_id#boot_id.attempt) · REASON_NOT_READY(다시 보내는 조건),
+#   SystemMode 머리 주석(웹 전환 때 다시 냄). 고래밥 주문 남은 개발 계획 Task 6
+# 1.11 (2026-12-22): 로봇 ↔ fleet(E) · 브리지 ↔ fleet(C) — RL 상품(box_blue) StandBox 적재(설계 6판, PR #96).
+#   StandBox.action 다시 씀: goal kind, 사유 상수(CANCELED · NOT_READY · UNKNOWN_TARGET · MODE_MISMATCH · LOCK_RELEASED ·
+#   RECOGNITION_ERROR · STAND_FAILED · PICK_FAILED · ARM_FAULT · ESTOP), result box_at(PLATE · GRIPPER · BASKET · UNKNOWN) ·
+#   home_pending, feedback 단계 상수 6개. 새 토픽 /{arm}/stand_state(ArmState 재사용, STATE, arm_ship): 세우기 노드의 준비 상태.
+#   새 관리 명령 /fleet/rl_basket_ready(RobotCommand, robot_id = arm_ship, not_in_fake). stand_box의 not_in_fake 지움
+#   (가짜 출고 팔이 stand_box · stand_state를 엶, stand_box_enabled로 끔). 세우기 노드는 비상정지를 받지 않음(관제가 취소).
+#   사유 코드 표는 그대로(STAND_FAILED는 관제가 운반 건 보고에서 PICK_FAILED로 바꿈). 형이 바뀌므로 모두 다시 빌드
+# 1.10 (2026-12-15): 새 구역 안전(estop 노드, 7회차 비상정지 B안 ES-01) — 토픽 /safety/estop(새 msg EStop, LATCHED,
+#   source ADMIN · TABLET · BOOT), 서비스 /safety/release(새 srv EStopRelease: 해제를 그 정지의 stamp에 묶음) · /safety/set_lock(SetLock,
+#   비상정지 중 락은 fleet을 거치지 않음). 셋 다 not_in_fake(가짜 묶음에 estop 노드 없음).
+#   RobotState · ArmState STATE_ESTOP, 사유 코드 ESTOP(request_rejected · hold), 결과 사유 상수 REASON_ESTOP
+#   (MoveTo · Retreat · FillBasket · SwapBasket · StandBox). Dock 결과에는 사유 칸을 더하지 않음(로봇은 success=false만).
+#   주석: SetLock(비상정지 중 길), FillBasket PICK_FAILED(Phody가 보냄). 형이 바뀌므로 모두 다시 빌드
+#   (12-16 보탬, 판 그대로) 주석: EStop.stamp는 값이 바뀔 때마다 앞 값보다 큼, ESTOP 거절 순서(대상 → ESTOP →
+#   MODE_MISMATCH · NOT_TEST_MODE, 강제 입력은 CLEAR 포함)를 request_rejected · ForceInput 응답에 — 칸 · 타입 변경 없음
+# 1.9 (2026-12-11): 사유 코드 표 event에 C-09a 알림 코드 7개(SWAP_FAILED · FILL_FAILED · ROBOT_ISOLATED · ARM_STATE_LOST · COMM_LOST ·
+#   ARM_ERROR · ROBOT_MODE_MISMATCH)와 RECOVERY_BLOCKED(재시작 · 모드 전환 복구가 막혀 배정이 닫힘, ERROR, C-01), 새 묶음
+#   bridge_reply(DB_ERROR · UNKNOWN_NODE, 브리지 서비스 답 reason). ReportEvent.srv 주석(WARN 이상 + MODE_SWITCHED INFO, source 실제 값),
+#   Hello.srv(모드 전환 리셋 때도 새 boot_id로 다시 Hello) · ListOpenTrips.srv(부르는 쪽 · reason) · TripCommand.srv(abort_trip) ·
+#   RobotStatus.msg(fault_reason) 주석 — 칸 · 타입 변경 없음, fleet_interfaces만 다시 빌드
+# 1.8 (2026-12-10): 사유 코드 표에 late_report(STALE_EPOCH · INVALID_REPORT · NOT_ALLOWED, ReportTrip 답 reason, IR-24 · C-01),
+#   Hello.srv epoch · ReportTrip.srv result 주석을 C-01 동작(F-14 상태별 처리, STALE_EPOCH)에 맞춤,
+#   사유 코드 표에 robot_status(BASKET_CHECK, RobotStatus.fault_reason: 재시작 뒤 바구니 확인 대기, F-18 · C-01, fault가 NONE일 때만),
+#   Reinstate.srv 주석에 바구니 확인 대기 로봇도 받는다는 것 — 칸 · 타입 변경 없음, 다시 빌드 필요 없음
+# 1.7 (2026-12-08): 브리지 ↔ fleet(C) 관리 명령 /fleet/abort_trip(TripCommand, 개발자 강제 종료, U-02) · /fleet/manual_ship(RobotCommand, 수동 출고 완료, Q-11 · RQ-F8), 사유 코드 표에 event(사건 코드 넷) — 형 변경 없음, fleet_interfaces만 다시 빌드
+# 1.6 (2026-12-04): fleet ↔ Pode 내부 MovePlan 추가(H4 경로 기반 비키기). /{pode}/move_plan 토픽: nav_goal 구간에서 로봇이 따라가는 길(줄인 점),
+#   구간 시작 · 길이 바뀔 때만, 구간이 끝나면 빈 점. 기존 타입 변경 없음 — fleet · Pode만 다시 빌드
+# 1.5 (2026-12-04): 로봇 ↔ fleet(E) — FillBasket feedback에 placed(OrderItem[], 종류별 담은 수 누적). result 칸 · 사유는 그대로 — fleet · 가짜 작업대 · Phody 다시 빌드
+# 1.4 (2026-12-03): 사유 코드 표 request_rejected에 INVALID_REQUEST(요청 값이 틀림: SubmitTrip 품목, SetRunMode의 STOP · 모르는 값. central이 쓰던 값, 로드맵 #9) — 타입 변경 없음, fleet_interfaces만 다시 빌드
+# 1.3 (2026-12-01): ReportOrder 응답 reason(NOT_READY · ORDER_STATE, D-01), FillBasket 사유 OPERATOR_ABORT(D-05 · D-05c) — central · fleet · Phody 다시 빌드
+# 1.2 (2026-12-01): 로봇 ↔ fleet — /arm_ship/stand_box(StandBox) 추가.
+# 1.1 (2026-11-28): central 운영 단계 /central/state(CentralState), central 주문판 복구 /bridge/list_board_trips(ListOpenTrips) — 브리지 · central만 씀, fleet 변경 없음
+# 1.0 (2026-11-27): 팔 관제 합의 반영(로봇 ↔ fleet). /{arm}/set_pause(SetPause, arm_left · arm_right, 이름은 임시),
+#   FillBasket 사유 NOT_READY · UNKNOWN_TARGET와 진행 단계 5개, 사유 코드 HEARTBEAT_LOST(ArmState.detail),
+#   ArmState · FillBasket · SetLock · SetPause 뜻 주석
+# 0.9 (2026-11-26): 인터페이스 명세 v0.2의 나머지 반영. 팔 이름 틀 arm_left · arm_right · arm_ship(로봇 ↔ fleet),
+#   /{arm}/state · /bridge/close_state 토픽, 구역 B · C · E 새 서비스 이름, 사유 코드 표(+ NOT_IMPLEMENTED, MoveTo · Retreat NAV_UNAVAILABLE),
+#   /fleet/force_ship(TripCommand), 브리지 · central이 여는 이름에 not_in_fake 표시
+# 0.8 (2026-11-25): 로봇 ↔ fleet — /{robot}/set_mode 서비스(SetMode), RobotState에 boot_id · lock · last_request_id · mode · forced · detail 칸 (명세 v0.2 4.4 · 4.5),
+#   이름 틀 robot 추가.
+# 0.7 (2026-11-24): 주문 흐름 1차 — /central/submit_trip · /bridge/hello · /bridge/report_trip 서비스, /system/mode 토픽 추가.
+#   팔 이름 arm1 · arm2 · arm3 → arm_left · arm_right · arm_ship (명세 v0.2, 주문 흐름 1차 4.6).
 
 # ---- 이름 틀에 채울 로봇과 팔 이름 ----
 placeholders:
   pode: [pode1, pode2, pode3]
-  arm: [arm3]
+  arm: [arm_left, arm_right, arm_ship]
+  robot: [pode1, pode2, pode3, arm_left, arm_right, arm_ship]
 
 # ---- QoS 프로필 ----
 qos_profiles:
@@ -14,29 +67,113 @@ qos_profiles:
   EVENT: {reliability: reliable, durability: volatile, depth: 50}
   HEARTBEAT: {reliability: reliable, durability: volatile, depth: 1}
 
+# ---- 사유 코드 표 (명세 2.2, IR-05) ----
+reason_codes:
+  request_rejected: [NOT_FOUND, ALREADY_ASSIGNED, ORDER_STATE, NOT_STOPPED, LOCK_RELEASED, HOLDING_ITEM,
+                     NOT_TEST_MODE, MODE_MISMATCH, BATTERY_LOW, UNKNOWN_TARGET, NOT_READY, NOT_IMPLEMENTED,
+                     INVALID_REQUEST, ESTOP]  # ESTOP: 비상정지 중이거나 비상정지 값을 아직 받지 못함. 대상 확인(UNKNOWN_TARGET) 다음, MODE_MISMATCH · NOT_TEST_MODE보다 먼저 본다(IR-72, 1.10)
+  command_result: [ROBOT_REJECTED, ROBOT_TIMEOUT]
+  fill_pause: [PICK_FAILED, RECOGNITION_ERROR, OUT_OF_STOCK, DISTANCE_STOP, PAUSE_REQUESTED]
+  hold: [ROBOT_FAULT, ARM_FAULT, FLEET_RESTART, ESTOP]  # ESTOP: 비상정지 순간 진행 중이던 운반 건(1.10)
+  cancel: [USER_CANCEL, NOTHING_TO_FILL, STOCK_RECHECK]
+  admin: [FORCED_SHIP, FORCED_PARTIAL, RETURNED_TO_SHELF, REASSIGN]
+  report: [APPLIED, DUPLICATE, LATE_REPORT]
+  late_report: [STALE_EPOCH, INVALID_REPORT, NOT_ALLOWED]  # LATE_REPORT일 때 ReportTrip 답 reason(모르는 건은 NOT_FOUND, IR-24)
+  move: [NAV_UNAVAILABLE]
+  operator_abort: [OPERATOR_ABORT]  # FillBasket 결과 · PARTIAL · CANCELLED 보고 사유(개발자 강제 종료)
+  robot_state: [HEARTBEAT_LOST]  # 로봇 상태 detail: 관제 heartbeat가 끊겨도 작업은 계속
+  # RobotStatus.fault_reason(새로 정한 것만. fleet이 이미 내는 NO_STATE · CHECKING_POSE · PLACEMENT_CONFLICT · 격리 메모는 그대로).
+  # BASKET_CHECK: 재시작 · 모드 전환 뒤 바구니 확인 대기(F-18). fault가 NONE일 때만 낸다. fault가 NONE이 아니면 그 fault의 사유가 보인다.
+  #   [다시 투입](Reinstate, basket EMPTY · NONE)으로 푼다
+  robot_status: [BASKET_CHECK]
+  # FleetEvent · ReportEvent code. 관리자 알림으로 띄우는 것은 브리지 core/fleet_events.py ALERT_CODES(명세 2.2).
+  # 이 표 밖의 fleet 사건 코드(LATE_COMMAND_RESULT · INPUT_REJECTED 등)도 그대로 내고 브리지는 로그로만 받는다
+  # ALERT_CODES의 코드는 fleet이 WARN 이상으로 내야 브리지에 닿는다(ReportEvent는 WARN 이상 + MODE_SWITCHED). fleet_core test_contract.py가 대조
+  event: [MANUAL_SHIP_DONE, MODE_SWITCHED, MODE_SWITCH_INCOMPLETE, RECOGNITION_SHORT,
+          SWAP_FAILED, FILL_FAILED, ROBOT_ISOLATED, ARM_STATE_LOST, COMM_LOST, ARM_ERROR, ROBOT_MODE_MISMATCH,
+          RECOVERY_BLOCKED, ARM_RESTARTED]
+  bridge_reply: [DB_ERROR, UNKNOWN_NODE]  # 브리지 서비스 답 reason: DB를 못 읽거나 씀(다시 부름), Hello의 node가 fleet이 아님
+
 # ---- 토픽 ----
 topics:
+  # ---- 로봇 ↔ fleet ----
   - {key: robot_state, name: "/{pode}/state", type: fleet_interfaces/msg/RobotState, qos: STATE}
+  - {key: move_plan, name: "/{pode}/move_plan", type: fleet_interfaces/msg/MovePlan, qos: EVENT, not_in_fake: true}
+  - {key: arm_state, name: "/{arm}/state", type: fleet_interfaces/msg/ArmState, qos: STATE}
+  # 세우기 노드(arm_stand_box)의 준비 상태. IDLE = 세우기를 시작할 수 있음, PICKING = 도는 중, ERROR = 사람이 손봐야 함(1.11)
+  - {key: stand_state, name: "/{arm}/stand_state", type: fleet_interfaces/msg/ArmState, qos: STATE, instances: {arm: [arm_ship]}}
+  - {key: heartbeat, name: "/fleet/heartbeat", type: std_msgs/msg/Header, qos: HEARTBEAT}
+  # ---- 브리지 ↔ central ----
+  - {key: system_mode, name: "/system/mode", type: fleet_interfaces/msg/SystemMode, qos: LATCHED, not_in_fake: true}
+  - {key: close_state, name: "/bridge/close_state", type: fleet_interfaces/msg/CloseState, qos: LATCHED, not_in_fake: true}
+  - {key: central_state, name: "/central/state", type: fleet_interfaces/msg/CentralState, qos: LATCHED, not_in_fake: true}
+  # ---- central ↔ fleet ----
   - {key: order_board, name: "/central/orders", type: fleet_interfaces/msg/OrderBoard, qos: LATCHED}
+  # ---- 상태판 ----
   - {key: assignments, name: "/fleet/assignments", type: fleet_interfaces/msg/AssignmentArray, qos: LATCHED}
   - {key: robots, name: "/fleet/robots", type: fleet_interfaces/msg/RobotStatusArray, qos: LATCHED}
-  - {key: heartbeat, name: "/fleet/heartbeat", type: std_msgs/msg/Header, qos: HEARTBEAT}
   - {key: zones, name: "/fleet/zones", type: fleet_interfaces/msg/ZoneStateArray, qos: LATCHED}
+  # ---- 알림 ----
   - {key: events, name: "/central/events", type: fleet_interfaces/msg/FleetEvent, qos: EVENT}
+  # ---- 안전 (estop 노드 → 로봇 · fleet · 브리지) ----
+  - {key: estop, name: "/safety/estop", type: fleet_interfaces/msg/EStop, qos: LATCHED, not_in_fake: true}
 
 # ---- 액션 ----
 actions:
+  # ---- 로봇 ↔ fleet ----
   - {key: move_to, name: "/{pode}/move_to", type: fleet_interfaces/action/MoveTo}
   - {key: dock, name: "/{pode}/dock", type: fleet_interfaces/action/Dock}
   - {key: fill_basket, name: "/workcell/fill_basket", type: fleet_interfaces/action/FillBasket}
-  - {key: swap_basket, name: "/{arm}/swap_basket", type: fleet_interfaces/action/SwapBasket, instances: {arm: [arm3]}}
+  - {key: swap_basket, name: "/{arm}/swap_basket", type: fleet_interfaces/action/SwapBasket, instances: {arm: [arm_ship]}}
+  - {key: stand_box, name: "/{arm}/stand_box", type: fleet_interfaces/action/StandBox, instances: {arm: [arm_ship]}}
   - {key: navigate_to_pose, name: "/{pode}/navigate_to_pose", type: nav2_msgs/action/NavigateToPose, real_only: true}
   - {key: follow_path, name: "/{pode}/follow_path", type: nav2_msgs/action/FollowPath, real_only: true}
   - {key: retreat, name: "/{pode}/retreat", type: fleet_interfaces/action/Retreat}
 
 # ---- 서비스 ----
 services:
-  - {key: report_order, name: "/central/report_order", type: fleet_interfaces/srv/ReportOrder}
+  # ---- 로봇 ↔ fleet ----
+  - {key: check_clear, name: "/{pode}/check_clear", type: fleet_interfaces/srv/CheckClear, real_only: true}
+  - {key: robot_set_lock, name: "/{robot}/set_lock", type: fleet_interfaces/srv/SetLock, not_in_fake: true}
+  - {key: robot_set_mode, name: "/{robot}/set_mode", type: fleet_interfaces/srv/SetMode, not_in_fake: true}
+  - {key: robot_force, name: "/{robot}/force", type: fleet_interfaces/srv/ForceInput, not_in_fake: true}
+  - {key: arm_fault_resolved, name: "/{arm}/fault_resolved", type: fleet_interfaces/srv/RobotCommand, instances: {arm: [arm_left, arm_right]}, not_in_fake: true}
+  - {key: arm_set_pause, name: "/{arm}/set_pause", type: fleet_interfaces/srv/SetPause, instances: {arm: [arm_left, arm_right]}, not_in_fake: true}
+  - {key: pode_charge_end, name: "/{pode}/charge_end", type: fleet_interfaces/srv/RobotCommand, not_in_fake: true}
+  # ---- 브리지 ↔ central ----
+  - {key: submit_trip, name: "/central/submit_trip", type: fleet_interfaces/srv/SubmitTrip, not_in_fake: true}
+  - {key: cancel_order, name: "/central/cancel_order", type: fleet_interfaces/srv/CancelOrder, not_in_fake: true}
+  - {key: set_run_mode, name: "/central/set_run_mode", type: fleet_interfaces/srv/SetRunMode, not_in_fake: true}
+  - {key: set_assign_hold, name: "/central/set_assign_hold", type: fleet_interfaces/srv/SetAssignHold, not_in_fake: true}
+  - {key: get_close_state, name: "/bridge/get_close_state", type: fleet_interfaces/srv/GetCloseState, not_in_fake: true}
+  # ---- 브리지 ↔ fleet: 보고 · 문의 (서버는 브리지) ----
+  - {key: hello, name: "/bridge/hello", type: fleet_interfaces/srv/Hello, not_in_fake: true}
+  - {key: list_open_trips, name: "/bridge/list_open_trips", type: fleet_interfaces/srv/ListOpenTrips, not_in_fake: true}
+  - {key: list_board_trips, name: "/bridge/list_board_trips", type: fleet_interfaces/srv/ListOpenTrips, not_in_fake: true}
+  - {key: report_trip, name: "/bridge/report_trip", type: fleet_interfaces/srv/ReportTrip, not_in_fake: true}
+  - {key: report_command, name: "/bridge/report_command", type: fleet_interfaces/srv/ReportCommand, not_in_fake: true}
+  - {key: report_event, name: "/bridge/report_event", type: fleet_interfaces/srv/ReportEvent, not_in_fake: true}
+  - {key: check_stock, name: "/bridge/check_stock", type: fleet_interfaces/srv/CheckStock, not_in_fake: true}
+  # ---- 브리지 ↔ fleet: 관리 명령 (서버는 fleet) ----
   - {key: confirm_clear, name: "/fleet/confirm_clear", type: fleet_interfaces/srv/ConfirmClear}
   - {key: reinstate, name: "/fleet/reinstate", type: fleet_interfaces/srv/Reinstate}
-  - {key: check_clear, name: "/{pode}/check_clear", type: fleet_interfaces/srv/CheckClear, real_only: true}
+  - {key: set_lock, name: "/fleet/set_lock", type: fleet_interfaces/srv/SetLock, not_in_fake: true}
+  - {key: fault_resolved, name: "/fleet/fault_resolved", type: fleet_interfaces/srv/RobotCommand, not_in_fake: true}
+  - {key: resume_arm, name: "/fleet/resume_arm", type: fleet_interfaces/srv/RobotCommand, not_in_fake: true}
+  - {key: charge_end, name: "/fleet/charge_end", type: fleet_interfaces/srv/RobotCommand, not_in_fake: true}
+  - {key: manual_ship, name: "/fleet/manual_ship", type: fleet_interfaces/srv/RobotCommand, not_in_fake: true}
+  # [RL 바구니 준비]: 사람이 RL 바구니를 비우고 팔을 안전하게 복구했음. robot_id = arm_ship (1.11)
+  - {key: rl_basket_ready, name: "/fleet/rl_basket_ready", type: fleet_interfaces/srv/RobotCommand, not_in_fake: true}
+  - {key: force_input, name: "/fleet/force_input", type: fleet_interfaces/srv/ForceInput, not_in_fake: true}
+  - {key: resume_fill, name: "/fleet/resume_fill", type: fleet_interfaces/srv/TripCommand, not_in_fake: true}
+  - {key: force_ship, name: "/fleet/force_ship", type: fleet_interfaces/srv/TripCommand}
+  - {key: force_partial, name: "/fleet/force_partial", type: fleet_interfaces/srv/TripCommand, not_in_fake: true}
+  - {key: return_to_shelf, name: "/fleet/return_to_shelf", type: fleet_interfaces/srv/TripCommand, not_in_fake: true}
+  - {key: resume_held, name: "/fleet/resume_held", type: fleet_interfaces/srv/TripCommand, not_in_fake: true}
+  - {key: requeue_trip, name: "/fleet/requeue_trip", type: fleet_interfaces/srv/TripCommand, not_in_fake: true}
+  - {key: abort_trip, name: "/fleet/abort_trip", type: fleet_interfaces/srv/TripCommand, not_in_fake: true}
+  # ---- central ↔ fleet ----
+  - {key: report_order, name: "/central/report_order", type: fleet_interfaces/srv/ReportOrder}
+  # ---- 안전 (브리지 → estop 노드 → 로봇, 서버는 estop 노드) ----
+  - {key: estop_release, name: "/safety/release", type: fleet_interfaces/srv/EStopRelease, not_in_fake: true}
+  - {key: estop_set_lock, name: "/safety/set_lock", type: fleet_interfaces/srv/SetLock, not_in_fake: true}

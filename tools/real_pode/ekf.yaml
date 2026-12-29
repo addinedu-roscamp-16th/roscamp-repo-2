@@ -1,0 +1,23 @@
+# 바퀴 odom + 자이로 yaw 속도 EKF(robot_localization ekf_node). EKF=1 start.sh가 쓴다(기본 끔).
+# 바퀴 회전 속도는 넣지 않는다: 제조사 odom의 공분산이 모두 0이라 넣으면 자이로가 무시된다.
+# 프레임 · 토픽 이름은 상대 이름이라 로봇 이름 공간 안에서 돈다
+/**:
+  ros__parameters:
+    frequency: 30.0
+    sensor_timeout: 0.2
+    two_d_mode: true
+    publish_tf: true
+    odom_frame: odom
+    base_link_frame: base_footprint
+    world_frame: odom
+    # 순서: x y z, roll pitch yaw, vx vy vz, vroll vpitch vyaw, ax ay az
+    odom0: odom_wheel
+    odom0_config: [false, false, false, false, false, false, true, true, false, false, false, false, false, false, false]
+    odom0_queue_size: 10
+    imu0: imu_ekf
+    imu0_config: [false, false, false, false, false, false, false, false, false, false, false, true, false, false, false]
+    imu0_queue_size: 10
+    # 예측과 약 60도/s 넘게 다른 자이로 값은 버린다(I2C로 튄 값은 약 2048도/s 벗어난다)
+    imu0_twist_rejection_threshold: 5.0
+    # 대각선만. vyaw(12번째) 1.0은 자이로를 늦지 않게 따라가게 한다
+    process_noise_covariance: [0.05, 0.05, 0.06, 0.03, 0.03, 0.06, 0.025, 0.025, 0.04, 0.01, 0.01, 1.0, 0.01, 0.01, 0.015]

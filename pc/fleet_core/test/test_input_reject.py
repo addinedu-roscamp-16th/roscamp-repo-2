@@ -1,8 +1,4 @@
-"""밖에서 온 잘못된 입력은 거부하거나 버리고, 한 번 알리고, 예외를 내지 않는다.
-
-검사는 노드가 부르는 FleetManager에 있어 기록 재생도 같다.
-두 코어도 모르는 로봇에 예외를 내지 않는다.
-"""
+"""밖에서 온 잘못된 입력은 거부하거나 버리고 한 번 알리며 예외를 내지 않는다(노드가 부르는 FleetManager 검사, 기록 재생도 같다)."""
 import json
 import math
 import sys
@@ -10,7 +6,7 @@ from pathlib import Path
 
 import pytest
 from core_helpers import cmds, codes
-from fleet_core.common.commands import DispatchCmd, DispatchResult, OrderRecord
+from fleet_core.common.commands import DispatchResult, OrderRecord
 from fleet_core.common.params import load_params
 from fleet_core.fleet_map import load_fleet_map
 from fleet_core.manager import FleetManager
@@ -190,6 +186,42 @@ def test_reinstate_while_the_robot_still_holds_a_zone_is_refused():
     assert core.reinstate("pode2", "EMPTY", "back") is True
 
 
+def _isolated_pode2_with_a_bound_order():
+    """치운 pode2의 주문 코어 기록이 격리된 채 담기 결과를 기다리며 O-001을 묶고 있다(최종 리뷰 I2).
+
+    지금 교통 층에서는 치움이 곧 주문 코어 치움이라 이 상태가 나오지 않지만, 주문 코어 기록만
+    맞춰 [다시 투입]의 거절을 지킨다(Ruling R5)."""
+    core = _cleared_pode2()
+    o = core.orchestrator
+    o.on_order_board("RUN", [O1])
+    o.on_dispatch_result(o._open_calls[0], True, "pode2")
+    o.step("pode2")
+    o.on_robot_isolated("pode2", "NAV_ABORTED")
+    o.take_output()
+    assert o.bound_order_while_isolated("pode2") == "O-001"
+    return core
+
+
+ROBOT_OUT = ("ArmResetCmd", "ArmDropCmd", "ArmFillCmd", "ReleaseCmd", "DispatchCmd",
+             "ReportOrderCmd", "ReportTripCmd")
+
+
+def test_reinstate_of_an_isolated_pode_with_a_bound_order_is_refused_until_it_is_cleared():
+    core = _isolated_pode2_with_a_bound_order()
+    assert core.reinstate("pode2", "EMPTY", "too early") is False
+    assert core.last_reinstate_code == "ORDER_STATE" and "O-001" in core.last_reinstate_reason
+    out = core.tick()
+    assert len(rejected(out)) == 1 and "ROBOT_REINSTATED" not in codes(out)
+    assert not any(type(c).__name__ in ROBOT_OUT for c in out)
+    assert core.orchestrator.order_of("pode2") == "O-001"
+    assert core.traffic.robot_view("pode2")["fault"] == "OUT_OF_SERVICE"
+    # [치움]으로 판단한 뒤에는 받는다
+    assert core.confirm_clear("pode2", [], "judged") is not None
+    assert core.orchestrator.order_of("pode2") == ""
+    assert core.reinstate("pode2", "EMPTY", "back") is True
+    assert core.last_reinstate_code == ""
+
+
 def test_every_refused_reinstate_call_says_so_once():
     core = _cleared_pode2()
     core.reinstate("pode2", "FULL", "one")
@@ -206,7 +238,7 @@ def test_an_accepted_reinstate_has_no_reason():
     assert not rejected(core.tick())
 
 
-# ---- robot state ------------------------------------------------------------------------------
+# ---- 로봇 상태 ------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("bad", [
@@ -289,7 +321,7 @@ def test_sources_are_counted_apart():
     assert len(rejected(core.tick())) == 3
 
 
-# ---- order board ------------------------------------------------------------------------------
+# ---- 주문판 ---------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("mode", ["", "GO", "run", None, 3])
@@ -297,7 +329,7 @@ def test_a_board_with_an_unknown_run_mode_is_dropped_whole(mode):
     core, _ = make()
     core.on_order_board(mode, [O1])
     assert core.traffic.running, "앞의 RUN이 유지된다"
-    assert core._board == []
+    assert core.orchestrator._board == []
     assert len(rejected(core.tick())) == 1
 
 
@@ -321,13 +353,13 @@ def test_a_malformed_order_keeps_the_last_orders_but_the_mode_is_applied(orders)
     core.tick()
     core.on_order_board("PAUSE", orders)
     assert not core.traffic.running
-    assert [o.order_id for o in core._board] == ["O-001", "O-002"]
+    assert [o.order_id for o in core.orchestrator._board] == ["O-001", "O-002"]
     assert len(rejected(core.tick())) == 1
 
 
 def test_stop_is_applied_even_with_a_malformed_order():
     core, _ = make()
-    core._route(DispatchCmd(1000, core._work))
+    core.on_order_board("RUN", [O1])
     for _ in range(3):
         core.tick()
     assert any(core.traffic.robot_view(r)["goal_id"] is not None for r in SPOTS)
@@ -355,7 +387,7 @@ def test_a_bad_board_is_said_once_until_a_good_one_comes():
     assert len(rejected(core.tick())) == 1
 
 
-# ---- goal results -----------------------------------------------------------------------------
+# ---- goal 결과 ------------------------------------------------------------------------------
 
 
 def test_results_for_an_unknown_robot_are_refused_without_raising():
@@ -386,7 +418,7 @@ def test_views_of_an_unknown_robot_do_not_raise():
     assert core.robot_view("pode9") == {}
 
 
-# ---- the cores on their own -------------------------------------------------------------------
+# ---- 코어 단독 ------------------------------------------------------------------------------
 
 
 def test_traffic_ignores_an_unknown_robot_everywhere():
@@ -423,7 +455,7 @@ def test_orchestrator_ignores_an_unknown_robot_everywhere():
     assert orders.take_output() == []
 
 
-# ---- record and replay ------------------------------------------------------------------------
+# ---- 기록과 재생 ----------------------------------------------------------------------------
 
 
 def test_a_run_with_rejected_inputs_plays_back_the_same(tmp_path):
@@ -450,6 +482,17 @@ def test_a_run_with_rejected_inputs_plays_back_the_same(tmp_path):
     result = replay.replay(path)
     assert result.same and result.compared, result
     assert json.loads(lines[0])["params"]["input_pose_margin_m"] == 1.0
+
+
+def test_a_force_ship_input_is_recorded_and_plays_back(tmp_path):
+    core, now, lines = _recorded()
+    assert core.force_ship("O-001") == (False, "ORDER_STATE")
+    assert core.force_ship(None) == (False, "NOT_FOUND")
+    now[0] += 0.1
+    assert len(rejected(core.tick())) == 2
+    assert any('"in": "force_ship"' in line for line in lines)
+    result = _play(tmp_path, lines)
+    assert result.compared and result.same, result
 
 
 def _recorded():
@@ -497,17 +540,6 @@ def test_a_board_of_the_wrong_shape_plays_back_the_same(tmp_path, orders):
     core, now, lines = _recorded()
     core.on_order_board("PAUSE", orders)
     assert len(rejected(core.tick())) == 1
-    result = _play(tmp_path, lines)
-    assert result.compared and result.same, result
-
-
-def test_a_force_ship_input_is_recorded_and_plays_back(tmp_path):
-    core, now, lines = _recorded()
-    assert core.force_ship("O-001") == (False, "NOT_IMPLEMENTED")
-    assert core.force_ship(None) == (False, "NOT_IMPLEMENTED")
-    now[0] += 0.1
-    assert len(rejected(core.tick())) == 2
-    assert any('"in": "force_ship"' in line for line in lines)
     result = _play(tmp_path, lines)
     assert result.compared and result.same, result
 

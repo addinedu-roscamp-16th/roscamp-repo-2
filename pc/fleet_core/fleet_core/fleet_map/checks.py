@@ -122,14 +122,34 @@ def retreat_end_warnings(site) -> list[str]:
     return out
 
 
+# ---- 길 가운데 선이 몸 반경 안으로 지나는데 구역 목록에 없는 구역 경고(동작은 바꾸지 않음) ----
+def zone_side_warnings(site, radius: float) -> list[str]:
+    out = []
+    for edge in site.edges():
+        for name, zone in site.zones.items():
+            if name in edge.zones:
+                continue
+            gap = min(segment_rect_distance(a, b, rect)
+                      for a, b in pairwise(edge.points) for rect in zone.rects)
+            if gap < radius - EPS:
+                out.append(f"path {edge.path} from {edge.a} to {edge.b} passes {gap:.3f} m from "
+                           f"{name}, inside the body radius {radius}, but does not list it")
+    return out
+
+
 # ---- 도크와 주차 노드 사이, 도크끼리 길이 있는지 검사 ----
 def check_reach(site) -> None:
     docks = sorted(site.docks)
     pairs = [(spot, dock) for spot in site.parking for dock in docks]
     pairs += [(dock, spot) for dock in docks for spot in site.parking]
     pairs += [(a, b) for a in docks for b in docks if a != b]
+    # 도크 앞 자리(S7-2): 주차 자리에서 스테이션 앞 자리로 가고, 만든 앞 자리에서는 빠져나간다
+    fronts = getattr(site, "fronts", {})
+    pairs += [(spot, fronts[dock].node) for spot in site.parking for dock in docks
+              if dock in fronts]
+    pairs += [(f.node, spot) for f in fronts.values() if f.made for spot in site.parking]
     for start, goal in pairs:
-        if shortest_path(site, start, goal) is None:
+        if start != goal and shortest_path(site, start, goal) is None:
             raise FleetMapError(f"there is no way from {start} to {goal}")
 
 
@@ -142,7 +162,10 @@ def check_lane_waits(site) -> None:
         if not docks:
             raise FleetMapError(f"node {node.id} (wait) must stand in a shared zone, not "
                                 f"{node.zone}, unless it is a station queue spot")
+        fronts = getattr(site, "fronts", {})
+        ways = set(docks) | {fronts[dock].node for dock in docks if dock in fronts}
         onward = sorted({edge.b for edge in site.edges_from(node.id)})
-        if onward != docks:
+        # 도크로 곧장 가는 이음은 꼭 있고, 그 밖에는 그 도크의 앞 자리로만 간다
+        if not set(docks) <= set(onward) or not set(onward) <= ways:
             raise FleetMapError(f"queue spot {node.id} waits in {node.zone}, so it must lead "
                                 f"only to its dock {docks}, not {onward}")

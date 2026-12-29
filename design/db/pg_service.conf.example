@@ -1,0 +1,13 @@
+# ~/.pg_service.conf 예시. 비밀번호는 여기 두지 않고 ~/.pgpass에 둔다.
+# tools/db/setup_db_secrets.sh가 이 내용을 ~/.pg_service.conf에 더한다.
+[ifp_test]
+host=127.0.0.1
+port=55432
+dbname=ifp_test
+user=postgres
+
+[ifp_test_admin]
+host=127.0.0.1
+port=55432
+dbname=postgres
+user=postgres

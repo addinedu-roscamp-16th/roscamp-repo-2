@@ -1,0 +1,5 @@
+<library path="pode_delay_comp_plugin">
+  <class type="pode_delay_comp::DelayCompShim" base_class_type="nav2_core::Controller">
+    <description>Wraps another controller and hands it the pose and velocity predicted over the robot response delay</description>
+  </class>
+</library>

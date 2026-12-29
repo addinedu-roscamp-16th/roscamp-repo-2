@@ -38,7 +38,7 @@ class _Goal:
         self.end_at = 0.0
         self.start_at = 0.0
         self.error = (0.0, 0.0, 0.0)
-        self.target_id = ""  # target_id of a move, dock_id of a dock (current_goal)
+        self.target_id = ""  # move의 target_id, dock의 dock_id(current_goal)
         self.left = 0.0  # retreat: 남은 거리
         self.speed = 0.0
         self.nav: NavGoalDrive | None = None  # move의 nav_goal 모드
@@ -46,6 +46,10 @@ class _Goal:
         self.order = None  # order goal이면 OrderRun(pode_order.py)
         self.seg_mode = ""  # order goal이 달리는 조각의 mode
         self.seg = None  # order goal이 달리는 조각(pode_order.Seg)
+        self.end_yaw: float | None = None  # 끝에 서서 이 방향으로 돈다(Nav2 goal, 마지막 고정 경로)
+        self.dock_from = None  # dock: 마커를 보고 시작한 자세 (x, y, yaw)
+        self.dock_to = None  # dock: 도킹이 끝나는 자세. 없으면 그 자리에서 끝난다
+        self.dock_blind = False  # dock: 앞 자리에서 마커를 보지 못했다(실패로 끝난다)
         self.last_done = 0  # 결과의 last_done_seq_id
 
     def blocked(self, t: float) -> bool:

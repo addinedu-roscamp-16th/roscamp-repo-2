@@ -38,8 +38,11 @@ def blocked_ahead(ctx, robot, way, look) -> bool:
 
 
 def jittered(ctx, speed: float) -> float:
+    """걸음 속도. 흔들림을 더하고, 어떤 명령 속도든(물러나기 포함) 최고 속도를 넘지 않게 자른다."""
     spread = ctx.imperfect.speed_jitter
-    return speed * (1.0 + ctx.rng.uniform(-spread, spread)) if spread else speed
+    if spread:
+        speed *= 1.0 + ctx.rng.uniform(-spread, spread)
+    return min(ctx.top_speed_mps, speed)
 
 
 def move_along(ctx, robot, way, step):
@@ -199,13 +202,22 @@ class RetreatRun(Run):
 class DockRun(Run):
     kind = DOCK
 
-    def __init__(self, goal_id, station, duration_s, fail=False):
+    def __init__(self, goal_id, station, duration_s, fail=False, way=None):
         super().__init__(goal_id)
         self.station, self.left, self.fail = station, duration_s, fail
+        self.duration_s = duration_s
+        self.way = way  # (시작 자세, 도크 자세): 앞 자리에서 받은 도킹은 도크 자리로 옮긴다
 
     def step(self, ctx, robot) -> Result | None:
         self.started = True
+        if self.way is not None and robot.stuck:
+            return None  # 바퀴 고장: 도크 자리로 옮겨 가지 못하고 선다(가짜 Pode처럼)
         self.left -= ctx.dt
+        if self.way is not None:
+            share = min(1.0, 1.0 - self.left / max(self.duration_s, 1e-6))
+            (x0, y0, a0), (x1, y1, a1) = self.way
+            robot.x, robot.y = x0 + (x1 - x0) * share, y0 + (y1 - y0) * share
+            robot.yaw = a0 + math.remainder(a1 - a0, math.tau) * share
         if self.left > 1e-9:
             return None
         if self.fail:

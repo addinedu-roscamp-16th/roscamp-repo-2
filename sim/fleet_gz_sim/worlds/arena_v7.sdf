@@ -1,0 +1,105 @@
+<?xml version="1.0"?>
+<!-- 생성 파일: python3 -m fleet_gz_sim.arena (layout v7) 로 다시 만든다.
+     손으로 고치지 않는다.
+     월드 좌표 = 지도 좌표 = 구역 지도(fleet_map_v7.yaml) 좌표. 고정 경로는 바닥 그림이다. -->
+<sdf version="1.9">
+  <world name="arena">
+    <physics name="4ms" type="ignored">
+      <max_step_size>0.004</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+    </physics>
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
+    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
+    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+    <scene>
+      <ambient>0.7 0.7 0.7 1</ambient>
+      <background>0.85 0.85 0.85 1</background>
+      <grid>false</grid>
+    </scene>
+    <light type="directional" name="sun">
+      <cast_shadows>false</cast_shadows>
+      <pose>0 0 10 0 0 0</pose>
+      <diffuse>0.9 0.9 0.9 1</diffuse>
+      <specular>0.2 0.2 0.2 1</specular>
+      <direction>-0.3 0.2 -0.9</direction>
+    </light>
+    <model name="ground_plane">
+      <static>true</static>
+      <link name="link">
+        <collision name="collision">
+          <geometry><plane><normal>0 0 1</normal><size>20 20</size></plane></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><plane><normal>0 0 1</normal><size>20 20</size></plane></geometry>
+          <material>
+            <ambient>0.95 0.95 0.95 1</ambient><diffuse>0.95 0.95 0.95 1</diffuse>
+          </material>
+        </visual>
+      </link>
+    </model>
+    <model name="arena">
+      <static>true</static>
+      <link name="link">
+      <collision name="wall_south"><pose>0.99 -0.025 0.15 0 0 0</pose><geometry><box><size>2.08 0.05 0.3</size></box></geometry></collision>
+      <visual name="wall_south_visual"><pose>0.99 -0.025 0.15 0 0 0</pose><geometry><box><size>2.08 0.05 0.3</size></box></geometry><material><ambient>0.55 0.45 0.35 1</ambient><diffuse>0.55 0.45 0.35 1</diffuse></material></visual>
+      <collision name="wall_north"><pose>0.99 1.005 0.15 0 0 0</pose><geometry><box><size>2.08 0.05 0.3</size></box></geometry></collision>
+      <visual name="wall_north_visual"><pose>0.99 1.005 0.15 0 0 0</pose><geometry><box><size>2.08 0.05 0.3</size></box></geometry><material><ambient>0.55 0.45 0.35 1</ambient><diffuse>0.55 0.45 0.35 1</diffuse></material></visual>
+      <collision name="wall_west"><pose>-0.025 0.49 0.15 0 0 0</pose><geometry><box><size>0.05 0.98 0.3</size></box></geometry></collision>
+      <visual name="wall_west_visual"><pose>-0.025 0.49 0.15 0 0 0</pose><geometry><box><size>0.05 0.98 0.3</size></box></geometry><material><ambient>0.55 0.45 0.35 1</ambient><diffuse>0.55 0.45 0.35 1</diffuse></material></visual>
+      <collision name="wall_east"><pose>2.005 0.49 0.15 0 0 0</pose><geometry><box><size>0.05 0.98 0.3</size></box></geometry></collision>
+      <visual name="wall_east_visual"><pose>2.005 0.49 0.15 0 0 0</pose><geometry><box><size>0.05 0.98 0.3</size></box></geometry><material><ambient>0.55 0.45 0.35 1</ambient><diffuse>0.55 0.45 0.35 1</diffuse></material></visual>
+      <collision name="shelf_1"><pose>1.114 0.774 0.075 0 0 0</pose><geometry><box><size>0.92 0.04 0.15</size></box></geometry></collision>
+      <visual name="shelf_1_visual"><pose>1.114 0.774 0.075 0 0 0</pose><geometry><box><size>0.92 0.04 0.15</size></box></geometry><material><ambient>0.27 0.42 0.62 1</ambient><diffuse>0.27 0.42 0.62 1</diffuse></material></visual>
+      <collision name="shelf_2"><pose>0.859 0.384 0.075 0 0 0</pose><geometry><box><size>0.31 0.04 0.15</size></box></geometry></collision>
+      <visual name="shelf_2_visual"><pose>0.859 0.384 0.075 0 0 0</pose><geometry><box><size>0.31 0.04 0.15</size></box></geometry><material><ambient>0.27 0.42 0.62 1</ambient><diffuse>0.27 0.42 0.62 1</diffuse></material></visual>
+      <collision name="shelf_3"><pose>1.419 0.384 0.075 0 0 0</pose><geometry><box><size>0.31 0.04 0.15</size></box></geometry></collision>
+      <visual name="shelf_3_visual"><pose>1.419 0.384 0.075 0 0 0</pose><geometry><box><size>0.31 0.04 0.15</size></box></geometry><material><ambient>0.27 0.42 0.62 1</ambient><diffuse>0.27 0.42 0.62 1</diffuse></material></visual>
+      <collision name="shelf_4"><pose>0.25 0.05 0.075 0 0 0</pose><geometry><box><size>0.02 0.1 0.15</size></box></geometry></collision>
+      <visual name="shelf_4_visual"><pose>0.25 0.05 0.075 0 0 0</pose><geometry><box><size>0.02 0.1 0.15</size></box></geometry><material><ambient>0.27 0.42 0.62 1</ambient><diffuse>0.27 0.42 0.62 1</diffuse></material></visual>
+      <collision name="shelf_5"><pose>0.51 0.05 0.075 0 0 0</pose><geometry><box><size>0.02 0.1 0.15</size></box></geometry></collision>
+      <visual name="shelf_5_visual"><pose>0.51 0.05 0.075 0 0 0</pose><geometry><box><size>0.02 0.1 0.15</size></box></geometry><material><ambient>0.27 0.42 0.62 1</ambient><diffuse>0.27 0.42 0.62 1</diffuse></material></visual>
+      <visual name="path_Q2-Q1-1"><pose>1.665 0.15 0.0005 0 0 0</pose><geometry><box><size>0.01 0.01 0.001</size></box></geometry><material><ambient>0.2 0.3 0.8 1</ambient><diffuse>0.2 0.3 0.8 1</diffuse></material></visual>
+      <visual name="path_Q2-Q1-2"><pose>1.6847 0.1513 0.0005 0 0 0.0879</pose><geometry><box><size>0.0296 0.01 0.001</size></box></geometry><material><ambient>0.2 0.3 0.8 1</ambient><diffuse>0.2 0.3 0.8 1</diffuse></material></visual>
+      <visual name="path_Q2-Q1-3"><pose>1.7138 0.1565 0.0005 0 0 0.263</pose><geometry><box><size>0.0296 0.01 0.001</size></box></geometry><material><ambient>0.2 0.3 0.8 1</ambient><diffuse>0.2 0.3 0.8 1</diffuse></material></visual>
+      <visual name="path_Q2-Q1-4"><pose>1.7415 0.1666 0.0005 0 0 0.435</pose><geometry><box><size>0.0297 0.01 0.001</size></box></geometry><material><ambient>0.2 0.3 0.8 1</ambient><diffuse>0.2 0.3 0.8 1</diffuse></material></visual>
+      <visual name="path_Q2-Q1-5"><pose>1.7671 0.1813 0.0005 0 0 0.6104</pose><geometry><box><size>0.0297 0.01 0.001</size></box></geometry><material><ambient>0.2 0.3 0.8 1</ambient><diffuse>0.2 0.3 0.8 1</diffuse></material></visual>
+      <visual name="path_Q2-Q1-6"><pose>1.7898 0.2002 0.0005 0 0 0.7854</pose><geometry><box><size>0.0296 0.01 0.001</size></box></geometry><material><ambient>0.2 0.3 0.8 1</ambient><diffuse>0.2 0.3 0.8 1</diffuse></material></visual>
+      <visual name="path_Q2-Q1-7"><pose>1.8087 0.2228 0.0005 0 0 0.9603</pose><geometry><box><size>0.0297 0.01 0.001</size></box></geometry><material><ambient>0.2 0.3 0.8 1</ambient><diffuse>0.2 0.3 0.8 1</diffuse></material></visual>
+      <visual name="path_Q2-Q1-8"><pose>1.8232 0.2475 0.0005 0 0 1.1265</pose><geometry><box><size>0.0277 0.01 0.001</size></box></geometry><material><ambient>0.2 0.3 0.8 1</ambient><diffuse>0.2 0.3 0.8 1</diffuse></material></visual>
+      <visual name="path_Q1-W-1"><pose>1.8331 0.2747 0.0005 0 0 1.3028</pose><geometry><box><size>0.0306 0.01 0.001</size></box></geometry><material><ambient>0.2 0.3 0.8 1</ambient><diffuse>0.2 0.3 0.8 1</diffuse></material></visual>
+      <visual name="path_Q1-W-2"><pose>1.8386 0.3047 0.0005 0 0 1.4792</pose><geometry><box><size>0.0306 0.01 0.001</size></box></geometry><material><ambient>0.2 0.3 0.8 1</ambient><diffuse>0.2 0.3 0.8 1</diffuse></material></visual>
+      <visual name="path_Q1-W-3"><pose>1.8635 0.4125 0.0005 0 0 1.322</pose><geometry><box><size>0.1909 0.01 0.001</size></box></geometry><material><ambient>0.2 0.3 0.8 1</ambient><diffuse>0.2 0.3 0.8 1</diffuse></material></visual>
+      <visual name="path_Q1-W_F-1"><pose>1.832 0.295 0.0005 0 0 1.4867</pose><geometry><box><size>0.0702 0.01 0.001</size></box></geometry><material><ambient>0.2 0.3 0.8 1</ambient><diffuse>0.2 0.3 0.8 1</diffuse></material></visual>
+      <visual name="path_Q1-W_F-2"><pose>1.8285 0.365 0.0005 0 0 1.7544</pose><geometry><box><size>0.0712 0.01 0.001</size></box></geometry><material><ambient>0.2 0.3 0.8 1</ambient><diffuse>0.2 0.3 0.8 1</diffuse></material></visual>
+      <visual name="path_Q1-W_F-3"><pose>1.821 0.4375 0.0005 0 0 1.5975</pose><geometry><box><size>0.075 0.01 0.001</size></box></geometry><material><ambient>0.2 0.3 0.8 1</ambient><diffuse>0.2 0.3 0.8 1</diffuse></material></visual>
+      <visual name="path_W_F-M_E"><pose>1.7325 0.5125 0.0005 0 0 2.7367</pose><geometry><box><size>0.1904 0.01 0.001</size></box></geometry><material><ambient>0.2 0.3 0.8 1</ambient><diffuse>0.2 0.3 0.8 1</diffuse></material></visual>
+      <visual name="path_W-W_X-1"><pose>1.8735 0.6135 0.0005 0 0 1.6946</pose><geometry><box><size>0.2187 0.01 0.001</size></box></geometry><material><ambient>0.2 0.3 0.8 1</ambient><diffuse>0.2 0.3 0.8 1</diffuse></material></visual>
+      <visual name="path_W-W_X-2"><pose>1.8588 0.7359 0.0005 0 0 1.6569</pose><geometry><box><size>0.0279 0.01 0.001</size></box></geometry><material><ambient>0.2 0.3 0.8 1</ambient><diffuse>0.2 0.3 0.8 1</diffuse></material></visual>
+      <visual name="path_W-W_X-3"><pose>1.854 0.7632 0.0005 0 0 1.8323</pose><geometry><box><size>0.0278 0.01 0.001</size></box></geometry><material><ambient>0.2 0.3 0.8 1</ambient><diffuse>0.2 0.3 0.8 1</diffuse></material></visual>
+      <visual name="path_W-W_X-4"><pose>1.8445 0.7893 0.0005 0 0 2.0072</pose><geometry><box><size>0.0279 0.01 0.001</size></box></geometry><material><ambient>0.2 0.3 0.8 1</ambient><diffuse>0.2 0.3 0.8 1</diffuse></material></visual>
+      <visual name="path_W-W_X-5"><pose>1.8306 0.8134 0.0005 0 0 2.1827</pose><geometry><box><size>0.0279 0.01 0.001</size></box></geometry><material><ambient>0.2 0.3 0.8 1</ambient><diffuse>0.2 0.3 0.8 1</diffuse></material></visual>
+      <visual name="path_W-W_X-6"><pose>1.8127 0.8347 0.0005 0 0 2.3562</pose><geometry><box><size>0.028 0.01 0.001</size></box></geometry><material><ambient>0.2 0.3 0.8 1</ambient><diffuse>0.2 0.3 0.8 1</diffuse></material></visual>
+      <visual name="path_W_X-O_X-1"><pose>1.7914 0.8526 0.0005 0 0 2.5297</pose><geometry><box><size>0.0279 0.01 0.001</size></box></geometry><material><ambient>0.2 0.3 0.8 1</ambient><diffuse>0.2 0.3 0.8 1</diffuse></material></visual>
+      <visual name="path_W_X-O_X-2"><pose>1.7673 0.8665 0.0005 0 0 2.7052</pose><geometry><box><size>0.0279 0.01 0.001</size></box></geometry><material><ambient>0.2 0.3 0.8 1</ambient><diffuse>0.2 0.3 0.8 1</diffuse></material></visual>
+      <visual name="path_W_X-O_X-3"><pose>1.7412 0.876 0.0005 0 0 2.8801</pose><geometry><box><size>0.0278 0.01 0.001</size></box></geometry><material><ambient>0.2 0.3 0.8 1</ambient><diffuse>0.2 0.3 0.8 1</diffuse></material></visual>
+      <visual name="path_W_X-O_X-4"><pose>1.7139 0.8808 0.0005 0 0 3.0555</pose><geometry><box><size>0.0279 0.01 0.001</size></box></geometry><material><ambient>0.2 0.3 0.8 1</ambient><diffuse>0.2 0.3 0.8 1</diffuse></material></visual>
+      <visual name="path_W_X-O_X-5"><pose>1.18 0.882 0.0005 0 0 3.1416</pose><geometry><box><size>1.04 0.01 0.001</size></box></geometry><material><ambient>0.2 0.3 0.8 1</ambient><diffuse>0.2 0.3 0.8 1</diffuse></material></visual>
+      <visual name="path_O_X-O"><pose>0.44 0.8845 0.0005 0 0 3.1302</pose><geometry><box><size>0.44 0.01 0.001</size></box></geometry><material><ambient>0.2 0.3 0.8 1</ambient><diffuse>0.2 0.3 0.8 1</diffuse></material></visual>
+      <visual name="path_O_IN-O-1"><pose>0.43 0.751 0.0005 0 0 1.7959</pose><geometry><box><size>0.2688 0.01 0.001</size></box></geometry><material><ambient>0.2 0.3 0.8 1</ambient><diffuse>0.2 0.3 0.8 1</diffuse></material></visual>
+      <visual name="path_O_IN-O-2"><pose>0.31 0.8845 0.0005 0 0 3.1138</pose><geometry><box><size>0.1801 0.01 0.001</size></box></geometry><material><ambient>0.2 0.3 0.8 1</ambient><diffuse>0.2 0.3 0.8 1</diffuse></material></visual>
+      <visual name="path_O_X-O_F-1"><pose>0.555 0.882 0.0005 0 0 3.1416</pose><geometry><box><size>0.21 0.01 0.001</size></box></geometry><material><ambient>0.2 0.3 0.8 1</ambient><diffuse>0.2 0.3 0.8 1</diffuse></material></visual>
+      <visual name="path_O_X-O_F-2"><pose>0.375 0.831 0.0005 0 0 -2.5444</pose><geometry><box><size>0.1814 0.01 0.001</size></box></geometry><material><ambient>0.2 0.3 0.8 1</ambient><diffuse>0.2 0.3 0.8 1</diffuse></material></visual>
+      <visual name="path_O_IN-O_F"><pose>0.38 0.7 0.0005 0 0 2.3562</pose><geometry><box><size>0.2263 0.01 0.001</size></box></geometry><material><ambient>0.2 0.3 0.8 1</ambient><diffuse>0.2 0.3 0.8 1</diffuse></material></visual>
+      <visual name="path_O_F-O_OUT"><pose>0.25 0.7 0.0005 0 0 -2.1294</pose><geometry><box><size>0.1887 0.01 0.001</size></box></geometry><material><ambient>0.2 0.3 0.8 1</ambient><diffuse>0.2 0.3 0.8 1</diffuse></material></visual>
+      <visual name="path_O-O_OUT-1"><pose>0.21 0.8705 0.0005 0 0 -2.1157</pose><geometry><box><size>0.0386 0.01 0.001</size></box></geometry><material><ambient>0.2 0.3 0.8 1</ambient><diffuse>0.2 0.3 0.8 1</diffuse></material></visual>
+      <visual name="path_O-O_OUT-2"><pose>0.2 0.737 0.0005 0 0 -1.5708</pose><geometry><box><size>0.234 0.01 0.001</size></box></geometry><material><ambient>0.2 0.3 0.8 1</ambient><diffuse>0.2 0.3 0.8 1</diffuse></material></visual>
+      <visual name="path_E-1-P-1"><pose>0.12 0.1715 0.0005 0 0 -1.5708</pose><geometry><box><size>0.137 0.01 0.001</size></box></geometry><material><ambient>0.2 0.3 0.8 1</ambient><diffuse>0.2 0.3 0.8 1</diffuse></material></visual>
+      <visual name="path_E-2-P-2"><pose>0.38 0.1715 0.0005 0 0 -1.5708</pose><geometry><box><size>0.137 0.01 0.001</size></box></geometry><material><ambient>0.2 0.3 0.8 1</ambient><diffuse>0.2 0.3 0.8 1</diffuse></material></visual>
+      <visual name="path_E-3-P-3"><pose>0.64 0.1715 0.0005 0 0 -1.5708</pose><geometry><box><size>0.137 0.01 0.001</size></box></geometry><material><ambient>0.2 0.3 0.8 1</ambient><diffuse>0.2 0.3 0.8 1</diffuse></material></visual>
+      </link>
+    </model>
+  </world>
+</sdf>

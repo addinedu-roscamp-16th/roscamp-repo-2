@@ -12,4 +12,7 @@ OrderItem[] placed
 OrderItem[] missing
 string detail
 ---
+string REASON_NOT_READY="NOT_READY"     # central 준비 중(RUNNING 전). fleet이 다시 보냄
+string REASON_ORDER_STATE="ORDER_STATE" # 끝 상태도 HELD도 아님. 다시 보내지 않음
 bool accepted
+string reason                           # accepted=false일 때만

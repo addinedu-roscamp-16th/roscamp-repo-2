@@ -8,14 +8,42 @@ OrderItem[] items
 ---
 # ---- result: reason에 넣는 값 ----
 string REASON_CANCELED="CANCELED"
+# 결과로 끝난 실패: fleet은 다시 보내지 않고 ReportTrip FILLING_PAUSE, 관리자 [담기 재개] · [보충 불가]를 기다림 (팔 관제 합의 ①)
+# 결품인지 미인식인지 모를 때는 RECOGNITION_ERROR. PICK_FAILED: 세 번 집지 못해 건너뛴 품목이 있으면 목표 끝에 실패로 보냄,
+# 팔은 멈추지 않고 남은 품목을 담음 (Phody 12-10 회신, 1.10 주석)
+string REASON_PICK_FAILED="PICK_FAILED"
+string REASON_RECOGNITION_ERROR="RECOGNITION_ERROR"
+string REASON_OUT_OF_STOCK="OUT_OF_STOCK"   # 담는 도중 결품
+# 개발자 강제 종료 (D-05). 담은 것 >= 1 이면 일부 출고, 0이면 취소. 처리는 B-1
+string REASON_OPERATOR_ABORT="OPERATOR_ABORT"
+# 복구할 수 없는 팔 장애 (fleet은 ReportTrip HELD · ARM_FAULT, 새 목표를 내지 않음). Phody가 당분간 보내지 않음
+string REASON_ARM_FAULT="ARM_FAULT"
+# 잠깐 받을 수 없음: fleet이 다시 보내는 사유는 이것뿐
+string REASON_NOT_READY="NOT_READY"
+# 모르는 상품 코드로 목표 전체를 거절 (fleet은 다시 보내지 않고 HELD, 이름은 임시)
+string REASON_UNKNOWN_TARGET="UNKNOWN_TARGET"
+# 비상정지로 멈춤(또는 비상정지 중 · 값 모름이라 시작하지 않음). 결과 칸(placed_confirmed · uncertain 등)은 평소 뜻대로 채움.
+# fleet은 실패로 세지 않고 다시 보내지 않음 (1.10)
+string REASON_ESTOP="ESTOP"
 
 # ---- result: 담은 것과 못 담은 것 ----
 bool success
 OrderItem[] placed
 OrderItem[] missing
 string reason
+
+# ---- result: 칸 추가 ----
+OrderItem[] placed_confirmed # 확인된 담은 수 (#26). 0.6 placed는 호환을 위해 같은 값
+OrderItem[] uncertain        # 쥐고 있던 상품 (비어 있지 않으면 반드시 보류)
 ---
 # ---- feedback: 진행 상황 ----
 string arm_id
 string phase
-int32 placed_total
+int32 placed_total           # 이 목표에서 두 팔이 담은 합(누적). placed의 count 합과 같다
+OrderItem[] placed           # 이 목표에서 두 팔이 담은 종류별 수(누적, 1.5). 관제는 마지막 값을 쓰고, 재시작 뒤 [복구]는 goal items에서 이것을 뺀 나머지로 새 목표
+# ---- feedback: phase 값 (팔 관제 합의 ③) ----
+string PHASE_CAPTURING="CAPTURING"
+string PHASE_PICKING="PICKING"
+string PHASE_TO_BASKET="TO_BASKET"
+string PHASE_PLACING="PLACING"
+string PHASE_RETURNING="RETURNING"

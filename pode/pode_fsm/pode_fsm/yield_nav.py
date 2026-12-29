@@ -31,7 +31,7 @@ class NavYield:
                 g.held_at = None
                 self._recovery = Recovery(
                     stuck_s=math.dist(pose[:2], g.target[:2]), local=True,
-                    wait_until=now + self.p.local_wait_s, stood_since=g.anchor_at)
+                    wait_until=now + self.p.local_wait_s, stood_since=self._goals.progress_at(g))
             return []
         # ---- 오래 막히면 포기, 대기 단계에서 진행 확인 후 후진 준비 ----
         if not r.local:
@@ -39,7 +39,10 @@ class NavYield:
         if now - r.stood_since >= self.p.blocked_after_s:
             return self._nav_yield_blocked(g, now, pose)
         if r.wait_until is not None:
-            if g.anchor_at > r.stood_since:
+            if self._goals.progress_at(g) > r.stood_since:
+                if g.anchor_at <= r.stood_since:
+                    # 회전으로 풀림: 양보 한 번을 쓰지 않은 것으로 돌린다(다시 서면 다시 대기)
+                    self._refund_attempt()
                 self._recovery = None
                 return []
             if now < r.wait_until:
@@ -67,7 +70,7 @@ class NavYield:
         if math.dist(pose[:2], g.target[:2]) <= r.stuck_s - self.p.recovery_pass_m:
             self._recovery = None
             return []
-        if (now - g.anchor_at >= self.p.block_report_s
+        if (now - self._goals.progress_at(g) >= self.p.block_report_s
                 and now - r.follow_since >= self.p.block_report_s):
             return self._nav_yield_blocked(g, now, pose)
         return []

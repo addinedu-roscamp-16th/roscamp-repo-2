@@ -9,10 +9,10 @@ from pode_fsm.backup import FAILED, OBSTACLE_BEHIND, BackUp
 from pode_fsm.commands import SendPath
 from pode_fsm.geometry import Polyline, poses_backing, rounded_rest
 from pode_fsm.recovery import Obstacle
-from pode_fsm.results import CANCELED, TIMEOUT, Finish
+from pode_fsm.results import CANCELED, ESTOP, NAV_UNAVAILABLE, TIMEOUT, Finish
 
 # ---- 물러나기 결과 사유와 물러나기 기록 자료형 ----
-RETREAT_REASONS = (OBSTACLE_BEHIND, TIMEOUT, CANCELED, FAILED)
+RETREAT_REASONS = (OBSTACLE_BEHIND, TIMEOUT, CANCELED, FAILED, ESTOP)
 
 
 @dataclass
@@ -24,6 +24,7 @@ class Retreat:
     distance_m: float = 0.0
     speed_mps: float = 0.0
     route: Polyline | None = None
+    resends: int = 0  # 피드백이 없어 경로를 다시 보낸 수
 
 
 # ---- 물러나기 요청 검사와 시작 ----
@@ -32,8 +33,14 @@ class RetreatMoves:
                 speed_mps: float, path: Sequence[Sequence[float]] = (),
                 pose: Sequence[float] | None = None) -> list:
         self._alive = max(self._alive, now)
+        if self._estop:
+            return [Finish(goal_id, False, ESTOP)]
+        if self._fault:
+            return [Finish(goal_id, False, FAILED)]
         was_driving = self._driving(now)
         cmds = self._end_active(CANCELED, stop=True)
+        if self._nav_ready is False or self._start_hold:
+            return cmds + [Finish(goal_id, False, NAV_UNAVAILABLE)]
         route = None
         if path:
             route = Polyline([(float(q[0]), float(q[1])) for q in path])

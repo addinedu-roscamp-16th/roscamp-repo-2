@@ -1,0 +1,39 @@
+# 배치 v7 여러 상황 섞은 판: 주문 12건이 몰려 들어오고, 배터리 부족이 로봇마다 다른 시각에 한 번 있다.
+# 장애물은 따로 준다(obstacles:=v7_yard_mix). 팔 고장은 넣지 않았다.
+#   ros2 launch fleet_gz_sim gz.launch.py layout:=v7 scenario:=gz_v7_varied obstacles:=v7_yard_mix \
+#       battery_low_pct:=20 sim_dock_stub:=true
+map: v7
+seed: 71
+timeout_s: 2400
+stock: {arm_left: {A: 30, B: 30}, arm_right: {C: 30, D: 30}}
+orders:
+  - {at_s: 0, id: V-001, items: {A: 1}}
+  - {at_s: 0, id: V-002, items: {C: 2, D: 1}}
+  - {at_s: 5, id: V-003, items: {B: 1}}
+  - {at_s: 90, id: V-004, items: {A: 2, C: 2}}
+  - {at_s: 95, id: V-005, items: {D: 1}}
+  - {at_s: 180, id: V-006, items: {B: 1, C: 1}}
+  - {at_s: 185, id: V-007, items: {A: 1}}
+  - {at_s: 190, id: V-008, items: {D: 2}}
+  - {at_s: 330, id: V-009, items: {B: 3}}
+  - {at_s: 420, id: V-010, items: {C: 1}}
+  - {at_s: 425, id: V-011, items: {A: 1, B: 1, C: 1, D: 1}}
+  - {at_s: 520, id: V-012, items: {D: 1}}
+robots:
+  pode1: {start: P-3}
+  pode2: {start: P-2}
+  pode3: {start: P-1}
+arm: {seconds_per_item: 4.0, swap_seconds: 8.0, fail_rate: 0.0}
+dock: {duration_s: 3.0, error_cm: 1.0}
+faults:
+  - {at_s: 70, robot: pode2, type: low_battery, duration_s: 30}
+  - {at_s: 240, robot: pode1, type: low_battery, duration_s: 60}
+  - {at_s: 400, robot: pode3, type: low_battery, duration_s: 40}
+expect:
+  all_orders_finished: true
+  orders_shipped: 12
+  orders_partial: 0
+  orders_held: 0
+  parked_while_backlog: null
+  robot_idle: null
+  events_include: [ORDER_BOUND, ORDER_SHIPPED]

@@ -1,0 +1,9 @@
+# global inflation을 조이고 footprint_padding 0.01(시뮬 전용, nav_map_variant:=a와 함께).
+# local costmap과 controller는 그대로.
+global_costmap:
+  global_costmap:
+    ros__parameters:
+      footprint_padding: 0.01
+      inflation_layer:
+        cost_scaling_factor: 15.0
+        inflation_radius: 0.15

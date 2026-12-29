@@ -1,9 +1,4 @@
-"""하네스의 ZoneTraffic.tick과 운영 FleetManager.tick이 교통 결과를 같게 내는지 본다.
-
-하네스의 교통 전용 시나리오에는 주문 층과 팔의 일이 없으므로 두 순서의 차이(_pump로 같은 틱
-안에 주문 층과 팔이 교통에 답하는 것)가 드러날 길이 없다. 그 전제가 깨지면 이 시험이 먼저 알려 준다.
-아래쪽 시험은 운영 순서에서 입력 경계와 틱 경계가 실제로 어디인지 매니저 입력 함수를 거쳐 고정한다.
-"""
+"""하네스의 ZoneTraffic.tick과 운영 FleetManager.tick이 교통 결과를 같게 내는지 본다. 아래쪽 시험은 운영 순서의 입력 경계와 틱 경계를 매니저 입력 함수로 고정한다."""
 from __future__ import annotations
 
 import os
@@ -15,6 +10,10 @@ from fleet_core.common.commands import (
     ArmFault,
     ArmFillCmd,
     ArmLost,
+    DispatchCmd,
+    MoveCmd,
+    MoveOrderCmd,
+    OrderRecord,
     RobotFaultCmd,
     RobotIsolated,
 )
@@ -129,6 +128,28 @@ def _seen(world: Harness, kind) -> list:
     return [(phase, n) for phase, n, item in world.manager.seen if isinstance(item, kind)]
 
 
+def _ordered_world() -> Harness:
+    world = Harness(tick_order="manager", manager_inputs=True)
+    world.step()
+    world.manager.on_order_board("RUN", [OrderRecord("o1", {"red": 1})])
+    return world
+
+
+def test_in_production_a_board_order_reaches_traffic_at_once_and_the_next_tick_picks_a_robot():
+    world = _ordered_world()
+    # on_order_board가 바로 _pump하므로 호출은 틱이 아니라 입력 때 교통에 닿는다
+    assert _seen(world, DispatchCmd) == [("input", 1)]
+    assert not any(world.view(r)["destination"] == "WORK" for r in world.bots)
+    world.step()
+    assert _seen(world, (MoveCmd, MoveOrderCmd))[0] == ("tick", 2)
+    assert any(world.view(r)["destination"] == "WORK" for r in world.bots)
+
+
+def _items(world: Harness, kind) -> list:
+    """(단계, 틱 번호, 항목) 목록."""
+    return [entry for entry in world.manager.seen if isinstance(entry[2], kind)]
+
+
 def _filling_world() -> Harness:
     """호출 하나로 로봇 한 대를 WORK에 세우고, 그 로봇의 채우기 팔 작업을 매니저 전달 길로
     건넨다."""
@@ -144,14 +165,9 @@ def _filling_world() -> Harness:
     return world
 
 
-def _items(world: Harness, kind) -> list:
-    """(단계, 틱 번호, 항목) 목록."""
-    return [entry for entry in world.manager.seen if isinstance(entry[2], kind)]
-
-
 def test_in_production_an_arm_timeout_is_an_arm_fault_inside_the_same_tick():
     world = _filling_world()
-    limit = world.params.fill_timeout_s + world.params.arm_cancel_wait_s + 120.0
+    limit = world.params.fill_timeout_s + world.params.robot_timeout_settle_s + 120.0
     # 하네스는 팔에 답하지 않으므로 채우기는 끝내 시간이 다 된다
     assert world.run_until(lambda: _seen(world, ArmFault), limit), "\n".join(world.log[-20:])
     [(_, asked_n, asked)] = _items(world, ArmFillCmd)

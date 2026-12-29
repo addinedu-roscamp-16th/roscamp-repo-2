@@ -3,8 +3,9 @@ from __future__ import annotations
 
 import math
 
-from fleet_core.fleet_map import NAV_GOAL, RETREAT, SHARED
+from fleet_core.fleet_map import FOLLOW_PATH, NAV_GOAL, RETREAT, SHARED
 from fleet_core.fleet_map.geometry import point_segment_distance
+from fleet_core.fleet_map.keepout import in_keepout
 from fleet_core.traffic.mission import (
     BLOCKED,
     DOCK,
@@ -24,6 +25,7 @@ from .yard_retreat import yard_retreat
 # ---- 막힌 상태와 시작 시각 기록 ----
 class Blocked:
     def _watch_blocked(self, m, now: float) -> None:
+        self._dock_exit_watch(m, now)
         ep = m.watch.blocked
         self._note_self_recovery(m, now)
         p = self.params
@@ -35,7 +37,7 @@ class Blocked:
                 self._blocked_gap(m, now)
             return
         if ep.out and self._gap_over(m, now):
-            self._end_blocked(m)  # 막힘이 돌아온 보고에서 끝낼 때가 됐어도 새 일화
+            self._end_blocked(m)  # 새 일화
         ep.clear_since = None
         if ep.since is None or ep.key != m.goal.id:
             if ep.key != m.goal.id:
@@ -45,13 +47,18 @@ class Blocked:
             ep.rear_noted = False
         elif ep.out:
             ep.out = False
-            ep.count += 1  # 짧은 틈 뒤 다시 막힘: 시계는 이어 센다
+            ep.count += 1  # 짧은 틈 뒤 다시 막히면 시계를 이어 센다
         self._event_once(ep, "INFO", "BLOCKED_WAIT", f"stands before something on the way "
                          f"to {m.goal.end}", m.name)
         # ---- 기다린 시간에 따라 양보, 막힘 표시, 실패 결정 ----
         waited = now - ep.since
         backing = self._mode(m) == RETREAT
-        if not backing and waited >= p.blocked_mark_s:
+        exit_edge = self._dock_exit(m) if not backing and waited >= p.blocked_mark_s else None
+        if exit_edge is not None:  # 도크 출구 계획 실패: 비키기 · 표시 · 물러나기 없이 그 로봇에게 그 다리만 닫는다
+            ep.rear_noted = False
+            self._dock_exit_failed(m, exit_edge, now, self._obstacle_point(m))
+            ep.since = None
+        elif not backing and waited >= p.blocked_mark_s:
             behind = self._behind_on_the_way_back(m)
             point = self._obstacle_point(m) if not behind else None
             other = self._robot_at(m, point) if point is not None else None
@@ -85,7 +92,7 @@ class Blocked:
             return
         ep.out = True
         if m.report.robot_state == SELF_RECOVERING:
-            ep.clear_since = None  # 자가 복구는 막힘의 일부: 끝내는 시간에 넣지 않는다
+            ep.clear_since = None  # 자가 복구는 막힘의 일부라 끝내는 시간에 넣지 않는다
         elif ep.clear_since is None:
             ep.clear_since = now
 
@@ -110,12 +117,25 @@ class Blocked:
         gaps = m.watch.blocked.count
         return f", after {gaps} short gaps" if gaps else ""
 
+    # ---- 막힌 자리에서 온 길로 되돌아 나와야 하는지 ----
+    def _backs_out(self, m, edge) -> bool:
+        site = self.site
+        zone = site.zone_at(m.x, m.y)
+        if not edge.a or zone is None:
+            return False
+        if site.zones[zone].kind != SHARED:
+            return True
+        # 홀에서 도크로 들어가는 정해진 길의 끝: 관제 구역은 홀이지만 Nav2 금지 구역 안이다(D44)
+        start = site.nodes[edge.a].zone
+        return (self.params.keepout_backout and edge.mode == FOLLOW_PATH
+                and start is not None and site.zones[start].kind == SHARED
+                and in_keepout(site, m.x, m.y))
+
     # ---- 되돌아갈 길 뒤에 있는 로봇 확인 ----
     def _behind_on_the_way_back(self, m) -> str:
         site = self.site
         edge = m.route.edges[m.route.done]
-        zone = site.zone_at(m.x, m.y)
-        if not edge.a or zone is None or site.zones[zone].kind == SHARED:
+        if not self._backs_out(m, edge):
             return ""
         target, via = yard_retreat(site, edge)
         if via:
@@ -141,8 +161,10 @@ class Blocked:
             return keys
         if not edge.a:
             keys.append((HERE + m.name, edge.b))
+        elif self.site.edge(edge.a, edge.b) is None:
+            keys.append((edge.a, edge.b))  # 나눈 goal의 첫 조각: 지도에 없는 이음이라 근처 이음에 안 잡힌다
         zone = self.site.zone_at(m.x, m.y)
-        if zone is not None and self.site.zones[zone].kind == SHARED:
+        if zone is not None and not self._backs_out(m, edge) and self.site.zones[zone].kind == SHARED:
             reach = self.params.footprint_radius_m + self.params.release_margin_m
             here = (m.x, m.y)
             for node in self._reach(zone):
@@ -207,7 +229,7 @@ class Blocked:
             self._detours.remember(m)
         self._cancel_goal(m)
         m.watch.blocked.since = None
-        if edge.a and zone is not None and site.zones[zone].kind != SHARED:
+        if self._backs_out(m, edge):
             self._set_retreat(m, edge, now)
             self._event("INFO", "REROUTE", f"backs out to {m.avoid.retreat_to}, then another way",
                         m.name)
@@ -233,6 +255,13 @@ class Blocked:
         for other in sorted(standing, key=lambda o: (math.dist(here, (o.x, o.y)), o.name)):
             if self._to_parking(other, "INFO", "HALL_YIELD",
                                 f"out of the way of {m.name}, goes to", clear_of=m):
+                return True
+        # 길 위의 청소 로봇은 청소 실행부가 비키게 한다(4-6)
+        for name in self._cleaners:
+            c = self._robots[name]
+            if (c is not m and c.available and c.placed
+                    and point_segment_distance((c.x, c.y), here, end) <= self.params.near_m
+                    and self._clean_make_way(c, m, f"stands on {m.name}'s way to {node}")):
                 return True
         return False
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from dataclasses import asdict, is_dataclass
 
-from fleet_core.common.commands import EventOut, MoveCmd, OrderRecord
+from fleet_core.common.commands import EventOut, MoveCmd, MoveOrderCmd, OrderRecord
 from fleet_core.common.validate import checked, robot_problem, text
 
 
@@ -34,8 +34,10 @@ class ManagerRecord:
         if self._fed:
             raise RuntimeError("a record has to start before the first input")
         self._write = write
-        write(json.dumps({"recorded": True, "robots": self.traffic.robots,
-                          "params": asdict(self.params), "map": self.site.source_text}))
+        head = {"recorded": True, "robots": self.traffic.robots}
+        if self.cleaners:
+            head["cleaners"] = list(self.cleaners)
+        write(json.dumps({**head, "params": asdict(self.params), "map": self.site.source_text}))
 
     def _input(self, method, *args) -> None:
         self._fed = True
@@ -83,4 +85,6 @@ class ManagerRecord:
                 del fields["final_goal"]
             if isinstance(item, MoveCmd) and item.mode == "follow_path":
                 del fields["mode"]
+            if isinstance(item, (MoveCmd, MoveOrderCmd)) and not item.replaces:
+                del fields["replaces"]
             self._write(json.dumps({"t": self._time, kind: type(item).__name__, **fields}))

@@ -1,0 +1,22 @@
+# Dimensions in millimetres. Local X = long side; local Y = short gripping side.
+# The camera target's object_long_yaw_deg rotates local X around base Z.
+chocobar:
+  kind: box
+  size_mm: [90.0, 35.0, 15.0]
+
+# 12-09 user: M&M's tetrahedron (edge 65-70 mm, height ~50 mm).
+# Local X = one triangle edge (68), Y = vertex <-> opposite edge (59, the gripping direction).
+# 12-10 user (나): two stacked boxes instead of the 68 x 59 x 50 bounding box (too big at the
+# gripper). The cross-section halves at mid-height, so: bottom half the full triangle's box,
+# top half 34 x 30. Symmetric, so it does not depend on which side the triangle vertex is.
+mnms:
+  kind: stacked_boxes
+  boxes_mm: [[68.0, 59.0, 25.0], [34.0, 30.0, 25.0]]   # [X, Y, Z], bottom to top
+
+mentos_pair:
+  kind: two_cylinders
+  cylinder_length_mm: 50.0
+  cylinder_diameter_mm: 16.0
+  # Side by side, ends flush (12-07 user: a rectangle; was a 10 mm stagger assumption).
+  # Combined extents: X=50, Y=32, Z=16 mm.
+  centers_xy_mm: [[0.0, -8.0], [0.0, 8.0]]

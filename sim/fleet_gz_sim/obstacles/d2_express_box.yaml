@@ -1,0 +1,5 @@
+# 급행 한가운데에 0.08 m 상자 하나를 시뮬 15 s부터 600 s 동안 둔다.
+# 고정 경로 충돌 검사 시험용(one_pode obstacles:=d2_express_box fixed_line_collision_check:=true). at_s는 sim_obstacles가 뜬 뒤여야 한다.
+size_m: [0.08, 0.08, 0.25]
+obstacles:
+  - {at_s: 15, link: [X_W, X_E], fraction: 0.5, duration_s: 600}

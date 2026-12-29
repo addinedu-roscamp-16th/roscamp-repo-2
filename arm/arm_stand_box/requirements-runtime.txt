@@ -1,0 +1,7 @@
+# 상자 세우기 실행 전용 가상환경(실물 검증 때와 같은 버전). 팀 공용 환경 · ROS 시스템 파이썬에는 설치하지 않는다.
+# 설치: README.md 2절
+--extra-index-url https://download.pytorch.org/whl/cpu
+numpy==2.2.6
+scipy==1.18.1
+opencv-contrib-python==4.11.0.86
+torch==2.15.0+cpu

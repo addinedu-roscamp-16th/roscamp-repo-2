@@ -1,0 +1,8 @@
+[
+  {"robots": ["pode1", "pode2", "pode3"], "kind": "CONDITION", "key": "nav_fail", "rule": "int>=1"},
+  {"robots": ["pode1", "pode2", "pode3"], "kind": "STATE", "key": "ERROR", "rule": "any"},
+  {"robots": ["arm_left", "arm_right"], "kind": "STATE", "key": "ERROR", "rule": "any"},
+  {"robots": ["arm_left", "arm_right"], "kind": "STATE", "key": "PAUSED", "rule": "empty"},
+  {"robots": ["arm_left", "arm_right"], "kind": "CONDITION", "key": "hide_kind", "rule": "one_of:choco_bar,mentos,choco_ball"},
+  {"robots": ["arm_ship"], "kind": "CONDITION", "key": "swap_fail", "rule": "one_of:TAKE_FULL,PUT_EMPTY"}
+]

@@ -22,6 +22,7 @@ WAITING_KINDS = (AT_DOCK, WAIT, PARKING)
 NAV_GOAL = "nav_goal"
 FOLLOW_PATH = "follow_path"
 RETREAT = "retreat"
+DOCK_IN = "dock_in"  # 도크 앞 자리에서 도크로: 지도 이음이 아니고 Dock 액션으로 간다 (S7-2)
 
 FILL = "fill"
 SWAP = "swap"
@@ -49,6 +50,7 @@ class Node:
     zone: str
     yaw: float | None = None
     through: bool = False
+    via: bool = False  # 나눈 goal의 중간 지점 전용: 자유 이음의 목적지가 아니다
 
 
 @dataclass(frozen=True)
@@ -68,6 +70,14 @@ class Edge:
         return self.length + self.extra_m
 
 
+# 출발 자리가 rects 안이면 to로 가는 Nav2 goal을 via를 거쳐 둘로 나눈다(해결안 B, plan_split)
+@dataclass(frozen=True)
+class Split:
+    to: str
+    via: str
+    rects: tuple[Rect, ...]
+
+
 @dataclass(frozen=True)
 class Station:
     id: str
@@ -76,4 +86,4 @@ class Station:
     server: str
     arms: tuple[str, ...]
     action: str
-    line: bool = False  # 대기 자리가 줄이다: 앞자리 먼저, 빈 앞자리로 당기기, 새 로봇은 꼬리로
+    line: bool = False  # 대기 자리가 줄이다(앞자리 먼저, 새 로봇은 꼬리로)

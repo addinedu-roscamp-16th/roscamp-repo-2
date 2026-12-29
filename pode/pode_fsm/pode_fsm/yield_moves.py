@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from pode_fsm.backup import CancelBackUp
 from pode_fsm.commands import CancelNav
 from pode_fsm.geometry import Point
-from pode_fsm.local_yield import BACKUP, RETRY, WAIT, Peer, blocking_peer, yields_to
+from pode_fsm.local_yield import BACKUP, RETRY, WAIT, Peer, blocking_peer
 from pode_fsm.records import Move, Recovery
 
 
@@ -14,8 +14,11 @@ from pode_fsm.records import Move, Recovery
 class LocalYield:
     def see_peers(self, now: float, peers: Sequence[Peer]) -> None:
         self._peers, self._peers_at = list(peers), now
+        self._track_peers(now, self._peers)
 
     def local_yield_step(self) -> str:
+        if self._peer_hold is not None:
+            return WAIT  # 닿기 전 양보도 양보 대기다
         r = self._recovery
         if r is None or not r.local:
             return ""
@@ -76,8 +79,7 @@ class LocalYield:
         peer = blocking_peer(ahead, self._peers, self.robot_id, self.p.local_peer_near_m)
         if peer is None:
             return False
-        mine = next((p.priority for p in self._peers if p.name == self.robot_id), self._priority)
-        return yields_to(self.robot_id, mine, peer)
+        return self._peer_yields(peer)
 
     # ---- 양보 포기하고 막힘 표시 ----
     def _yield_blocked(self, g, now: float) -> list:

@@ -1,0 +1,343 @@
+# 저장소 CI. 설명과 "왜 이렇게 했는지"는 docs/CI_안내.md에 있다.
+#
+#   lint     린트(ruff) + contract 준수 + 비밀 검사(gitleaks)  PR · dev 푸시마다, 1~2분
+#   pytest   ROS 없이 도는 파이썬 시험 + PostgreSQL 16      PR · dev 푸시마다, 5~6분
+#   changes  ROS 쪽 파일이 바뀌었는지 판단                  PR · dev 푸시마다, 수 초
+#   ros      ROS 2 Jazzy 빌드와 노드 · C++ 시험             PR에 ci-ros 라벨, 손으로 실행, 또는 저장소 변수
+#                                                       CI_ROS_ENABLED=true이고 ROS 쪽이 바뀌었을 때, 25~35분
+#
+# 외부 Action은 쓰지 않고 GitHub 공식 Action만 커밋 SHA로 고정한다(조직 허용 범위를 확인할 수 없어서).
+name: CI
+
+on:
+  pull_request:
+    branches: [dev, main]
+    # labeled: PR에 ci-ros 라벨을 붙이면 ros 작업까지 돈다
+    types: [opened, synchronize, reopened, labeled]
+  push:
+    branches: [dev]
+  # Run workflow 버튼은 이 파일이 기본 브랜치(main)에 들어간 뒤에만 보인다
+  workflow_dispatch:
+
+# 기본 권한은 없음. 작업마다 읽기 권한만 준다.
+permissions: {}
+
+# 같은 PR에 새로 푸시하면 앞의 실행은 취소한다.
+# dev 푸시는 병합마다 결과가 남아야 하므로 취소하지 않는다.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  PYTHONDONTWRITEBYTECODE: "1"
+
+jobs:
+  lint:
+    name: lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      GITLEAKS_VERSION: 8.30.1
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # gitleaks가 커밋 범위를 읽으려면 이력이 있어야 함
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: ruff 설치 (requirements-dev.txt의 버전)
+        run: pip install "$(grep -E '^ruff==' requirements-dev.txt)"
+
+      # ruff 정리 PR이 병합되기 전까지는 결과를 보여 주기만 하고 작업을 실패시키지 않는다.
+      # 정리 PR에서 아래 continue-on-error 줄을 지운다. (docs/CI_안내.md 6장)
+      - name: ruff check
+        continue-on-error: true
+        run: ruff check --output-format github .
+
+      # contract.yaml과 코드 · 인터페이스 파일이 맞는지 본다. 심각이 하나라도 있으면 실패.
+      - name: contract 준수 검사 (tools/ci/check_contract.py)
+        env:
+          EVENT: ${{ github.event_name }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.sha }}
+        run: |
+          pip install "$(grep -E '^PyYAML==' requirements-dev.txt)"
+          if [ "$EVENT" = pull_request ]; then
+            # PR에서는 GitHub가 만든 병합 결과(HEAD)를 기준 브랜치 끝(HEAD^1)과 비교한다.
+            # 브랜치 끝끼리 비교하면 dev와 PR이 같은 버전 번호로 따로 올린 경우를 놓친다
+            python tools/ci/check_contract.py --base HEAD^1 --head HEAD
+          elif [ "$EVENT" = push ] && [ -n "$PUSH_BEFORE" ] \
+               && [ "$PUSH_BEFORE" != 0000000000000000000000000000000000000000 ] \
+               && git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
+            python tools/ci/check_contract.py --base "$PUSH_BEFORE" --head "$PUSH_AFTER"
+          else
+            python tools/ci/check_contract.py
+          fi
+
+      - name: gitleaks 설치 (고정 버전 + 체크섬 확인)
+        run: |
+          curl -sSfL -o gitleaks.tgz \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  gitleaks.tgz" | sha256sum -c -
+          tar xzf gitleaks.tgz gitleaks
+          ./gitleaks version
+
+      # 이번 PR이나 푸시로 새로 들어온 커밋만 검사한다(지난 기록은 검사하지 않음).
+      # 손으로 실행(workflow_dispatch)할 때는 범위가 없으므로 건너뛴다.
+      - name: gitleaks 검사 (새 커밋만)
+        if: github.event_name != 'workflow_dispatch'
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.sha }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            RANGE="${PR_BASE}..${PR_HEAD}"
+          elif [ -z "$PUSH_BEFORE" ] || [ "$PUSH_BEFORE" = 0000000000000000000000000000000000000000 ] \
+               || ! git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
+            RANGE="${PUSH_AFTER}~1..${PUSH_AFTER}"
+          else
+            RANGE="${PUSH_BEFORE}..${PUSH_AFTER}"
+          fi
+          echo "검사 범위: $RANGE"
+          ./gitleaks git --config .gitleaks.toml --redact --no-banner --log-opts="--no-merges $RANGE"
+
+  pytest:
+    name: pytest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: p # 시험 전용 일회용 DB. 한 글자 비밀번호는 .gitleaks.toml의 예외
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      IFP_PG_DSN: postgresql://postgres:p@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            pc/requirements.txt
+            requirements-dev.txt
+
+      - name: 파이썬 패키지 설치
+        id: deps
+        run: pip install -r pc/requirements.txt -r requirements-dev.txt
+
+      - name: CI 도구 시험 (tools/ci)
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: python -m pytest tools/ci -q
+
+      # 시험 묶음은 한 번에 넘기지 않고 따로 부른다(같은 이름의 시험 파일이 있어 한 번에 넘기면 수집 단계에서 깨짐).
+      # 앞 묶음이 실패해도 뒤 묶음은 계속 돌려 실패를 한 번에 본다. 빠른 것부터.
+      - name: 서비스 브리지 단위, DB 없음 (tests/service_bridge/unit)
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: python -m pytest tests/service_bridge/unit -q
+
+      - name: pode_fsm 순수 시험 (ROS가 필요한 시험은 ros 작업에서)
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: PYTHONPATH=pode/pode_fsm python -m pytest pode/pode_fsm/test -q
+
+      - name: estop 순수 시험 (ROS가 필요한 시험은 ros 작업에서)
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: PYTHONPATH=pc/estop python -m pytest pc/estop/test -q
+
+      - name: 주행 관제 실행 창 판단 (tools/run/test)
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: PYTHONPATH=tools/run python -m pytest tools/run/test -q
+
+      - name: 운영 화면 판단 (tools/ops/test)
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: PYTHONPATH=tools/ops:tools/run python -m pytest tools/ops/test -q
+
+      - name: 주문 DB (design/db/tests)
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: python -m pytest design/db/tests -q
+
+      - name: 서비스 브리지, DB 사용 (pc/service_bridge/test, rclpy 시험은 ros 작업에서)
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        # 시험 틀(conftest)이 fleet_core를 읽는다(service_bridge는 fleet_core에 기댐, package.xml)
+        run: PYTHONPATH=pc/fleet_core python -m pytest pc/service_bridge/test -q -rs
+
+      - name: fleet_core (계약 시험 포함)
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: PYTHONPATH=pc/fleet_core python -m pytest pc/fleet_core/test -q
+
+  changes:
+    name: changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      ros: ${{ steps.diff.outputs.ros }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: ROS 쪽 파일이 바뀌었는지
+        id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT" != pull_request ]; then
+            echo "PR이 아니므로 ROS 시험 대상으로 봄"
+            echo "ros=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git diff --name-only "${PR_BASE}...${PR_HEAD}" > changed.txt
+          echo "바뀐 파일 $(wc -l < changed.txt)개"
+          if grep -qE '^(arm/|pc/|pode/|sim/|interfaces/|design/db/|bringup/|config/|requirements-dev\.txt$|\.github/workflows/)' changed.txt; then
+            echo "ros=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ROS 쪽 변경 없음 (문서 등) → ros 작업 건너뜀"
+            echo "ros=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  ros:
+    name: ros
+    needs: changes
+    # 처음에는 필요할 때만 돌린다: PR에 ci-ros 라벨을 붙이거나, Actions 탭 → CI → Run workflow(main 반영 뒤).
+    # 안정되면 Settings → Secrets and variables → Actions → Variables에 CI_ROS_ENABLED=true를 만들어 늘 켠다.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      contains(github.event.pull_request.labels.*.name, 'ci-ros') ||
+      (vars.CI_ROS_ENABLED == 'true' && needs.changes.outputs.ros == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    container: ros:jazzy-ros-base
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: p
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # 컨테이너 안에서는 서비스 이름(postgres)이 곧 주소
+      IFP_PG_DSN: postgresql://postgres:p@postgres:5432/postgres
+      # 노드 시험은 도메인이 6(실물 망)이 아니고 LOCALHOST이고 디스커버리 서버가 없을 때만 돈다.
+      # 42는 실물 망(6)과 시험이 직접 쓰는 번호(57~66, 93, 94)와 겹치지 않는다.
+      ROS_DOMAIN_ID: "42"
+      ROS_AUTOMATIC_DISCOVERY_RANGE: LOCALHOST
+      RMW_IMPLEMENTATION: rmw_fastrtps_cpp
+      DEBIAN_FRONTEND: noninteractive
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      PKGS: >-
+        fleet_manager central service_bridge fake_robots
+        pode_fsm pode_nav_config pode_follow_wall pode_timing_shim
+        arm_control arm_vision estop iponic_bringup
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: apt 내려받기 보관 켜기
+        run: rm -f /etc/apt/apt.conf.d/docker-clean
+
+      - name: apt 캐시
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /var/cache/apt/archives
+          key: apt-jazzy-${{ hashFiles('**/package.xml') }}
+          restore-keys: apt-jazzy-
+
+      - name: 의존성 설치 (rosdep + pip)
+        run: |
+          echo 'APT::Install-Recommends "0";' > /etc/apt/apt.conf.d/99-no-recommends
+          apt-get update
+          apt-get install -y ccache python3-pip
+          rosdep update --rosdistro jazzy
+          # 대상 패키지가 끌고 오는 작업공간 패키지까지 넘겨야 rosdep이 그것을 시스템 패키지로 찾지 않는다.
+          # rviz2 계열은 화면용이라 빼고, pip로 버전을 고정하는 파이썬 패키지는 apt로 깔지 않는다.
+          rosdep install -y --rosdistro jazzy --ignore-src \
+            --from-paths $(colcon list --packages-up-to $PKGS --paths-only) \
+            --skip-keys "rviz2 nav2_rviz_plugins python3-fastapi python3-uvicorn python3-websockets python3-httpx"
+          # 일회용 컨테이너라 시스템 파이썬에 바로 설치(colcon이 /usr/bin/python3으로 시험을 돌림)
+          pip install --break-system-packages --ignore-installed -r pc/requirements.txt
+
+      - name: ccache 캐시
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ccache
+          key: ccache-jazzy-${{ github.sha }}
+          restore-keys: ccache-jazzy-
+
+      - name: colcon build
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          colcon build --packages-up-to $PKGS \
+            --cmake-args -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          ccache -s
+
+      # 패키지끼리 같은 도메인 번호를 쓰는 시험이 있어 차례로(sequential) 돌린다.
+      - name: colcon test
+        run: |
+          source install/setup.bash
+          colcon test --packages-select $PKGS --executor sequential \
+            --event-handlers console_cohesion+ --pytest-args -rs
+
+      # colcon test는 시험이 실패해도 성공으로 끝난다. 실제 판정은 이 단계가 한다.
+      - name: 시험 결과 판정
+        if: ${{ !cancelled() }}
+        run: colcon test-result --verbose
+
+      # estop은 pytest가 실제로 골라져 돌았는지(시험 건수가 0이 아닌지) 따로 본다.
+      # 주의: Summary의 전체 건수를 보므로 건너뛴 시험도 센다. ROS 시험이 모두 건너뛰어져도 통과한다.
+      # 건너뜀은 로그의 Summary 줄(skipped)로 사람이 본다. 동작은 바꾸지 않는다.
+      - name: estop 시험 건수 확인
+        if: ${{ !cancelled() }}
+        run: |
+          out=$(colcon test-result --test-result-base build/estop --verbose || true)
+          echo "$out"
+          n=$(sed -nE 's/^Summary: ([0-9]+) tests?,.*/\1/p' <<<"$out" | tail -1)
+          if [ -z "$n" ] || [ "$n" = 0 ]; then
+            echo "estop 시험 건수가 0입니다. colcon이 pytest를 골랐는지 로그를 확인하세요."
+            exit 1
+          fi
+
+      - name: 실패하면 로그 올리기
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: colcon-logs
+          path: |
+            log/
+            build/*/test_results/
+          retention-days: 7

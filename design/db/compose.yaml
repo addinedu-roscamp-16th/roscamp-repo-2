@@ -1,0 +1,24 @@
+# 주문 DB PostgreSQL 16. 데이터는 이름 있는 볼륨 ifp_orderdb_data에 남는다(7회차 C-13부터, 내려도 · PC를 다시 켜도 그대로).
+# 먼저 `bash tools/db/setup_db_secrets.sh`를 돌려 비밀번호 파일을 만든다(없으면 up이 실패한다).
+# 비밀번호 파일은 볼륨이 비어 처음 만들 때만 읽는다. 바꾸는 법은 DB_접속_안내.md 5절(ALTER ROLE).
+# 데이터를 일부러 비우려면 `down -v`(볼륨까지 지움). 포트는 이 PC(127.0.0.1)에만 연다.
+services:
+  pg:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets:
+      - postgres_password
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - ifp_orderdb_data:/var/lib/postgresql/data
+    restart: unless-stopped
+
+volumes:
+  ifp_orderdb_data:
+    name: ifp_orderdb_data   # 프로젝트 이름이 앞에 붙지 않게
+
+secrets:
+  postgres_password:
+    file: ./secrets/postgres_password

@@ -9,6 +9,8 @@ bool put_empty
 ---
 # ---- result: reason에 넣는 값 ----
 string REASON_CANCELED="CANCELED"
+# 비상정지로 멈춤(또는 비상정지 중 · 값 모름이라 시작하지 않음). fleet은 실패로 세지 않고 재시도 · 격리하지 않음 (1.10)
+string REASON_ESTOP="ESTOP"
 
 # ---- result: 끝낸 단계 ----
 bool success

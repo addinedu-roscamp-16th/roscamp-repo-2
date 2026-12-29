@@ -10,6 +10,9 @@ string REASON_OBSTACLE_BEHIND="OBSTACLE_BEHIND"
 string REASON_TIMEOUT="TIMEOUT"
 string REASON_CANCELED="CANCELED"
 string REASON_FAILED="FAILED"
+string REASON_NAV_UNAVAILABLE="NAV_UNAVAILABLE"
+# 비상정지로 멈춤(또는 비상정지 중 · 값 모름이라 시작하지 않음). fleet은 실패로 세지 않고 재시도 · 격리하지 않음 (1.10)
+string REASON_ESTOP="ESTOP"
 
 # ---- result: 결과 ----
 bool success

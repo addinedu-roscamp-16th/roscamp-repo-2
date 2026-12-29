@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>개발자 강제 종료와 주문 취소</title>
+<style>
+:root {
+  --bg: #fbfaf7; --surface: #ffffff; --ink: #1d1f23; --muted: #5d636d; --line: #e3e0d8;
+  --accent: #2f5d8a; --dev: #b4531f; --dev-soft: #fbeee5; --ops: #2f6b4f; --ops-soft: #e6f2eb;
+  --common: #4b4f8a; --common-soft: #ecedf8; --warn: #8a6a12; --warn-soft: #fbf3dc;
+  --code-bg: #f1efe9;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #16181c; --surface: #1e2126; --ink: #e7e5e0; --muted: #a2a7b0; --line: #343840;
+    --accent: #8db7e0; --dev: #f0a070; --dev-soft: #3a2a20; --ops: #86c9a6; --ops-soft: #1f3329;
+    --common: #b0b4f0; --common-soft: #272a44; --warn: #e6c56a; --warn-soft: #3a321b;
+    --code-bg: #2a2d33;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #16181c; --surface: #1e2126; --ink: #e7e5e0; --muted: #a2a7b0; --line: #343840;
+  --accent: #8db7e0; --dev: #f0a070; --dev-soft: #3a2a20; --ops: #86c9a6; --ops-soft: #1f3329;
+  --common: #b0b4f0; --common-soft: #272a44; --warn: #e6c56a; --warn-soft: #3a321b;
+  --code-bg: #2a2d33;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font-family: "Pretendard", "Noto Sans KR", "Apple SD Gothic Neo", system-ui, sans-serif;
+  line-height: 1.65; font-size: 16px;
+}
+main { max-width: 980px; margin: 0 auto; padding: 40px 16px 80px; }
+h1 { font-size: 1.9rem; margin: 0 0 6px; letter-spacing: -0.01em; }
+h2 { font-size: 1.3rem; margin: 48px 0 12px; padding-bottom: 6px; border-bottom: 2px solid var(--line); }
+h3 { font-size: 1.05rem; margin: 24px 0 8px; }
+p { margin: 8px 0; }
+.meta { color: var(--muted); font-size: 0.92rem; margin: 0 0 20px; }
+.meta span + span::before { content: " · "; }
+code { font-family: "JetBrains Mono", "D2Coding", ui-monospace, monospace; font-size: 0.88em;
+  background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }
+.notice { background: var(--warn-soft); border-left: 4px solid var(--warn); padding: 12px 16px;
+  border-radius: 6px; margin: 16px 0; }
+.notice strong { color: var(--warn); }
+.terms { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin: 12px 0; }
+.term { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+.term h3 { margin: 0 0 6px; }
+.term.dev { border-top: 4px solid var(--dev); }
+.term.ops { border-top: 4px solid var(--ops); }
+.term.other { border-top: 4px solid var(--muted); }
+.term .tag { display: inline-block; font-size: 0.78rem; padding: 1px 8px; border-radius: 99px; margin-bottom: 6px; }
+.dev .tag { background: var(--dev-soft); color: var(--dev); }
+.ops .tag { background: var(--ops-soft); color: var(--ops); }
+.other .tag { background: var(--code-bg); color: var(--muted); }
+.term ul { margin: 6px 0 0; padding-left: 18px; }
+.flows { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 12px 0; }
+.flow { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+.flow h3 { margin: 0 0 10px; font-size: 1rem; }
+.flow.dev h3 { color: var(--dev); }
+.flow.ops h3 { color: var(--ops); }
+.flow ol { margin: 0; padding-left: 0; list-style: none; counter-reset: step; }
+.flow li { counter-increment: step; position: relative; padding: 6px 0 6px 34px; border-left: 2px solid var(--line); margin-left: 11px; }
+.flow li::before { content: counter(step); position: absolute; left: -12px; top: 6px; width: 22px; height: 22px;
+  border-radius: 50%; font-size: 0.78rem; display: flex; align-items: center; justify-content: center; color: #fff; }
+.flow.dev li::before { background: var(--dev); }
+.flow.ops li::before { background: var(--ops); }
+.flow li.same { background: var(--common-soft); border-radius: 0 6px 6px 0; padding-right: 44px; }
+.flow li.same::after { content: "공통"; position: absolute; right: 8px; top: 6px; font-size: 0.72rem; color: var(--common); }
+.table-wrap { overflow-x: auto; margin: 12px 0; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; min-width: 640px; font-size: 0.93rem; }
+th, td { text-align: left; vertical-align: top; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+tr:last-child td { border-bottom: none; }
+thead th { background: var(--code-bg); font-weight: 600; }
+th.dev { color: var(--dev); } th.ops { color: var(--ops); }
+td:first-child { font-weight: 600; white-space: nowrap; }
+.legend { font-size: 0.88rem; color: var(--muted); }
+.legend .sw { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -1px; margin-right: 4px; background: var(--common-soft); border: 1px solid var(--common); }
+ol.open { padding-left: 22px; }
+ol.open li { margin: 8px 0; }
+.src { font-size: 0.9rem; color: var(--muted); }
+.src li { margin: 3px 0; }
+@media (max-width: 720px) {
+  .flows { grid-template-columns: 1fr; }
+  h1 { font-size: 1.5rem; }
+  td:first-child { white-space: normal; }
+}
+</style>
+</head>
+<body>
+<main>
+<h1>개발자 강제 종료와 주문 취소</h1>
+<p class="meta"><span>v0.10</span><span>2026-12-01</span><span>초안 (검토 의견 · 스크립트 길 반영)</span><span>스프린트 5회차 로드맵 B와 함께 봄</span></p>
+
+<div class="notice">
+<strong>읽기 전에.</strong> 이 문서는 용어 "개발자 강제 종료"를 <strong>제안</strong>합니다(2026-11-30). 신호와 처리 방식(로드맵 D-05 ~ D-08)은 2026-12-01에 다시 논의하여 <strong>11-30 결정대로 유지</strong>했습니다. 개발 중 이상을 조치하는 도구라 운영처럼 HELD → 관리자 처리를 거치지 않고, 양팔 앱의 <code>OPERATOR_ABORT</code>로 fleet이 바로 끝냅니다. 앱이 신호를 보낼 수 없으면 스크립트(D-05f, 브리지 관리 API 경유)로 끝냅니다(3장).
+</div>
+
+<h2>1. 용어</h2>
+<div class="terms">
+  <div class="term dev">
+    <span class="tag">개발 단계</span>
+    <h3>개발자 강제 종료</h3>
+    <p>시험 중 양팔이 멈춰 담기가 이어지지 않을 때, 양팔 앱 운영자(개발자)가 담기를 끊고 그 운반 건을 끝내는 일.</p>
+    <ul>
+      <li>담은 것이 있으면 <b>일부 출고</b>로 끝냄</li>
+      <li>담은 것이 없으면 <b>취소됨</b> 상태로 끝냄</li>
+      <li><b>사유 코드:</b> <code>OPERATOR_ABORT</code>(앱이 보냄, 일부 출고 · 취소 모두). 스크립트로 일부 출고하면 <code>FORCED_PARTIAL</code>(3장)</li>
+      <li><b>쓰는 범위:</b> 개발 단계의 이상 조치에만 씀. 운영 · 시험 모드는 구분하지 않음</li>
+    </ul>
+  </div>
+  <div class="term ops">
+    <span class="tag">운영 단계</span>
+    <h3>주문 취소</h3>
+    <p>운영 서비스에서 주문을 내보내지 않고 끝내는 일. 고객에게 "취소됨"으로 보임.</p>
+    <ul>
+      <li><b>고객 취소</b> <code>USER_CANCEL</code>: 모든 운반 건이 접수됨일 때만</li>
+      <li><b>시스템 취소</b> <code>NOTHING_TO_FILL</code>(하나도 못 담음) · <code>STOCK_RECHECK</code>(마감 뒤 재고 다시 확인)</li>
+      <li><b>사유 코드:</b> 위 세 값만. <code>OPERATOR_ABORT</code>는 쓰지 않음</li>
+    </ul>
+  </div>
+  <div class="term other">
+    <span class="tag">로봇 내부</span>
+    <h3>담기 목표 취소</h3>
+    <p>fleet이 양팔에 보낸 <code>FillBasket</code> 목표를 거두는 일. 결과 사유는 <code>CANCELED</code>입니다. 시간 초과 때나 Pi 브리지가 다시 켜질 때 생깁니다.</p>
+    <ul><li>주문 상태가 아니므로 "주문 취소"라고 부르지 않음</li><li><b>사유 코드:</b> <code>FillBasket</code> 결과의 <code>CANCELED</code>(로봇 쪽 값, 주문 사유 아님)</li></ul>
+  </div>
+</div>
+<h3>용어를 나누어 제한하는 사유</h3>
+<ul>
+  <li><b>목적이 다릅니다.</b> 주문 취소는 고객 · 운영 규칙에 따라 주문을 내보내지 않는 일입니다. 개발자 강제 종료는 개발 중 이상이 났을 때 프로그램을 다시 켜거나 DB를 초기화하지 않고 시험을 이어 가려고 막힌 운반 건을 끝내는 일입니다(로드맵 B 목적).</li>
+  <li><b>조건이 다릅니다.</b> 고객 취소는 모든 운반 건이 접수됨일 때만 됩니다. 개발자 강제 종료는 로봇이 이미 담는 중일 때 씁니다. 같은 말로 부르면 "담는 중에도 취소된다"고 잘못 읽힙니다.</li>
+  <li><b>기록을 섞지 않기 위해서입니다.</b> 운영 통계(고객 취소율, 결품 취소)에 시험 중 강제 종료가 섞이면 안 됩니다. 그래서 끝 상태 값(<code>PARTIAL</code> · <code>CANCELLED</code>)은 같이 쓰되 사유 코드는 겹치지 않게 나눕니다.</li>
+  <li><b>로봇 쪽 "취소"와 혼동하지 않기 위해서입니다.</b> 담기 목표 취소(<code>CANCELED</code>)는 fleet과 양팔 사이의 동작 값이고 주문 상태가 아닙니다.</li>
+</ul>
+<p>제안: 고객에게 보이는 말 "주문 취소"는 운영의 고객 취소 · 시스템 취소에만 씁니다. 개발 중 운영자가 끊는 일은 "개발자 강제 종료"라 부릅니다. 끝 상태 값은 같이 쓰고 <b>사유 코드</b>로 구분합니다.</p>
+
+<h2>2. 흐름 비교</h2>
+<p><b>두 단위를 구분합니다.</b> 개발자 강제 종료와 주문 취소의 끝 상태는 <b>운반 건</b> 하나에 붙습니다. 고객 화면은 한 주문의 모든 운반 건을 모아 <b>주문</b> 상태를 보여 줍니다(주문 DB 설계 4.4). 운반 건이 모두 끝나면, 모두 취소이면 "취소됨", 모두 출고이면 "출고 완료", 그 밖이면 "일부 출고"입니다. 예를 들어 한 건은 출고되고 다른 건은 강제 종료로 취소된 주문은, 모든 운반 건이 끝난 뒤 "일부 출고"로 보입니다.</p>
+<p class="legend"><span class="sw"></span>파란 바탕 단계는 두 흐름이 같은 길을 씁니다.</p>
+<div class="flows">
+  <div class="flow dev">
+    <h3>개발자 강제 종료 (담는 중)</h3>
+    <ol>
+      <li>양팔이 멈춤. 운반 건은 담는 중(<code>FILLING</code>)</li>
+      <li>운영자가 양팔 앱에서 강제 종료 → <code>FillBasket</code> 결과 <code>success=false</code>, 담은 수 <code>placed_confirmed</code> (D-05 · D-09)</li>
+      <li>fleet: 팔 초기화. 쥔 상품(<code>uncertain</code>)은 못 담음(<code>missing</code>)으로 봄 (D-05a)</li>
+      <li>담은 것 ≥ 1 → Pode가 출고대로 가서 출고 → 대기 자리 / 담은 것 0 → Pode를 풀어 줌</li>
+      <li class="same"><code>ReportTrip</code>으로 브리지 DB에 끝 상태 기록 → 받아들여진 뒤 <code>ReportOrder</code>로 central 주문판에서 뺌</li>
+      <li class="same">고객 화면: 이 운반 건은 "일부 출고" 또는 "취소됨". 주문 표시는 모든 운반 건이 끝난 뒤 요약</li>
+    </ol>
+  </div>
+  <div class="flow ops">
+    <h3>주문 취소 (고객 취소)</h3>
+    <ol>
+      <li>모든 운반 건이 접수됨(<code>RECEIVED</code>). 로봇은 아직 움직이지 않음</li>
+      <li>고객이 [취소] → <code>POST /api/orders/{id}/cancel</code></li>
+      <li>브리지 → central <code>CancelOrder</code>. 이미 배정됐으면 <code>ALREADY_ASSIGNED</code>로 거절</li>
+      <li>받아들이면 웹이 같은 트랜잭션에서 취소됨(<code>CANCELLED</code>, <code>USER_CANCEL</code>)을 씀</li>
+      <li class="same">central 주문판에서 빠짐</li>
+      <li class="same">고객 화면: "취소됨" (모든 운반 건이 함께 취소됨)</li>
+    </ol>
+  </div>
+</div>
+
+<h2>3. 앱이 신호를 보낼 수 없을 때: 스크립트로 개발자 강제 종료</h2>
+<p>양팔 앱이 비정상으로 끝나거나 통신이 끊기면, 앱은 <code>OPERATOR_ABORT</code>를 보낼 수 없습니다. 이때 개발자가 브리지 PC나 fleet PC에서 스크립트를 실행해 그 운반 건을 끝냅니다(로드맵 D-05f, 2026-12-01 결정). 역할을 정하지 않고 누구나 쓸 수 있는 개발 도구입니다.</p>
+
+<h3>3.1 왜 따로 길이 필요한가</h3>
+<ul>
+  <li><code>FillBasket</code> 결과는 그 목표를 받은 액션 서버, 곧 양팔 앱만 보낼 수 있습니다. 스크립트가 앱 대신 결과를 보낼 수는 없습니다.</li>
+  <li>앱이 죽으면 fleet은 3초 뒤 팔을 "상태 모름"으로 보고 그 작업대 배차를 막습니다(<code>arm/jobs.py:154</code>). 하지만 하던 담기는 <code>fill_timeout_s</code>(1200초)가 지나야 시간 초과 → HELD가 됩니다(<code>arm/jobs.py:347</code>). 그동안 운반 건은 최대 20분 동안 담는 중에 묶입니다.</li>
+  <li>스크립트가 fleet <code>/fleet/force_partial</code>을 바로 부르면, 브리지는 관리 명령 기록(<code>admin_action</code>)에 없는 명령의 결과를 <code>NOT_FOUND</code> 늦은 결과 알림으로 처리합니다(<code>service_bridge/core/commands.py:50</code>). 누가 끝냈는지 기록도 남지 않습니다. 그래서 브리지 관리 API를 거칩니다.</li>
+</ul>
+
+<h3>3.2 흐름</h3>
+<div class="flow dev" style="margin:12px 0">
+  <h3>스크립트로 개발자 강제 종료 (앱이 신호를 보낼 수 없을 때)</h3>
+  <ol>
+    <li>양팔 앱이 죽었거나 통신이 끊김. fleet은 팔 상태 모름, 운반 건은 담는 중(<code>FILLING</code>) 또는 HELD</li>
+    <li>개발자가 팔이 멈추고 작업 구역이 빈 것을 눈으로 확인 (D-05f-3)</li>
+    <li>스크립트 실행(브리지 PC 또는 fleet PC) → 안전 확인 입력 → 브리지 관리 API <code>POST /api/admin/commands</code>(<code>force_partial</code>, <code>trip_id</code>). 관리자 [일부 출고 강제 처리] 버튼(D-05b)과 같은 API</li>
+    <li>브리지: <code>admin_action</code>에 명령 기록 → fleet <code>/fleet/force_partial</code>(<code>TripCommand</code>) 호출</li>
+    <li>fleet: 담는 중이면서 팔 상태 모름이어도 받음(D-05f-1). 담은 수는 마지막으로 받은 진행 보고 <code>placed_total</code>, 나머지는 못 담음(D-05f-2, D-05a)</li>
+    <li>담은 것 ≥ 1 → Pode가 출고대로 가서 출고 → 대기 자리 / 담은 것 0 → 담는 중이던 건은 취소(<code>CANCELLED</code>)로 끝내고 Pode를 풀어 줌, HELD 건은 접수됨으로 되돌림 (D-05f-5)</li>
+    <li class="same"><code>ReportCommand</code>로 명령 결과를 <code>admin_action</code>에 반영. <code>ReportTrip</code> · <code>ReportOrder</code>로 끝 상태 기록 · central 주문판에서 뺌</li>
+  </ol>
+</div>
+
+<h3>3.3 정한 것 (2026-12-01)</h3>
+<div class="table-wrap">
+<table>
+<thead><tr><th>번호</th><th>내용</th></tr></thead>
+<tbody>
+<tr><td>D-05f</td><td>스크립트를 만들고 브리지 관리 API(<code>force_partial</code>)를 거쳐 보냅니다. 관리자 버튼과 같은 길이라 기록 · 결과 보고 · 화면 갱신이 맞습니다. 브리지 PC · fleet PC 어디서든 실행합니다.</td></tr>
+<tr><td>D-05f-1 받는 조건</td><td>HELD가 되기 전, 담는 중이면서 팔 상태 모름일 때도 받습니다. 20분을 기다리지 않습니다.</td></tr>
+<tr><td>D-05f-2 담은 수</td><td>fleet이 마지막으로 받은 진행 보고 <code>placed_total</code>(0.5초 간격)을 씁니다. 나머지는 못 담음입니다.</td></tr>
+<tr><td>D-05f-3 안전 확인</td><td>"팔이 멈추고 작업 구역이 빈 것을 확인했다"는 입력을 받은 뒤에만 보냅니다.</td></tr>
+<tr><td>D-05f-4 사유</td><td><code>TripCommand</code>에 사유 칸이 없어 <code>FORCED_PARTIAL</code>로 기록합니다. 스크립트로 끝낸 것인지는 <code>admin_action</code> 기록으로 구분합니다.</td></tr>
+<tr><td>D-05f-5 담은 것 0개</td><td>fleet이 운반 건 상태로 정합니다(2026-12-01). <b>담는 중</b>(팔 상태 모름 포함)이면 취소(<code>CANCELLED</code>, 사유 <code>OPERATOR_ABORT</code>). <b>HELD</b>이면 지금 규칙대로 접수됨으로 되돌립니다(SCR-22 · Q-03). 스크립트와 관리자 버튼은 같은 명령이라 fleet이 둘을 구분하지 못하므로 상태로 나눕니다.</td></tr>
+</tbody>
+</table>
+</div>
+
+<h3>3.4 앱 신호와 스크립트 비교</h3>
+<div class="table-wrap">
+<table>
+<thead><tr><th>항목</th><th class="dev">앱이 보냄 (<code>OPERATOR_ABORT</code>)</th><th class="dev">스크립트 (D-05f)</th></tr></thead>
+<tbody>
+<tr><td>쓰는 때</td><td>앱이 살아 있고 통신이 될 때</td><td>앱이 죽었거나 통신이 끊겨 앱이 보낼 수 없을 때</td></tr>
+<tr><td>시작</td><td>양팔 앱 운영자</td><td>브리지 PC · fleet PC에서 스크립트를 실행한 개발자</td></tr>
+<tr><td>지나는 길</td><td>양팔 → fleet <code>FillBasket</code> 결과</td><td>스크립트 → 브리지 관리 API → fleet <code>/fleet/force_partial</code></td></tr>
+<tr><td>담은 수</td><td>앱이 확인한 수 <code>placed_confirmed</code></td><td>fleet이 마지막으로 받은 진행 보고 <code>placed_total</code></td></tr>
+<tr><td>쥔 상품</td><td>앱이 <code>uncertain</code>으로 알려 줌 → 못 담음</td><td>알 수 없음 → 못 담음</td></tr>
+<tr><td>사람 확인</td><td>없음 (앱 운영자가 판단)</td><td>안전 확인 입력이 있어야 보냄</td></tr>
+<tr><td>사유 기록</td><td><code>OPERATOR_ABORT</code></td><td><code>FORCED_PARTIAL</code> + <code>admin_action</code> 기록</td></tr>
+<tr><td>먼저 있어야 할 것</td><td>Phody 앱에 신호 보내기 추가 (D-09)</td><td>브리지 관리 API (D-05b)</td></tr>
+</tbody>
+</table>
+</div>
+
+<h3>3.5 토의 권고 (2026-12-01 사용자 결정: 조건을 더하지 않고 지금대로)</h3>
+<p>2026-12-01 토의(<code>토의_개발범위와_docker_2026-12-01.md</code> 3장 쟁점 4)에서 D-05f-1이 IR-61과 부딪힐 수 있다는 지적이 나왔습니다. IR-61은 "로봇 노드가 마지막 안전장치"라고 정하는데, 팔 상태를 모르면 이 장치가 응답하지 못하고 사람 확인 입력 하나만 남습니다. 토의자 4명이 아래 조건을 더하자고 권했습니다. 사용자가 정하기 전까지는 결정이 아닙니다.</p>
+<ul>
+  <li>팔 상태가 끊긴 지 N초(제안 10초) 이상 지났을 때만 받기</li>
+  <li>fleet이 담기 목표 취소를 먼저 요청하기</li>
+  <li>안전 확인 입력이 없으면 브리지가 거절하기(400). 확인한 사람과 시각을 <code>admin_action</code>에 남기기</li>
+  <li>팔이 다시 연결됐을 때 살아 있는 목표는 취소하고, 늦게 온 결과와 담은 수는 버리기(두 번 세지 않음)</li>
+  <li>[장애 처리 완료] 전까지 그 작업대 배차를 막아 두기</li>
+  <li>IR-61의 예외로 통신 규칙에 적기</li>
+</ul>
+<p>소수 의견: 팔 상태를 모를 때 받는 일은 B 1차에서 빼고, HELD 건만 받기.</p>
+<p><b>결정 (2026-12-01):</b> 위 조건은 더하지 않습니다. 안전 확인 입력(D-05f-3)만으로 받습니다. 팔 상태를 모를 때 로봇의 마지막 판단이 빠지는 것은 IR-61의 예외로 통신 규칙에 적습니다.</p>
+
+<h2>4. 공통으로 처리하는 것</h2>
+<div class="table-wrap">
+<table>
+<thead><tr><th>항목</th><th>처리</th><th>근거</th></tr></thead>
+<tbody>
+<tr><td>끝 상태 값</td><td><code>PARTIAL</code>(일부 출고) · <code>CANCELLED</code>(취소됨)를 같이 씁니다. 새 상태를 만들지 않습니다.</td><td>명세 2.1, 주문 DB 설계 176행</td></tr>
+<tr><td>끝난 뒤</td><td>끝 상태에서는 다른 상태로 가지 않습니다. 되돌릴 수 없습니다.</td><td><code>transitions.py</code> 허용 전이 표</td></tr>
+<tr><td>기록</td><td>운반 건과 상태 이력(<code>status_history</code>)을 지우지 않고 남깁니다. 사유는 <code>reason</code> 칸에 씁니다.</td><td>주문 DB 설계 250행</td></tr>
+<tr><td>central 주문판</td><td>끝 상태가 되면 주문판에서 뺍니다. 이미 뺐거나 모르는 건에 대한 보고에도 <code>accepted=true</code>로 답합니다.</td><td>F-10, <code>central/board.py</code></td></tr>
+<tr><td>고객 화면 말</td><td>"일부 출고" · "취소됨". 고객 화면에는 사유를 보이지 않습니다. 주문 상태는 운반 건 상태를 모은 요약입니다.</td><td><code>service_bridge/core/customer.py</code>, 주문 DB 설계 4.4 (180행)</td></tr>
+<tr><td>고객 위쪽 알림</td><td><code>customer_notice</code>의 일부 출고 · 취소 <code>kind</code>를 같이 씁니다(칸 이름은 아직 없음).</td><td>Q-07 "남은 것"</td></tr>
+<tr><td>재고</td><td>바구니에 담은 수(<code>placed</code>)만큼만 뺍니다. 담지 않은 것은 빼지 않습니다.</td><td>D-08 · D-05d (OMS-06)</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2>5. 다르게 처리하는 것</h2>
+<div class="table-wrap">
+<table>
+<thead><tr><th>항목</th><th class="dev">개발자 강제 종료</th><th class="ops">주문 취소</th></tr></thead>
+<tbody>
+<tr><td>누가</td><td>양팔 앱 운영자(개발자). 앱이 보낼 수 없으면 스크립트를 실행한 개발자(3장)</td><td>고객(<code>USER_CANCEL</code>), 시스템(fleet <code>NOTHING_TO_FILL</code>, 마감 <code>STOCK_RECHECK</code>)</td></tr>
+<tr><td>언제</td><td>담는 중(<code>FILLING</code> · 팔 <code>PAUSED</code>). 로봇이 이미 일하는 중</td><td>고객 취소는 모든 운반 건이 접수됨일 때만. 시스템 취소는 담기가 끝났는데 0개일 때, 또는 마감 뒤</td></tr>
+<tr><td>시작 신호</td><td>양팔 → fleet <code>FillBasket</code> 결과. 새 사유 <code>OPERATOR_ABORT</code>(contract 1.2, D-05). 앱이 보낼 수 없으면 스크립트로 <code>force_partial</code>(D-05f)</td><td>웹 → 브리지 → central <code>CancelOrder</code> (고객). fleet 내부 판단 (시스템)</td></tr>
+<tr><td>끝 상태</td><td>담은 것 ≥ 1이면 <code>PARTIAL</code>, 0이면 <code>CANCELLED</code> (D-06)</td><td>늘 <code>CANCELLED</code></td></tr>
+<tr><td>사유 코드</td><td><code>OPERATOR_ABORT</code> (D-05c). 양팔 결과에서 주문 코어, <code>ReportTrip.reason</code>, DB 상태 이력까지 같은 사유를 유지. 스크립트로 끝내면 <code>FORCED_PARTIAL</code> + <code>admin_action</code> 기록(D-05f-4)</td><td><code>USER_CANCEL</code> · <code>NOTHING_TO_FILL</code> · <code>STOCK_RECHECK</code></td></tr>
+<tr><td>로봇 동작</td><td>팔 초기화. Pode는 담은 것을 싣고 출고 뒤 대기 자리로 가거나(≥ 1), 바로 풀려남(0)</td><td>고객 취소: 로봇 없음(배정 전). <code>NOTHING_TO_FILL</code>: 팔 초기화 뒤 Pode 풀려남</td></tr>
+<tr><td>쥔 상품</td><td>못 담음(<code>missing</code>)으로 보고 그대로 끝냄 (D-05a). 실제로는 바구니에 들어갔거나 떨어졌을 수 있음</td><td>해당 없음. 지금 규칙은 쥔 상품이 있으면 보류(HELD)</td></tr>
+<tr><td>재고 차이</td><td>쥔 상품이 실제로 바구니에 들어갔다면 재고와 실물이 어긋날 수 있음 → 마감 실사로 맞춤</td><td>담은 것이 없어 차이 없음</td></tr>
+<tr><td>관리자 개입</td><td>자동으로 끝남 (D-07). HELD 건은 관리자 [일부 출고 강제 처리](<code>FORCED_PARTIAL</code>)로도 끝낼 수 있음 (D-05b)</td><td>없음</td></tr>
+<tr><td>쓰는 때</td><td>개발 단계. 운영(<code>NORMAL</code>) · 시험(<code>TEST</code>) 모드를 구분하지 않고 같이 받음 (2026-11-30 결정, 개발 단계에서는 이상이 언제든 생기기 때문)</td><td>운영 · 시험 모두</td></tr>
+<tr><td>인터페이스 변경</td><td>contract 1.2(<code>OPERATOR_ABORT</code>), DB 사유 제약 · 브리지 사유 목록 수정(아래 6장). 스크립트 길은 설계된 <code>/fleet/force_partial</code>을 씀</td><td>없음 (설계된 그대로)</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2>6. 아직 정하지 않은 것 · 설계와 어긋나는 것</h2>
+<ol class="open">
+<li><b>신호 (2026-12-01 결정 유지):</b> 새 사유 <code>OPERATOR_ABORT</code>(contract 1.2)를 씁니다. 설계된 <code>ARM_FAULT</code> → HELD → 관리자 처리는 운영과 같은 길이라, 개발 중 이상을 빨리 푸는 목적에 맞지 않아 쓰지 않습니다. <code>phody-fleet</code>은 지금 어느 신호도 보내지 않으므로 Phody 앱에 보내기를 더합니다(D-09).</li>
+<li><b>보고 변환:</b> 지금 fleet은 <code>CANCELED</code>를 <code>ReportTrip</code>의 <code>CANCELLED</code>로 바꿀 때 사유를 늘 <code>NOTHING_TO_FILL</code>로 정합니다. 이렇게 하는 곳은 두 군데입니다(<code>pc/fleet_manager/fleet_manager/adapters.py:329</code> <code>trip_status</code>, <code>report_queue.py:180</code>). <code>OPERATOR_ABORT</code>를 쓰려면 두 곳이 받은 사유를 유지하도록 고치고, 0개 강제 종료가 <code>CANCELLED / OPERATOR_ABORT</code>로 기록되는지 시험해야 합니다.</li>
+<li><b>DB 사유 제약:</b> <code>status_history.reason</code>의 CHECK(<code>ck_status_history_reason</code>, <code>design/db/order_db_extra.sql:38</code>)와 브리지 <code>TRIP_REASONS</code>는 13개 값만 받습니다. <code>OPERATOR_ABORT</code>를 쓰려면 둘 다 고쳐야 합니다.</li>
+<li><b>자동 일부 출고:</b> D-07(자동 출고)은 주문 DB 설계 259행 "담기 도중 장애는 자동 출고하지 않고 보류"와 <code>fill_outcome.py</code>의 "자동 일부 출고는 없다"와 다릅니다.</li>
+<li><b>0개일 때:</b> D-06(취소됨)은 기능 목록 CEN-09 · PHD-09 "0개면 접수됨으로 되돌려 다시 배정"과 다릅니다. 또 HELD → <code>CANCELLED</code>는 허용 전이 표에 없습니다. HELD를 거치는 길(<code>ARM_FAULT</code>)을 쓰면 0개 건은 접수됨으로 되돌리는 것만 됩니다.</li>
+<li><b>운영 모드 (2026-11-30 결정):</b> 운영 모드를 구분하지 않습니다. 시험(<code>TEST</code>) 모드에서도 운영(<code>NORMAL</code>) 모드와 똑같이 개발자 강제 종료 신호를 받습니다. 개발 단계에서는 이상이 언제든 생기기 때문입니다. 검토 의견 "운영 모드와 별개로 봄"과도 맞습니다.</li>
+<li><b>시작 조건:</b> 검토 의견은 "팔 동작이 종료되고 작업 구역이 비워진 뒤"에 일부 출고 · 취소를 하자고 합니다. D-05a(쥔 상품이 있어도 진행)는 유지했고, 이 조건은 Phody 앱이 신호를 보내는 시점(D-09, Phody 담당과 합의)에서 다룹니다.</li>
+<li><b>스크립트 길에서 담은 것이 0개일 때 (2026-12-01 결정, D-05f-5):</b> 담는 중이던 건은 취소(<code>CANCELLED / OPERATOR_ABORT</code>), HELD 건은 접수됨으로 되돌립니다. 관리자 버튼과 같은 명령(<code>TripCommand</code>, 사유 칸 없음)이라 fleet은 운반 건 상태로 나눕니다. HELD → <code>CANCELLED</code> 전이는 더하지 않습니다.</li>
+<li><b>고객 취소 구현과 판단 주인:</b> <code>CancelOrder</code>는 명세에만 있고 <code>pc/</code> 코드에는 아직 없습니다(SB-14 "이번 주 범위 밖"). 최종 승인 주체는 Q-01(<b>열림</b>)에서 정합니다. 취소 승인과 fleet의 새 배정이 동시에 성공하지 않도록 판단 경계를 정해야 합니다. 웹은 ROS 응답을 받은 뒤 짧은 DB 트랜잭션에서 취소를 씁니다(IR-31: 응답을 기다리는 동안 DB 락을 잡지 않음).</li>
+</ol>
+
+<h2>7. 근거</h2>
+<ul class="src">
+<li>스프린트 5회차 로드맵 B와 하단 검토 의견 (<code>reports/스프린트_5회차/주문-운영-로드맵.md</code>, v0.30), 토의 기록 <code>토의_개발범위와_docker_2026-12-01.md</code></li>
+<li>코드: <code>pc/fleet_core/fleet_core/arm/jobs.py:154</code> · <code>:347</code>(팔 상태 모름, 담기 시간 초과), <code>pc/service_bridge/service_bridge/core/commands.py:50</code>(모르는 명령 결과)</li>
+<li>설계 검토 사항 Q-01 (<code>docs/설계/설계_검토_사항.md</code>), 서비스 브리지 기술 조사 SB-14, 통신 규칙 IR-31</li>
+<li>인터페이스 명세 2.1 · 2.2 · 3.1 (<code>docs/설계/인터페이스_명세.md</code>), <code>interfaces/fleet_interfaces/contract.yaml</code> 사유 코드 표</li>
+<li>주문 DB 설계 (<code>docs/superpowers/specs/2026-11-18-order-db-design.md</code> 176 · 250 · 259 · 479행)</li>
+<li>코드: <code>pc/fleet_core/fleet_core/arm/fill_outcome.py</code>, <code>orders/orchestrator.py</code> <code>_finish_fill</code>, <code>pc/service_bridge/service_bridge/core/transitions.py</code> · <code>customer.py</code>, <code>pc/fleet_manager/fleet_manager/adapters.py</code> · <code>report_queue.py</code></li>
+<li><code>origin/phody-fleet</code> <code>13c1a16</code> <code>INTERFACES.md</code> 6장 (Phody 담기 결과 사유, <code>fault_resolved</code>)</li>
+</ul>
+</main>
+</body>
+</html>

@@ -1,0 +1,12 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>log_ingest</name>
+  <version>0.1.0</version>
+  <description>통신 기록(comm_log) 받는 서비스와 보내는 도구(HTTP + JWT)</description>
+  <maintainer email="team@example.com">team-2</maintainer>
+  <license>Apache-2.0</license>
+  <exec_depend>python3-jwt</exec_depend>
+  <exec_depend>python3-cryptography</exec_depend>
+  <test_depend>python3-pytest</test_depend>
+  <export><build_type>ament_python</build_type></export>
+</package>

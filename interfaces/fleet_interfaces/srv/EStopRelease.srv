@@ -1,0 +1,12 @@
+# ---- 비상정지 해제 (/safety/release, 브리지 → estop 노드) ----
+# 해제는 그 정지의 stamp에 묶는다: estop 노드는 지금 값이 active=true이고 stamp가 같을 때만 풀고(active=false를 저장한 뒤 냄),
+# 이미 풀렸거나 그 뒤 새 정지가 있으면 풀지 않고 INVALID_REQUEST로 거절한다(새 사유 코드를 늘리지 않음).
+# 같은 request_id를 다시 받으면 처음 답을 그대로 돌려준다(IR-20 · IR-21). 앞 정지의 해제 요청이 다시 와도 새 정지는 풀리지 않는다
+string request_id
+builtin_interfaces/Time stamp    # 풀려는 정지의 EStop.stamp (브리지가 받은 /safety/estop 값)
+---
+# ---- 관리 명령 공통 응답 ----
+bool accepted
+string reason                # 2.2 요청 거절 코드
+string request_id
+string detail

@@ -25,21 +25,45 @@ class GoalRunner:
 
     _label = "action"
 
-    def __init__(self, node, action_type, action_name: str, callback_group=None):
+    def __init__(self, node, action_type, action_name: str, callback_group=None,
+                 client_node=None):
+        # client_node: 클라이언트를 둘 보조 노드(없으면 node). 로그와 시계는 node 것을 쓴다
         self._node = node
-        self._client = ActionClient(node, action_type, action_name,
+        self._client = ActionClient(client_node or node, action_type, action_name,
                                     callback_group=callback_group)
         self._lock = threading.Lock()
         self._handles: dict[int, object] = {}
         self._pending: set[int] = set()
         self._cancel_on_accept: set[int] = set()
 
-    def cancel_all(self) -> None:
+    # ---- 액션 서버가 보이는지 ----
+    def ready(self) -> bool:
+        return self._client.server_is_ready()
+
+    def cancel_all(self) -> list[int]:
+        # 취소가 간 seq(수락 전이면 수락되자마자 취소할 것 포함)
         with self._lock:
             handles = list(self._handles.items())
+            pending = list(self._pending)
             self._cancel_on_accept |= self._pending
         for seq, handle in handles:
             self._cancel(seq, handle)
+        return [seq for seq, _ in handles] + pending
+
+    # ---- 비상정지 해제 뒤: 정지 전 goal 가운데 아직 살아 있을 수 있는 것만 다시 취소 ----
+    def open_seqs(self) -> set[int]:
+        with self._lock:
+            return set(self._handles) | self._pending
+
+    def cancel_only(self, seqs: set[int]) -> set[int]:
+        """seqs 가운데 남은 것만 취소하고 그 번호를 돌려준다. 새 goal은 건드리지 않는다."""
+        with self._lock:
+            handles = [(seq, h) for seq, h in self._handles.items() if seq in seqs]
+            pending = self._pending & seqs
+            self._cancel_on_accept |= pending
+        for seq, handle in handles:
+            self._cancel(seq, handle)
+        return {seq for seq, _ in handles} | pending
 
     def destroy(self) -> None:
         self._client.destroy()
@@ -55,6 +79,9 @@ class GoalRunner:
         raise NotImplementedError
 
     def _cancel_accepted(self, seq: int) -> None:
+        pass
+
+    def _accepted(self, seq: int) -> None:
         pass
 
     # ---- goal 보내기와 수락 응답 ----
@@ -92,6 +119,7 @@ class GoalRunner:
         if not accepted:
             self._rejected(seq)
             return
+        self._accepted(seq)
         if cancel:
             self._cancel(seq, handle)
         try:

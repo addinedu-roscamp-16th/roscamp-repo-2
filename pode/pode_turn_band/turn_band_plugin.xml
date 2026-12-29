@@ -1,0 +1,5 @@
+<library path="pode_turn_band_plugin">
+  <class type="pode_turn_band::TurnBandShim" base_class_type="nav2_core::Controller">
+    <description>Between 29 and 75 degrees off the path, turns toward it while slowing down instead of rotating in place (off by default)</description>
+  </class>
+</library>

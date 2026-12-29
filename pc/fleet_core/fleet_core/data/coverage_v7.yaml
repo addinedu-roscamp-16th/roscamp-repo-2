@@ -1,0 +1,238 @@
+# 청소 로봇 커버리지 경로(배치 v7). 손으로 고치지 않는다.
+# 다시 만들기: cd pc/fleet_core && python3 -m fleet_core.coverage --layout v7 --write
+layout: v7
+command: python3 -m fleet_core.coverage --layout v7 --write
+params: {grid_m: 0.025, robot_radius_m: 0.083, margin_m: 0.01, solid_margin_m: 0.03, min_line_m: 0.2,
+  max_line_m: 0.6, line_spacing_m: 0.1, clean_width_m: 0.112, turn_radius_m: 0.1, speed_mps: 0.12, region_width_m: 0.6,
+  line_direction: x, edge_gap_m: 0.03, edge_correction_m: 0.02, edge_shelves: false, edge_max_m: 0.6,
+  edge_dip_m: 0.08, min_edge_m: 0.2}
+home:
+  node: P-1
+  pose: [0.12, 0.103]
+  start: [0.1375, 0.2875]
+  moved_to_nearest_free: true
+summary: {regions: 3, cells: 4, lines: 14, line_length_m: 6.9, transit_length_m: 3.205, lap_time_s: 84.2,
+  coverage_hall_floor: 0.5755, coverage_clean_grid: 0.9988, unreachable_free_cells: 1, edge_legs: 4, edge_length_m: 1.865,
+  edge_transit_length_m: 2.572, lap_time_with_edge_s: 109.5, coverage_hall_floor_with_edge: 0.6269}
+cells:
+- id: 0
+  region: 0
+  box: [0.1375, 0.3125, 0.6375, 0.6625]
+  lines: 5
+- id: 1
+  region: 1
+  box: [0.6625, 0.5375, 1.6625, 0.6375]
+  lines: 4
+- id: 2
+  region: 2
+  box: [0.6625, 0.1375, 1.8625, 0.2375]
+  lines: 4
+- id: 3
+  region: 2
+  box: [1.6375, 0.2625, 1.8625, 0.2875]
+  lines: 1
+lines:
+- cell: 0
+  start: [0.1375, 0.3125]
+  end: [0.5875, 0.3125]
+- cell: 0
+  start: [0.5875, 0.4125]
+  end: [0.1375, 0.4125]
+- cell: 0
+  start: [0.1375, 0.4875]
+  end: [0.6125, 0.4875]
+- cell: 0
+  start: [0.6375, 0.5875]
+  end: [0.1375, 0.5875]
+- cell: 0
+  start: [0.1375, 0.6625]
+  end: [0.5875, 0.6625]
+- cell: 1
+  start: [0.6625, 0.6375]
+  end: [1.1625, 0.6375]
+- cell: 1
+  start: [1.1625, 0.6375]
+  end: [1.6625, 0.6375]
+- cell: 1
+  start: [1.6625, 0.5375]
+  end: [1.1625, 0.5375]
+- cell: 1
+  start: [1.1625, 0.5375]
+  end: [0.6625, 0.5375]
+- cell: 2
+  start: [1.2625, 0.2375]
+  end: [1.8625, 0.2375]
+- cell: 3
+  start: [1.8625, 0.2875]
+  end: [1.6625, 0.2875]
+- cell: 2
+  start: [1.8625, 0.1375]
+  end: [1.2875, 0.1375]
+- cell: 2
+  start: [1.2875, 0.1375]
+  end: [0.6875, 0.1375]
+- cell: 2
+  start: [0.6625, 0.2375]
+  end: [1.2625, 0.2375]
+transits:
+- from: home
+  to: line 0
+  points:
+  - [0.1375, 0.2875]
+  - [0.1375, 0.3125]
+  length_m: 0.025
+- from: line 0
+  to: line 1
+  points:
+  - [0.5875, 0.3125]
+  - [0.5625, 0.3625]
+  - [0.5875, 0.4125]
+  length_m: 0.112
+- from: line 1
+  to: line 2
+  points:
+  - [0.1375, 0.4125]
+  - [0.1375, 0.4875]
+  length_m: 0.075
+- from: line 2
+  to: line 3
+  points:
+  - [0.6125, 0.4875]
+  - [0.6375, 0.5875]
+  length_m: 0.103
+- from: line 3
+  to: line 4
+  points:
+  - [0.1375, 0.5875]
+  - [0.1375, 0.6625]
+  length_m: 0.075
+- from: line 4
+  to: line 5
+  points:
+  - [0.5875, 0.6625]
+  - [0.6375, 0.6125]
+  - [0.6625, 0.6375]
+  length_m: 0.106
+- from: line 5
+  to: line 6
+  points:
+  - [1.1625, 0.6375]
+  length_m: 0.0
+- from: line 6
+  to: line 7
+  points:
+  - [1.6625, 0.6375]
+  - [1.6625, 0.5375]
+  length_m: 0.1
+- from: line 7
+  to: line 8
+  points:
+  - [1.1625, 0.5375]
+  length_m: 0.0
+- from: line 8
+  to: line 9
+  points:
+  - [0.6625, 0.5375]
+  - [1.0875, 0.5375]
+  - [1.1375, 0.4625]
+  - [1.1375, 0.2875]
+  - [1.2375, 0.2125]
+  - [1.2625, 0.2375]
+  length_m: 0.85
+- from: line 9
+  to: line 10
+  points:
+  - [1.8625, 0.2375]
+  - [1.8625, 0.2875]
+  length_m: 0.05
+- from: line 10
+  to: line 11
+  points:
+  - [1.6625, 0.2875]
+  - [1.8625, 0.1375]
+  length_m: 0.25
+- from: line 11
+  to: line 12
+  points:
+  - [1.2875, 0.1375]
+  length_m: 0.0
+- from: line 12
+  to: line 13
+  points:
+  - [0.6875, 0.1375]
+  - [0.6875, 0.2125]
+  - [0.6625, 0.2375]
+  length_m: 0.11
+- from: line 13
+  to: home
+  points:
+  - [1.2625, 0.2375]
+  - [1.1875, 0.2375]
+  - [1.1375, 0.3125]
+  - [1.1375, 0.4875]
+  - [1.0625, 0.5375]
+  - [0.6375, 0.5375]
+  - [0.1375, 0.3125]
+  - [0.1375, 0.2875]
+  length_m: 1.429
+edges:
+- points:
+  - [1.0875, 0.1375]
+  - [0.9955, 0.086]
+  - [0.743, 0.086]
+  - [0.6875, 0.1375]
+  length_m: 0.434
+- points:
+  - [1.0875, 0.1375]
+  - [1.1555, 0.086]
+  - [1.408, 0.086]
+  - [1.4875, 0.1375]
+  length_m: 0.433
+- points:
+  - [1.4875, 0.1375]
+  - [1.568, 0.086]
+  - [1.894, 0.086]
+  - [1.894, 0.2125]
+  - [1.8625, 0.2875]
+  length_m: 0.629
+- points:
+  - [0.1375, 0.6625]
+  - [0.086, 0.602]
+  - [0.086, 0.337]
+  - [0.1375, 0.2875]
+  length_m: 0.416
+edge_transits:
+- from: lines
+  to: edge 0
+  points:
+  - [1.2625, 0.2375]
+  - [1.0875, 0.1375]
+  length_m: 0.202
+- from: edge 0
+  to: edge 1
+  points:
+  - [0.6875, 0.1375]
+  - [1.0875, 0.1375]
+  length_m: 0.4
+- from: edge 1
+  to: edge 2
+  points:
+  - [1.4875, 0.1375]
+  length_m: 0.0
+- from: edge 2
+  to: edge 3
+  points:
+  - [1.8625, 0.2875]
+  - [1.5125, 0.2125]
+  - [1.2125, 0.2125]
+  - [1.1375, 0.2875]
+  - [1.1375, 0.4875]
+  - [1.0625, 0.5375]
+  - [0.1375, 0.6625]
+  length_m: 1.988
+- from: edge 3
+  to: home
+  points:
+  - [0.1375, 0.2875]
+  length_m: 0.0
+edge_dropped: []

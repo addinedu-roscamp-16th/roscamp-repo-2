@@ -1,0 +1,25 @@
+# 장치마다 다른 값. 이 파일을 복사해 고친 뒤 --config로 준다.
+
+profile = "ep20s_b1"                            # profiles/ 안의 파일 이름
+log_dir = "~/.local/state/iponic/stand_box"     # 회차 기록(저장소 밖)
+
+[robot]
+host = ""               # 중계 주소. 혼자 시험할 때만 쓴다(비어 있으면 실행 안 함). Phony 노드는 중계를 직접 켜고 그 주소를 쓴다
+port = 5099
+allow_real = false      # false면 Phony 노드는 실물 중계를 켜지 않고, 세우기 프로세스도 가짜 로봇이 아니면 바로 끝낸다
+timeout_s = 2.0         # 중계 응답을 기다리는 시간
+
+[box]
+source = "stereo"       # stereo: USB 카메라 두 대, replay: 저장한 상자 자세(시험용)
+replay_file = ""
+
+[camera]
+left = "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:2:1.0-video-index0"
+right = "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:1:1.0-video-index0"
+width = 1280
+height = 720
+fps = 30
+fourcc = "MJPG"
+driver_buffers = 2
+max_pair_skew_ms = 30.0
+max_frame_age_ms = 250.0

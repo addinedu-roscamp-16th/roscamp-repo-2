@@ -1,0 +1,4 @@
+# gitleaks 오탐 예외: 이미 커밋된 가짜 값만, 한 줄에 한 건(지문 = 커밋:파일:규칙:줄). 까닭을 위 줄에 적는다. (docs/CI_안내.md 3장)
+
+# 시험용 멱등 키(UUID). 비밀값 아님 — feat(bridge): 재고 반출 API (C-03 ②)
+9d436047c81aa025c75e4e9d50d7c5dd5f02f69a:pc/service_bridge/test/test_stock.py:generic-api-key:386

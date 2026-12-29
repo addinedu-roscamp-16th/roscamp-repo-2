@@ -1,13 +1,34 @@
+# colcon 빌드 결과 (colcon build가 만듦)
 build/
 install/
 log/
+
+# 파이썬 캐시 · 시험 · 린트 캐시
 __pycache__/
 *.pyc
 .pytest_cache/
 .ruff_cache/
+
+# Claude Code 작업 폴더 (개인 설정 · 작업 트리)
 .claude/
+
+# ROS bag 녹화 · 학습 모델 (크기가 커서 저장소에 넣지 않음)
 *.bag
 *.db3
 *.mcap
 *.pt
 *.onnx
+bags/
+
+# 내부 메모 (보내지 않은 메모 · 협의 초안)
+참고사항/
+
+# DB 비밀번호 파일 (design/db/DB_접속_안내.md 참고)
+design/db/secrets/
+design/logdb/secrets/
+
+# 가짜 시나리오 실행 결과 (tools/sim/run_scenarios.sh 출력 폴더)
+out_scenarios/
+
+# Playwright 도구 임시 폴더
+.playwright-mcp/

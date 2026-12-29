@@ -1,0 +1,5 @@
+<library path="pode_rpp_center_plugin">
+  <class type="pode_rpp_center::CenterShim" base_class_type="nav2_core::Controller">
+    <description>Moves the path of the inner controller to the middle of a narrow corridor measured by the lidar on both sides</description>
+  </class>
+</library>

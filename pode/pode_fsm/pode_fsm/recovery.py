@@ -24,6 +24,11 @@ class SelfRecovery:
         if self._attempt_origin is None:
             self._attempt_origin = (float(pose[0]), float(pose[1]))
 
+    def _refund_attempt(self) -> None:
+        self._attempts = max(0, self._attempts - 1)
+        if self._attempts == 0:
+            self._attempt_origin = None
+
     def _send_backup(self, r: Recovery, now: float, d: float) -> list:
         self._bseq += 1
         r.backup_seq, r.backup_since = self._bseq, now

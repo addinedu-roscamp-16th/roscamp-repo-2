@@ -1,0 +1,5 @@
+# 가운데 통로 갈래 A(시뮬 전용): global costmap footprint_padding을 0.0으로. resolution은 지도를 따른다.
+global_costmap:
+  global_costmap:
+    ros__parameters:
+      footprint_padding: 0.0

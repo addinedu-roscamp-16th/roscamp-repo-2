@@ -1,8 +1,7 @@
 """RealDockWait: 실물 로봇마다 /<robot>/dock(Dock)을 PC에서 대신 받는 도킹 대역.
 
-판정과 쓰는 조건은 fake_robots.dock_wait에 있다. 로봇은 DOCK_STUB=1로 떠야 한다(제 dock 서버를
-/<robot>/dock_fsm으로 비킨다). 그렇지 않으면 같은 이름의 서버가 둘이 된다. 그 경우를 몇 초마다
-찾아 오류로 알린다(other_dock_servers).
+판정은 fake_robots.dock_wait에 있다. 로봇이 DOCK_STUB=1로 떠야 하며, 아니면 같은 이름의 서버가
+둘이 되므로 몇 초마다 찾아 오류로 알린다(other_dock_servers).
 """
 from __future__ import annotations
 
@@ -21,7 +20,13 @@ from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 
 from fake_robots.common import load_contract_param, load_scenario_param, load_site_param
-from fake_robots.dock_wait import dock_done, dock_outcome, dock_phase, pose_fresh
+from fake_robots.dock_wait import (
+    dock_done,
+    dock_outcome,
+    dock_phase,
+    dock_phases_between,
+    pose_fresh,
+)
 
 STEP_S = 0.02
 DUPLICATE_CHECK_S = 3.0  # 같은 이름의 dock 서버를 찾는 주기
@@ -177,9 +182,9 @@ class RealDockWaitNode(Node):
                 return ended
             elapsed = time.monotonic() - start
             now_phase = dock_phase(elapsed, self._duration)
-            if now_phase != phase:
-                phase = now_phase
-                handle.publish_feedback(Dock.Feedback(phase=phase))
+            for step in dock_phases_between(phase, now_phase):
+                handle.publish_feedback(Dock.Feedback(phase=step))
+                phase = step
             if dock_done(elapsed, self._duration):
                 break
             time.sleep(STEP_S)

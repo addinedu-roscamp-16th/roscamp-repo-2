@@ -1,5 +1,5 @@
-"""주문 처리 자리의 약속: FleetManager가 기대는 이름과 조회 모양, 그리고 아무 출력도 없음."""
-from fleet_core.common.commands import FILL, ArmDeclined, ArmFault, OrderRecord
+"""주문 처리 자리의 약속: FleetManager가 기대는 이름과 조회 모양, 범위 밖 입력은 아직 출력 없음."""
+from fleet_core.common.commands import FILL, ArmDeclined, ArmFault
 from fleet_core.common.params import load_params
 from fleet_core.orders.orchestrator import FILLING, SWAPPING, OrderOrchestrator
 from stations import STATIONS
@@ -9,15 +9,11 @@ def make():
     return OrderOrchestrator(STATIONS, load_params(), ["r1"], lambda: 0.0)
 
 
-def test_no_input_gives_any_output():
+def test_inputs_outside_this_scope_give_no_output():
     orders = make()
-    for feed in (lambda: orders.on_order_board("RUN", [OrderRecord("O-001", {"A": 1})]),
-                 lambda: orders.on_dispatch_feedback(1, "r1", "NO_ROBOT"),
-                 lambda: orders.on_dispatch_result(1, True, "r1"),
-                 lambda: orders.on_arm_report(ArmDeclined("r1")),
+    for feed in (lambda: orders.on_arm_report(ArmDeclined("r1")),
                  lambda: orders.on_arm_report(ArmFault("r1", FILL, "workcell", "x")),
-                 lambda: orders.on_robot_removed("r1"),
-                 lambda: orders.on_robot_reinstated("r1", "EMPTY"),
+                 lambda: orders.on_robot_removed("r1"),  # 묶인 주문이 없으면 낼 것이 없다
                  lambda: orders.on_robot_isolated("r1", "NAV_ABORTED"),
                  lambda: orders.step("r1")):
         feed()
@@ -42,7 +38,7 @@ def test_nothing_shipped_and_the_station_phase_names_are_there():
     assert (FILLING, SWAPPING) == ("FILLING", "SWAPPING")
 
 
-def test_force_ship_is_not_implemented_yet():
+def test_force_ship_of_an_unknown_order_is_not_found():
     orders = make()
-    assert orders.on_force_ship("O-001") == (False, "NOT_IMPLEMENTED")
+    assert orders.on_force_ship("O-001") == (False, "NOT_FOUND")
     assert orders.take_output() == []

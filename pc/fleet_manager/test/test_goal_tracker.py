@@ -1,8 +1,13 @@
-"""래퍼의 goal 관리. 순수 파이썬이라 ROS 없이도 돈다."""
-from fleet_manager.goal_tracker import GoalTracker, ReportOutbox
+"""래퍼의 goal 관리 시험(ROS 없이 돈다)."""
+from fleet_manager.goal_tracker import GoalTracker
 
 RETRY_S = 1.0
 WARN_AFTER = 3
+
+
+def middle():
+    # 지연 배수 1.0: 기존 시각 시험이 지터 없이 돈다
+    return 0.5
 
 
 class _Handle:
@@ -14,7 +19,7 @@ class _Handle:
 
 
 def running(key="k"):
-    goals = GoalTracker()
+    goals = GoalTracker(rand=middle)
     handle = _Handle()
     goals.sent(key)
     goals.accepted(key, handle)
@@ -32,7 +37,7 @@ def test_cancel_of_an_accepted_goal_goes_to_its_handle():
 
 
 def test_cancel_before_the_server_accepted_is_applied_on_acceptance():
-    goals = GoalTracker()
+    goals = GoalTracker(rand=middle)
     handle = _Handle()
     goals.sent("k")
     goals.cancel("k", 0.0)
@@ -42,7 +47,7 @@ def test_cancel_before_the_server_accepted_is_applied_on_acceptance():
 
 
 def test_cancel_of_an_unknown_or_finished_goal_is_ignored():
-    goals = GoalTracker()
+    goals = GoalTracker(rand=middle)
     handle = _Handle()
     goals.cancel("never-sent", 0.0)
     goals.sent("k")
@@ -67,7 +72,7 @@ def test_a_goal_is_canceling_from_the_cancel_until_its_end():
 
 
 def test_a_lost_cancel_is_warned_about_once_and_then_dropped():
-    """결과를 잃은 취소는 결과가 다시 오지 않는다. 경고까지만 다시 보내고 그만둔다."""
+    """결과를 잃은 취소는 경고까지만 다시 보내고 그만둔다."""
     goals, handle = running()
     goals.cancel("k", 0.0)
     goals.lost("k")
@@ -78,7 +83,7 @@ def test_a_lost_cancel_is_warned_about_once_and_then_dropped():
 
 
 def test_a_dropped_lost_cancel_is_handed_out_once_so_the_core_can_hear_of_it():
-    """그만둔 취소는 한 번 돌려준다. 노드가 코어에 on_goal_lost로 알린다."""
+    """그만둔 취소는 한 번 돌려주고 노드가 코어에 알린다."""
     goals, handle = running()
     goals.cancel("k", 0.0)
     goals.lost("k")
@@ -108,7 +113,7 @@ def test_a_goal_not_being_canceled_is_not_kept_as_lost():
 
 
 def test_rejected_goal_forgets_its_pending_cancel():
-    goals = GoalTracker()
+    goals = GoalTracker(rand=middle)
     goals.sent("k")
     goals.cancel("k", 0.0)
     goals.finished("k")
@@ -188,7 +193,7 @@ def test_each_goal_has_its_own_count():
 
 def test_a_cancel_waiting_for_an_acceptance_that_never_comes_is_warned_about_too():
     """핸들이 없으면 보낼 수 없지만 goal은 로봇에서 계속 돌 수 있다."""
-    goals = GoalTracker()
+    goals = GoalTracker(rand=middle)
     goals.sent("k")
     goals.cancel("k", 0.0)
     assert retry(goals, 1.0) == []
@@ -202,58 +207,94 @@ def test_a_cancel_waiting_for_an_acceptance_that_never_comes_is_warned_about_too
     assert handle.cancels == 2, "accepted late, and it keeps being asked"
 
 
-def due(outbox, now, ready=True):
-    return [item for _, item in outbox.due(now, ready, RETRY_S)]
+# ---- IR-41: 취소 재전송 지연 ±20% ----
+class _Draws:
+    """정해 둔 난수를 차례로 낸다."""
+
+    def __init__(self, *values):
+        self.values = list(values)
+        self.calls = 0
+
+    def __call__(self):
+        self.calls += 1
+        return self.values.pop(0) if self.values else 0.5
 
 
-def test_outbox_keeps_reports_until_the_service_is_ready():
-    outbox = ReportOutbox()
-    outbox.add("a")
-    outbox.add("b")
-    assert due(outbox, 0.0, ready=False) == []
-    assert due(outbox, 0.0) == ["a", "b"]
+def test_the_cancel_retry_waits_at_least_0_8_of_the_period_at_the_low_end():
+    goals = GoalTracker(rand=lambda: 0.0)
+    handle = _Handle()
+    goals.sent("k")
+    goals.accepted("k", handle)
+    goals.cancel("k", 10.0)
+    retry(goals, 10.79)
+    assert handle.cancels == 1
+    retry(goals, 10.8)
+    assert handle.cancels == 2
 
 
-def test_outbox_sends_a_report_again_only_after_the_retry_period():
-    outbox = ReportOutbox()
-    outbox.add("a")
-    assert due(outbox, 10.0) == ["a"]
-    assert due(outbox, 10.9) == []
-    assert due(outbox, 11.0) == ["a"]
-    assert due(outbox, 11.5) == [], "the period runs from the last send"
-    assert due(outbox, 12.0) == ["a"]
+def test_the_cancel_retry_waits_at_most_1_2_of_the_period_at_the_high_end():
+    goals = GoalTracker(rand=lambda: 1.0)
+    handle = _Handle()
+    goals.sent("k")
+    goals.accepted("k", handle)
+    goals.cancel("k", 10.0)
+    retry(goals, 11.19)
+    assert handle.cancels == 1
+    retry(goals, 11.201)
+    assert handle.cancels == 2
 
 
-def test_outbox_sends_nothing_while_the_service_is_gone_and_at_once_when_it_is_back():
-    outbox = ReportOutbox()
-    outbox.add("a")
-    assert due(outbox, 0.0) == ["a"]
-    assert due(outbox, 5.0, ready=False) == []
-    assert due(outbox, 5.1) == ["a"]
+def test_each_cancel_retry_draws_its_own_delay():
+    draws = _Draws(0.0, 1.0)  # 첫 기다림 0.8, 다음 1.2
+    goals = GoalTracker(rand=draws)
+    handle = _Handle()
+    goals.sent("k")
+    goals.accepted("k", handle)
+    goals.cancel("k", 0.0)
+    retry(goals, 0.8)
+    assert handle.cancels == 2
+    retry(goals, 1.99)
+    assert handle.cancels == 2
+    retry(goals, 2.001)
+    assert handle.cancels == 3
+    assert draws.calls == 3
 
 
-def test_outbox_drops_a_report_once_it_is_done():
-    outbox = ReportOutbox()
-    outbox.add("a")
-    outbox.add("b")
-    (first, _), (second, _) = outbox.due(0.0, True, RETRY_S)
-    assert outbox.done(first) is True
-    assert due(outbox, 5.0) == ["b"]
-    assert outbox.done(second) is True
-    assert due(outbox, 10.0) == []
+def test_the_default_cancel_delay_stays_within_20_percent():
+    for _ in range(50):
+        goals = GoalTracker()
+        handle = _Handle()
+        goals.sent("k")
+        goals.accepted("k", handle)
+        goals.cancel("k", 0.0)
+        retry(goals, 0.7999)
+        assert handle.cancels == 1
+        retry(goals, 1.201)
+        assert handle.cancels == 2
 
 
-def test_outbox_says_when_a_second_reply_finds_the_report_already_gone():
-    """두 번 보낸 보고는 답도 두 번 올 수 있다. 이벤트는 첫 답만 낼 수 있다."""
-    outbox = ReportOutbox()
-    outbox.add("a")
-    [(report_id, _)] = outbox.due(0.0, True, RETRY_S)
-    assert outbox.done(report_id) is True
-    assert outbox.done(report_id) is False
+def test_a_goal_whose_result_was_lost_keeps_its_handle_for_one_cancel():
+    """결과를 잃은 goal도 아직 돌 수 있다(IR-62). 나중의 취소는 한 번 보내고, 결과가 올 수 없으니 끝낸다."""
+    goals, handle = running()
+    goals.result_lost("k")
+    assert not goals.canceling("k")
+    goals.cancel("k", 0.0)
+    assert handle.cancels == 1 and not goals.canceling("k")
+    assert retry(goals, 10.0) == [] and handle.cancels == 1
+    goals.cancel("k", 11.0)
+    assert handle.cancels == 1, "nothing is left to cancel"
 
 
-def test_outbox_takes_reports_that_cannot_be_hashed():
-    outbox = ReportOutbox()
-    outbox.add({"placed": {"A": 1}})
-    outbox.add({"placed": {"A": 1}})
-    assert due(outbox, 0.0) == [{"placed": {"A": 1}}, {"placed": {"A": 1}}]
+def test_a_lost_result_handle_nobody_cancels_is_let_go_after_a_while():
+    """코어가 취소하지 않고 정한 goal(이전 order goal 등)의 handle은 오래 쥐지 않는다."""
+    goals, handle = running()
+    goals.result_lost("k")
+    goals.drop_stale_lost(0.0, 60.0)
+    goals.cancel("k", 1.0)
+    assert handle.cancels == 1, "still held before the time"
+    goals, handle = running()
+    goals.result_lost("k")
+    goals.drop_stale_lost(0.0, 60.0)
+    goals.drop_stale_lost(60.0, 60.0)
+    goals.cancel("k", 61.0)
+    assert handle.cancels == 0, "let go"

@@ -1,0 +1,29 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>pode_delay_comp</name>
+  <version>0.1.0</version>
+  <description>Nav2 controller plugin DelayCompShim: wraps another controller and hands it the pose and velocity predicted over the robot response delay</description>
+  <maintainer email="team@example.com">team-2</maintainer>
+  <license>Apache-2.0</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <depend>rclcpp</depend>
+  <depend>rclcpp_lifecycle</depend>
+  <depend>pluginlib</depend>
+  <depend>nav2_core</depend>
+  <depend>nav2_util</depend>
+  <depend>nav2_costmap_2d</depend>
+  <depend>geometry_msgs</depend>
+  <depend>nav_msgs</depend>
+
+  <test_depend>ament_cmake_gtest</test_depend>
+  <test_depend>nav2_rotation_shim_controller</test_depend>
+  <test_depend>nav2_mppi_controller</test_depend>
+  <test_depend>pode_timing_shim</test_depend>
+  <test_depend>tf2_ros</test_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

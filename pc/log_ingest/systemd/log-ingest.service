@@ -1,0 +1,18 @@
+# 받는 서비스 systemd 유닛 예시. 설치 전에 자리표시(<...>)를 실제 값으로 바꾼 뒤
+# `systemd-analyze verify <유닛 파일>`로 확인한다.
+# <전용 계정>에는 comm_ingest 자격증명(~/.pgpass, ~/.pg_service.conf [ifp_log_ingest])만 둔다.
+[Unit]
+Description=통신 로그 받는 서비스 (log_ingest)
+Wants=network-online.target time-sync.target
+After=network-online.target time-sync.target
+
+[Service]
+Type=simple
+User=<전용 계정>
+Environment=PYTHONPATH=/home/<전용 계정>/<작업 공간>/install/log_ingest/lib/python3.12/site-packages
+ExecStart=/home/<전용 계정>/venv/iponic/bin/python -m log_ingest.server --config /etc/iponic/log_ingest/server.toml
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

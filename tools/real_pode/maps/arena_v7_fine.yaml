@@ -1,4 +1,5 @@
-# 생성 파일: 배치 v7에서 만든 격자 지도
+# 생성 파일: python3 -m fleet_gz_sim.arena --layout v7 --real --out /tmp/real_v7
+# 실물 키트: /tmp/real_v7/maps/의 지도를 tools/real_pode/maps로 복사한다
 image: arena_v7_fine.pgm
 mode: trinary
 resolution: 0.01

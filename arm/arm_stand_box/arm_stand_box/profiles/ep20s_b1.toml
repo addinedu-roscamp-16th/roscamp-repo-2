@@ -1,0 +1,35 @@
+# 프로필 = 정책 + 보상 + 실행 옵션 한 묶음. 재학습한 정책은 새 프로필 파일로 더한다(README 5절).
+# 이 프로필: 실물에서 가장 많이 시험한 조건. 2026-12-14 ~ 12-16, 16회 중 6회 섬.
+
+policy = "ep20s"        # assets/models/manifest.json에 있는 이름
+steps = 20              # 한 회차의 걸음 수
+
+[compensation]
+mode = "b1"                         # none: 보상 없음, b1: 관절 보상, b2: b1 + J2 상승을 두 번에 나눔
+servo = "servo_comp_v2.json"        # assets/calibration/ 안의 계수 파일
+j3 = "servo_comp_j3.json"
+
+[step]                  # 한 걸음 계산과 보내기 전 검사(motion/step_plan.py)
+target_scale = 1.5
+min_tcp_h_mm = 20.0
+max_step_deg = 30.0     # Pi 중계를 켤 때의 --max-step-deg도 이 값 이상이어야 한다
+shape_offset_mm = 8.0
+floor_margin_mm = 1.0
+
+[run]                   # 보내고 기다리는 동안의 값과 정지 조건(episode.py)
+speed = 30
+period_s = 1.0          # 걸음 간격 목표
+settle_s = 0.3          # 멈춘 뒤 안정 대기
+step_timeout_s = 6.0
+start_tol_deg = 2.5     # 시작 자세 허용 오차
+box_tol_mm = 5.0        # 시작 상자 위치 허용 오차
+box_tol_deg = 3.0
+box_move_mm = 150.0     # 한 걸음 동안 상자가 이보다 움직이면 정지
+max_track_err_deg = 8.0
+temp_stop_c = 65.0
+j4_stop_c = 60.0
+
+[verify]                # 성공 판정. 잠정값이며 개발 요청 R-3에서 정한다
+min_tilt_deg = 80.0
+max_tilt_deg = 100.0
+hold_s = 3.0

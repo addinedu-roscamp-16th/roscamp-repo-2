@@ -72,6 +72,28 @@ def test_docking_is_given_the_longer_stall_time(monkeypatch):
     assert len(stalled) == 1 and stalled[0].startswith("dock goal")
 
 
+def test_a_new_dock_phase_starts_the_stall_clock_again(monkeypatch):
+    """S7-1: 도킹 노드가 제자리에서 마커를 재는 동안에도 새 단계를 알리면 끊지 않는다."""
+    monkeypatch.setattr(zone_harness, "DOCK_S", 1e6)  # 도킹이 끝나지 않는다
+    world = Harness(starts={"pode1": "W", "pode2": "P-2", "pode3": "P-3"})
+    world.report()
+    world.call("WORK", "pode1")
+    world.step()
+    goal = world.sent(DockCmd, "pode1")[-1].goal_id
+    limit = world.params.dock_stall_s
+    world.run(limit - 1.0)
+    world.inputs.on_dock_feedback("pode1", goal, "SEARCH")
+    world.run(limit - 1.0)
+    world.inputs.on_dock_feedback("pode1", goal, "MEASURE")
+    world.run(limit - 1.0)
+    assert count(world, "GOAL_STALLED") == 0, "each new phase starts the clock again"
+    world.inputs.on_dock_feedback("pode1", goal, "MEASURE")  # 같은 단계는 다시 세지 않는다
+    world.inputs.on_dock_feedback("pode1", goal + 1000, "SETTLE")  # 다른 goal의 단계도
+    world.run(2.0)
+    stalled = [e.detail for e in world.events if e.code == "GOAL_STALLED"]
+    assert len(stalled) == 1 and stalled[0].startswith("dock goal")
+
+
 def test_a_docking_robot_that_reports_blocked_is_still_watched(monkeypatch):
     monkeypatch.setattr(zone_harness, "DOCK_S", 1000.0)  # 도킹이 끝나지 않는다
     world = Harness(starts={"pode1": "W", "pode2": "P-2", "pode3": "P-3"})

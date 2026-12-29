@@ -1,0 +1,2 @@
+[INFO] [1798419964.965834212] [pode3.dock_relay]: dock_relay: /pode3/dock -> /pode3/dock_exec, wheels via /pode3/drive_source
+[INFO] [1798419965.572793341] [pode3.dock_server]: dock_server for pode3: action /pode3/dock, dry_run=False, debug_image=False, side_approach=visual, dock_markers=[]

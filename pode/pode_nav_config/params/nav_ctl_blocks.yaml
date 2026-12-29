@@ -1,0 +1,328 @@
+# 시연 묶음(12-14) Nav2 goal controller 블록. tools/real_pode/make_params.py --nav-ctl이 하나를 골라 더한다.
+# 블록은 손으로 고치지 않는다. 키 · 값은 출처 그대로이고, vx_max만 make_params.py가 --speed(기본 0.12)로 바꾼다.
+#   a3g  = FollowPathMPPI_G_settle_A3_e_f_g: 12-10 실물 A3g 판의 블록. 사슬 RotationShim -> TimingShim -> DelayCompShim -> MPPI
+#   a3h1 = FollowPathMPPI_G_settle_A3_e_f_g_h1: A3g에서 CostCritic.cost_weight만 1.0 -> 0.5. 기록 칸용, 기본으로 쓰지 않는다
+#   tb   = FollowPathMPPI_G_settle_A3_e_f_g_tb: 감속 회전 20° 2제곱(사용자 12-13 15:40, 시뮬 보기 판 블록과 같은 이름).
+#          A3g 블록과 같고 다음만 다르다: RotationShim angular_dist_threshold 0.5 -> 1.309(75°),
+#          primary_controller pode_turn_band::TurnBandShim, 그 안쪽 turn_band_inner_controller pode_timing_shim::TimingShim,
+#          turn_band_enabled true · min_deg 20.0 · shape 2.0. 나머지 TB 숫자는 플러그인 기본값(max_deg 75 · v_max 0.12 ·
+#          v_min 0.03 · w 1.0 · check_s 1.0)을 실수로 적었다. 꺾인 직선(knee)은 끔(키 없음 = 0).
+#          사슬 RotationShim -> TurnBandShim -> TimingShim -> DelayCompShim -> MPPI. pode_turn_band가 깔려 있어야 한다
+controller_server:
+  ros__parameters:
+    FollowPathMPPI_G_settle_A3_e_f_g:
+      plugin: nav2_rotation_shim_controller::RotationShimController
+      primary_controller: pode_timing_shim::TimingShim
+      angular_dist_threshold: 0.5
+      forward_sampling_distance: 0.15
+      rotate_to_heading_angular_vel: 1.0
+      max_angular_accel: 3.2
+      simulate_ahead_time: 1.0
+      rotate_to_goal_heading: true
+      time_steps: 56
+      model_dt: 0.05
+      batch_size: 500
+      iteration_count: 1
+      temperature: 0.3
+      gamma: 0.015
+      motion_model: DiffDrive
+      vx_std: 0.2
+      wz_std: 0.4
+      vx_max: 0.12
+      vx_min: -0.05
+      wz_max: 1.0
+      ax_max: 2.0
+      ax_min: -2.0
+      az_max: 2.0
+      prune_distance: 1.0
+      transform_tolerance: 0.2
+      enforce_path_inversion: false
+      regenerate_noises: false
+      retry_attempt_limit: 1
+      visualize: false
+      critics:
+      - ConstraintCritic
+      - CostCritic
+      - GoalCritic
+      - GoalAngleCritic
+      - PathAlignCritic
+      - PathFollowCritic
+      - PathAngleCritic
+      - PreferForwardCritic
+      ConstraintCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 4.0
+      CostCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 1.0
+        critical_cost: 300.0
+        consider_footprint: true
+        collision_cost: 1000000.0
+        near_goal_distance: 0.3
+        trajectory_point_step: 2
+      GoalCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 5.0
+        threshold_to_consider: 0.5
+      GoalAngleCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 3.0
+        threshold_to_consider: 0.25
+      PathAlignCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 14.0
+        max_path_occupancy_ratio: 0.05
+        trajectory_point_step: 4
+        threshold_to_consider: 0.25
+        offset_from_furthest: 20
+        use_path_orientations: false
+      PathFollowCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 5.0
+        offset_from_furthest: 5
+        threshold_to_consider: 0.5
+      PathAngleCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 2.0
+        offset_from_furthest: 4
+        threshold_to_consider: 0.25
+        max_angle_to_furthest: 1.0
+        mode: 0
+      PreferForwardCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 5.0
+        threshold_to_consider: 0.25
+      timed_controller: pode_delay_comp::DelayCompShim
+      summary_period_s: 10.0
+      slow_ms: 50.0
+      summary_level: warn
+      inner_controller: nav2_mppi_controller::MPPIController
+      delay_comp_enabled: true
+      delay_comp_delay_s: 0.055
+      delay_comp_tau_s: 0.065
+      delay_comp_use_stamp_age: true
+      delay_comp_settle_enabled: true
+      delay_comp_arrive_enabled: true
+      # 회전 단계는 남은 각 0.4 rad(23°)에서 MPPI로 넘긴다(12-15 실물에서 정함)
+      angular_disengage_threshold: 0.4
+    FollowPathMPPI_G_settle_A3_e_f_g_h1:
+      plugin: nav2_rotation_shim_controller::RotationShimController
+      primary_controller: pode_timing_shim::TimingShim
+      angular_dist_threshold: 0.5
+      forward_sampling_distance: 0.15
+      rotate_to_heading_angular_vel: 1.0
+      max_angular_accel: 3.2
+      simulate_ahead_time: 1.0
+      rotate_to_goal_heading: true
+      time_steps: 56
+      model_dt: 0.05
+      batch_size: 500
+      iteration_count: 1
+      temperature: 0.3
+      gamma: 0.015
+      motion_model: DiffDrive
+      vx_std: 0.2
+      wz_std: 0.4
+      vx_max: 0.12
+      vx_min: -0.05
+      wz_max: 1.0
+      ax_max: 2.0
+      ax_min: -2.0
+      az_max: 2.0
+      prune_distance: 1.0
+      transform_tolerance: 0.2
+      enforce_path_inversion: false
+      regenerate_noises: false
+      retry_attempt_limit: 1
+      visualize: false
+      critics:
+      - ConstraintCritic
+      - CostCritic
+      - GoalCritic
+      - GoalAngleCritic
+      - PathAlignCritic
+      - PathFollowCritic
+      - PathAngleCritic
+      - PreferForwardCritic
+      ConstraintCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 4.0
+      CostCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 0.5
+        critical_cost: 300.0
+        consider_footprint: true
+        collision_cost: 1000000.0
+        near_goal_distance: 0.3
+        trajectory_point_step: 2
+      GoalCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 5.0
+        threshold_to_consider: 0.5
+      GoalAngleCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 3.0
+        threshold_to_consider: 0.25
+      PathAlignCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 14.0
+        max_path_occupancy_ratio: 0.05
+        trajectory_point_step: 4
+        threshold_to_consider: 0.25
+        offset_from_furthest: 20
+        use_path_orientations: false
+      PathFollowCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 5.0
+        offset_from_furthest: 5
+        threshold_to_consider: 0.5
+      PathAngleCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 2.0
+        offset_from_furthest: 4
+        threshold_to_consider: 0.25
+        max_angle_to_furthest: 1.0
+        mode: 0
+      PreferForwardCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 5.0
+        threshold_to_consider: 0.25
+      timed_controller: pode_delay_comp::DelayCompShim
+      summary_period_s: 10.0
+      slow_ms: 50.0
+      summary_level: warn
+      inner_controller: nav2_mppi_controller::MPPIController
+      delay_comp_enabled: true
+      delay_comp_delay_s: 0.055
+      delay_comp_tau_s: 0.065
+      delay_comp_use_stamp_age: true
+      delay_comp_settle_enabled: true
+      delay_comp_arrive_enabled: true
+      angular_disengage_threshold: 0.4
+    FollowPathMPPI_G_settle_A3_e_f_g_tb:
+      plugin: nav2_rotation_shim_controller::RotationShimController
+      primary_controller: pode_turn_band::TurnBandShim
+      turn_band_inner_controller: pode_timing_shim::TimingShim
+      turn_band_enabled: true
+      turn_band_min_deg: 20.0
+      turn_band_max_deg: 75.0
+      turn_band_v_max: 0.12
+      turn_band_v_min: 0.03
+      turn_band_shape: 2.0
+      turn_band_w: 1.0
+      turn_band_check_s: 1.0
+      angular_dist_threshold: 1.309
+      forward_sampling_distance: 0.15
+      rotate_to_heading_angular_vel: 1.0
+      max_angular_accel: 3.2
+      simulate_ahead_time: 1.0
+      rotate_to_goal_heading: true
+      time_steps: 56
+      model_dt: 0.05
+      batch_size: 500
+      iteration_count: 1
+      temperature: 0.3
+      gamma: 0.015
+      motion_model: DiffDrive
+      vx_std: 0.2
+      wz_std: 0.4
+      vx_max: 0.12
+      vx_min: -0.05
+      wz_max: 1.0
+      ax_max: 2.0
+      ax_min: -2.0
+      az_max: 2.0
+      prune_distance: 1.0
+      transform_tolerance: 0.2
+      enforce_path_inversion: false
+      regenerate_noises: false
+      retry_attempt_limit: 1
+      visualize: false
+      critics:
+      - ConstraintCritic
+      - CostCritic
+      - GoalCritic
+      - GoalAngleCritic
+      - PathAlignCritic
+      - PathFollowCritic
+      - PathAngleCritic
+      - PreferForwardCritic
+      ConstraintCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 4.0
+      CostCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 1.0
+        critical_cost: 300.0
+        consider_footprint: true
+        collision_cost: 1000000.0
+        near_goal_distance: 0.3
+        trajectory_point_step: 2
+      GoalCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 5.0
+        threshold_to_consider: 0.5
+      GoalAngleCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 3.0
+        threshold_to_consider: 0.25
+      PathAlignCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 14.0
+        max_path_occupancy_ratio: 0.05
+        trajectory_point_step: 4
+        threshold_to_consider: 0.25
+        offset_from_furthest: 20
+        use_path_orientations: false
+      PathFollowCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 5.0
+        offset_from_furthest: 5
+        threshold_to_consider: 0.5
+      PathAngleCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 2.0
+        offset_from_furthest: 4
+        threshold_to_consider: 0.25
+        max_angle_to_furthest: 1.0
+        mode: 0
+      PreferForwardCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 5.0
+        threshold_to_consider: 0.25
+      timed_controller: pode_delay_comp::DelayCompShim
+      summary_period_s: 10.0
+      slow_ms: 50.0
+      summary_level: warn
+      inner_controller: nav2_mppi_controller::MPPIController
+      delay_comp_enabled: true
+      delay_comp_delay_s: 0.055
+      delay_comp_tau_s: 0.065
+      delay_comp_use_stamp_age: true
+      delay_comp_settle_enabled: true
+      delay_comp_arrive_enabled: true
+      angular_disengage_threshold: 0.4

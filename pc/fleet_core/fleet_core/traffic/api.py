@@ -15,17 +15,22 @@ from .zone.routes import segment_end  # noqa: F401
 @runtime_checkable
 class TrafficApi(Protocol):
     clear_reason: str
+    clear_moving: bool
+    basket_check_moving: bool
 
     # ---- 로봇 상태 보고와 운영 입력 ----
     def on_robot_state(self, robot, x, y, yaw, state, battery=0.0, obstacle=None,
-                       local_yield="") -> None:
-        """로봇 상태 보고를 받아 지도에 올리고 위치를 따라간다."""
+                       local_yield="", detail="") -> None:
+        """로봇 상태 보고를 받아 지도에 올리고 위치를 따라간다. ERROR를 처음 보고하면 격리한다(detail은 사건 글)."""
 
     def on_clear_check(self, robot, check_id, answer) -> None:
         """막힘 지점 확인(CheckClear)의 답을 받는다."""
 
     def on_run_mode(self, run_mode) -> None:
         """운행 모드를 바꾼다. STOP으로 바뀔 때 통신이 정상인 로봇의 goal을 취소한다."""
+
+    def on_work_seen(self, has_work) -> None:
+        """주문판에 일이 있는지 받는다. 한 번이라도 있으면 청소 로봇의 첫 주문 기다림을 푼다."""
 
     def on_dispatch(self, goal_id, station_id, robot_id="") -> None:
         """로봇을 스테이션으로 부르거나(실패는 DispatchResult) 채우기 스테이션의 호출을 연다."""
@@ -41,11 +46,14 @@ class TrafficApi(Protocol):
 
     # ---- 이동, 물러나기, 도킹 goal 결과 ----
     def on_move_feedback(self, robot, goal_id, last_done_seq, waiting_at_base_end,
-                         horizon_warning="") -> None:
-        """order 모델 이동 피드백을 받는다."""
+                         horizon_warning="", distance_remaining=None) -> None:
+        """order 모델 이동 피드백을 받는다. distance_remaining은 지금 조각의 남은 거리(m)다."""
 
     def on_move_result(self, robot, goal_id, success, reason, last_done_seq=0) -> None:
         """이동 goal 결과를 받는다."""
+
+    def on_move_plan(self, robot, order_id, seq_id, points) -> None:
+        """로봇이 nav_goal 조각에서 따라가는 실제 경로를 받는다. 빈 목록이면 그 조각의 경로를 지운다."""
 
     def on_goal_rejected(self, robot, goal_id) -> None:
         """액션 서버가 goal을 거절했음을 받는다."""
@@ -59,19 +67,58 @@ class TrafficApi(Protocol):
     def on_retreat_result(self, robot, goal_id, success, reason="") -> None:
         """물러나기 goal 결과를 받는다."""
 
+    def on_dock_feedback(self, robot, goal_id, phase) -> None:
+        """도킹 goal의 진행 단계를 받는다. 새 단계면 멈춤 시계를 다시 센다."""
+
     def on_dock_result(self, robot, goal_id, success, error_x_cm=0.0, error_y_cm=0.0,
                        error_yaw_deg=0.0) -> None:
         """도킹 goal 결과를 받는다."""
 
     # ---- 운영자의 로봇 치우기와 다시 투입 ----
     def confirm_clear(self, robot, zone_ids, note="") -> list[str] | None:
-        """지정 구역을 놓고 로봇을 OUT_OF_SERVICE로 만든다. 거절하면 None, 사유는 clear_reason."""
+        """지정 구역을 놓고 로봇을 OUT_OF_SERVICE로 만든다. 거절하면 None, 사유는 clear_reason · clear_moving."""
 
     def reinstate_refusal(self, robot) -> str:
         """치운 로봇을 다시 투입할 수 없는 이유를 돌려준다(없으면 빈 값)."""
 
     def reinstate(self, robot) -> bool:
         """치운 로봇을 다시 투입한다. 거절되면 False, 받아들이면 이후 보고에서 배치를 시도한다."""
+
+    def set_mode_blocked(self, robot, blocked: bool) -> bool:
+        """운영 모드가 다른 로봇을 새 호출에서 빼거나 되돌린다. 바뀌었으면 True."""
+
+    def set_mode_wait(self, robot, waiting: bool) -> bool:
+        """로봇 모드가 시스템 모드와 맞기 전이면 새 goal을 내지 않고 새 호출에서 뺀다. 바뀌었으면 True."""
+
+    def set_manual_hold(self, robot, held: bool) -> bool:
+        """수동 출고 승인을 기다리는 Pode를 붙잡는다(새 goal · order 늘리기 · 새 호출 · 비키기에서 뺌). 바뀌었으면 True."""
+
+    def set_basket_check(self, robot, on: bool) -> None:
+        """재시작 뒤 바구니 확인 대기 표시를 켜고 끈다. 새 호출만 받지 않고 길 · 목표 · 점유는 그대로. 모르는 로봇은 무시."""
+
+    def basket_check_refusal(self, robot) -> str:
+        """확인 대기 길로 다시 투입할 수 없는 까닭(표시 없음 · 고장 · 통신 끊김 · 지도에 없음 · 움직이는 중).
+        풀 수 있으면 빈 글. 움직이는 중이라 거절했으면 basket_check_moving이 True."""
+
+    def end_manual_hold(self, robot) -> None:
+        """붙잡기를 끄고, 출고 배차가 있으면 CANCELED로 거두고, 스테이션 붙잡기를 푼다. 이후 보통 흐름이 대기 자리로 보낸다."""
+
+    def set_estop_hold(self, hold: bool, stop: bool = False) -> None:
+        """비상정지 막음을 켜고 끈다. 막음 동안 새 goal · 새 호출 0(이름을 댄 호출은 ESTOP으로 거절). stop이면 모든
+        로봇의 goal만 거두고 길 · 단계 · 점유 · 호출은 둔다. 풀면 바구니 확인 대기가 아닌 Pode는 남은 길을 이어 가고,
+        확인 대기 Pode는 제자리에서 기다린다(이름을 댄 호출은 ESTOP으로 끝냄)."""
+
+    def set_dispatch_open(self, open_: bool) -> bool:
+        """배정을 열거나 닫는다. 닫히면 열린 호출에 응할 로봇을 고르지 않는다. 바뀌었으면 True."""
+
+    def set_lock_released(self, robot, released: bool) -> bool:
+        """락이 풀린 로봇을 새 호출에서 빼거나 되돌린다. 바뀌었으면 True."""
+
+    def lock_released(self, robot) -> bool:
+        """락이 풀려 있는지."""
+
+    def end_charge(self, robot) -> bool:
+        """충전 중인 로봇이 다시 일을 받게 한다. 바뀌었으면 True."""
 
     # ---- 로봇 목록과 운행 상태 조회 ----
     @property

@@ -1,0 +1,89 @@
+{
+  "frame": "right_base_link",
+  "pose": "see_right",
+  "method": "one-time same-capture DICT_6X6_250 17 mm table markers (left plane + right PnP); LEFT world pose anchor",
+  "source_capture": "sam_yaw_output/board_capture_20261203_102002_966793",
+  "right_world_pose_left_multiply": [
+    [
+      0.993811940249505,
+      0.11095318251294202,
+      0.005217155140879528,
+      -0.006624955333954945
+    ],
+    [
+      -0.11104856821738647,
+      0.9935114471864078,
+      0.024560533512939065,
+      -0.03943986668755254
+    ],
+    [
+      -0.002458233996733036,
+      -0.024987909072620898,
+      0.9996847310456414,
+      -0.00608765685205237
+    ],
+    [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "reference_joint_positions_rad": [
+    [
+      -2.1582741530161877,
+      0.2530727415391778,
+      -1.3896311504378853,
+      0.016755160819145562,
+      0.25603980126756815,
+      -0.15481070465189703
+    ],
+    [
+      1.1503465099894625,
+      1.092052512972852,
+      -0.8850564636863245,
+      -1.3728759896187395,
+      0.23614304779483278,
+      -0.27139869868511823
+    ]
+  ],
+  "max_joint_difference_deg": 2.0,
+  "board_detection": {
+    "shared_markers": [
+      70,
+      71,
+      72,
+      73,
+      75,
+      76,
+      77,
+      78,
+      80,
+      81,
+      82,
+      83,
+      85,
+      86,
+      87,
+      88,
+      90,
+      91,
+      92,
+      93,
+      95,
+      96,
+      97,
+      98,
+      100,
+      101,
+      102,
+      103
+    ],
+    "excluded": [],
+    "right_pnp_rmse_px": 3.2919085222002757,
+    "left_plane_rms_m": 0.003511729145929777
+  },
+  "scope": "fixed stereo correction near recorded joint pose (not loaded by the UI yet)",
+  "created_by": "docs/design_scan/make_side_stereo_correction_20261128.py",
+  "created_unix": 1796261063.485832
+}

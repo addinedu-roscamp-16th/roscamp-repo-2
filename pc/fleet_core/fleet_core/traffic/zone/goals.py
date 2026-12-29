@@ -3,12 +3,14 @@ from __future__ import annotations
 
 import math
 
-from fleet_core.fleet_map import AT_DOCK, LANE, NAV_GOAL, SHARED, WAIT, shortest_path
+from fleet_core.fleet_map import AT_DOCK, LANE, NAV_GOAL, SHARED, WAIT, Edge, shortest_path
 from fleet_core.traffic.mission import TO_OUTBOUND, TO_PARK, TO_WORK
 
 from .base import HERE
 from .lane_policy import Want
-from .routes import Route, back_edge, free_edge, left_s, needs, speed, stretch_end
+from .routes import ARRIVE, Route, back_edge, free_edge, needs, segment_end, speed, stretch_end
+
+FRONT_FACING_RAD = math.radians(15.0)  # 앞 자리에서 마커 쪽과 이보다 틀어져 섰으면 먼저 돈다
 
 TRANSIT_WAIT_S = 6.0
 STANDING_WAIT_S = 300.0
@@ -18,9 +20,21 @@ STANDING_WAIT_S = 300.0
 class Goals:
     def _cost(self, m):
         now, p, site, grants = self._clock(), self.params, self.site, self.grants
+        barred = m.name in self._cleaners
+        front_only = getattr(site, "front_only", frozenset())
+        shut = self._shut_exit(m, now)
+        # 넓은 곳 줄의 앞 띠(clean_share)를 지나는 edge는 다 찬 공유 구역처럼 기다림을 더한다
+        share = self._share_cost(m)
 
         def cost(edge) -> float:
-            if self._blocked.get((edge.a, edge.b), 0.0) > now:
+            if self._blocked.get((edge.a, edge.b), 0.0) > now or (edge.a, edge.b) == shut:
+                return math.inf
+            # 도킹 전용 앞 자리는 지나가지 않는다: 서 있던 로봇만 빠져나가고, 끄면 들어가지도 않는다 (S7-2)
+            if (edge.a in front_only and edge.a != m.node) or (
+                    edge.b in front_only and not p.dock_front):
+                return math.inf
+            # 청소 로봇에는 dock·lane 구역을 지나는 edge가 없다
+            if barred and any(site.zones[zone].kind != SHARED for zone in edge.zones):
                 return math.inf
             seconds = edge.price_m / speed(p, edge.mode)
             for zone in edge.zones:
@@ -38,6 +52,8 @@ class Goals:
                     seconds += p.dock_wait_estimate_s
                 else:
                     seconds += TRANSIT_WAIT_S
+            if share is not None:
+                seconds += share(edge, TRANSIT_WAIT_S)
             return seconds + self._node_wait(m, edge.b)
         return cost
 
@@ -57,10 +73,11 @@ class Goals:
             if self._retreat_held_up(m):
                 return None
             back = self._back_edge(m)
-            rest = shortest_path(site, m.avoid.retreat_to, goal, cost)
+            rest = self._path(m, m.avoid.retreat_to, goal, cost)
             return None if rest is None or back is None else [back, *rest]
-        if self._on_node(m):
-            return shortest_path(site, m.node, goal, cost)
+        # 중간 지점 전용 노드(via)의 지도 이음은 나눈 goal의 둘째 조각뿐이라 선 자리에서 다시 짠다
+        if self._on_node(m) and not site.nodes[m.node].via:
+            return self._path(m, m.node, goal, cost)
         zone = site.zone_at(m.x, m.y)
         if zone is None or site.zones[zone].kind != SHARED:
             return None
@@ -69,15 +86,80 @@ class Goals:
         for name, zones in self._reach(zone).items():
             if self._blocked.get((HERE + m.name, name), 0.0) > now:
                 continue
-            first = free_edge(site, m.x, m.y, name, zones)
-            rest = shortest_path(site, name, goal, cost)
+            rest = self._path(m, name, goal, cost)
             if rest is None:
                 continue
-            total = (first.length / self.params.nav_speed_mps + self._node_wait(m, name)
-                     + sum(cost(edge) for edge in rest))
+            first = self._split(m, name, zones, cost, now)
+            if first is None:
+                first = [free_edge(site, m.x, m.y, name, zones)]
+            total = (first[0].length / self.params.nav_speed_mps
+                     + self._node_wait(m, first[0].b)
+                     + sum(cost(edge) for edge in (*first[1:], *rest)))
             if total < best_cost:
-                best, best_cost = [first, *rest], total
+                best, best_cost = [*first, *rest], total
         return best
+
+    # ---- 나눈 goal(해결안 B): 두 길 값이 비슷한 출발 자리면 중간 지점을 거쳐 둘로 ----
+    def _split(self, m, name: str, zones, cost, now: float):
+        site = self.site
+        via = site.split_via(name, m.x, m.y) if self.params.plan_split else ""
+        # 첫 조각이 막혔거나 중간 지점을 남이 쥐고 있으면 곧장 간다
+        if (not via or self._blocked.get((HERE + m.name, via), 0.0) > now
+                or self.grants.node_holder(via) not in ("", m.name)):
+            return None
+        second = site.edge(via, name)
+        if math.isinf(cost(second)):
+            return None
+        return [free_edge(site, m.x, m.y, via, zones), second]
+
+    # ---- 도크 앞 자리(S7-2): 켜져 있고 goal이 마커 도크면 그 앞 자리 ----
+    def _front(self, goal: str) -> str:
+        front = getattr(self.site, "fronts", {}).get(goal) if self.params.dock_front else None
+        return front.node if front is not None else ""
+
+    # ---- 길: 마커 도크로 가면 앞 자리까지 짜고 끝에 도킹 구간(Dock 액션)을 붙인다 ----
+    def _path(self, m, start: str, goal: str, cost=None):
+        cost = cost or self._cost(m)
+        front = self._front(goal)
+        if not front or start == goal:
+            return self._map_path(m, start, goal, cost)
+        if start != front:
+            head = self._map_path(m, start, front, cost)
+        elif m.node == front and abs(math.remainder(
+                m.yaw - self.site.fronts[goal].yaw, math.tau)) > FRONT_FACING_RAD:
+            head = [free_edge(self.site, m.x, m.y, front)]  # 선 자리에서 마커 쪽으로 돈다
+        else:
+            head = []
+        return None if head is None else [*head, self.site.dock_ins[goal]]
+
+    # ---- 노드에서 짠 길: 나눌 대상으로 끝나는 nav_goal 사슬(through로 합쳐짐)의 출발 노드가 사각형 안이면 ----
+    def _map_path(self, m, start: str, goal: str, cost):
+        edges = shortest_path(self.site, start, goal, cost)
+        if not edges or not self.params.plan_split:
+            return edges
+        site, now = self.site, self._clock()
+        out, index = [], 0
+        while index < len(edges):
+            # 사슬: order가 goal 하나로 합칠 조각(_cut과 같은 자름)
+            end = segment_end(site, edges, index, stretch_end(site, edges, index))
+            chain = edges[index:end]
+            out.extend(self._split_chain(m, chain, cost, now) if chain[0].mode == NAV_GOAL else chain)
+            index = end
+        return out
+
+    def _split_chain(self, m, chain, cost, now: float) -> list:
+        site, start, to = self.site, chain[0].a, chain[-1].b
+        via = site.split_via(to, *site.node_pose(start)) if start else ""
+        if (not via or via == start or self._blocked.get((start, via), 0.0) > now
+                or self.grants.node_holder(via) not in ("", m.name)):
+            return chain
+        second = site.edge(via, to)
+        if second is None or math.isinf(cost(second)):
+            return chain
+        a, b = site.nodes[start], site.nodes[via]
+        points = ((a.x, a.y), (b.x, b.y))
+        zones = tuple(dict.fromkeys(z for z in (a.zone, b.zone) if z is not None))
+        return [Edge(start, via, NAV_GOAL, "", points, zones, math.dist(*points)), second]
 
     # ---- 구역에서 닿는 노드와 물러나기 edge ----
     def _reach(self, zone: str) -> dict:
@@ -86,13 +168,13 @@ class Goals:
             site = self.site
             by_goal = {edge.b for edge in site.edges() if edge.mode == NAV_GOAL}
             inside = {name: (zone,) for name in site.nodes_in(zone)
-                      if name in by_goal or not by_goal}
+                      if (name in by_goal or not by_goal) and not site.nodes[name].via}
             if inside:
                 memo[zone] = inside
             else:
                 reach = {}
                 for edge in site.edges():
-                    if edge.mode == NAV_GOAL and zone in edge.zones:
+                    if edge.mode == NAV_GOAL and zone in edge.zones and not site.nodes[edge.b].via:
                         reach.setdefault(edge.b, edge.zones[edge.zones.index(zone):])
                 memo[zone] = reach
         return memo[zone]
@@ -103,7 +185,7 @@ class Goals:
         via = site.nodes[m.avoid.retreat_via].zone if m.avoid.retreat_via else None
         target = site.nodes[m.avoid.retreat_to].zone
         zones = [zone for zone in (here, via, target) if zone is not None]
-        # 갈림 -> 마당 지점 고정 경로의 꺾는 점을 따른다(곧게 가면 다른 구역 모서리에 붙을 수 있다)
+        # 갈림 -> 마당 지점 고정 경로의 꺾는 점을 따른다
         to, via_node = m.avoid.retreat_to, m.avoid.retreat_via
         down = site.edge(via_node, to) if via_node else None
         bends = down.points[1:-1] if down is not None else ()
@@ -164,12 +246,23 @@ class Goals:
             while end < len(route.edges) and self._lane_spot(route.edges[end - 1].b):
                 end = stretch_end(site, route.edges, end)
         zones, nodes, lanes = needs(route.edges[start:end])
+        since = now if m.watch.wait.since is None else m.watch.wait.since
+        if m.name in self._cleaners and self._barred(zones, nodes):
+            return Want(tuple(zones), tuple(nodes), lanes, since, {})
         eta = {}
         for lane in lanes:
             index = next(i for i in range(start, end) if route.edges[i].lane == lane)
-            eta[lane] = left_s(self.params, route.edges[route.done:index], m.x, m.y)
-        since = now if m.watch.wait.since is None else m.watch.wait.since
+            eta[lane] = self._eta_left_s(m, route, index, ARRIVE)
         want = Want(tuple(zones), tuple(nodes), lanes, since, eta)
+        # 넓은 곳 줄의 앞 띠(clean_share)는 운반 로봇 길에서 막힌 곳이다: 띠가 지나갈 때까지 기다린다
+        # 청소 로봇이 쥐지 않고 지나는 지점의 정해진 길도 그 로봇이 벗어날 때까지 기다린다(clean_no_prewait)
+        bands = self._share_blocks(m, route.edges[start:end])
+        if not bands:
+            bands = self._prewait_blocks(m, route.edges[start:end])
+            want.fixed = tuple(route.edges[start:end]) if bands else ()
+        if bands:
+            want.share = bands
+            return want
         entered = [lane for lane in lanes if m.name not in grants.holders(lane)]
         for lane in entered:
             if self.lanes.refusal(m.name, lane, want, now, self._rivals(m, lane, lanes[lane])):
@@ -185,6 +278,13 @@ class Goals:
                     f"{'+'.join(zones)} to {route.edges[end - 1].b}", m.name)
         self._detours.note(m, route)
         return None
+
+    # ---- 청소 로봇이 잡을 수 없는 구역과 지점(dock, lane) ----
+    def _barred(self, zones, nodes) -> bool:
+        site = self.site
+        kinds = [site.zones[zone].kind for zone in zones]
+        kinds += [site.zones[site.nodes[node].zone].kind for node in nodes]
+        return any(kind != SHARED for kind in kinds)
 
     def _lane_spot(self, node: str) -> bool:
         spec = self.site.nodes[node]
@@ -215,7 +315,7 @@ class Goals:
         now = self._clock()
         blockers = self.grants.blockers(m.name, want.zones, want.nodes, want.lanes)
         ep = m.watch.wait
-        ep.key = tuple(blockers) or tuple(want.lanes)
+        ep.key = tuple(blockers) or tuple(want.lanes) or tuple(f"{c} band" for c in want.share)
         if ep.since is None:
             ep.since = now
             self._event("INFO", "ZONE_WAIT", f"waits for {'+'.join(ep.key)}", m.name)

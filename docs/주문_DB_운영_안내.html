@@ -1,0 +1,1349 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>주문 DB 운영 안내</title>
+<style>
+:root {
+  --bg: #fbfaf7;
+  --panel: #ffffff;
+  --ink: #1f2328;
+  --muted: #5d6670;
+  --line: #d9dde2;
+  --accent: #1f6f5c;
+  --accent-soft: #e3f1ec;
+  --warn: #8a5a00;
+  --warn-soft: #fff4dc;
+  --danger: #a32020;
+  --danger-soft: #fdeaea;
+  --plan: #4b4fa8;
+  --plan-soft: #ecedfb;
+  --code-bg: #f1f3f5;
+  --code-ink: #1f2328;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #15181c;
+    --panel: #1d2126;
+    --ink: #e6e8eb;
+    --muted: #a0a8b2;
+    --line: #353b43;
+    --accent: #6cc4a9;
+    --accent-soft: #1d3330;
+    --warn: #f0c26b;
+    --warn-soft: #372c17;
+    --danger: #ff8a80;
+    --danger-soft: #3a1c1c;
+    --plan: #a9adf5;
+    --plan-soft: #25264a;
+    --code-bg: #0f1215;
+    --code-ink: #dde1e5;
+  }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font-family: system-ui, -apple-system, "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  line-height: 1.65; font-size: 16px;
+}
+main { max-width: 900px; margin: 0 auto; padding: 24px 16px 64px; }
+h1 { font-size: 1.6rem; line-height: 1.3; margin: 0 0 12px; }
+h2 { font-size: 1.25rem; margin: 48px 0 12px; padding-top: 8px; border-top: 1px solid var(--line); }
+h3 { font-size: 1.05rem; margin: 28px 0 8px; }
+h4 { font-size: .98rem; margin: 20px 0 6px; }
+p, li { overflow-wrap: anywhere; }
+a { color: var(--accent); }
+code { font-family: ui-monospace, "SFMono-Regular", "D2Coding", Menlo, Consolas, monospace; font-size: .9em;
+  background: var(--code-bg); color: var(--code-ink); padding: 1px 4px; border-radius: 4px; overflow-wrap: anywhere; }
+.meta { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; font-size: .92rem; color: var(--muted); }
+.meta p { margin: 4px 0; }
+nav.toc { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin-top: 16px; }
+nav.toc ol { margin: 4px 0 0; padding-left: 1.4em; }
+nav.toc ol ol { margin: 0; }
+.cmd { position: relative; margin: 10px 0 8px; }
+.cmd pre { margin: 0; background: var(--code-bg); color: var(--code-ink); border: 1px solid var(--line); border-radius: 8px;
+  padding: 12px 14px; padding-right: 64px; overflow-x: auto; font-size: .85rem; line-height: 1.5; }
+.cmd pre code { background: none; padding: 0; font-size: inherit; overflow-wrap: normal; }
+.out { margin: 0 0 16px; }
+.out pre { margin: 0; background: var(--panel); color: var(--muted); border: 1px dashed var(--line); border-radius: 8px;
+  padding: 10px 14px; overflow-x: auto; font-size: .82rem; line-height: 1.45; }
+.out pre code { background: none; padding: 0; color: inherit; overflow-wrap: normal; }
+.label { font-size: .82rem; color: var(--muted); margin: 6px 0 2px; }
+.copy { position: absolute; top: 6px; right: 6px; font: inherit; font-size: .78rem; padding: 3px 8px; border-radius: 6px;
+  border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; }
+.copy:focus-visible { outline: 2px solid var(--accent); }
+.note { background: var(--accent-soft); border-left: 4px solid var(--accent); padding: 10px 12px; border-radius: 0 6px 6px 0; margin: 12px 0; }
+.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); padding: 10px 12px; border-radius: 0 6px 6px 0; margin: 12px 0; }
+.danger { background: var(--danger-soft); border: 2px solid var(--danger); padding: 10px 12px; border-radius: 8px; margin: 14px 0; }
+.danger > strong:first-child { color: var(--danger); }
+.planbox { background: var(--plan-soft); border-left: 4px solid var(--plan); padding: 10px 12px; border-radius: 0 6px 6px 0; margin: 12px 0; }
+.note p, .warn p, .danger p, .planbox p { margin: 4px 0; }
+.tag { display: inline-block; font-size: .75rem; font-weight: 600; line-height: 1.4; padding: 0 6px; border-radius: 10px; vertical-align: 1px; white-space: nowrap; }
+.tag.now { background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent); }
+.tag.plan { background: var(--plan-soft); color: var(--plan); border: 1px solid var(--plan); }
+.tag.check { background: var(--warn-soft); color: var(--warn); border: 1px solid var(--warn); }
+.tag.bad { background: var(--danger-soft); color: var(--danger); border: 1px solid var(--danger); }
+.tbl { overflow-x: auto; margin: 10px 0 16px; border: 1px solid var(--line); border-radius: 8px; }
+table { border-collapse: collapse; width: 100%; font-size: .9rem; background: var(--panel); }
+th, td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+th { background: var(--code-bg); white-space: nowrap; }
+tr:last-child td { border-bottom: none; }
+td code { overflow-wrap: anywhere; }
+.steps li { margin-bottom: 6px; }
+.small { font-size: .88rem; color: var(--muted); }
+details { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 12px 0; }
+details > summary { cursor: pointer; font-weight: 600; }
+details[open] > summary { margin-bottom: 6px; }
+ol.flat { margin: 4px 0; }
+</style>
+</head>
+<body>
+<main>
+
+<h1>주문 DB 운영 안내 — 실행 · 계정 · 초기화 · 백업 · 늦은 보고 정리</h1>
+<div class="meta">
+  <p><strong>판:</strong> v0.2 (2026-12-15) · 검토자 · codex 리뷰 반영 (판 기록은 문서 끝)</p>
+  <p><strong>기준:</strong> 브랜치 <code>feat/sprint7-close</code> · 커밋 <code>5085b39</code> (팀 <code>dev</code>에 아직 병합 전인 7회차 마감 브랜치)</p>
+  <p><strong>원본:</strong> <a href="../design/db/README.md">design/db/README.md</a> · <a href="../design/db/DB_접속_안내.md">design/db/DB_접속_안내.md</a> · <a href="../pc/service_bridge/README.md">pc/service_bridge/README.md</a> · <a href="설계/설계_검토_사항.md">설계 검토 사항</a>(Q-25 · Q-29). 이 문서와 원본이 다르면 원본이 맞습니다. 단, 5-2 되살리기는 이 문서가 원본 README보다 안전한 방법을 씁니다(까닭은 5-2).</p>
+  <p><strong>표기:</strong>
+    <span class="tag now">지금</span> 지금 코드 · 설정에 있는 것.
+    <span class="tag plan">예정 · 아직 안 됨</span> 결정은 됐지만 구현 전인 것(지금 따라 하면 안 됨).
+    <span class="tag check">확인 필요</span> 코드 · 문서로 확인하지 못한 것(담당과 함께 정함).
+    <code>&lt;비밀번호&gt;</code>처럼 꺾쇠로 쓴 것은 자리 표시입니다. 자기 값으로 바꿔 씁니다. 비밀번호 값은 이 문서에 쓰지 않습니다.</p>
+  <p><strong>명령 상자:</strong> 회색 상자는 칠 명령, 점선 상자는 <em>나와야 할 결과</em>입니다. 날짜 · 번호 · 줄 수는 달라도 됩니다. 결과가 다르면 상자 아래 "다르면"이나 <a href="#s7">7절 문제 해결</a>을 봅니다.</p>
+</div>
+
+<nav class="toc" aria-label="목차">
+  <strong>목차</strong>
+  <ol>
+    <li><a href="#s1">한눈에 보기</a> (낱말 풀이 포함)</li>
+    <li><a href="#s2">계정별 역할 (지금 · 예정)</a></li>
+    <li><a href="#s3">DB 컨테이너 켜기 · 끄기와 주의점</a></li>
+    <li><a href="#s4">DB 초기화 · 스키마 변경</a></li>
+    <li><a href="#s5">백업과 되살리기</a></li>
+    <li><a href="#s6">늦은 보고(<code>LATE_REPORT</code>) 뒤 운반 건 · 재고 정리</a> ← 이 문서의 핵심
+      <ol>
+        <li><a href="#s6a">6A 판단 (읽기만)</a>: <a href="#s6-1">늦은 보고란</a> · <a href="#s6-2">순서와 점검표</a> · <a href="#s6-3">① 알아보기</a> · <a href="#s6-4">② DB 상태</a> · <a href="#s6-5">③ 현장 확인</a> · <a href="#s6-6">④ 관리자 명령</a></li>
+        <li><a href="#s6b">6B 손 정리 (쓰기)</a>: <a href="#s6-7">⑤ 운반 건 · 주문</a> · <a href="#s6-7-4">⑤-2 fleet · central 확인</a> · <a href="#s6-8">⑥ 재고</a> · <a href="#s6-9">⑦ 알림 닫기</a> · <a href="#s6-10">⑧ 마지막 확인</a></li>
+      </ol>
+    </li>
+    <li><a href="#s7">문제 해결 표</a></li>
+    <li><a href="#s8">하지 말 것</a></li>
+    <li><a href="#s9">확인 필요로 남긴 것</a></li>
+    <li><a href="#s10">관련 문서 · 판 기록</a></li>
+  </ol>
+</nav>
+
+<!-- ================= 1 ================= -->
+<h2 id="s1">1. 한눈에 보기</h2>
+
+<p>주문 DB는 고객 주문, 운반 건, 재고, 알림, 관리자 조작 기록, 마감 기록을 담는 PostgreSQL입니다. Docker 컨테이너 하나로 이 PC 안에서 돕니다.</p>
+
+<div class="tbl"><table>
+<thead><tr><th>무엇</th><th>값</th></tr></thead>
+<tbody>
+<tr><td>프로그램</td><td>PostgreSQL 16 (Docker 이미지 <code>postgres:16</code>)</td></tr>
+<tr><td>설정 파일</td><td><a href="../design/db/compose.yaml"><code>design/db/compose.yaml</code></a></td></tr>
+<tr><td>컨테이너 이름</td><td><code>db-pg-1</code> (다르면 <code>docker ps</code>에서 찾음)</td></tr>
+<tr><td>주소</td><td><code>127.0.0.1:55432</code> — 이 PC 안에서만 열림</td></tr>
+<tr><td>DB 이름</td><td><code>ifp_test</code>: 주문 표가 있는 DB. <code>postgres</code>: 관리용 DB(주문 표 없음)</td></tr>
+<tr><td>데이터가 있는 곳</td><td>볼륨 <code>ifp_orderdb_data</code>. 컨테이너를 내려도, PC를 다시 켜도 남습니다.<br><span class="small"><span class="tag now">지금</span> 7회차 C-13(커밋 <code>d969d75</code>)부터. 6회차까지는 메모리(tmpfs)라 내리면 비었습니다.</span></td></tr>
+<tr><td>자동 시작</td><td>Docker가 PC와 함께 켜지면 DB도 다시 뜹니다(<code>restart: unless-stopped</code>. 직접 <code>docker stop</code>한 경우는 제외).</td></tr>
+<tr><td>표 구조 원본</td><td><code>design/db/order_db.dbml</code>(원본) → <code>order_db.sql</code>(자동 생성, 손으로 고치지 않음) + <code>order_db_extra.sql</code>(규칙 · 트리거 · 뷰). 새 DB에는 이 두 SQL을 차례로 적용합니다.</td></tr>
+<tr><td>시각</td><td>DB 서버 시간대는 UTC입니다. 조회 결과의 <code>+00</code> 시각은 한국 시각보다 9시간 이릅니다. <code>psql</code>에서 <code>SET TIME ZONE 'Asia/Seoul';</code>을 먼저 치면 한국 시각으로 보입니다.</td></tr>
+</tbody></table></div>
+
+<h3>누가 이 DB를 쓰나</h3>
+<div class="tbl"><table>
+<thead><tr><th>쓰는 곳</th><th>하는 일</th><th>지금 계정</th><th>예정 계정 (C-14)</th></tr></thead>
+<tbody>
+<tr><td>서비스 브리지 — ROS 쪽</td><td>fleet의 <code>Hello</code> · <code>ReportTrip</code>(운반 건 보고) 반영, 운반 건을 central로 넘기기, 관리 명령 결과 기록</td><td><code>postgres</code></td><td><code>ifp_progress</code></td></tr>
+<tr><td>서비스 브리지 — 고객 화면</td><td>주문 접수(<code>POST /api/orders</code>), 고객 화면 자료</td><td><code>postgres</code></td><td><code>ifp_order</code></td></tr>
+<tr><td>서비스 브리지 — 관리자 화면</td><td>관리 명령, 작업 모드, 마감, 재고 반출</td><td><code>postgres</code></td><td><code>ifp_ops</code></td></tr>
+<tr><td>시험 도구</td><td><code>setup_db</code>(시험 DB 만들기), <code>check_db</code>(접속 확인), pytest</td><td><code>postgres</code></td><td>C-14에서 정함 <span class="tag check">확인 필요</span></td></tr>
+<tr><td>사람(손 조회 · 손 정리)</td><td><code>psql</code>, DBeaver</td><td><code>postgres</code></td><td><code>ifp_dev</code></td></tr>
+</tbody></table></div>
+<p class="small">지금은 브리지 한 프로세스가 <code>IPONIC_DB_DSN=service=ifp_test</code> 하나로 붙습니다. pytest는 <code>IFP_PG_DSN=service=ifp_test_admin</code>으로 붙어 <code>t_…</code> · <code>ifp_tmpl</code> · <code>sb_tmpl</code> 같은 <strong>따로 만든 DB</strong>에서 돌고, <code>ifp_test</code>는 건드리지 않습니다(<code>design/db/tests/conftest.py</code>, <code>pc/service_bridge/test/conftest.py</code>).</p>
+
+<div class="note">
+  <p><strong>로그 DB와 다릅니다.</strong> 로봇 로그 DB(<a href="../design/logdb/README.md"><code>design/logdb</code></a>)는 포트 <code>55433</code>, DB <code>ifp_log</code>, 볼륨 <code>ifp_logdb_data</code>, 컨테이너 <code>ifp_logdb-db-1</code>입니다. 주문 DB는 포트 <code>55432</code>입니다. 이 문서의 명령은 모두 주문 DB(<code>db-pg-1</code>) 것입니다.</p>
+</div>
+
+<h3 id="s1-terms">낱말 풀이</h3>
+<div class="tbl"><table>
+<thead><tr><th>낱말</th><th>뜻</th></tr></thead>
+<tbody>
+<tr><td>서비스 브리지 (브리지)</td><td>주문 웹(고객 · 관리자 화면)과 로봇 쪽(ROS)을 잇는 프로그램. DB에 쓰는 것은 거의 모두 브리지입니다.</td></tr>
+<tr><td>fleet</td><td>Pode 주행 관제 프로그램. 운반 건이 어디까지 진행됐는지 브리지에 보고합니다.</td></tr>
+<tr><td>central</td><td>주문판(아직 끝나지 않은 운반 건 목록)을 가지고 로봇 배정을 돕는 프로그램.</td></tr>
+<tr><td>Pode</td><td>바구니를 싣고 다니는 이동 로봇(<code>pode1</code> · <code>pode2</code> · <code>pode3</code>).</td></tr>
+<tr><td><code>Hello</code></td><td>fleet이 켜질 때 브리지에 보내는 첫 인사. 이때 브리지가 세대 번호를 정합니다.</td></tr>
+<tr><td>세대 번호 (<code>epoch</code>)</td><td>fleet을 다시 켤 때마다 브리지가 DB(<code>bridge_session</code>)에서 1씩 올려 주는 번호. 보고마다 붙습니다.</td></tr>
+<tr><td>컨테이너</td><td>Docker 안에서 도는 프로그램 한 벌. 여기서는 DB 서버.</td></tr>
+<tr><td>볼륨</td><td>Docker가 컨테이너 밖 디스크에 따로 잡아 두는 저장 공간. 컨테이너를 지워도 남습니다.</td></tr>
+<tr><td>DSN</td><td>DB에 붙는 주소 문자열. 여기서는 <code>service=ifp_test</code>처럼 접속 이름만 씁니다.</td></tr>
+<tr><td>가상환경</td><td>이 프로젝트의 파이썬 패키지를 모아 둔 곳(<code>~/venv/iponic</code>). 켜면 프롬프트 앞에 <code>(iponic)</code>이 보입니다.</td></tr>
+<tr><td>스키마</td><td>DB 안의 표 · 칸 · 규칙의 모양.</td></tr>
+<tr><td>마이그레이션</td><td>데이터는 남긴 채, 이미 있는 DB의 스키마를 새 모양으로 고치는 SQL 파일(<code>design/db/migrate/</code>).</td></tr>
+<tr><td>트랜잭션</td><td>여러 SQL을 한 덩어리로 묶는 것. <code>BEGIN</code>으로 열고 <code>COMMIT</code>으로 한꺼번에 저장하거나 <code>ROLLBACK</code>으로 한꺼번에 버립니다. 중간에 오류가 나면 저장되지 않습니다.</td></tr>
+<tr><td>잠금</td><td>같은 줄 · 같은 일을 두 곳이 동시에 고치지 못하게 막는 것. 잠금을 쥔 트랜잭션이 끝날 때까지 다른 쪽은 기다립니다. <code>7001</code>은 재고 · 마감용 잠금 번호입니다.</td></tr>
+<tr><td>트리거</td><td>표에 줄을 넣거나 고칠 때 DB가 스스로 돌리는 검사 · 동작. 규칙을 어기면 거절합니다.</td></tr>
+<tr><td>장부 재고</td><td><code>product.stock_qty</code>. DB가 아는 재고 수.</td></tr>
+<tr><td>원장</td><td><code>stock_ledger</code>. 재고가 바뀔 때마다 한 줄씩 쌓는 기록. 장부 재고는 원장에 줄을 넣을 때만 바뀝니다. 원장 줄은 고치거나 지울 수 없습니다.</td></tr>
+<tr><td>실사</td><td>선반의 물건을 실제로 세는 일. 기록은 <code>stock_count</code>.</td></tr>
+<tr><td>마감</td><td>배정을 멈추고 모든 상품을 센 뒤, 장부를 실제 수에 맞추고 확정하는 절차(<code>stock_close</code>).</td></tr>
+<tr><td>운반 건</td><td><code>trip</code>. 주문(<code>orders</code>)을 바구니 단위로 나눈 것. 번호 모양은 주문 번호 뒤에 <code>-1</code> · <code>-2</code>가 붙은 것입니다(예: 주문 <code>O-20261215-0001</code>, 운반 건 <code>O-20261215-0001-1</code>).</td></tr>
+<tr><td>보류</td><td>운반 건 상태 <code>HELD</code>. 장애 등으로 멈춰 사람의 조치를 기다리는 상태.</td></tr>
+<tr><td>재배정 대기</td><td>로봇이 없는 담기 일시 중지(<code>FILLING_PAUSE</code>) 운반 건. 담은 수가 0이면 마감 · 모드 전환을 막지 않습니다.</td></tr>
+<tr><td>덤프</td><td>DB 내용을 파일 하나로 떠 둔 백업(<code>pg_dump</code>).</td></tr>
+<tr><td>409</td><td>웹 API의 응답 번호. "지금 상태로는 할 수 없음"이라는 거절입니다. 본문의 <code>code</code>(예: <code>CLOSE_BLOCKED</code>)가 까닭입니다.</td></tr>
+<tr><td>SQLSTATE</td><td>DB 오류의 종류 번호(예: <code>42501</code> = 권한 없음).</td></tr>
+<tr><td><code>psql</code></td><td>PostgreSQL에 SQL을 치는 명령줄 프로그램. 이 PC에 없을 수 있어 컨테이너 안의 것을 씁니다(3-6).</td></tr>
+<tr><td><code>\set</code> · <code>\gset</code> · <code>-v</code></td><td><code>psql</code> 변수. <code>\set 이름 값</code>이나 <code>psql -v 이름=값</code>으로 정하고 SQL 안에서 <code>:이름</code>(따옴표로 감싸려면 <code>:'이름'</code>)으로 씁니다. <code>\gset</code>은 바로 앞 쿼리 결과(한 줄)를 칸 이름과 같은 변수에 넣습니다. <code>psql</code>을 나가면 변수는 사라집니다.</td></tr>
+</tbody></table></div>
+
+<!-- ================= 2 ================= -->
+<h2 id="s2">2. 계정별 역할 (지금 · 예정)</h2>
+
+<h3>2-1. 지금 <span class="tag now">지금</span></h3>
+<p>DB 계정은 슈퍼유저(모든 권한을 가진 계정) <code>postgres</code> 하나입니다. 프로그램과 사람은 비밀번호 대신 <strong>접속 이름</strong>으로 붙습니다. 접속 이름은 <code>~/.pg_service.conf</code>에, 비밀번호는 <code>~/.pgpass</code>에 있습니다(<code>tools/db/setup_db_secrets.sh</code>가 만듦).</p>
+<div class="tbl"><table>
+<thead><tr><th>접속 이름</th><th>붙는 DB</th><th>쓰는 곳</th></tr></thead>
+<tbody>
+<tr><td><code>service=ifp_test</code></td><td><code>ifp_test</code> (주문 표가 있음)</td><td>브리지 · <code>setup_db</code> · <code>check_db</code> (<code>IPONIC_DB_DSN</code>), 손 조회</td></tr>
+<tr><td><code>service=ifp_test_admin</code></td><td><code>postgres</code> (관리용, 주문 표 없음)</td><td>pytest (<code>IFP_PG_DSN</code>), 접속 확인</td></tr>
+</tbody></table></div>
+<div class="warn">
+  <p><strong>주문 표는 <code>ifp_test</code>에 있습니다.</strong> 주문 · 재고를 보는 <code>SELECT</code>와 마이그레이션은 <code>ifp_test</code>로 합니다. <code>ifp_test_admin</code>(DB <code>postgres</code>)으로 하면 <code>relation "orders" does not exist</code>가 나거나, 마이그레이션이 엉뚱한 DB에 적용됩니다.</p>
+</div>
+<p>준비(비밀번호 파일 · <code>.pgpass</code> · 접속 이름)는 <a href="../design/db/DB_접속_안내.md">DB 접속 안내</a> 3 · 4절, DBeaver는 6절을 따릅니다.</p>
+
+<h3>2-2. 예정: 역할 나누기 (C-14) <span class="tag plan">예정 · 아직 안 됨</span></h3>
+<div class="planbox">
+  <p>2026-12-15 사용자 결정입니다(설계 검토 사항 Q-25 "결정 추가"). 이 브랜치에는 아직 계정 · 권한이 없고, <strong>권한 표 1판은 C-14에서 만듭니다.</strong></p>
+  <p class="small">아래 "할 수 있는 일 · 못 하는 일"은 Q-25 제안 3(권한 표 처음 안)을 쉬운 말로 옮긴 것입니다. 표 · 칸 단위 권한은 1판에서 정해집니다.</p>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>계정</th><th>누가 쓰나</th><th>할 수 있는 일</th><th>못 하는 일</th></tr></thead>
+<tbody>
+<tr><td><code>ifp_owner</code></td><td>아무도 로그인 못 함</td><td>모든 표의 주인. 개발자 계정이 이 역할의 구성원으로서 표를 만들고 고칩니다.</td><td>로그인</td></tr>
+<tr><td><code>ifp_order</code></td><td>고객 화면(주문 접수)</td><td>주문 관련 표에 줄 추가, 상품 · 설정 · 계정 읽기, 재고 부족 알림 쓰기</td><td>재고 숫자 직접 고치기(<code>product.stock_qty</code>를 고치면 <code>permission denied</code>가 나야 함), 표 지우기 · 구조 바꾸기</td></tr>
+<tr><td><code>ifp_progress</code></td><td>브리지 ROS 쪽</td><td>운반 건 · 주문 상태 고치기, 상태 이력 추가, 넘기기 기록(<code>trip_dispatch</code>) 고치기, 알림 쓰기. 출고 때 재고 빼기는 원장에 줄을 넣는 것으로만(DB 트리거가 소유자 권한으로 장부를 고침)</td><td><code>product</code> 직접 고치기, 표 지우기 · 구조 바꾸기</td></tr>
+<tr><td><code>ifp_ops</code></td><td>관리자 화면(관리 명령 · 마감)</td><td>마감 · 재고 원장 · 설정 쓰기, 읽기는 넓게</td><td>표 지우기 · 구조 바꾸기</td></tr>
+<tr><td><code>ifp_order_test</code> · <code>ifp_progress_test</code> · <code>ifp_ops_test</code></td><td>시험 모드 전용 짝</td><td>짝 계정과 같은 일. <strong>시험 DB에만</strong> 접속</td><td>정상 DB 접속(접속부터 거절)</td></tr>
+<tr><td><code>ifp_dev</code></td><td>공용 개발자 계정 하나</td><td><code>ifp_owner</code> 구성원(표 만들기 · 고치기), DB 만들기(<code>CREATEDB</code>), 허용 · 거절 시험을 위해 서비스 계정 여섯의 구성원</td><td>— (한계: 이 비밀번호가 새면 서비스 계정 여섯의 권한이 모두 샙니다)</td></tr>
+<tr><td><code>ifp_backup</code></td><td>백업</td><td colspan="2">정상 운영 전으로 <strong>미룸</strong>. 그때까지 백업은 <code>docker exec … pg_dump</code>(5절)</td></tr>
+<tr><td><code>postgres</code></td><td>역할 스크립트만</td><td colspan="2">C-14 뒤에는 역할을 만드는 스크립트에만 씁니다. 앱 코드 기본값 · 실행 설정에는 넣지 않습니다.</td></tr>
+</tbody></table></div>
+<ul>
+  <li>브리지의 DB 연결은 셋으로 나뉩니다(브리지 ROS 쪽 · 고객 화면 · 관리자 화면). 정상 DSN과 시험 DSN은 각각 <strong>계정 세 개의 묶음</strong>이고, 시험 모드로 바꿀 때 세 연결이 함께 시험 묶음으로 바뀝니다(Q-25 결정 추가 4, TM-04).</li>
+  <li>서비스 계정에는 <code>SUPERUSER</code> · <code>CREATEROLE</code> · <code>CREATEDB</code>를 주지 않습니다.</li>
+  <li>권한이 없어 거절되면 SQLSTATE <code>42501</code>(<code>permission denied</code>)가 나고, 그때 ERROR 알림을 한 번 냅니다(Q-25 결정 5).</li>
+  <li>비밀번호 바꾸기: 역할 스크립트를 다시 돌리면 비밀번호 파일 값을 <code>ALTER ROLE</code>로 넣습니다(Q-25 결정 추가 5).</li>
+  <li>정상(운영) DB의 이름은 <code>_test</code>로 끝나지 않게 합니다. <code>setup_db</code>는 이름이 <code>_test</code>로 끝나는 DB만 지우기 때문입니다.</li>
+  <li><strong>늦을 때:</strong> C-14가 12-16 저녁까지 끝나지 않으면 12-17 예행은 <code>postgres</code>로 하고 서비스 계정 확인은 "미검증"으로 적습니다. 이 예행 한정입니다.</li>
+  <li>C-14 뒤에는 이 문서의 <code>-U postgres</code>를 <code>-U ifp_dev</code>로 바꿔 씁니다(백업은 <code>ifp_backup</code>이 생기기 전까지 그대로). 6절의 SQL 손 정리도 <code>ifp_dev</code>로 합니다(7회차 마감 설계 6장). 그 계정을 가진 사람이 누구인지는 <span class="tag check">확인 필요</span>.</li>
+</ul>
+
+<!-- ================= 3 ================= -->
+<h2 id="s3">3. DB 컨테이너 켜기 · 끄기와 주의점</h2>
+<p>명령은 모두 <strong>저장소 폴더</strong>(<code>roscamp-repo-2</code>)에서 칩니다. 근거: <a href="../design/db/README.md">design/db/README.md</a> "시험" · "데이터 보관", <a href="../design/db/DB_접속_안내.md">DB 접속 안내</a> 4절, <code>design/db/compose.yaml</code>, <code>tools/db/setup_db_secrets.sh</code>. 준비물(docker 권한 · openssl · 가상환경) 확인은 DB 접속 안내 4절 0단계입니다.</p>
+
+<div class="warn">
+  <p><strong>DB PC는 팀이 함께 씁니다.</strong> 컨테이너를 다시 만들거나(<code>--force-recreate</code>) 끄거나(<code>down</code>) DB를 지우는 명령은 붙어 있는 모든 사람의 연결을 끊습니다. 그런 명령 전에는 아래로 지금 누가 붙어 있는지 봅니다.</p>
+</div>
+<div class="cmd"><pre><code>docker exec db-pg-1 psql -U postgres -d postgres -c "SELECT datname, usename, client_addr, application_name, state, backend_start FROM pg_stat_activity WHERE datname IS NOT NULL AND pid &lt;&gt; pg_backend_pid() ORDER BY datname"</code></pre></div>
+<div class="out"><pre><code> datname  | usename  | client_addr | application_name | state | backend_start
+----------+----------+-------------+------------------+-------+---------------
+ ifp_test | postgres | 172.18.0.1  |                  | idle  | 2026-12-15 11:05:54+00
+…</code></pre></div>
+<p><code>(0 rows)</code>가 아니면 누군가(브리지 · 시험 · DBeaver) 붙어 있습니다. 쓰는 사람에게 알리고 끝낸 뒤 합니다. 브리지는 연결을 여러 개 엽니다.</p>
+
+<h3 id="s3-1">3-1. 처음 한 번 (PC마다)</h3>
+<ol class="steps">
+<li><strong>이미 있는지 먼저 봅니다.</strong>
+<div class="cmd"><pre><code>docker ps -a --filter name=db-pg-1
+docker volume ls --filter name=ifp_orderdb_data</code></pre></div>
+<ul>
+  <li>둘 다 머리글만 나오면(컨테이너 · 볼륨 없음) 처음입니다. 1단계부터 합니다.</li>
+  <li><code>db-pg-1</code>이 이미 있으면 이 절을 하지 않습니다. 켜져 있지 않으면 <a href="#s3-2">3-2</a>, 옛 tmpfs 컨테이너면 <a href="#s4-2">4-2</a>입니다(<a href="#s3-3">3-3 ②</a>로 가림).</li>
+  <li>컨테이너는 없는데 볼륨만 있으면 <strong>데이터가 남아 있는 것</strong>입니다. 1 · 2단계를 한 뒤 4단계의 확인을 꼭 합니다.</li>
+</ul></li>
+<li><strong>비밀번호 파일과 접속 설정을 만듭니다.</strong> <code>design/db/secrets/postgres_password</code>, <code>~/.pgpass</code>, <code>~/.pg_service.conf</code>(<code>[ifp_test]</code> · <code>[ifp_test_admin]</code>)를 만듭니다. 이미 있는 것은 덮지 않고 건너뜁니다.
+<div class="cmd"><pre><code>bash tools/db/setup_db_secrets.sh</code></pre></div>
+<div class="label">나와야 할 결과 (처음 돌릴 때)</div>
+<div class="out"><pre><code>만듦: /home/&lt;내계정&gt;/&lt;저장소 경로&gt;/design/db/secrets/postgres_password
+더함: /home/&lt;내계정&gt;/.pgpass
+더함: /home/&lt;내계정&gt;/.pg_service.conf [ifp_test]
+더함: /home/&lt;내계정&gt;/.pg_service.conf [ifp_test_admin]
+
+다음에 할 일:
+  docker compose -f …/design/db/compose.yaml up -d --force-recreate
+  export IPONIC_DB_DSN=service=ifp_test IFP_PG_DSN=service=ifp_test_admin</code></pre></div>
+<p>"다음에 할 일" 두 줄은 아래 2 · 3단계와 같은 일이니 따로 치지 않습니다. 다시 돌리면 <code>건너뜀: …</code>이 나옵니다(정상). <code>비밀번호가 서로 다릅니다</code>로 멈추면 DB 접속 안내 5절을 봅니다.</p></li>
+<li><strong>DB를 띄웁니다.</strong> 컨테이너가 없는 처음이므로 <code>--force-recreate</code>는 쓰지 않습니다(원본 README의 <code>--force-recreate</code>는 이미 떠 있는 컨테이너를 새 비밀번호 파일로 다시 만들 때의 것입니다).
+<div class="cmd"><pre><code>docker compose -f design/db/compose.yaml up -d
+docker ps --filter name=db-pg-1</code></pre></div>
+<div class="label">나와야 할 결과</div>
+<div class="out"><pre><code> Container db-pg-1  Started
+CONTAINER ID   IMAGE         …   STATUS        PORTS                       NAMES
+…              postgres:16   …   Up 5 seconds  127.0.0.1:55432-&gt;5432/tcp   db-pg-1</code></pre></div>
+<p>다르면: <code>bind source path does not exist: …/secrets/postgres_password</code>는 2단계를 빠뜨린 것입니다. <code>port is already allocated</code>는 <a href="#s7">7절</a>.</p></li>
+<li><strong>환경 변수를 <code>~/.bashrc</code>에 넣습니다.</strong> 먼저 <code>grep IPONIC_DB_DSN ~/.bashrc</code>로 봅니다. 아무것도 안 나올 때만 넣습니다.
+<div class="cmd"><pre><code>echo 'export IPONIC_DB_DSN=service=ifp_test IFP_PG_DSN=service=ifp_test_admin' &gt;&gt; ~/.bashrc
+source ~/.bashrc
+echo $IPONIC_DB_DSN</code></pre></div>
+<div class="out"><pre><code>service=ifp_test</code></pre></div>
+<p>이미 열어 둔 다른 터미널은 닫고 새로 엽니다.</p></li>
+<li><strong>시험 DB가 있는지 확인합니다.</strong> 가상환경을 켠 터미널에서 칩니다. 막 띄운 DB는 처음 준비에 몇 초 걸리므로 30초까지 기다리게 합니다.
+<div class="cmd"><pre><code>source ~/venv/iponic/bin/activate
+(cd pc/service_bridge &amp;&amp; python -m service_bridge.tools.check_db --wait 30)</code></pre></div>
+<ul>
+  <li><code>시험 DB 확인: 연결됨</code> → <strong>이미 DB가 있습니다. 5단계를 하지 않습니다(하면 모두 지워짐).</strong></li>
+  <li><code>시험 DB 없음: …</code>이고 그 아래 괄호 줄에 <code>database "ifp_test" does not exist</code>가 있을 때만 → 5단계.</li>
+  <li><code>시험 DB 없음</code>인데 괄호 줄이 <code>password authentication failed</code> 등이면 DB가 없는 것이 아닙니다. <a href="#s7">7절</a>.</li>
+</ul></li>
+<li><strong>시험 DB(<code>ifp_test</code>)를 만듭니다.</strong> 4단계에서 <code>does not exist</code>였을 때만 합니다. 무엇을 지우고 넣는지는 <a href="#s4-1">4-1</a>.
+<div class="danger"><p><strong>위험: <code>setup_db</code>는 <code>ifp_test</code>를 지우고 새로 만듭니다.</strong> DB가 이미 있으면 기록이 모두 사라집니다.</p></div>
+<div class="cmd"><pre><code>(cd pc/service_bridge &amp;&amp; python -m service_bridge.tools.setup_db)</code></pre></div>
+<div class="label">나와야 할 결과</div>
+<div class="out"><pre><code>setup_db: ifp_test 준비됨, 계정 1, 상품 {'mentos': 1, 'choco_bar': 2, 'mygummy': 3, 'choco_ball': 4, 'bungeo_cake': 5}</code></pre></div>
+<p><code>계정 1</code>은 계정 개수가 아니라 시험 계정 <code>tester</code>의 번호입니다(관리자 <code>admin</code>은 3).</p></li>
+</ol>
+
+<h3 id="s3-2">3-2. 평소</h3>
+<p>PC를 켜면 DB가 스스로 뜹니다. 꺼져 있으면 아래로 켭니다. <code>--no-recreate</code>는 이미 있는 컨테이너를 다시 만들지 않게 합니다(compose 파일이 바뀌었어도 그대로 켬). 데이터는 볼륨에 그대로 있으므로 <code>setup_db</code>를 다시 하지 않습니다.</p>
+<div class="cmd"><pre><code>docker compose -f design/db/compose.yaml up -d --no-recreate</code></pre></div>
+<div class="label">나와야 할 결과 (이미 떠 있으면 <code>Running</code>)</div>
+<div class="out"><pre><code> Container db-pg-1  Started</code></pre></div>
+<p>compose 파일이 바뀐 것을 반영해야 할 때(예: tmpfs → 볼륨)는 <a href="#s4-2">4-2</a>처럼 따로 합니다.</p>
+
+<h3 id="s3-3">3-3. 상태 확인</h3>
+<p><strong>① 컨테이너가 떠 있나</strong></p>
+<div class="cmd"><pre><code>docker ps --filter name=db-pg-1</code></pre></div>
+<div class="out"><pre><code>CONTAINER ID   IMAGE         …   STATUS   PORTS                       NAMES
+…              postgres:16   …   Up …     127.0.0.1:55432-&gt;5432/tcp   db-pg-1</code></pre></div>
+<p>다르면: 머리글만 나오면 꺼진 것입니다(3-2). <code>docker ps -a</code>에서 <code>Exited</code>면 <code>docker logs db-pg-1</code>을 봅니다.</p>
+
+<p><strong>② 데이터가 볼륨에 있나</strong> (tmpfs가 아닌지)</p>
+<div class="cmd"><pre><code>docker inspect db-pg-1 --format '{{range .Mounts}}{{.Type}} {{.Name}} {{.Destination}}{{"\n"}}{{end}}'</code></pre></div>
+<div class="out"><pre><code>volume ifp_orderdb_data /var/lib/postgresql/data
+bind  /run/secrets/postgres_password</code></pre></div>
+<p>다르면: <code>volume ifp_orderdb_data</code> 줄이 없으면 옛 compose(tmpfs)로 띄운 것입니다. <a href="#s4-2">4-2</a>를 봅니다.</p>
+
+<p><strong>③ 브리지가 쓰는 접속으로 붙나</strong> (가상환경을 켠 터미널)</p>
+<div class="cmd"><pre><code>(cd pc/service_bridge &amp;&amp; python -m service_bridge.tools.check_db)</code></pre></div>
+<div class="out"><pre><code>시험 DB 확인: 연결됨</code></pre></div>
+<p>다르면:</p>
+<ul>
+  <li><code>시험 DB 없음: …</code> — 괄호 줄을 봅니다. <code>database "ifp_test" does not exist</code>면 DB가 없는 것입니다(처음이면 3-1의 5단계, 있어야 하는데 없으면 5-2 되살리기). 비밀번호 · 계정 오류면 <a href="#s7">7절</a>.</li>
+  <li><code>DB 서버에 붙지 못함 …</code> — 컨테이너가 꺼져 있거나 포트가 다릅니다(①).</li>
+  <li>막 켠 직후면 <code>--wait 30</code>처럼 더 기다리게 합니다(기본 15초).</li>
+</ul>
+
+<p><strong>④ 주문 DB 안을 바로 보기</strong> (<code>psql</code>이 없어도 됨)</p>
+<div class="cmd"><pre><code>docker exec db-pg-1 psql -U postgres -d ifp_test -c "SELECT product_id, kind, stock_qty FROM product ORDER BY product_id"</code></pre></div>
+<div class="out"><pre><code> product_id |    kind     | stock_qty
+------------+-------------+-----------
+          1 | mentos      |        20
+…
+(5 rows)</code></pre></div>
+
+<h3>3-4. 끄기</h3>
+<p>먼저 브리지를 끕니다(Ctrl+C 한 번). 다른 사람이 쓰는지 3절 머리의 쿼리로 봅니다.</p>
+<div class="cmd"><pre><code>docker compose -f design/db/compose.yaml down</code></pre></div>
+<div class="out"><pre><code> Container db-pg-1  Removed
+ Network db_default  Removed</code></pre></div>
+<p>컨테이너만 지우고 <strong>데이터(볼륨)는 남습니다.</strong> 다음 <code>up -d</code>에서 그대로 돌아옵니다.</p>
+
+<div class="danger">
+  <p><strong>위험: <code>down -v</code>는 데이터를 지웁니다.</strong> <code>docker compose -f design/db/compose.yaml down -v</code>는 볼륨 <code>ifp_orderdb_data</code>까지 지웁니다. 주문 · 원장 · 마감 기록이 모두 사라지고 되돌릴 수 없습니다. 일부러 비울 때만 씁니다(<a href="#s4-3">4-3</a>).</p>
+</div>
+
+<h3>3-5. 주의점</h3>
+<ul>
+  <li><strong>포트는 이 PC만:</strong> <code>127.0.0.1:55432</code>에만 열립니다. 다른 PC에서는 바로 붙지 않습니다(3-7).</li>
+  <li><strong>비밀번호 파일은 처음 한 번만 읽힙니다.</strong> DB는 볼륨이 비어 처음 만들 때만 <code>secrets/postgres_password</code>를 읽습니다. 그 뒤 파일만 바꾸면 DB 비밀번호는 그대로라 접속이 깨집니다. 바꾸려면 <a href="../design/db/DB_접속_안내.md">DB 접속 안내</a> 5절(<code>ALTER ROLE</code>)을 따릅니다. 데이터는 지워지지 않습니다.</li>
+  <li><strong>비밀번호를 화면에 띄우지 않습니다.</strong> <code>cat ~/.pgpass</code> 대신 <code>cut -d: -f1-4 ~/.pgpass</code>로 봅니다. 화면 공유 · 녹화 중에는 비밀번호 파일을 열지 않고, 채팅에 붙이지 않습니다.</li>
+  <li><strong>이름은 하나뿐입니다.</strong> 컨테이너 이름 <code>db-pg-1</code>은 폴더 이름 <code>db</code>에서, 볼륨 이름 <code>ifp_orderdb_data</code>는 compose에 고정으로 적혀 있습니다. 그래서 같은 PC의 다른 저장소 복사본 · worktree에서 친 <code>up</code> · <code>down</code> · <code>down -v</code>도 <strong>같은 DB</strong>에 닿습니다.</li>
+  <li><strong>데이터가 남으므로</strong> 시험 뒤 DB가 깨끗하지 않습니다. 깨끗한 시험 DB가 필요하면 백업 뒤 <a href="#s4-1">4-1</a>을 합니다.</li>
+</ul>
+
+<h3 id="s3-6">3-6. 이 PC에 <code>psql</code>이 없을 때</h3>
+<p>컨테이너 안의 <code>psql</code>을 씁니다. 컨테이너 안에서는 비밀번호 없이 들어갑니다.</p>
+<div class="tbl"><table>
+<thead><tr><th>하려는 일</th><th>명령</th></tr></thead>
+<tbody>
+<tr><td>대화형으로 들어가기 (<code>\q</code>로 나옴)</td><td><code>docker exec -it db-pg-1 psql -U postgres -d ifp_test</code></td></tr>
+<tr><td>SQL 한 줄</td><td><code>docker exec db-pg-1 psql -U postgres -d ifp_test -c "SELECT …"</code></td></tr>
+<tr><td>SQL 파일 적용 (오류 때 멈춤)</td><td><code>docker exec -i db-pg-1 psql -U postgres -d ifp_test -v ON_ERROR_STOP=1 &lt; &lt;파일&gt;</code></td></tr>
+<tr><td><code>psql</code>이 있을 때 같은 일</td><td><code>psql "service=ifp_test"</code></td></tr>
+</tbody></table></div>
+<p class="small"><span class="tag plan">C-14 뒤</span> <code>-U postgres</code>는 <code>-U ifp_dev</code>로 바뀝니다(2-2). 그때도 컨테이너 안에서 비밀번호 없이 들어가지는지는 <span class="tag check">확인 필요</span>.</p>
+<div class="label">대화형으로 들어가면 나와야 할 결과</div>
+<div class="out"><pre><code>psql (16.x …)
+Type "help" for help.
+
+ifp_test=#</code></pre></div>
+<p>프롬프트가 <code>ifp_test=#</code>인지 봅니다. <code>postgres=#</code>이면 관리용 DB에 들어간 것이니 <code>\c ifp_test</code>로 옮깁니다.</p>
+
+<h3>3-7. 다른 PC에서 볼 때</h3>
+<p>DBeaver의 SSH 터널을 씁니다. 절차는 <a href="../design/db/DB_접속_안내.md">DB 접속 안내</a> 6절 "다른 PC에서"입니다. 포트를 <code>0.0.0.0</code>으로 여는 식으로 compose를 고치지 않습니다.</p>
+
+<!-- ================= 4 ================= -->
+<h2 id="s4">4. DB 초기화 · 스키마 변경</h2>
+<div class="warn">
+  <p><strong>무엇을 하든 먼저:</strong> ① 3절 머리의 쿼리로 붙어 있는 사람을 보고 알림 ② 브리지 · fleet을 끔 ③ 백업(<a href="#s5">5절</a>). 7회차부터 데이터가 남으므로, 지우는 일은 되돌릴 수 없습니다.</p>
+</div>
+
+<div class="tbl"><table>
+<thead><tr><th>하려는 일</th><th>데이터</th><th>절</th></tr></thead>
+<tbody>
+<tr><td>시험 DB를 처음 상태로</td><td><span class="tag bad">지워짐</span> <code>ifp_test</code> 전체</td><td><a href="#s4-1">4-1</a></td></tr>
+<tr><td>tmpfs → 볼륨으로 바꾸는 날 (한 번)</td><td><span class="tag bad">남지 않음</span> 바꾸기 전 데이터</td><td><a href="#s4-2">4-2</a></td></tr>
+<tr><td>볼륨까지 비우고 처음부터</td><td><span class="tag bad">지워짐</span> 볼륨 전체</td><td><a href="#s4-3">4-3</a></td></tr>
+<tr><td>이미 있는 DB에 스키마 변경 적용</td><td>남음</td><td><a href="#s4-4">4-4</a></td></tr>
+</tbody></table></div>
+
+<h3 id="s4-1">4-1. (가) 시험 DB 다시 만들기 — <code>setup_db</code></h3>
+<div class="danger">
+  <p><strong>위험: <code>ifp_test</code>를 통째로 지웁니다.</strong> 주문 · 운반 건 · 원장 · 마감 · 알림 기록이 모두 사라집니다. 기록을 남길 DB에는 쓰지 않습니다. 먼저 백업(5절).</p>
+</div>
+<div class="cmd"><pre><code>(cd pc/service_bridge &amp;&amp; python -m service_bridge.tools.setup_db)</code></pre></div>
+<div class="out"><pre><code>setup_db: ifp_test 준비됨, 계정 1, 상품 {'mentos': 1, 'choco_bar': 2, 'mygummy': 3, 'choco_ball': 4, 'bungeo_cake': 5}</code></pre></div>
+<p>하는 일 (<code>pc/service_bridge/service_bridge/tools/setup_db.py</code> · <code>seed.py</code>):</p>
+<ol class="steps">
+  <li><code>IPONIC_DB_DSN</code>의 DB 이름을 찾습니다(<code>service=…</code>면 <code>~/.pg_service.conf</code>에서). <strong>이름이 <code>_test</code>로 끝나지 않으면 아무것도 하지 않고 멈춥니다</strong>(<code>setup_db: DB 이름이 _test로 끝나지 않아 멈춤 …</code>).</li>
+  <li>관리용 DB <code>postgres</code>로 붙어 <code>DROP DATABASE IF EXISTS "ifp_test" WITH (FORCE)</code>로 지웁니다. <code>FORCE</code>라 그 DB에 붙어 있던 연결(브리지 포함)이 끊깁니다. 그다음 빈 DB를 다시 만듭니다.</li>
+  <li><code>design/db/order_db.sql</code> → <code>order_db_extra.sql</code> 차례로 적용합니다. 설정 처음 값(<code>basket_capacity</code> 4, <code>max_order_items</code> 8)과 작업 모드 <code>PAUSE</code> 줄이 여기서 생깁니다.</li>
+  <li>시험 데이터(seed)를 넣습니다: 계정 <code>tester</code>(USER) · <code>tester2</code>(USER) · <code>admin</code>(ADMIN), 상품 다섯 개(<code>mentos</code> · <code>choco_bar</code> · <code>mygummy</code> · <code>choco_ball</code> · <code>bungeo_cake</code>) 각각 재고 20(원장 <code>INBOUND</code> · <code>REGULAR</code> 줄로 넣음), 작업 모드 <code>RUN</code>.</li>
+</ol>
+<p>번호는 새 DB라 <code>tester</code> = 1, <code>tester2</code> = 2, <code>admin</code> = 3입니다. 관리자 화면은 <code>http://localhost:8000/admin/?account=3</code>입니다.</p>
+<p><strong>끝나면 브리지 → fleet 차례로 켭니다.</strong> 새 DB에는 fleet 세대 번호 줄(<code>bridge_session</code>)이 없어, fleet이 새로 <code>Hello</code>를 보내기 전까지 보고는 모두 늦은 보고(<code>STALE_EPOCH</code>)가 됩니다(<code>core/reports.py</code>).</p>
+
+<h3 id="s4-2">4-2. (나) tmpfs → 볼륨으로 바꾸는 날 (PC마다 한 번)</h3>
+<p>6회차 compose로 띄운 DB는 메모리(tmpfs)에 있습니다. 새 compose(볼륨)로 처음 띄우면 볼륨이 비어 있어 시험 DB를 한 번 다시 만듭니다. <strong>그 전 데이터는 남지 않습니다.</strong></p>
+<ol class="steps">
+  <li><a href="#s3-3">3-3 ②</a>로 아직 tmpfs인지 봅니다. 이미 <code>volume ifp_orderdb_data</code>면 바꾼 것이니 <strong>이 절을 하지 않습니다.</strong></li>
+  <li>남길 데이터가 있으면 지금 백업합니다(5-1). 컨테이너를 다시 만드는 순간 tmpfs 데이터는 사라집니다.</li>
+  <li>3절 머리의 쿼리로 붙어 있는 사람에게 알리고, 브리지 · fleet을 끕니다.</li>
+</ol>
+<div class="danger"><p><strong>위험: 아래 첫 줄이 옛 컨테이너를 지우고 새로 만듭니다.</strong> tmpfs에 있던 데이터는 이 순간 사라집니다.</p></div>
+<div class="cmd"><pre><code>docker compose -f design/db/compose.yaml up -d --force-recreate
+(cd pc/service_bridge &amp;&amp; python -m service_bridge.tools.check_db --wait 30)</code></pre></div>
+<div class="out"><pre><code> Container db-pg-1  Started
+시험 DB 없음: python -m service_bridge.tools.setup_db 를 돌리세요(DB를 지우고 다시 만듦). …
+  (… database "ifp_test" does not exist)</code></pre></div>
+<p>이렇게 <code>does not exist</code>일 때만 <code>setup_db</code>를 칩니다(4-1). <code>연결됨</code>이면 이미 볼륨에 DB가 있는 것이니 치지 않습니다.</p>
+<div class="cmd"><pre><code>(cd pc/service_bridge &amp;&amp; python -m service_bridge.tools.setup_db)</code></pre></div>
+<p>바꾸기 전 덤프를 새 볼륨에 되살리는 방법은 5-2와 같다고 보지만, 해 본 기록은 없습니다 <span class="tag check">확인 필요</span>.</p>
+
+<h3 id="s4-3">4-3. (다) 볼륨까지 비우고 처음부터</h3>
+<div class="danger">
+  <p><strong>위험: 볼륨 <code>ifp_orderdb_data</code>를 지웁니다.</strong> 이 PC의 주문 DB 서버 안의 모든 DB(<code>ifp_test</code>, 시험용 <code>t_…</code> 등)와 DB 비밀번호 설정이 사라집니다. 다른 저장소 복사본 · worktree에서 쳐도 같은 볼륨이 지워집니다.</p>
+  <p>먼저 5-1로 백업하고, <strong>5-2의 "검증용 DB에 되살려 보기"까지 성공한 뒤에만</strong> 합니다. 5-1 백업은 <code>ifp_test</code> 하나만 담습니다. 다른 DB나 계정 설정을 남겨야 하는지 먼저 확인합니다.</p>
+</div>
+<div class="cmd"><pre><code>docker compose -f design/db/compose.yaml down -v
+docker compose -f design/db/compose.yaml up -d
+(cd pc/service_bridge &amp;&amp; python -m service_bridge.tools.check_db --wait 30)
+(cd pc/service_bridge &amp;&amp; python -m service_bridge.tools.setup_db)</code></pre></div>
+<div class="out"><pre><code> Container db-pg-1  Removed
+ Volume ifp_orderdb_data  Removed
+ …
+ Container db-pg-1  Started
+시험 DB 없음: … (… database "ifp_test" does not exist)
+setup_db: ifp_test 준비됨, 계정 1, 상품 {…}</code></pre></div>
+<p>새 볼륨은 지금 비밀번호 파일의 값으로 시작합니다. 비밀번호를 바꾸는 길로 이것을 쓰지 않습니다(바꾸기는 DB 접속 안내 5절). 끝나면 브리지 → fleet 차례로 켭니다(4-1 끝).</p>
+
+<h3 id="s4-4">4-4. (라) 이미 있는 DB에 스키마 변경 적용 — 마이그레이션</h3>
+<p>새 기능이 표 · 규칙을 바꾸면 <code>design/db/migrate/</code>에 SQL 파일이 생깁니다. 데이터를 남긴 채 이 파일을 적용합니다. 새로 만드는 DB(<code>setup_db</code>)에는 이미 들어 있어 필요 없습니다.</p>
+<ol class="steps">
+<li><strong>브리지를 끄고 백업합니다</strong>(5절).</li>
+<li><strong>무엇이 이미 들어갔는지 봅니다.</strong> 칸 이름 앞의 번호(<code>m1</code> ~ <code>m8</code>)는 아래 표의 차례입니다. <code>m2</code> · <code>m6_calls</code>는 함수 본문(<code>pg_get_functiondef</code>)을 읽어 실제로 새 코드가 들어 있는지 봅니다.
+<div class="cmd"><pre><code>docker exec -i db-pg-1 psql -U postgres -d ifp_test -x &lt;&lt;'SQL'
+SELECT
+  (SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'ck_admin_action_action') LIKE '%ABORT_TRIP%'   AS m1_abort_trip,
+  pg_get_functiondef('fn_notify_change'::regproc) LIKE '%report_epoch%'                                               AS m2_c03_trip_notify,
+  EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'stock_ledger' AND column_name = 'request_id')   AS m3_c03_stock_outbound,
+  (SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'ck_admin_action_action') LIKE '%MANUAL_SHIP%'  AS m4_manual_ship,
+  to_regclass('v_close_blocking') IS NOT NULL                                                                          AS m5_c15_close_blocking,
+  to_regproc('trip_event_data') IS NOT NULL                                                                            AS m6_c01_trip_hold_view,
+  pg_get_functiondef('fn_notify_change'::regproc) LIKE '%trip_event_data(%'                                            AS m6_calls,
+  (SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'ck_admin_action_action') LIKE '%REQUEUE_TRIP%' AS m7_requeue_trip,
+  to_regclass('stock_count_history') IS NOT NULL
+    AND (SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'ck_admin_action_action') LIKE '%ALERT_RESOLVE%' AS m8_c13_close;
+SQL</code></pre></div>
+<div class="label">나와야 할 결과 (모두 적용된 DB)</div>
+<div class="out"><pre><code>-[ RECORD 1 ]---------+--
+m1_abort_trip         | t
+m2_c03_trip_notify    | t
+m3_c03_stock_outbound | t
+m4_manual_ship        | t
+m5_c15_close_blocking | t
+m6_c01_trip_hold_view | t
+m6_calls              | t
+m7_requeue_trip       | t
+m8_c13_close          | t</code></pre></div>
+<ul>
+  <li><code>f</code>인 것만 아래 표의 차례로 적용합니다.</li>
+  <li><code>m6_c01_trip_hold_view</code>가 <code>t</code>인데 <code>m6_calls</code>가 <code>f</code>면, 6 뒤에 2를 다시 돌려 함수가 옛 모양으로 돌아간 것입니다. 6(<code>c01-trip-hold-view</code>)만 다시 적용합니다(두 번 돌려도 됨).</li>
+  <li><code>m2</code>가 <code>f</code>면 2 → 6 차례로 적용합니다(6이 2의 함수를 다시 덮어씀).</li>
+</ul></li>
+<li><strong>차례대로 적용합니다.</strong> 파일마다 한 번씩, 위에서 아래로.
+<div class="cmd"><pre><code>docker exec -i db-pg-1 psql -U postgres -d ifp_test -v ON_ERROR_STOP=1 &lt; design/db/migrate/&lt;파일&gt;</code></pre></div>
+<div class="label">나와야 할 결과 (모양)</div>
+<div class="out"><pre><code>BEGIN
+ALTER TABLE   (또는 CREATE FUNCTION · CREATE VIEW …)
+…
+COMMIT</code></pre></div>
+<p>다르면: <code>ERROR:</code> 줄이 나오면 거기서 멈춥니다. 지금 파일은 모두 <code>BEGIN</code> … <code>COMMIT</code> 한 트랜잭션이라 <strong>그 파일의 변경은 하나도 남지 않습니다</strong>. 오류 글을 그대로 담당에게 보입니다. 같은 파일을 고쳐 돌리지 않습니다.</p></li>
+<li><strong>2단계 확인 쿼리를 다시 돌려 모두 <code>t</code>인지 봅니다.</strong></li>
+<li><strong>DB 먼저, 브리지 나중.</strong> 모두 적용한 뒤 새 브리지를 켭니다(배포 순서 DB → 브리지 → fleet). 특히 <code>c13-close</code> 뒤에는 옛 브리지로 마감하지 않습니다(새 트리거가 잠금을 확인함).</li>
+</ol>
+
+<div class="tbl"><table>
+<thead><tr><th>차례</th><th>파일 (<code>design/db/migrate/</code>)</th><th>바꾸는 것</th><th>앞에 있어야 할 것 · 다시 돌리기</th></tr></thead>
+<tbody>
+<tr><td>1</td><td><code>2026-12-08-admin-action-abort-trip.sql</code></td><td>관리 조작 목록 CHECK에 <code>ABORT_TRIP</code> (C-04). CHECK를 통째로 다시 만듦</td><td>—</td></tr>
+<tr><td>2</td><td><code>2026-12-09-c03-trip-notify.sql</code></td><td>화면 사건 함수 <code>fn_notify_change</code> (C-03)</td><td>3과 순서 무관</td></tr>
+<tr><td>3</td><td><code>2026-12-09-c03-stock-outbound.sql</code></td><td>반출 사유 <code>LOST</code>, <code>stock_ledger.request_id</code> (C-03 ②)</td><td>2와 순서 무관</td></tr>
+<tr><td>4</td><td><code>2026-12-10-admin-action-manual-ship.sql</code></td><td>CHECK에 <code>MANUAL_SHIP</code> (C-05). CHECK 통째로</td><td>1 뒤</td></tr>
+<tr><td>5</td><td><code>2026-12-10-c15-close-blocking.sql</code></td><td>뷰 <code>v_close_blocking</code> (C-15)</td><td>순서 무관, 두 번 돌려도 됨</td></tr>
+<tr><td>6</td><td><code>2026-12-10-c01-trip-hold-view.sql</code></td><td>함수 <code>trip_event_data</code>, 사건에 <code>held_from</code> · <code>revived</code> (C-01 ④)</td><td>2 뒤, 두 번 돌려도 됨</td></tr>
+<tr><td>7</td><td><code>2026-12-10-admin-action-requeue-trip.sql</code></td><td>CHECK에 <code>REQUEUE_TRIP</code> (C-01 ④). CHECK 통째로</td><td>4 뒤. 8 전까지는 두 번 돌려도 됨</td></tr>
+<tr><td>8</td><td><code>2026-12-16-c13-close.sql</code></td><td>마감(C-13): 7001 잠금 확인 함수, 뷰 <code>v_reassign_wait</code>, <code>book_qty</code> 찍기 트리거, 표 <code>stock_count_history</code>, CHECK에 <code>CLOSE_COUNTING</code> · <code>ALERT_RESOLVE</code></td><td>7 · 5 뒤, 두 번 돌려도 됨</td></tr>
+</tbody></table></div>
+
+<div class="danger">
+  <p><strong>옛 파일을 다시 돌리지 않습니다.</strong> CHECK를 통째로 다시 만드는 파일은 그 파일이 아는 옛 목록으로 되돌립니다.</p>
+  <ul>
+    <li>7(<code>requeue-trip</code>) 뒤에 1(<code>abort-trip</code>) · 4(<code>manual-ship</code>)를 다시 돌리면 <code>REQUEUE_TRIP</code>이 빠지고, 그 값의 줄이 있으면 실패합니다.</li>
+    <li>8(<code>c13-close</code>) 뒤에 1 · 4 · 7을 다시 돌리면 <code>CLOSE_COUNTING</code> · <code>ALERT_RESOLVE</code>가 빠집니다.</li>
+    <li>6(<code>c01-trip-hold-view</code>) 뒤에 2(<code>c03-trip-notify</code>)를 다시 돌리면 <code>held_from</code> · <code>revived</code>가 없는 옛 함수로 돌아갑니다(확인 쿼리의 <code>m6_calls</code>가 <code>f</code>가 됨).</li>
+  </ul>
+</div>
+
+<!-- ================= 5 ================= -->
+<h2 id="s5">5. 백업과 되살리기</h2>
+<p><strong>언제:</strong> 리허설 · 연동 시험 전, 마이그레이션 전, 4절의 초기화 전, 6절의 손 정리 전. 근거: <a href="../design/db/README.md">design/db/README.md</a> "데이터 보관".</p>
+<div class="warn">
+  <p><strong>덤프 파일은 저장소 밖에, 나만 읽게 둡니다.</strong> 주문 · 계정 데이터(비밀번호 해시 포함)가 들어 있습니다. 아래 예는 <code>~/iponic_backup</code>이고, <code>umask 077</code>로 다른 사용자가 읽지 못하게 만듭니다.</p>
+  <p><strong>덤프 범위:</strong> 아래 명령은 <code>ifp_test</code> DB 하나만 뜹니다. 같은 서버의 다른 DB와 계정 · 비밀번호 설정은 들어가지 않습니다.</p>
+</div>
+
+<h3 id="s5-1">5-1. 백업 뜨기</h3>
+<p>임시 이름(<code>.part</code>)으로 받고, <code>pg_dump</code>가 성공(종료 코드 0)했을 때만 진짜 이름으로 바꿉니다. 파일 이름에 초까지 넣어 덮어쓰지 않습니다.</p>
+<div class="cmd"><pre><code>umask 077
+mkdir -p ~/iponic_backup
+f=~/iponic_backup/ifp_test_$(date +%Y%m%d_%H%M%S).dump
+docker exec db-pg-1 pg_dump -U postgres -Fc ifp_test &gt; "$f.part" &amp;&amp; mv "$f.part" "$f" &amp;&amp; echo "백업 성공: $f"
+ls -l ~/iponic_backup</code></pre></div>
+<div class="label">나와야 할 결과</div>
+<div class="out"><pre><code>백업 성공: /home/&lt;내계정&gt;/iponic_backup/ifp_test_20261215_184012.dump
+-rw------- 1 &lt;내계정&gt; &lt;내계정&gt; 120K 12월 15 18:40 ifp_test_20261215_184012.dump</code></pre></div>
+<p>다르면: <code>백업 성공</code> 줄이 없으면 실패입니다. 남은 <code>.part</code> 파일을 지우고(<code>rm "$f.part"</code>) 오류 글(컨테이너 이름 · DB 이름)을 봅니다. 파일 권한이 <code>-rw-------</code>가 아니면 <code>chmod 600</code>으로 고칩니다.</p>
+<p><strong>덤프가 읽히는지 목록만 보기</strong> (DB는 바뀌지 않음). 데이터까지 되살아나는지는 5-2 ①로 확인합니다.</p>
+<div class="cmd"><pre><code>docker exec -i db-pg-1 pg_restore --list &lt; "$f" | head</code></pre></div>
+<div class="out"><pre><code>;
+; Archive created at …
+;     dbname: ifp_test
+…</code></pre></div>
+
+<h3 id="s5-2">5-2. 되살리기</h3>
+<p>원본 README의 <code>pg_restore --clean --if-exists</code>(지금 DB 위에 덮기)는 쓰지 않습니다. 기본 <code>pg_restore</code>는 오류가 나도 끝까지 가고, <code>--clean</code>은 덤프에 있는 것만 지우기 때문입니다. 예: C-13 전에 뜬 덤프를 C-13 뒤 DB에 덮으면 덤프에 없는 <code>stock_count_history</code>가 <code>stock_count</code> 지우기를 막아 반만 되살아납니다. 그래서 <strong>빈 DB에 한 트랜잭션으로</strong> 되살리고, <strong>먼저 검증용 DB에서 해 봅니다.</strong></p>
+<p>성공 판정: 명령 뒤의 <code>exit=0</code>이고, <code>error</code>라는 낱말이 한 줄도 없어야 합니다. <code>errors ignored on restore</code>가 보이면 실패입니다.</p>
+
+<h4>① 검증용 DB에 되살려 보기 (지금 DB는 그대로)</h4>
+<div class="cmd"><pre><code>docker exec db-pg-1 createdb -U postgres -T template0 ifp_restore_check
+docker exec -i db-pg-1 pg_restore -U postgres -d ifp_restore_check --exit-on-error --single-transaction &lt; "$f"; echo "exit=$?"
+docker exec db-pg-1 psql -U postgres -d ifp_restore_check -c "SELECT count(*) AS orders FROM orders" -c "SELECT p.product_id, p.stock_qty, COALESCE(sum(l.change_qty), 0) AS ledger_sum FROM product p LEFT JOIN stock_ledger l USING (product_id) GROUP BY 1, 2 ORDER BY 1"
+docker exec db-pg-1 dropdb -U postgres ifp_restore_check</code></pre></div>
+<div class="out"><pre><code>exit=0
+ orders
+--------
+     12
+ product_id | stock_qty | ledger_sum
+------------+-----------+------------
+          1 |        18 |         18
+…</code></pre></div>
+<p>주문 수가 예상과 맞고 <code>stock_qty</code> = <code>ledger_sum</code>이면 덤프는 쓸 만합니다. <code>"$f"</code>는 5-1의 변수입니다. 새 터미널이면 <code>f=~/iponic_backup/&lt;파일&gt;.dump</code>로 다시 정합니다.</p>
+
+<h4>② 본 되살리기 (쓰기를 멈춘 시간에)</h4>
+<div class="danger">
+  <p><strong>위험: 지금 <code>ifp_test</code>를 지우고 덤프 내용으로 바꿉니다.</strong> ①이 성공한 덤프로만 합니다. 먼저 지금 상태를 5-1로 한 번 더 떠 둡니다. 3절 머리의 쿼리로 붙어 있는 사람에게 알리고, <strong>브리지 · fleet을 끈 뒤</strong> 합니다.</p>
+</div>
+<div class="cmd"><pre><code>docker exec db-pg-1 psql -U postgres -d postgres -c 'DROP DATABASE IF EXISTS ifp_test WITH (FORCE)'
+docker exec db-pg-1 createdb -U postgres -T template0 ifp_test
+docker exec -i db-pg-1 pg_restore -U postgres -d ifp_test --exit-on-error --single-transaction &lt; "$f"; echo "exit=$?"</code></pre></div>
+<div class="out"><pre><code>DROP DATABASE
+exit=0</code></pre></div>
+<p>끝나면:</p>
+<ol class="flat">
+  <li><a href="#s4-4">4-4</a> 확인 쿼리를 돌립니다. 덤프가 옛 스키마면 빠진 마이그레이션을 적용합니다.</li>
+  <li><a href="#s6-10">6-10</a>의 "원장 합 = 장부" 쿼리로 확인합니다.</li>
+  <li>브리지 → fleet 차례로 켭니다. 되살린 DB의 세대 번호는 덤프 때 값이라, fleet이 새로 <code>Hello</code>를 보내기 전 보고는 늦은 보고가 될 수 있습니다. 열려 있던 화면은 새로 고칩니다(화면 사건 번호도 덤프 때 값으로 돌아감). <span class="tag check">확인 필요</span></li>
+</ol>
+<p><code>exit=0</code>이 아니면 <code>ifp_test</code>는 비어 있거나 반만 찬 상태입니다. 같은 명령 셋을 방금 뜬 백업(되살리기 직전 것)으로 다시 해 원래대로 돌립니다.</p>
+
+<!-- ================= 6 ================= -->
+<h2 id="s6">6. 늦은 보고(<code>LATE_REPORT</code>) 뒤 운반 건 · 재고 정리</h2>
+<div class="note">
+  <p>설계 검토 사항 Q-29 결정(2026-12-15)은 "DB 손 정리 순서(SQL)는 실행 안내에 한 번 적는다"고 했습니다. 이 절이 그 실행 안내입니다. 새 명령 · 새 버튼 없이 사람이 정리합니다.</p>
+  <p class="small">근거: 통신 규칙 IR-24(<a href="설계/통신_규칙.md">docs/설계/통신_규칙.md</a>), <code>core/reports.py</code>(보고 반영 · 늦은 보고 알림), <code>core/order_sync.py</code>(주문 요약), <code>core/stock.py</code>(출고 재고 빼기), <code>core/admin_commands.py</code> · <code>tools/abort_trip.py</code>(관리 명령), <code>core/close.py</code> · <code>core/blocking.py</code>(마감 · 막는 건), <code>design/db/order_db_extra.sql</code>(원장 트리거 · 뷰 · <code>stock_count</code>), fleet <code>pc/fleet_core/fleet_core/orders/</code>(<code>orchestrator.py</code> · <code>recovery.py</code>), <code>pc/fleet_manager/fleet_manager/report_queue.py</code>, central <code>pc/central/central/board.py</code>, <a href="../design/db/README.md">design/db/README.md</a> "재고 부족 바로잡기", <a href="superpowers/specs/2026-12-15-sprint7-closing-design.md">7회차 마감 설계</a>.</p>
+</div>
+
+<h3 id="s6a">6A. 판단 (읽기만)</h3>
+
+<h3 id="s6-1">6-1. 늦은 보고란</h3>
+<p>fleet은 운반 건이 바뀔 때마다 브리지에 보고를 보냅니다. 보고에는 세대 번호와 순번이 붙습니다. 브리지는 아래 차례로 보고를 따집니다.</p>
+<ol class="steps">
+  <li><strong>세대:</strong> 지금 세대가 아니거나 세션이 없음 → 반영하지 않음 (<code>STALE_EPOCH</code>)</li>
+  <li><strong>번호:</strong> 같거나 작은 번호 → 반영하지 않음 (<code>DUPLICATE</code>, 알림 없음)</li>
+  <li><strong>값:</strong> 모르는 상품, 음수, 담은 수 + 못 담은 수 &gt; 주문 수 등 → 반영하지 않음 (<code>INVALID_REPORT</code>)</li>
+  <li><strong>상태 변화:</strong> 지금 상태에서 갈 수 없는 상태 → 반영하지 않음 (<code>NOT_ALLOWED</code>)</li>
+</ol>
+<p>1 · 3 · 4와 DB에 없는 운반 건(<code>NOT_FOUND</code>)은 운반 건 · 주문 · 재고를 바꾸지 않고 <strong>알림 <code>LATE_REPORT</code> 한 줄만 더합니다.</strong> fleet에는 "받았다"고 답해 같은 보고를 다시 보내지 않게 합니다. 이것이 늦은 보고입니다. <span class="small">근거: IR-24, SB-01</span></p>
+
+<div class="tbl"><table>
+<thead><tr><th>알림 <code>detail.late_reason</code></th><th>뜻</th></tr></thead>
+<tbody>
+<tr><td><code>STALE_EPOCH</code></td><td>지금 세대가 아닌 보고(fleet을 다시 켜기 전 번호) 또는 세션 없음. 운반 건이 DB에 없으면 알림의 <code>trip_id</code>가 비어 있음</td></tr>
+<tr><td><code>NOT_FOUND</code></td><td>DB에 없는 운반 건. 알림의 <code>trip_id</code>가 비어 있음</td></tr>
+<tr><td><code>INVALID_REPORT</code></td><td>보고 값이 틀림</td></tr>
+<tr><td><code>NOT_ALLOWED</code></td><td>허용되지 않는 상태 변화. 예: 보류 → 취소인데 사유가 <code>OPERATOR_ABORT</code>가 아님, 끝난 건이 다른 상태로, 끝난 건의 같은 상태 보고가 담은 수를 바꿈</td></tr>
+</tbody></table></div>
+
+<details>
+<summary>배경: 왜 생기나, 그 뒤 무엇이 남나 (펼치기)</summary>
+<p><strong>생기는 경로</strong> (설계 검토 사항 Q-29에 적힌 것):</p>
+<ul>
+  <li>fleet을 다시 켜는 동안 브리지에 닿지 못해 밀린 보고가 최신 하나로 합쳐지면, DB는 보류(<code>FLEET_RESTART</code>)인데 "취소(<code>NOTHING_TO_FILL</code>)"가 와서 <code>NOT_ALLOWED</code>가 됩니다.</li>
+  <li>fleet이 끝 보고를 옛 세대 번호로 보내면 <code>STALE_EPOCH</code>가 됩니다.</li>
+  <li>fleet 재시작 전부터 있던 보류(되살린 보류)에 관리자 버튼으로 낸 보고가 늦은 보고로 돌아오는 경우.</li>
+</ul>
+<p><strong>그 뒤 남는 것</strong> (끝 보고 = 출고 · 일부 출고 · 취소가 늦은 보고일 때):</p>
+<div class="tbl"><table>
+<thead><tr><th>어디</th><th>상태</th><th>근거</th></tr></thead>
+<tbody>
+<tr><td>DB</td><td>운반 건이 보류(<code>HELD</code>) 등으로 그대로 남음</td><td><code>reports.py</code></td></tr>
+<tr><td>central</td><td>끝 보고를 받지 못함. 주문판에 그 운반 건이 보류 표시로 남을 수 있음</td><td><code>report_queue.py</code>(늦은 끝 보고는 central에 보내지 않음), <code>board.py</code>(끝 상태가 와야 주문판에서 뺌)</td></tr>
+<tr><td>fleet</td><td>대부분 그 주문을 끝낸 것으로 봄. 단 <strong>되살린 보류</strong>는 늦은 보고 답이면 보류를 풀지 않고 남겨 둠(다시 누를 수 있게). 치움 · 격리 보류는 어느 답이든 풂</td><td><code>recovery.py</code> <code>_detached_applied</code></td></tr>
+<tr><td>Pode</td><td>[수동 출고 완료] 승인 대기는 풂</td><td>C-05</td></tr>
+<tr><td>시스템</td><td>어긋남을 스스로 맞추지 않음. 원인을 가리지 않고 같은 순서로 사람이 정리</td><td>Q-29 원칙 ③, 결론 1</td></tr>
+</tbody></table></div>
+</details>
+
+<div class="warn">
+  <p><strong>정리하기 전에는 마감과 모드 전환이 막힙니다.</strong> 보류 운반 건이 있으면 마감 실사 열기 · 확정이 409 <code>CLOSE_BLOCKED</code>(까닭 <code>IN_FLIGHT</code>)로 거절되고, 모드 전환은 "진행 주문 n건 대기"에서 끝나지 않습니다. 화면은 막는 건과 사유를 보여 주기만 하고 스스로 풀지 않습니다. <span class="small">근거: Q-29 결론 3, <code>v_close_blocking</code></span></p>
+</div>
+
+<h3 id="s6-2">6-2. 전체 순서와 점검표</h3>
+<div class="tbl"><table>
+<thead><tr><th>단계</th><th>할 일</th><th>DB</th><th>절</th></tr></thead>
+<tbody>
+<tr><td>①</td><td>알아보기: 화면 알림 · SQL로 늦은 보고 찾기</td><td>읽기</td><td><a href="#s6-3">6-3</a></td></tr>
+<tr><td>②</td><td>DB 상태 읽기: 운반 건 · 품목 · 이력 · 출고 원장 · 마감 · 진행 중 관리 명령</td><td>읽기</td><td><a href="#s6-4">6-4</a></td></tr>
+<tr><td>③</td><td>현장 확인: 물건이 실제로 나갔나, 상품마다 몇 개인가, 바구니는 어디 있나</td><td>—</td><td><a href="#s6-5">6-5</a></td></tr>
+<tr><td>④</td><td>관리자 명령으로 끝낼 수 있는지 보기 (대개 안 됨)</td><td>—</td><td><a href="#s6-6">6-6</a></td></tr>
+<tr><td>⑤</td><td>백업 뒤 운반 건 · 주문 정리 스크립트 한 번 실행</td><td><strong>쓰기</strong></td><td><a href="#s6-7">6-7</a></td></tr>
+<tr><td>⑤-2</td><td>fleet · central · 진행 중 관리 명령 확인</td><td>읽기</td><td><a href="#s6-7-4">6-7-4</a></td></tr>
+<tr><td>⑥</td><td>재고 바로잡기 (수시 조정 스크립트 또는 마감 실사)</td><td><strong>쓰기</strong></td><td><a href="#s6-8">6-8</a></td></tr>
+<tr><td>⑦</td><td>알림 닫기 (확인한 번호만)</td><td><strong>쓰기</strong></td><td><a href="#s6-9">6-9</a></td></tr>
+<tr><td>⑧</td><td>마지막 확인</td><td>읽기</td><td><a href="#s6-10">6-10</a></td></tr>
+</tbody></table></div>
+<p><strong>⑤ 전에 손에 쥐고 있어야 할 것:</strong> 알림 번호(<code>alert_id</code>) · 내 관리자 계정 번호(관리자 화면 주소의 <code>?account=</code>) · 운반 건의 상품별 "실제로 나간 수"(나가지 않은 상품은 0) · 백업 파일 이름 · 담당(주문·운영 관제)과 연락됨.</p>
+<p><strong>읽기(①②⑧)</strong>는 대화형 <code>psql</code>로 합니다(<a href="#s3-6">3-6</a>). 들어가면 먼저 아래 두 줄을 칩니다. <code>psql</code>을 나갔다 다시 들어오면 변수가 사라지니 6-4 첫 블록부터 다시 칩니다.</p>
+<div class="cmd"><pre><code>docker exec -it db-pg-1 psql -U postgres -d ifp_test
+SET TIME ZONE 'Asia/Seoul';</code></pre></div>
+<p><strong>쓰기(⑤⑥)</strong>는 대화형으로 치지 않고, 스크립트 파일을 한 번에 돌립니다(<a href="#s6-7">6-7</a>의 까닭).</p>
+
+<h3 id="s6-3">6-3. ① 알아보기</h3>
+<ul>
+  <li><strong>관리자 화면:</strong> 왼쪽 "알림" 칸에 "늦은 보고"가 보입니다(보기만, 닫기 버튼은 없음). 그 운반 건은 보류 카드로 남습니다.</li>
+  <li><strong>브리지 로그:</strong> <code>늦은 보고 &lt;까닭&gt;: &lt;운반 건&gt; (&lt;세대&gt;, &lt;순번&gt;) &lt;상태&gt; — 알림 저장 event_id=LATE:…</code> (WARN)</li>
+  <li><strong>개발자 강제 종료 스크립트:</strong> <code>abort_trip.py</code>가 종료 코드 3과 "계속 HELD면 알림(LATE_REPORT)을 확인(설계 검토 사항 Q-29)"을 내면 이 경우일 수 있습니다.</li>
+  <li><strong>SQL:</strong> 열린 늦은 보고 목록. <code>detail_trip</code>은 보고에 적힌 원래 운반 건 번호입니다.</li>
+</ul>
+<div class="cmd"><pre><code>SELECT alert_id, created_at, trip_id, detail-&gt;&gt;'trip_id' AS detail_trip, order_id, robot_id,
+       detail-&gt;&gt;'late_reason' AS why, detail-&gt;&gt;'status' AS reported_status,
+       detail-&gt;&gt;'reason' AS reported_reason, detail-&gt;'placed' AS placed, detail-&gt;'missing' AS missing
+FROM alert WHERE code = 'LATE_REPORT' AND status = 'OPEN' ORDER BY alert_id;</code></pre></div>
+<div class="label">나와야 할 결과 (늦은 보고가 없으면)</div>
+<div class="out"><pre><code> alert_id | created_at | trip_id | detail_trip | order_id | robot_id | why | reported_status | reported_reason | placed | missing
+----------+------------+---------+-------------+----------+----------+-----+-----------------+-----------------+--------+---------
+(0 rows)</code></pre></div>
+<ul>
+  <li>줄이 있으면 <code>reported_status</code>(fleet이 알린 상태)와 <code>placed</code>(fleet이 센 담은 수, 상품 이름별)를 적어 둡니다.</li>
+  <li>알림은 거절된 보고마다 하나입니다(<code>event_id</code> = <code>LATE:&lt;운반 건&gt;:&lt;세대&gt;:&lt;순번&gt;</code>). 한 운반 건에 여러 줄일 수 있습니다.</li>
+  <li><strong><code>trip_id</code>가 비어 있으면</strong>(<code>NOT_FOUND</code>, 또는 DB에 없는 운반 건의 <code>STALE_EPOCH</code>) DB에 정리할 운반 건이 없습니다. <code>detail_trip</code> 번호로 현장 · 관제(fleet 담당)와 대조해 실제로 물건이 나갔는지 확인합니다. 나갔다면 재고만 ⑥으로 맞추고, 확인이 끝나면 ⑦로 닫습니다. <strong>나갔는지 모르면 알림을 열어 둡니다.</strong></li>
+</ul>
+
+<h3 id="s6-4">6-4. ② DB 상태 읽기</h3>
+<p>먼저 변수를 정합니다. <code>&lt;알림 번호&gt;</code>는 ①의 <code>alert_id</code>, <code>&lt;관리자 계정 번호&gt;</code>는 관리자 화면 주소의 <code>?account=</code> 값입니다.</p>
+<div class="cmd"><pre><code>\set alert &lt;알림 번호&gt;
+\set acct &lt;관리자 계정 번호&gt;
+SELECT trip_id AS trip, order_id AS ord FROM alert WHERE alert_id = :alert \gset
+\echo :trip :ord</code></pre></div>
+<div class="out"><pre><code>O-20261215-0001-1 O-20261215-0001</code></pre></div>
+<p><code>:trip :ord</code>가 글자 그대로 나오면 알림에 운반 건이 없는 것입니다(6-3의 "비어 있으면").</p>
+<p>운반 건 · 보류 사유 · 보류 직전 상태:</p>
+<div class="cmd"><pre><code>SELECT t.trip_id, t.order_id, t.status, t.robot_id, t.placed_at, t.report_epoch, t.report_n,
+       trip_event_data(t.trip_id)-&gt;&gt;'hold_reason' AS hold_reason,
+       trip_event_data(t.trip_id)-&gt;&gt;'held_from' AS held_from,
+       trip_event_data(t.trip_id)-&gt;&gt;'revived' AS revived
+FROM trip t WHERE t.trip_id = :'trip';</code></pre></div>
+<p>품목(주문 수 · 담은 수 · 못 담은 수)과 fleet이 알린 담은 수:</p>
+<div class="cmd"><pre><code>SELECT p.kind, ti.product_id, ti.qty_ordered, ti.qty_placed, ti.qty_missing
+FROM trip_item ti JOIN product p USING (product_id) WHERE ti.trip_id = :'trip' ORDER BY ti.product_id;
+
+SELECT e.key AS kind, p.product_id, e.value::int AS reported_placed
+FROM alert a CROSS JOIN LATERAL jsonb_each_text(a.detail-&gt;'placed') e
+JOIN product p ON p.kind = e.key
+WHERE a.alert_id = :alert;</code></pre></div>
+<p>상태 이력, 이미 빠진 출고 원장, 같은 주문의 다른 운반 건, 마감 진행 여부, 아직 끝나지 않은 관리 명령:</p>
+<div class="cmd"><pre><code>SELECT history_id, from_status, to_status, reason, robot_id, actor, created_at
+FROM status_history WHERE trip_id = :'trip' ORDER BY history_id;
+
+SELECT ledger_id, product_id, entry_type, change_qty, qty_after, created_at
+FROM stock_ledger WHERE trip_id = :'trip';
+
+SELECT trip_id, seq, status FROM trip WHERE order_id = :'ord' ORDER BY seq;
+
+SELECT close_id, status, close_kind, hold_acked_at, counting_started_at
+FROM stock_close WHERE status = 'IN_PROGRESS';
+
+SELECT request_id, action, result, final_result, created_at
+FROM admin_action WHERE trip_id = :'trip' AND final_result IS NULL ORDER BY action_id;</code></pre></div>
+<ul>
+  <li>보통은 운반 건 <code>status</code>가 <code>HELD</code>, 출고 원장은 <code>(0 rows)</code>입니다(재고는 출고 · 일부 출고로 <em>바뀔 때만</em> 빠지므로).</li>
+  <li>출고 원장이 이미 있으면 ⑤ 스크립트가 멈춥니다. 담당과 대조합니다.</li>
+  <li>이미 끝난 상태(<code>SHIPPED</code> · <code>PARTIAL</code> · <code>CANCELLED</code>)면 ⑤를 건너뛰고 ⑥ · ⑦로 갑니다.</li>
+  <li>끝나지 않은 다른 상태(예: <code>TRANSPORTING</code>)로 남아 있으면 이 문서의 스크립트를 쓰지 않습니다 <span class="tag check">확인 필요</span> — 담당(주문·운영 관제)과 함께 봅니다.</li>
+  <li>끝나지 않은 관리 명령(마지막 쿼리)이 있으면 결과가 나올 때까지(보내기 창 15초) 기다린 뒤 다시 봅니다.</li>
+</ul>
+
+<h3 id="s6-5">6-5. ③ 현장 확인</h3>
+<div class="tbl"><table>
+<thead><tr><th>볼 것</th><th>어디서</th><th>적을 값</th></tr></thead>
+<tbody>
+<tr><td>물건이 고객에게 실제로 나갔나</td><td>출고대 · 고객 · 해당 Pode 바구니</td><td>나감 / 안 나감</td></tr>
+<tr><td>상품별로 몇 개가 나갔나</td><td>바구니 · 출고대</td><td>②의 품목 <strong>모든 줄</strong>마다 나간 수(안 나갔으면 0)</td></tr>
+<tr><td>바구니는 어디 있나, 안에 무엇이 남았나</td><td>Pode · 작업대 · 출고대</td><td>남은 물건은 선반으로 되돌리고 상품별 수를 적음</td></tr>
+<tr><td>팔이 쥔 물건 · 떨어진 물건</td><td>작업대</td><td>선반으로 되돌린 수</td></tr>
+<tr><td>로봇 · 팔이 아직 이 건을 쥐고 있나</td><td>관리자 화면 로봇 카드 (보류 · 바구니 확인 대기)</td><td>쥐고 있으면 ④의 표 아래를 봄</td></tr>
+</tbody></table></div>
+<p>③에서 적은 "실제로 나간 수"가 ⑤ · ⑥의 기준입니다. fleet이 알린 수(②의 <code>reported_placed</code>)와 다르면 현장 값을 따릅니다.</p>
+
+<h3 id="s6-6">6-6. ④ 관리자 명령으로 끝낼 수 있나</h3>
+<p>관리 명령은 브리지가 fleet에 보내고, fleet이 판단해 보고로 돌려주는 구조입니다. 그래서 <strong>fleet이 그 주문을 이미 끝낸 것으로 보면 명령으로는 정리되지 않습니다.</strong></p>
+<details>
+<summary>명령별 결과 (코드 확인, 펼치기)</summary>
+<div class="tbl"><table>
+<thead><tr><th>명령</th><th>이 경우 결과</th><th>근거</th></tr></thead>
+<tbody>
+<tr><td><code>abort_trip</code> (<code>tools/abort_trip.py</code>, 개발자 강제 종료)</td><td>fleet이 모르는 주문이면 <code>NOT_FOUND</code>, 알지만 로봇에 묶이지 않았으면 <code>ORDER_STATE</code>로 거절</td><td><code>orchestrator.py</code> <code>on_trip_command</code></td></tr>
+<tr><td><code>force_partial</code></td><td>fleet이 그 건을 "로봇에서 떨어진 보류"로 쥐고 있거나, 로봇에 묶인 팔 장애 보류 · 팔 상태 모름 담기일 때만 받음. 아니면 위와 같이 거절</td><td>같은 함수</td></tr>
+<tr><td><code>requeue_trip</code></td><td>로봇에서 떨어진 보류만 받음. 아니면 <code>ORDER_STATE</code> · <code>NOT_FOUND</code></td><td><code>recovery.py</code> <code>_requeue_unknown</code></td></tr>
+<tr><td><code>force_ship</code></td><td>fleet 보류 목록에 없으면 <code>ORDER_STATE</code> · <code>NOT_FOUND</code></td><td><code>on_force_ship</code></td></tr>
+<tr><td><code>manual_ship</code> · <code>resume_fill</code> · <code>reinstate</code></td><td>운반 건을 끝내는 명령이 아님(Pode 수동 출고 승인, 재배정 대기 재개, Pode 다시 투입)</td><td><code>core/admin_commands.py</code></td></tr>
+</tbody></table></div>
+</details>
+<ul>
+  <li>되살린 보류(②의 <code>revived</code>가 <code>true</code>)는 늦은 보고 답을 받아도 fleet 안에 남아 다시 누를 수 있습니다(<code>recovery.py</code>). 같은 버튼을 다시 눌러도 같은 까닭으로 또 늦은 보고가 될 수 있으니 <strong>거듭 누르지 않습니다.</strong> 담당과 함께 봅니다 <span class="tag check">확인 필요</span>.</li>
+  <li>새 명령 · 버튼은 만들지 않습니다(Q-29 결론 2). 아래 스크립트로 정리합니다.</li>
+</ul>
+
+<h3 id="s6b">6B. 손 정리 (쓰기)</h3>
+
+<h3 id="s6-7">6-7. ⑤ 운반 건 · 주문 정리</h3>
+<div class="warn">
+  <p><span class="tag check">확인 필요</span> 아래 스크립트는 브리지가 보고를 반영할 때 하는 일(<code>core/reports.py</code> <code>_apply</code>, <code>core/order_sync.py</code>, <code>core/stock.py</code> <code>ship_stock</code>)을 손으로 옮긴 것입니다. 표 규칙(CHECK · 트리거)에 걸리지 않는 것과 문법은 확인했지만, 실제로 써 본 기록은 없습니다. <strong>처음 한 번은 담당(주문·운영 관제)과 함께</strong> 시험 DB에서 돌려 보고 이 절을 고칩니다.</p>
+</div>
+<div class="danger">
+  <p><strong>스크립트가 도는 동안 브리지가 멈칫합니다.</strong> 스크립트는 브리지와 같은 줄 · 잠금(fleet 세션 줄, 재고 · 마감 잠금 <code>7001</code>, 그 주문 · 운반 건 줄)을 쥡니다. 그동안 fleet의 <code>Hello</code>(재시작), 그 주문의 보고, 마감 시작 · 실사 열기 · 확정 · 취소가 기다립니다. 브리지는 잠금을 0.5초(<code>lock_timeout=500ms</code>)만 기다리고 실패합니다.</p>
+  <p>그래서 <code>BEGIN</code>을 대화형으로 쳐 두고 생각하며 치지 않습니다. 숫자는 모두 미리 정하고, <strong>스크립트 파일을 한 번에</strong> 돌려 1초 안에 끝냅니다. 가능하면 브리지를 멈춘 시간(또는 [서비스 정지]로 배정을 멈춘 시간)에 합니다.</p>
+</div>
+
+<h4 id="s6-7-1">6-7-1. 공통 규칙</h4>
+<ul>
+  <li>스크립트는 저장소 밖에 둡니다: <code>umask 077; mkdir -p ~/q29</code>. 아래 상자 내용을 편집기로 <code>~/q29/q29_cancel.sql</code> · <code>~/q29/q29_ship.sql</code>로 저장합니다.</li>
+  <li>돌리는 법: <code>-v</code>로 알림 번호와 내 계정 번호를 넘깁니다. <code>ON_ERROR_STOP=1</code>이라 어느 줄에서든 오류가 나면 거기서 멈추고 <strong>아무것도 저장되지 않습니다</strong>.</li>
+  <li>스크립트는 잠근 <strong>뒤</strong> 다시 확인합니다: 운반 건이 <code>HELD</code>인지, 주문 · 운반 건 · 알림이 서로 맞는지, 출고 원장이나 이 알림으로 한 수시 조정이 이미 있는지. 어긋나면 <code>Q-29 멈춤: …</code> 오류로 멈춥니다.</li>
+  <li>운반 건 정리, 상태 이력, (출고면) 원장, 주문 요약 다시 쓰기, 끝 검사가 <strong>한 트랜잭션</strong>이고 <code>COMMIT</code>은 맨 끝 한 번입니다.</li>
+  <li>상태 이력의 <code>actor</code>는 <code>'ADMIN'</code>, <code>account_id</code>는 내 계정, <code>detail</code>에 <code>{"manual": "Q-29", "alert_id": n}</code>을 남깁니다. 보류 → 취소 사유는 브리지 규칙대로 <code>OPERATOR_ABORT</code>입니다(<code>core/transitions.py</code>).</li>
+  <li>보고 번호(<code>report_epoch</code> · <code>report_n</code>)는 바꾸지 않습니다(마지막으로 반영된 보고 번호 그대로).</li>
+  <li>잠금 차례는 브리지와 같게(세션 → <code>7001</code> 공유 → 주문 → 운반 건) 해서 서로 기다리다 멈추는 일(교착)을 막습니다. 다른 쪽이 5초 넘게 쥐고 있으면 <code>lock timeout</code>으로 멈춥니다(다시 돌리면 됨).</li>
+  <li>원장에 <code>ON CONFLICT DO NOTHING</code>을 쓰지 않습니다. 원장 트리거가 충돌 판정보다 먼저 재고를 바꾸기 때문입니다(<code>core/stock.py</code> 주석). 대신 스크립트가 미리 검사합니다.</li>
+  <li>커밋하면 DB 트리거가 화면 사건(<code>trip_changed</code> · <code>order_changed</code>)을 남깁니다. 브리지가 켜져 있으면 관리자 화면과 고객 화면(주문 상태)에 바로 반영되고, 꺼져 있었으면 켠 뒤 화면을 새로 고칩니다.</li>
+</ul>
+
+<h4 id="s6-7-2">6-7-2. (가) 물건이 나가지 않았음 → 취소로 끝냄</h4>
+<p>바구니 · 팔에 있던 물건은 <strong>먼저 선반에 되돌립니다.</strong> 재고는 빠진 적이 없으므로 원장 줄을 넣지 않습니다. 담은 수는 0으로 둡니다("보류 · 0개는 취소", Q-27).</p>
+<p class="label"><code>~/q29/q29_cancel.sql</code> (고칠 곳 없음)</p>
+<div class="cmd"><pre><code>-- Q-29 손 정리 (가): 물건이 나가지 않은 보류 운반 건을 취소로 끝냄.
+-- 실행: docker exec -i db-pg-1 psql -U postgres -d ifp_test -v ON_ERROR_STOP=1 -v alert=&lt;알림 번호&gt; -v acct=&lt;계정 번호&gt; &lt; ~/q29/q29_cancel.sql
+-- 오류가 나면 멈추고 아무것도 저장되지 않음. 마지막에 COMMIT이 보여야 저장된 것.
+
+-- 0) 알림에서 운반 건 · 주문 번호 (열린 LATE_REPORT이고 운반 건이 있어야 함. 아니면 여기서 멈춤)
+SELECT trip_id AS trip, order_id AS ord FROM alert
+ WHERE alert_id = :alert AND code = 'LATE_REPORT' AND status = 'OPEN' AND trip_id IS NOT NULL \gset
+\echo 정리할 운반 건 :trip / 주문 :ord / 알림 :alert
+
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+-- 1) 브리지와 같은 차례로 잠금
+SELECT epoch FROM bridge_session WHERE node = 'fleet' FOR SHARE;
+SELECT pg_advisory_xact_lock_shared(7001);
+SELECT order_id, status FROM orders WHERE order_id = :'ord' FOR UPDATE;
+SELECT trip_id, status, robot_id FROM trip WHERE trip_id = :'trip' FOR UPDATE;
+
+-- 2) 잠근 뒤 다시 확인 (어긋나면 Q-29 멈춤)
+SELECT set_config('q29.trip', :'trip', true), set_config('q29.ord', :'ord', true),
+       set_config('q29.alert', :'alert', true), set_config('q29.end', 'CANCELLED', true);
+DO $$
+DECLARE
+  v_trip text := current_setting('q29.trip');
+  v_ord text := current_setting('q29.ord');
+  v_alert bigint := current_setting('q29.alert')::bigint;
+  v_status text;
+  v_order text;
+BEGIN
+  SELECT status, order_id INTO v_status, v_order FROM trip WHERE trip_id = v_trip;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Q-29 멈춤: 운반 건 %이 DB에 없음', v_trip; END IF;
+  IF v_status &lt;&gt; 'HELD' THEN RAISE EXCEPTION 'Q-29 멈춤: 운반 건 % 상태가 HELD가 아님 (%)', v_trip, v_status; END IF;
+  IF v_order &lt;&gt; v_ord THEN RAISE EXCEPTION 'Q-29 멈춤: 운반 건 %의 주문이 %가 아님', v_trip, v_ord; END IF;
+  IF NOT EXISTS (SELECT 1 FROM alert WHERE alert_id = v_alert AND code = 'LATE_REPORT' AND status = 'OPEN'
+                 AND trip_id = v_trip AND order_id = v_ord) THEN
+    RAISE EXCEPTION 'Q-29 멈춤: 알림 %이 이 운반 건의 열린 늦은 보고가 아님', v_alert;
+  END IF;
+  IF EXISTS (SELECT 1 FROM stock_ledger WHERE trip_id = v_trip) THEN
+    RAISE EXCEPTION 'Q-29 멈춤: 운반 건 %에 출고 원장(SHIP) 줄이 이미 있음 - 담당과 대조', v_trip;
+  END IF;
+  IF EXISTS (SELECT 1 FROM stock_count WHERE note = 'Q-29 손 정리, 알림 ' || v_alert) THEN
+    RAISE EXCEPTION 'Q-29 멈춤: 알림 %으로 이미 수시 조정한 기록이 있음 - 담당과 대조', v_alert;
+  END IF;
+END $$;
+
+-- 3) 운반 건을 취소로, 담은 수 0, 상태 이력
+UPDATE trip SET status = 'CANCELLED', finished_at = now() WHERE trip_id = :'trip' AND status = 'HELD';
+UPDATE trip_item SET qty_placed = 0 WHERE trip_id = :'trip';
+INSERT INTO status_history (order_id, trip_id, from_status, to_status, reason, robot_id, actor, account_id, detail)
+SELECT order_id, trip_id, 'HELD', status, 'OPERATOR_ABORT', robot_id, 'ADMIN', :acct,
+       jsonb_build_object('manual', 'Q-29', 'alert_id', :alert)
+FROM trip WHERE trip_id = :'trip';
+
+-- 4) 주문 요약 다시 쓰기 (core/transitions.py order_summary와 같은 계산)
+SELECT status AS old_status FROM orders WHERE order_id = :'ord' \gset
+SELECT CASE
+  WHEN bool_and(status IN ('SHIPPED', 'PARTIAL', 'CANCELLED')) THEN
+    CASE WHEN bool_and(status = 'CANCELLED') THEN 'CANCELLED'
+         WHEN bool_and(status = 'SHIPPED') THEN 'SHIPPED' ELSE 'PARTIAL' END
+  WHEN bool_and(status = 'RECEIVED') THEN 'RECEIVED'
+  WHEN bool_or(status = 'HELD') THEN 'HELD'
+  WHEN min(CASE status WHEN 'FILLING' THEN 1 WHEN 'FILLING_PAUSE' THEN 1 WHEN 'TRANSPORTING' THEN 2 ELSE 0 END)
+         FILTER (WHERE status NOT IN ('SHIPPED', 'PARTIAL', 'CANCELLED')) = 1 THEN
+    CASE WHEN bool_or(status = 'FILLING_PAUSE') THEN 'FILLING_PAUSE' ELSE 'FILLING' END
+  WHEN min(CASE status WHEN 'FILLING' THEN 1 WHEN 'FILLING_PAUSE' THEN 1 WHEN 'TRANSPORTING' THEN 2 ELSE 0 END)
+         FILTER (WHERE status NOT IN ('SHIPPED', 'PARTIAL', 'CANCELLED')) = 2 THEN 'TRANSPORTING'
+  ELSE 'ASSIGNED' END AS new_status
+FROM trip WHERE order_id = :'ord' \gset
+\echo 주문 :old_status '-&gt;' :new_status
+SELECT set_config('q29.new_order', :'new_status', true);
+UPDATE orders SET status = :'new_status',
+       finished_at = CASE WHEN :'new_status' IN ('SHIPPED', 'PARTIAL', 'CANCELLED') THEN now() ELSE finished_at END
+ WHERE order_id = :'ord' AND status &lt;&gt; :'new_status';
+INSERT INTO status_history (order_id, trip_id, from_status, to_status, actor, account_id)
+SELECT :'ord', NULL, :'old_status', :'new_status', 'ADMIN', :acct WHERE :'old_status' &lt;&gt; :'new_status';
+
+-- 5) 끝 검사 (어긋나면 Q-29 멈춤, 아무것도 저장 안 됨)
+DO $$
+DECLARE
+  v_trip text := current_setting('q29.trip');
+  v_ord text := current_setting('q29.ord');
+  v_end text := current_setting('q29.end');
+BEGIN
+  IF (SELECT status FROM trip WHERE trip_id = v_trip) IS DISTINCT FROM v_end THEN
+    RAISE EXCEPTION 'Q-29 멈춤: 운반 건 상태가 %가 아님', v_end; END IF;
+  IF (SELECT status FROM orders WHERE order_id = v_ord) IS DISTINCT FROM current_setting('q29.new_order') THEN
+    RAISE EXCEPTION 'Q-29 멈춤: 주문 상태가 계산값과 다름'; END IF;
+  IF v_end = 'CANCELLED' AND EXISTS (SELECT 1 FROM trip_item WHERE trip_id = v_trip AND qty_placed &lt;&gt; 0) THEN
+    RAISE EXCEPTION 'Q-29 멈춤: 취소인데 담은 수가 0이 아닌 품목이 있음'; END IF;
+  IF v_end = 'SHIPPED' AND EXISTS (SELECT 1 FROM trip_item WHERE trip_id = v_trip AND qty_placed &lt;&gt; qty_ordered) THEN
+    RAISE EXCEPTION 'Q-29 멈춤: 출고인데 주문 수만큼 나가지 않은 품목이 있음'; END IF;
+  IF v_end = 'PARTIAL' AND NOT (EXISTS (SELECT 1 FROM trip_item WHERE trip_id = v_trip AND qty_placed &gt; 0)
+                                AND EXISTS (SELECT 1 FROM trip_item WHERE trip_id = v_trip AND qty_placed &lt; qty_ordered)) THEN
+    RAISE EXCEPTION 'Q-29 멈춤: 일부 출고 조건(일부만 나감)과 맞지 않음'; END IF;
+  IF EXISTS (
+       SELECT 1
+       FROM (SELECT product_id, qty_placed FROM trip_item WHERE trip_id = v_trip AND qty_placed &gt; 0) ti
+       FULL JOIN (SELECT product_id, -change_qty AS q FROM stock_ledger
+                  WHERE entry_type = 'SHIP' AND trip_id = v_trip) l USING (product_id)
+       WHERE ti.qty_placed IS DISTINCT FROM l.q) THEN
+    RAISE EXCEPTION 'Q-29 멈춤: 출고 원장(SHIP)과 담은 수가 맞지 않음'; END IF;
+END $$;
+
+SELECT t.trip_id, t.status AS trip_status, o.status AS order_status
+FROM trip t JOIN orders o USING (order_id) WHERE t.trip_id = :'trip';
+COMMIT;
+\echo Q-29 손 정리 저장됨: :trip</code></pre></div>
+<div class="label">돌리기</div>
+<div class="cmd"><pre><code>docker exec -i db-pg-1 psql -U postgres -d ifp_test -v ON_ERROR_STOP=1 -v alert=&lt;알림 번호&gt; -v acct=&lt;계정 번호&gt; &lt; ~/q29/q29_cancel.sql; echo "exit=$?"</code></pre></div>
+<div class="label">나와야 할 결과 (모양. 운반 건이 하나인 주문)</div>
+<div class="out"><pre><code>정리할 운반 건 O-20261215-0001-1 / 주문 O-20261215-0001 / 알림 12
+BEGIN
+SET
+…
+DO
+UPDATE 1
+UPDATE 2
+INSERT 0 1
+주문 HELD -&gt; CANCELLED
+…
+UPDATE 1
+INSERT 0 1
+DO
+      trip_id       | trip_status | order_status
+--------------------+-------------+--------------
+ O-20261215-0001-1  | CANCELLED   | CANCELLED
+COMMIT
+Q-29 손 정리 저장됨: O-20261215-0001-1
+exit=0</code></pre></div>
+<p>다르면: <code>exit=3</code>이고 <code>ERROR:</code> 줄이 보이면 아무것도 저장되지 않았습니다. <code>Q-29 멈춤: …</code>은 확인에 걸린 것이니 글을 읽고 ②로 돌아갑니다. <code>no rows returned for \gset</code>은 알림 번호가 틀렸거나 이미 닫혔거나 운반 건이 없는 알림입니다. 주문 상태가 그대로면(나뉜 주문의 다른 건이 진행 중 등) <code>UPDATE 0</code> · <code>INSERT 0 0</code>이 맞습니다.</p>
+
+<h4 id="s6-7-3">6-7-3. (나) 물건이 나갔음 → 출고 · 일부 출고로 끝냄 (재고도 뺌)</h4>
+<p>③에서 적은 상품별 "실제로 나간 수"를 <strong>이 운반 건의 모든 상품</strong>에 대해 한 줄씩 넣습니다. 나가지 않은 상품도 <code>0</code>으로 넣습니다(넣지 않은 상품이 있으면 스크립트가 멈춤). 모두 주문 수만큼 나갔으면 스크립트가 <code>SHIPPED</code>, 일부만이면 <code>PARTIAL</code>로 정합니다. 모두 0이면 멈추니 (가)를 씁니다. 브리지가 정상 보고 때 하듯 원장 <code>SHIP</code> 줄을 넣어 재고를 뺍니다.</p>
+<p class="label"><code>~/q29/q29_ship.sql</code> — <strong>★ 표시 한 곳만 고칩니다</strong></p>
+<div class="cmd"><pre><code>-- Q-29 손 정리 (나): 물건이 나간 보류 운반 건을 출고(SHIPPED) · 일부 출고(PARTIAL)로 끝내고 재고를 뺌.
+-- 실행: docker exec -i db-pg-1 psql -U postgres -d ifp_test -v ON_ERROR_STOP=1 -v alert=&lt;알림 번호&gt; -v acct=&lt;계정 번호&gt; &lt; ~/q29/q29_ship.sql
+-- 오류가 나면 멈추고 아무것도 저장되지 않음. 마지막에 COMMIT이 보여야 저장된 것.
+
+SELECT trip_id AS trip, order_id AS ord FROM alert
+ WHERE alert_id = :alert AND code = 'LATE_REPORT' AND status = 'OPEN' AND trip_id IS NOT NULL \gset
+\echo 정리할 운반 건 :trip / 주문 :ord / 알림 :alert
+
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+SELECT epoch FROM bridge_session WHERE node = 'fleet' FOR SHARE;
+SELECT pg_advisory_xact_lock_shared(7001);
+SELECT order_id, status FROM orders WHERE order_id = :'ord' FOR UPDATE;
+SELECT trip_id, status, robot_id FROM trip WHERE trip_id = :'trip' FOR UPDATE;
+
+SELECT set_config('q29.trip', :'trip', true), set_config('q29.ord', :'ord', true),
+       set_config('q29.alert', :'alert', true);
+DO $$
+DECLARE
+  v_trip text := current_setting('q29.trip');
+  v_ord text := current_setting('q29.ord');
+  v_alert bigint := current_setting('q29.alert')::bigint;
+  v_status text;
+  v_order text;
+BEGIN
+  SELECT status, order_id INTO v_status, v_order FROM trip WHERE trip_id = v_trip;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Q-29 멈춤: 운반 건 %이 DB에 없음', v_trip; END IF;
+  IF v_status &lt;&gt; 'HELD' THEN RAISE EXCEPTION 'Q-29 멈춤: 운반 건 % 상태가 HELD가 아님 (%)', v_trip, v_status; END IF;
+  IF v_order &lt;&gt; v_ord THEN RAISE EXCEPTION 'Q-29 멈춤: 운반 건 %의 주문이 %가 아님', v_trip, v_ord; END IF;
+  IF NOT EXISTS (SELECT 1 FROM alert WHERE alert_id = v_alert AND code = 'LATE_REPORT' AND status = 'OPEN'
+                 AND trip_id = v_trip AND order_id = v_ord) THEN
+    RAISE EXCEPTION 'Q-29 멈춤: 알림 %이 이 운반 건의 열린 늦은 보고가 아님', v_alert;
+  END IF;
+  IF EXISTS (SELECT 1 FROM stock_ledger WHERE trip_id = v_trip) THEN
+    RAISE EXCEPTION 'Q-29 멈춤: 운반 건 %에 출고 원장(SHIP) 줄이 이미 있음 - 담당과 대조', v_trip;
+  END IF;
+  IF EXISTS (SELECT 1 FROM stock_count WHERE note = 'Q-29 손 정리, 알림 ' || v_alert) THEN
+    RAISE EXCEPTION 'Q-29 멈춤: 알림 %으로 이미 수시 조정한 기록이 있음 - 담당과 대조', v_alert;
+  END IF;
+END $$;
+
+-- 3) 실제로 나간 수
+CREATE TEMP TABLE q29_shipped (product_id bigint PRIMARY KEY, shipped integer NOT NULL CHECK (shipped &gt;= 0)) ON COMMIT DROP;
+-- ★ 여기만 고침: 이 운반 건의 모든 상품을 (상품 번호, 나간 수)로 한 줄씩. 나가지 않은 상품은 0.
+INSERT INTO q29_shipped (product_id, shipped) VALUES
+  (&lt;상품 번호&gt;, &lt;나간 수&gt;),
+  (&lt;상품 번호&gt;, &lt;나간 수&gt;);
+DO $$
+DECLARE v_trip text := current_setting('q29.trip');
+BEGIN
+  IF EXISTS (SELECT 1 FROM (SELECT product_id FROM trip_item WHERE trip_id = v_trip) ti
+             FULL JOIN q29_shipped s USING (product_id)
+             WHERE ti.product_id IS NULL OR s.product_id IS NULL) THEN
+    RAISE EXCEPTION 'Q-29 멈춤: 입력한 상품이 운반 건의 품목과 다름(빠지거나 남는 상품, 0도 넣어야 함)'; END IF;
+  IF EXISTS (SELECT 1 FROM trip_item ti JOIN q29_shipped s USING (product_id)
+             WHERE ti.trip_id = v_trip AND s.shipped &gt; ti.qty_ordered) THEN
+    RAISE EXCEPTION 'Q-29 멈춤: 나간 수가 주문 수보다 큰 상품이 있음'; END IF;
+  IF (SELECT sum(shipped) FROM q29_shipped) = 0 THEN
+    RAISE EXCEPTION 'Q-29 멈춤: 나간 것이 없음 - (가) 취소 스크립트를 씀'; END IF;
+END $$;
+SELECT CASE WHEN bool_and(s.shipped = ti.qty_ordered) THEN 'SHIPPED' ELSE 'PARTIAL' END AS endst
+FROM trip_item ti JOIN q29_shipped s USING (product_id) WHERE ti.trip_id = :'trip' \gset
+\echo 운반 건을 :endst 로 끝냄
+SELECT set_config('q29.end', :'endst', true);
+
+-- 4) 운반 건 · 품목 · 상태 이력 · 출고 원장
+UPDATE trip SET status = :'endst', finished_at = now() WHERE trip_id = :'trip' AND status = 'HELD';
+UPDATE trip_item ti SET qty_placed = s.shipped, qty_missing = ti.qty_ordered - s.shipped
+  FROM q29_shipped s WHERE ti.trip_id = :'trip' AND ti.product_id = s.product_id;
+INSERT INTO status_history (order_id, trip_id, from_status, to_status, reason, robot_id, actor, account_id, detail)
+SELECT order_id, trip_id, 'HELD', status, NULL, robot_id, 'ADMIN', :acct,
+       jsonb_build_object('manual', 'Q-29', 'alert_id', :alert)
+FROM trip WHERE trip_id = :'trip';
+INSERT INTO stock_ledger (product_id, entry_type, change_qty, trip_id, account_id, note)
+SELECT ti.product_id, 'SHIP', -ti.qty_placed, ti.trip_id, :acct, 'Q-29 손 정리, 알림 ' || :alert
+FROM trip_item ti WHERE ti.trip_id = :'trip' AND ti.qty_placed &gt; 0 ORDER BY ti.product_id;
+
+-- 5) 주문 요약 다시 쓰기 (core/transitions.py order_summary와 같은 계산)
+SELECT status AS old_status FROM orders WHERE order_id = :'ord' \gset
+SELECT CASE
+  WHEN bool_and(status IN ('SHIPPED', 'PARTIAL', 'CANCELLED')) THEN
+    CASE WHEN bool_and(status = 'CANCELLED') THEN 'CANCELLED'
+         WHEN bool_and(status = 'SHIPPED') THEN 'SHIPPED' ELSE 'PARTIAL' END
+  WHEN bool_and(status = 'RECEIVED') THEN 'RECEIVED'
+  WHEN bool_or(status = 'HELD') THEN 'HELD'
+  WHEN min(CASE status WHEN 'FILLING' THEN 1 WHEN 'FILLING_PAUSE' THEN 1 WHEN 'TRANSPORTING' THEN 2 ELSE 0 END)
+         FILTER (WHERE status NOT IN ('SHIPPED', 'PARTIAL', 'CANCELLED')) = 1 THEN
+    CASE WHEN bool_or(status = 'FILLING_PAUSE') THEN 'FILLING_PAUSE' ELSE 'FILLING' END
+  WHEN min(CASE status WHEN 'FILLING' THEN 1 WHEN 'FILLING_PAUSE' THEN 1 WHEN 'TRANSPORTING' THEN 2 ELSE 0 END)
+         FILTER (WHERE status NOT IN ('SHIPPED', 'PARTIAL', 'CANCELLED')) = 2 THEN 'TRANSPORTING'
+  ELSE 'ASSIGNED' END AS new_status
+FROM trip WHERE order_id = :'ord' \gset
+\echo 주문 :old_status '-&gt;' :new_status
+SELECT set_config('q29.new_order', :'new_status', true);
+UPDATE orders SET status = :'new_status',
+       finished_at = CASE WHEN :'new_status' IN ('SHIPPED', 'PARTIAL', 'CANCELLED') THEN now() ELSE finished_at END
+ WHERE order_id = :'ord' AND status &lt;&gt; :'new_status';
+INSERT INTO status_history (order_id, trip_id, from_status, to_status, actor, account_id)
+SELECT :'ord', NULL, :'old_status', :'new_status', 'ADMIN', :acct WHERE :'old_status' &lt;&gt; :'new_status';
+
+-- 6) 끝 검사 (입력한 나간 수 = 품목 담은 수 = 출고 원장, 상태 일치)
+DO $$
+DECLARE
+  v_trip text := current_setting('q29.trip');
+  v_ord text := current_setting('q29.ord');
+  v_end text := current_setting('q29.end');
+BEGIN
+  IF EXISTS (SELECT 1 FROM trip_item ti JOIN q29_shipped s USING (product_id)
+             WHERE ti.trip_id = v_trip AND ti.qty_placed &lt;&gt; s.shipped) THEN
+    RAISE EXCEPTION 'Q-29 멈춤: 품목 담은 수가 입력한 나간 수와 다름'; END IF;
+  IF (SELECT status FROM trip WHERE trip_id = v_trip) IS DISTINCT FROM v_end THEN
+    RAISE EXCEPTION 'Q-29 멈춤: 운반 건 상태가 %가 아님', v_end; END IF;
+  IF (SELECT status FROM orders WHERE order_id = v_ord) IS DISTINCT FROM current_setting('q29.new_order') THEN
+    RAISE EXCEPTION 'Q-29 멈춤: 주문 상태가 계산값과 다름'; END IF;
+  IF v_end = 'SHIPPED' AND EXISTS (SELECT 1 FROM trip_item WHERE trip_id = v_trip AND qty_placed &lt;&gt; qty_ordered) THEN
+    RAISE EXCEPTION 'Q-29 멈춤: 출고인데 주문 수만큼 나가지 않은 품목이 있음'; END IF;
+  IF v_end = 'PARTIAL' AND NOT (EXISTS (SELECT 1 FROM trip_item WHERE trip_id = v_trip AND qty_placed &gt; 0)
+                                AND EXISTS (SELECT 1 FROM trip_item WHERE trip_id = v_trip AND qty_placed &lt; qty_ordered)) THEN
+    RAISE EXCEPTION 'Q-29 멈춤: 일부 출고 조건(일부만 나감)과 맞지 않음'; END IF;
+  IF EXISTS (
+       SELECT 1
+       FROM (SELECT product_id, qty_placed FROM trip_item WHERE trip_id = v_trip AND qty_placed &gt; 0) ti
+       FULL JOIN (SELECT product_id, -change_qty AS q FROM stock_ledger
+                  WHERE entry_type = 'SHIP' AND trip_id = v_trip) l USING (product_id)
+       WHERE ti.qty_placed IS DISTINCT FROM l.q) THEN
+    RAISE EXCEPTION 'Q-29 멈춤: 출고 원장(SHIP)과 담은 수가 맞지 않음'; END IF;
+END $$;
+
+SELECT t.trip_id, t.status AS trip_status, o.status AS order_status
+FROM trip t JOIN orders o USING (order_id) WHERE t.trip_id = :'trip';
+SELECT product_id, entry_type, change_qty, qty_after FROM stock_ledger WHERE trip_id = :'trip' ORDER BY product_id;
+COMMIT;
+\echo Q-29 손 정리 저장됨: :trip</code></pre></div>
+<div class="label">돌리기</div>
+<div class="cmd"><pre><code>docker exec -i db-pg-1 psql -U postgres -d ifp_test -v ON_ERROR_STOP=1 -v alert=&lt;알림 번호&gt; -v acct=&lt;계정 번호&gt; &lt; ~/q29/q29_ship.sql; echo "exit=$?"</code></pre></div>
+<div class="label">나와야 할 결과 (모양. 두 상품 중 하나만 2개 나감)</div>
+<div class="out"><pre><code>정리할 운반 건 O-20261215-0001-1 / 주문 O-20261215-0001 / 알림 12
+BEGIN
+…
+INSERT 0 2
+DO
+운반 건을 PARTIAL 로 끝냄
+UPDATE 1
+UPDATE 2
+INSERT 0 1
+INSERT 0 1
+주문 HELD -&gt; PARTIAL
+…
+COMMIT
+Q-29 손 정리 저장됨: O-20261215-0001-1
+exit=0</code></pre></div>
+<ul>
+  <li><code>★</code> 줄의 꺾쇠를 고치지 않고 돌리면 <code>syntax error</code>로 멈춥니다(저장 안 됨).</li>
+  <li>장부 재고가 나간 수보다 적으면 <code>ck_product_stock_qty</code> 오류로 멈춥니다. 브리지는 이때 0까지만 빼고 <code>NEGATIVE_STOCK</code> 알림을 엽니다. 손 정리에서 어떻게 할지는 담당과 정합니다 <span class="tag check">확인 필요</span>.</li>
+  <li>마감이 진행 중이어도 <code>SHIP</code>은 들어갑니다. 다만 그 상품의 실사를 이미 저장했다면 장부가 움직여 확정이 <code>STOCK_MOVED</code>로 막히니 그 상품을 다시 셉니다. 그래서 <strong>실사 저장보다 먼저</strong> 정리합니다.</li>
+  <li>이력 <code>reason</code>은 비웁니다(비우는 것은 CHECK가 허용). <code>FORCED_SHIP</code> · <code>FORCED_PARTIAL</code>을 넣어야 하는지는 <span class="tag check">확인 필요</span>. 원장 <code>SHIP</code> 줄에는 <code>account_id</code>로 누가 넣었는지 남깁니다.</li>
+</ul>
+
+<h4 id="s6-7-4">6-7-4. ⑤-2 정리한 뒤: fleet · central · 진행 중 관리 명령 확인</h4>
+<p>DB만 끝난 상태가 되었고, 다른 프로그램에 남은 것은 스스로 맞춰지지 않습니다(Q-29 원칙 ③). <strong>같은 운반 건 번호</strong>로 아래를 봅니다. 하나라도 남아 있으면 담당(central · fleet은 주행 관제 담당, 브리지는 주문·운영 관제 담당)이 조정하고 확인한 뒤 작업을 다시 엽니다.</p>
+<div class="tbl"><table>
+<thead><tr><th>어디</th><th>어떻게 보나</th><th>남아 있으면</th></tr></thead>
+<tbody>
+<tr><td>브리지: 끝나지 않은 관리 명령</td><td>6-4의 마지막 쿼리(<code>admin_action … final_result IS NULL</code>)</td><td>결과가 날 때까지 기다림(보내기 창 15초). 그 뒤에도 남으면 담당</td></tr>
+<tr><td>central 주문판</td><td>ROS 환경(<a href="1차_연동_실행_안내.html">1차 연동 실행 안내</a>)을 맞춘 터미널에서 <code>ros2 topic echo --once --qos-durability transient_local --qos-reliability reliable /central/orders</code>를 치고, <code>order_id</code>에 이 운반 건 번호가 있는지 봄</td><td>늦은 끝 보고는 central에 가지 않아 주문판에 남아 있을 수 있음(<code>report_queue.py</code> · <code>board.py</code>). central은 켜질 때 브리지 목록(DB)으로 주문판을 다시 세우므로 다시 켜면 빠질 것으로 보이나, 해 본 기록은 없음 <span class="tag check">확인 필요</span></td></tr>
+<tr><td>fleet 보류</td><td>관리자 화면 로봇 카드, <code>ros2 topic echo --once --qos-durability transient_local --qos-reliability reliable /fleet/robots</code>의 <code>order_id</code></td><td>되살린 보류는 fleet 안에 남아 있을 수 있음(<code>recovery.py</code>). 화면 · 토픽에 안 보이는 fleet 안 상태는 주행 관제 담당에게 확인 <span class="tag check">확인 필요</span></td></tr>
+</tbody></table></div>
+
+<h3 id="s6-8">6-8. ⑥ 재고 바로잡기</h3>
+<div class="danger">
+  <p><strong>장부 재고(<code>product.stock_qty</code>)를 직접 <code>UPDATE</code>하지 않습니다.</strong> DB가 <code>재고는 원장으로만 바꿈</code>으로 거절합니다. 재고는 원장(<code>stock_ledger</code>)에 줄을 넣을 때만 바뀌고, 원장 줄은 고치거나 지울 수 없어 반대 줄로 바로잡습니다.</p>
+</div>
+
+<h4>언제 무엇을 쓰나</h4>
+<div class="tbl"><table>
+<thead><tr><th>상황</th><th>쓰는 것</th></tr></thead>
+<tbody>
+<tr><td>⑤ (가)로 취소하고 물건을 모두 선반에 되돌림</td><td>재고는 빠진 적이 없으니 할 일 없음. 확인만(6-10)</td></tr>
+<tr><td>⑤ (나)로 출고 처리하면서 <code>SHIP</code> 줄을 넣음</td><td>재고가 이미 빠짐. 선반 수와 맞는지 확인만</td></tr>
+<tr><td>운반 건이 DB에 없는 늦은 보고인데 물건이 실제로 나감</td><td>수시 조정 또는 마감 실사</td></tr>
+<tr><td>선반을 세 보니 장부와 다름, <strong>마감 중이 아님</strong></td><td>수시 조정(<code>SPOT_ADJUST</code>) — 아래 6-8-1</td></tr>
+<tr><td>마감이 진행 중이거나 곧 마감함</td><td>마감 실사 — 아래 6-8-2. 마감 중에는 수시 조정이 거절됩니다</td></tr>
+</tbody></table></div>
+<p>수시 조정 화면 · API는 없습니다(후속 범위, 7회차 마감 설계 1장). 스크립트로만 합니다.</p>
+
+<h4 id="s6-8-1">6-8-1. 수시 조정 (<code>stock_count</code> + <code>SPOT_ADJUST</code>) — 마감 중이 아닐 때</h4>
+<p>규칙(<code>design/db/README.md</code> "재고 부족 바로잡기", <code>order_db_extra.sql</code>):</p>
+<ul>
+  <li>실사 한 줄(<code>stock_count</code>, <code>close_id</code>는 비움)에 센 수(<code>counted_qty</code>)와 지금 장부(<code>book_qty</code>)를 넣습니다. <code>account_id</code>는 기본값이 없어 반드시 넣습니다.</li>
+  <li>차이 <code>diff_qty</code>는 DB가 <code>counted_qty - (book_qty - in_transit_qty)</code>로 스스로 계산합니다. <code>in_transit_qty</code>는 진행 중 운반 건이 그 상품을 이미 바구니에 담은 수입니다(선반에 없지만 장부에서는 아직 안 빠진 수).</li>
+  <li>원장 <code>SPOT_ADJUST</code> 줄의 <code>change_qty</code>는 그 <code>diff_qty</code>와 같아야 하고(<code>실사 차이와 맞지 않음</code>), 실사 한 줄에 한 번만 됩니다.</li>
+  <li><code>diff_qty</code>가 0이면 원장 줄을 넣지 않습니다(<code>change_qty &lt;&gt; 0</code> 검사). 실사 줄만 남습니다.</li>
+  <li>마감 중이면 거절됩니다(<code>마감 중에는 수시 조정할 수 없음</code>). 그 상품을 담는 진행 중 운반 건 가운데 담은 수를 모르는 건(<code>placed_at</code> 없음)이 있어도 거절됩니다(<code>담은 수를 모르는 운반 건이 있어 수시 조정할 수 없음</code>).</li>
+</ul>
+<p><strong>1) 먼저 읽어 보기</strong> (대화형 <code>psql</code>, 읽기만). 그 상품을 담은 진행 중 운반 건과 바구니 수:</p>
+<div class="cmd"><pre><code>\set pid &lt;상품 번호&gt;
+SELECT f.trip_id, f.status, f.placed_at, ti.qty_placed
+FROM v_in_flight f JOIN trip_item ti ON ti.trip_id = f.trip_id WHERE ti.product_id = :pid;</code></pre></div>
+<p><code>placed_at</code>이 빈 줄이 있으면 지금은 조정할 수 없습니다(그 건이 끝나거나 담기 시작할 때까지 기다림). <code>qty_placed</code> 합이 "바구니 수"입니다. 줄이 없으면 0입니다. 현장에서 그 바구니들에 든 수와 같은지 눈으로 봅니다.</p>
+<p><strong>2) 조정 스크립트</strong> <code>~/q29/q29_spot.sql</code> (고칠 곳 없음). 첫 문장에서 재고 · 마감 잠금 <code>7001</code>을 <strong>배타</strong>로 잡습니다. 그래서 그동안 출고 · 반출 · 마감이 끼지 못하고, 장부와 바구니 수를 그 안에서 다시 읽습니다. 그 대신 도는 동안 브리지 보고가 잠깐 막히니(6-7의 경고와 같음) 한 번에 돌립니다. DB가 읽은 바구니 수가 내가 넘긴 값(<code>basket</code>)과 다르면 멈춥니다.</p>
+<div class="cmd"><pre><code>-- Q-29 수시 조정: 상품 하나의 장부를 선반에서 센 수에 맞춤 (마감 중이 아닐 때만).
+-- 실행: docker exec -i db-pg-1 psql -U postgres -d ifp_test -v ON_ERROR_STOP=1 -v alert=&lt;알림 번호&gt; -v acct=&lt;계정 번호&gt; \
+--         -v pid=&lt;상품 번호&gt; -v counted=&lt;선반에서 센 수&gt; -v basket=&lt;1)의 바구니 수&gt; &lt; ~/q29/q29_spot.sql
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+SELECT pg_advisory_xact_lock(7001);
+INSERT INTO stock_count (product_id, counted_qty, book_qty, in_transit_qty, reason, account_id, note)
+SELECT p.product_id, :counted, p.stock_qty,
+       COALESCE((SELECT sum(ti.qty_placed) FROM v_in_flight f JOIN trip_item ti ON ti.trip_id = f.trip_id
+                 WHERE ti.product_id = p.product_id), 0),
+       'COUNT_DIFF', :acct, 'Q-29 손 정리, 알림 ' || :alert
+FROM product p WHERE p.product_id = :pid
+RETURNING count_id, book_qty, in_transit_qty, diff_qty \gset
+\echo 장부 :book_qty / 바구니(DB) :in_transit_qty / 센 수 :counted / 차이 :diff_qty
+SELECT set_config('q29.basket_db', :'in_transit_qty', true), set_config('q29.basket_seen', :'basket', true);
+DO $$
+BEGIN
+  IF current_setting('q29.basket_db')::int &lt;&gt; current_setting('q29.basket_seen')::int THEN
+    RAISE EXCEPTION 'Q-29 멈춤: DB가 본 바구니 수(%)와 넘긴 바구니 수(%)가 다름',
+      current_setting('q29.basket_db'), current_setting('q29.basket_seen');
+  END IF;
+END $$;
+INSERT INTO stock_ledger (product_id, entry_type, change_qty, count_id, account_id, note)
+SELECT product_id, 'SPOT_ADJUST', diff_qty, count_id, account_id, note
+FROM stock_count WHERE count_id = :count_id AND diff_qty &lt;&gt; 0;
+SELECT product_id, kind, stock_qty FROM product WHERE product_id = :pid;
+COMMIT;</code></pre></div>
+<div class="label">나와야 할 결과 (장부 20, 바구니 0, 센 수 18)</div>
+<div class="out"><pre><code>BEGIN
+SET
+…
+INSERT 0 1
+장부 20 / 바구니(DB) 0 / 센 수 18 / 차이 -2
+…
+DO
+INSERT 0 1
+ product_id |  kind  | stock_qty
+------------+--------+-----------
+          1 | mentos |        18
+COMMIT</code></pre></div>
+<ul>
+  <li>차이가 0이면 마지막 <code>INSERT</code>가 <code>INSERT 0 0</code>이고 재고는 그대로입니다.</li>
+  <li>실사 사유는 <code>COUNT_DIFF</code>(실사 차이)로 넣습니다. 다른 사유가 맞으면 스크립트의 <code>'COUNT_DIFF'</code>를 목록(<code>RECOGNITION_ERROR</code> · <code>DAMAGE_FOUND</code> · <code>LOST</code> · <code>INPUT_ERROR</code> · <code>OTHER</code>(메모 필수)) 중 하나로 바꿉니다. <code>TEST_RUN</code>은 수시 조정에 쓰지 못합니다.</li>
+  <li><strong>수시 조정은 화면에 바로 반영되지 않습니다</strong>(재고 사건이 없음). 열려 있는 관리자 · 고객 화면을 새로 고쳐 재고를 DB 값과 대조합니다.</li>
+</ul>
+
+<h4 id="s6-8-2">6-8-2. 마감 실사로 맞추기</h4>
+<p>관리자 화면의 마감 칸(또는 마감 API)으로 합니다. 절차는 <a href="../pc/service_bridge/README.md">pc/service_bridge/README.md</a> "마감 손 시험"입니다. 늦은 보고와 관련해 지킬 것:</p>
+<ol class="steps">
+  <li><strong>⑤로 보류 건을 먼저 끝냅니다.</strong> 보류가 남아 있으면 [실사 열기] · [확정]이 "기다리는 운반 건"(<code>IN_FLIGHT</code>)으로 막힙니다.</li>
+  <li><strong>바구니 물건을 선반에 되돌리고 셉니다.</strong> 마감 실사는 바구니 수(<code>in_transit_qty</code>)를 DB가 0으로 강제합니다.</li>
+  <li><strong>실사를 저장할 때</strong> DB가 그 순간의 장부를 <code>book_qty</code>로 찍습니다. 저장 뒤 그 상품 재고가 움직이면 확정이 <code>STOCK_MOVED</code>로 막히고, 그 상품을 다시 셉니다.</li>
+  <li><strong>차이가 있는 상품에는 사유</strong>를 넣습니다(없으면 <code>NO_REASON</code>으로 확정이 막힘).</li>
+  <li><strong>[확정]:</strong> 열린 재고 영향 알림이 있으면 "처리할 알림" 창이 뜹니다. 알림마다 "이미 센 수량에 반영됨"(<code>COUNTED_ALREADY</code>) 또는 "재고에 영향 없음"(<code>NO_STOCK_IMPACT</code>)을 고릅니다. <strong>알림 처리 자체로는 재고가 바뀌지 않습니다.</strong> 확정이 차이만큼 원장 <code>CLOSE_ADJUST</code>를 넣고, 고른 알림을 닫으며 <code>admin_action</code>에 <code>ALERT_RESOLVE</code>를 남깁니다.</li>
+</ol>
+<p class="small">확정 창에 뜨는 늦은 보고는 일부입니다: 열린 <code>LATE_REPORT</code> 가운데 까닭이 <code>NOT_ALLOWED</code> · <code>INVALID_REPORT</code>이고, 알린 상태가 <code>SHIPPED</code> · <code>PARTIAL</code>이며, 담은 수가 하나라도 0보다 큰 것만입니다(<code>core/close.py</code> <code>BLOCKING_ALERT_SQL</code>). 그 밖의 늦은 보고(<code>STALE_EPOCH</code> 등)는 창에 뜨지 않으니 ⑦로 닫습니다.</p>
+
+<h3 id="s6-9">6-9. ⑦ 알림 닫기</h3>
+<p>관리자 화면에는 일반 알림 닫기 버튼이 없습니다(Q-08, C-09b에서 다룸). <code>ALERT_RESOLVE</code>는 C-13에서 생겼지만 <strong>마감 확정 창 안에서만</strong> 쓰입니다. 마감 밖에서는 SQL로 닫습니다.</p>
+<ul>
+  <li>운반 건과 재고를 맞춘 <strong>뒤에만</strong> 닫습니다. 알림만 닫고 재고를 맞추지 않으면 안 됩니다.</li>
+  <li><strong>①~⑥에서 확인한 알림 번호만</strong> 적어 닫습니다. 운반 건 번호로 한꺼번에 닫지 않습니다(확인한 뒤 새로 들어온 늦은 보고까지 닫힐 수 있음).</li>
+  <li>물건이 실제로 나갔는지 아직 모르면 닫지 않습니다.</li>
+</ul>
+<div class="cmd"><pre><code>UPDATE alert SET status = 'RESOLVED', resolved_at = now(), resolved_by = &lt;계정 번호&gt;
+ WHERE alert_id IN (&lt;확인한 알림 번호&gt;, &lt;확인한 알림 번호&gt;) AND code = 'LATE_REPORT' AND status = 'OPEN';</code></pre></div>
+<div class="out"><pre><code>UPDATE 2</code></pre></div>
+<p>숫자는 괄호 안에 적은 번호 개수와 같아야 합니다. 적으면 이미 닫혔거나 번호가 틀린 것입니다. 닫으면 DB 트리거가 <code>alert_resolved</code> 사건을 남겨 관리자 화면 알림 칸에서 빠집니다. 이 길에는 <code>admin_action</code> 줄이 남지 않습니다. 누가 닫았는지는 <code>alert.resolved_by</code>와 ⑤의 이력 <code>detail</code>로 남습니다.</p>
+
+<h3 id="s6-10">6-10. ⑧ 마지막 확인</h3>
+<p>대화형 <code>psql</code>에서 칩니다. 변수가 없으면 6-4 첫 블록부터 다시 정합니다.</p>
+<p><strong>운반 건 · 주문이 끝난 상태인가</strong></p>
+<div class="cmd"><pre><code>SELECT t.trip_id, t.status AS trip_status, o.status AS order_status, t.finished_at
+FROM trip t JOIN orders o USING (order_id) WHERE t.trip_id = :'trip';</code></pre></div>
+<p><code>trip_status</code>가 <code>CANCELLED</code> · <code>SHIPPED</code> · <code>PARTIAL</code> 중 하나면 됩니다.</p>
+<p><strong>마감 · 모드 전환을 막는 건이 남았나</strong> (<code>core/blocking.py</code>와 같은 목록)</p>
+<div class="cmd"><pre><code>SELECT b.trip_id, b.order_id, b.status, b.robot_id,
+  CASE WHEN b.status IN ('HELD', 'FILLING_PAUSE') THEN
+    (SELECT h.reason FROM status_history h WHERE h.trip_id = b.trip_id ORDER BY h.history_id DESC LIMIT 1) END AS reason,
+  EXISTS (SELECT 1 FROM v_reassign_wait w WHERE w.trip_id = b.trip_id) AS reassign_wait
+FROM v_close_blocking b JOIN trip t ON t.trip_id = b.trip_id ORDER BY t.created_at, b.trip_id;</code></pre></div>
+<p>정리한 운반 건이 목록에 없어야 합니다. <code>reassign_wait</code>가 <code>t</code>인 줄(재배정 대기, 담은 수 0)은 마감 · 전환을 막지 않습니다.</p>
+<p><strong>원장 합 = 장부</strong> (재고가 원장으로만 바뀌었는지)</p>
+<div class="cmd"><pre><code>SELECT p.product_id, p.kind, p.stock_qty, COALESCE(sum(l.change_qty), 0) AS ledger_sum
+FROM product p LEFT JOIN stock_ledger l USING (product_id)
+GROUP BY p.product_id, p.kind, p.stock_qty ORDER BY p.product_id;</code></pre></div>
+<div class="out"><pre><code> product_id |    kind     | stock_qty | ledger_sum
+------------+-------------+-----------+------------
+          1 | mentos      |        18 |         18
+…</code></pre></div>
+<p>모든 줄에서 <code>stock_qty</code>와 <code>ledger_sum</code>이 같아야 합니다. 다르면 손대지 말고 담당에게 알립니다. 이 검사는 원장 밖에서 장부가 바뀌지 않았는지만 봅니다. 원장 줄의 수가 현장과 맞는지는 아래 상품별 원장과 선반 수로 봅니다.</p>
+<p><strong>그 상품 원장의 마지막 줄들</strong></p>
+<div class="cmd"><pre><code>\set pid &lt;상품 번호&gt;
+SELECT ledger_id, entry_type, change_qty, qty_after, reason, trip_id, count_id, account_id, note, created_at
+FROM stock_ledger WHERE product_id = :pid ORDER BY ledger_id DESC LIMIT 10;</code></pre></div>
+<p><strong>열린 알림</strong></p>
+<div class="cmd"><pre><code>SELECT alert_id, level, code, trip_id, message, created_at
+FROM alert WHERE status = 'OPEN' ORDER BY alert_id DESC;</code></pre></div>
+<p>정리한 알림 번호가 없어야 합니다.</p>
+<p><strong>화면:</strong> 관리자 화면에서 그 보류 카드가 사라지고, 알림 칸에서 늦은 보고가 빠지고, 마감 칸의 "기다리는 운반 건"에서 빠졌는지 봅니다. 6-7-4의 fleet · central 확인도 끝났는지 봅니다. <code>\q</code>로 <code>psql</code>을 나옵니다.</p>
+
+<!-- ================= 7 ================= -->
+<h2 id="s7">7. 문제 해결 표</h2>
+<p>화면에 나온 글자와 가장 비슷한 줄을 찾습니다. 접속 · 비밀번호 쪽 자세한 표는 <a href="../design/db/DB_접속_안내.md">DB 접속 안내</a> 7절입니다.</p>
+<div class="tbl"><table>
+<thead><tr><th>증상 (화면 글자)</th><th>까닭</th><th>할 일</th></tr></thead>
+<tbody>
+<tr><td><code>Connection refused</code> (127.0.0.1, 55432), <code>DB 서버에 붙지 못함</code> (<code>check_db</code>)</td><td>DB 컨테이너가 꺼짐 또는 막 켜지는 중</td><td><code>docker ps -a</code>로 <code>db-pg-1</code>을 봄. 꺼졌으면 3-2, 켜지는 중이면 몇 초 뒤 다시</td></tr>
+<tr><td><code>the database system is starting up</code></td><td>켜지는 중</td><td>몇 초 뒤 다시</td></tr>
+<tr><td><code>password authentication failed for user "postgres"</code></td><td><code>.pgpass</code>와 DB의 비밀번호가 다름(비밀번호 파일만 새로 만든 경우 등)</td><td>DB 접속 안내 5절(<code>ALTER ROLE</code>). 데이터는 지워지지 않음</td></tr>
+<tr><td><code>fe_sendauth: no password supplied</code>, <code>password file … has group or world access</code></td><td><code>.pgpass</code>가 안 쓰임(권한 · 줄 · 호스트 표기)</td><td><code>ls -l ~/.pgpass</code>가 <code>-rw-------</code>인지, <code>cut -d: -f1-4 ~/.pgpass</code>가 <code>127.0.0.1:55432:*:postgres</code>인지</td></tr>
+<tr><td><code>시험 DB 없음: … setup_db …</code> (<code>check_db</code>), <code>database "ifp_test" does not exist</code></td><td>볼륨을 새로 만들었거나(처음 · <code>down -v</code> 뒤) 시험 DB를 아직 안 만듦. <code>check_db</code>는 비밀번호 거절도 같은 첫 줄로 보이니 괄호 줄을 봄</td><td>데이터가 있어야 하는 상황이면 먼저 <a href="#s3-3">3-3 ②</a>로 볼륨을 확인. <code>does not exist</code>가 맞으면 <code>setup_db</code> 또는 5-2 되살리기</td></tr>
+<tr><td><code>IPONIC_DB_DSN이 없습니다</code></td><td>환경 변수 없음</td><td>3-1의 4단계 뒤 새 터미널</td></tr>
+<tr><td><code>Bind for 127.0.0.1:55432 failed: port is already allocated</code> 또는 <code>address already in use</code></td><td>다른 컨테이너 · 프로그램이 55432를 씀</td><td><code>docker ps --filter publish=55432</code>와 <code>ss -ltnp | grep 55432</code>로 누가 쓰는지 봄. 같은 주문 DB면 그대로 쓰고, 아니면 그쪽 주인과 정함</td></tr>
+<tr><td><code>bind source path does not exist: …/secrets/postgres_password</code></td><td>비밀번호 파일 없음</td><td><code>bash tools/db/setup_db_secrets.sh</code></td></tr>
+<tr><td><code>Error response from daemon: No such container: db-pg-1</code></td><td>컨테이너 이름이 다르거나 꺼짐</td><td><code>docker ps -a</code>에서 이름을 찾아 바꿔 씀</td></tr>
+<tr><td><code>relation "orders" does not exist</code></td><td>관리용 DB <code>postgres</code>에 붙음(<code>ifp_test_admin</code>, <code>-d</code> 빠뜨림)</td><td><code>-d ifp_test</code> 또는 <code>service=ifp_test</code>로</td></tr>
+<tr><td><code>setup_db: DB 이름이 _test로 끝나지 않아 멈춤</code></td><td><code>IPONIC_DB_DSN</code>이 시험 DB가 아님</td><td>정상 동작(지우기 막음). DSN을 확인</td></tr>
+<tr><td>마이그레이션 중 <code>ERROR:</code> (예: <code>check constraint "ck_admin_action_action" … is violated by some row</code>)</td><td>차례가 틀렸거나 옛 파일을 다시 돌림(4-4 위험 상자)</td><td>그 파일은 통째로 되돌아감. 4-4의 확인 쿼리로 무엇이 들어갔는지 보고, 오류 글을 담당에게</td></tr>
+<tr><td>되살리기 <code>exit=1</code>, <code>pg_restore: error: …</code></td><td>덤프 · 대상 DB 문제</td><td>5-2 ①(검증용 DB)에서 났으면 지금 DB는 그대로. ②에서 났으면 5-2 끝의 안내대로 직전 백업으로 다시</td></tr>
+<tr><td><code>Q-29 멈춤: …</code></td><td>6-7 · 6-8 스크립트의 확인에 걸림(아무것도 저장 안 됨)</td><td>글을 읽고 6-4로 돌아가 상태를 다시 봄. 원장 · 조정이 이미 있다는 글이면 담당과 대조</td></tr>
+<tr><td><code>no rows returned for \gset</code></td><td>스크립트의 알림 번호가 틀렸거나, 이미 닫혔거나, 운반 건이 없는 알림</td><td>6-3 쿼리로 번호를 다시 봄</td></tr>
+<tr><td><code>canceling statement due to lock timeout</code></td><td>다른 쪽(브리지 · 마감)이 같은 잠금을 5초 넘게 쥠</td><td>잠시 뒤 스크립트를 다시 돌림(저장 안 됨)</td></tr>
+<tr><td><code>재고는 원장으로만 바꿈</code></td><td><code>UPDATE product SET stock_qty …</code>를 침</td><td>6-8의 수시 조정 · 마감으로</td></tr>
+<tr><td><code>원장 기록은 고치거나 지울 수 없음 (반대 기록으로 바로잡음)</code></td><td><code>stock_ledger</code>를 <code>UPDATE</code> · <code>DELETE</code></td><td>반대 줄(조정)로 바로잡음</td></tr>
+<tr><td><code>마감 중에는 수시 조정할 수 없음</code> · <code>마감 중에는 반출할 수 없음</code> · <code>실사를 연 뒤에는 입고할 수 없음</code></td><td>마감이 진행 중</td><td>마감 실사로 맞추거나 마감이 끝난 뒤</td></tr>
+<tr><td><code>담은 수를 모르는 운반 건이 있어 수시 조정할 수 없음</code></td><td>그 상품을 담는 진행 중 건의 <code>placed_at</code>이 없음</td><td>6-8-1 "1)" 목록에서 그 줄이 없어질 때까지 기다림</td></tr>
+<tr><td><code>실사 차이와 맞지 않음</code></td><td>원장 <code>change_qty</code> ≠ 실사 <code>diff_qty</code></td><td>6-8-1 스크립트 형태로</td></tr>
+<tr><td><code>… violates check constraint "ck_stock_ledger_change_qty"</code></td><td>차이 0인데 원장 줄을 넣음</td><td>넣지 않음(실사 줄만 남김)</td></tr>
+<tr><td><code>null value in column "account_id" of relation "stock_count" …</code></td><td>실사 줄에 계정 번호 빠짐</td><td><code>-v acct=…</code>를 넘김</td></tr>
+<tr><td><code>duplicate key value violates unique constraint "ux_stock_ledger_count"</code> · <code>"ux_stock_ledger_ship"</code></td><td>같은 실사로 두 번 조정 / 같은 건 · 상품에 출고 줄이 이미 있음</td><td>이미 반영됨. 6-10 원장 쿼리로 확인</td></tr>
+<tr><td><code>… violates check constraint "ck_product_stock_qty"</code></td><td>재고가 0 아래로 감</td><td>저장 안 됨. 담당과(6-7-3)</td></tr>
+<tr><td><code>current transaction is aborted, commands ignored until end of transaction block</code></td><td>대화형에서 앞 줄 오류</td><td><code>ROLLBACK;</code> 뒤 처음부터</td></tr>
+<tr><td>마감 409 <code>CLOSE_BLOCKED</code> 까닭 <code>IN_FLIGHT</code></td><td>보류 · 진행 중 운반 건이 남음</td><td>6-10의 막는 건 목록. 늦은 보고 건이면 6절 전체</td></tr>
+<tr><td>마감 409 <code>CLOSE_BLOCKED</code> 까닭 <code>OPEN_ALERTS</code></td><td>재고 영향 알림이 열림</td><td>확정 창에서 알림마다 처리 사유를 고름</td></tr>
+<tr><td>마감 409 <code>CLOSE_BLOCKED</code> 까닭 <code>STOCK_MOVED</code></td><td>실사 저장 뒤 그 상품 재고가 움직임</td><td>그 상품을 다시 세어 저장</td></tr>
+<tr><td>작업 모드 · 마감 409 <code>CLOSING</code></td><td>마감 중에는 [작업 시작] · [서비스 정지] · 새 마감을 받지 않음</td><td>마감을 확정하거나 취소한 뒤</td></tr>
+<tr><td><code>permission denied</code> (SQLSTATE <code>42501</code>) <span class="tag plan">C-14 뒤</span></td><td>그 계정에 권한이 없음</td><td>맞는 계정으로(2-2). 손 정리는 <code>ifp_dev</code></td></tr>
+</tbody></table></div>
+
+<!-- ================= 8 ================= -->
+<h2 id="s8">8. 하지 말 것</h2>
+<div class="danger">
+  <ul>
+    <li><code>UPDATE product SET stock_qty …</code> — 거절되고, 되더라도 원장과 어긋납니다. 재고는 원장으로만.</li>
+    <li><code>stock_ledger</code> 줄 고치기 · 지우기 — 거절됩니다. 반대 줄로 바로잡습니다.</li>
+    <li>남겨야 할 데이터가 있는 DB에 <code>setup_db</code> — DB를 통째로 지웁니다. <code>check_db</code>가 <code>does not exist</code>일 때만.</li>
+    <li>쓰는 사람이 있는데 <code>--force-recreate</code> · <code>down</code> — 연결이 모두 끊깁니다.</li>
+    <li><code>docker compose … down -v</code> — 볼륨까지 지웁니다. 되살리기 검증한 백업 없이 치지 않습니다.</li>
+    <li><code>pg_restore --clean</code>으로 지금 DB 위에 덮기 — 반만 되살아날 수 있습니다(5-2).</li>
+    <li>옛 마이그레이션 다시 돌리기 — CHECK · 함수가 옛 모양으로 돌아갑니다(4-4).</li>
+    <li>마이그레이션을 <code>ifp_test_admin</code>(DB <code>postgres</code>)에 적용 — 주문 표가 없는 DB입니다.</li>
+    <li>새 마이그레이션 뒤 옛 브리지 켜기 — 배포는 DB 먼저, 브리지 나중.</li>
+    <li>손 정리를 대화형 <code>BEGIN</code>으로 열어 둔 채 생각하기 — 브리지 · 마감이 막힙니다(6-7).</li>
+    <li>운반 건 번호로 알림을 한꺼번에 닫기, 늦은 보고 알림만 닫고 운반 건 · 재고를 그대로 두기.</li>
+    <li>비밀번호를 채팅 · 커밋 · 화면 공유에 보이기, <code>cat ~/.pgpass</code>.</li>
+    <li>덤프 파일 · 손 정리 스크립트를 저장소 폴더 안에 두기.</li>
+    <li>compose의 포트를 <code>127.0.0.1</code> 밖으로 열기 — 다른 PC는 SSH 터널(3-7).</li>
+    <li>앱 코드 · 실행 설정에 <code>postgres</code> 계정 넣기(C-14 뒤).</li>
+  </ul>
+</div>
+
+<!-- ================= 9 ================= -->
+<h2 id="s9">9. 확인 필요로 남긴 것</h2>
+<div class="tbl"><table>
+<thead><tr><th>곳</th><th>무엇</th><th>까닭 · 지금 아는 것</th></tr></thead>
+<tbody>
+<tr><td>6-7 · 6-8-1</td><td>손 정리 스크립트 (가) · (나)와 수시 조정 스크립트를 실제로 돌린 결과와 출력 모양</td><td>읽기 부분은 실제 DB에서, 쓰기는 잠금 · 검사 문법만 확인. 처음은 담당(주문·운영 관제)과 시험 DB에서</td></tr>
+<tr><td>6-7-2</td><td>취소 때 담은 수를 0으로 두기</td><td>Q-27(0개는 취소)에 맞췄으나 정한 규칙은 없음</td></tr>
+<tr><td>6-7-3</td><td>이력 <code>reason</code>을 비우기(<code>FORCED_SHIP</code> · <code>FORCED_PARTIAL</code>?), 주문 요약 이력의 <code>actor</code> <code>ADMIN</code>(브리지는 <code>SYSTEM</code>), 재고가 모자랄 때 처리</td><td>브리지는 모자라면 0까지만 빼고 <code>NEGATIVE_STOCK</code>을 엶. 손 정리 규칙은 없음. 화면 · 집계가 이력의 <code>actor</code>를 가려 쓰는지 모름</td></tr>
+<tr><td>6-6 · 6-7-4</td><td>정리 뒤 fleet 안의 되살린 보류, central 주문판</td><td>코드로 일부 풂: 되살린 보류는 늦은 보고 답이면 fleet에 남고(<code>recovery.py</code>), 늦은 끝 보고는 central에 가지 않음(<code>report_queue.py</code>). 남은 것이 무엇을 막는지, central을 다시 켜면 빠지는지는 주행 관제 담당과 확인</td></tr>
+<tr><td>6-4</td><td>늦은 보고 뒤 운반 건이 <code>HELD</code>가 아닌 진행 상태로 남은 경우</td><td>Q-29는 보류 건만 다룸</td></tr>
+<tr><td>2-2 · 3-6</td><td>손 정리 계정(<code>ifp_dev</code>)을 가진 사람, C-14 뒤 컨테이너 안 <code>-U ifp_dev</code>가 비밀번호 없이 되는지, 시험 도구가 쓸 계정</td><td>정해진 이름 · 설정 없음. C-14 PR에서</td></tr>
+<tr><td>4-2 · 5-2</td><td>옛 tmpfs 덤프를 새 볼륨에 되살리기, <code>docker exec</code> 표준 입력으로 custom 덤프 되살리기</td><td>해 본 기록 없음. 안 되면 <code>docker cp</code>로 파일을 컨테이너 안에 넣고 파일 이름으로 <code>pg_restore</code></td></tr>
+<tr><td>3-5 (원본 쪽)</td><td><code>tools/db/setup_db_secrets.sh</code> 머리 주석 "비밀번호를 바꾸려면 … <code>--force-recreate</code>"</td><td>볼륨이 생긴 뒤로는 그렇게 해도 DB 비밀번호가 바뀌지 않음(3-5). 이 문서는 DB 접속 안내 5절을 따르게 함. 스크립트 주석 고치기는 담당과</td></tr>
+<tr><td>4-1 · 5-2</td><td>되살린 뒤 · 새 DB 뒤 세대 번호와 화면 사건 번호</td><td>되살리면 <code>bridge_session.epoch</code> · <code>ws_event.seq</code>가 덤프 때 값으로 돌아감. fleet 다시 켜기 · 화면 새로 고침으로 충분한지 담당과 확인</td></tr>
+</tbody></table></div>
+
+<!-- ================= 10 ================= -->
+<h2 id="s10">10. 관련 문서 · 판 기록</h2>
+<ul>
+  <li><a href="../design/db/README.md">design/db/README.md</a> — 주문 DB 파일 · 마이그레이션 표 · 데이터 보관 · DB가 지키는 규칙</li>
+  <li><a href="../design/db/DB_접속_안내.md">design/db/DB_접속_안내.md</a> — 접속 준비 · 비밀번호 바꾸기 · DBeaver · 접속 문제 해결</li>
+  <li><a href="superpowers/specs/2026-11-18-order-db-design.md">주문 DB 설계</a> — 표 · 상태 · 허용 전이</li>
+  <li><a href="superpowers/specs/2026-12-15-sprint7-closing-design.md">7회차 마감 설계</a> — 실사 · 확정 조건, 알림 처리</li>
+  <li><a href="../pc/service_bridge/README.md">pc/service_bridge/README.md</a> — 브리지 실행, 관리 명령, 개발자 강제 종료, 마감 손 시험</li>
+  <li><a href="설계/설계_검토_사항.md">설계 검토 사항</a> — Q-25(DB 계정), Q-27(보류 0개), Q-29(늦은 보고 정리)</li>
+  <li><a href="설계/통신_규칙.md">통신 규칙</a> — IR-24(보고 판정 순서)</li>
+  <li><a href="1차_연동_실행_안내.html">1차 연동 실행 안내</a> — 웹 · 브리지 · central 띄우기, ROS 환경</li>
+  <li><a href="개발_규칙.md">개발 규칙</a> — 가상환경 · 빌드</li>
+  <li><a href="../design/logdb/README.md">design/logdb/README.md</a> — 로봇 로그 DB(다른 DB)</li>
+</ul>
+
+<h3>판 기록</h3>
+<div class="tbl"><table>
+<thead><tr><th>판</th><th>날짜</th><th>바뀐 것</th></tr></thead>
+<tbody>
+<tr><td>v0.1</td><td>2026-12-15</td><td>처음 씀. 기준 <code>feat/sprint7-close</code> <code>5085b39</code>. 읽기 쿼리는 이 PC의 <code>ifp_test</code>에서 문법을 확인함</td></tr>
+<tr><td>v0.2</td><td>2026-12-15</td><td>검토자 · codex 리뷰 반영. 6-7 손 정리를 스크립트 파일 한 번 실행으로(한 트랜잭션, <code>COMMIT</code>은 끝 한 번, 잠근 뒤 <code>HELD</code> · 주문 · 운반 건 · 알림 일치 확인, 모든 품목 입력과 끝 검사, 잠금 경고), 6-7-4 fleet · central · 관리 명령 확인 추가, 알림은 확인한 번호만 닫기, 수시 조정은 <code>7001</code> 배타 잠금 안에서 바구니 수 재확인, 3-1 · 4-2에 기존 컨테이너 · DB 확인과 <code>check_db</code> 판정, 평소 기동 <code>--no-recreate</code>, 5절 백업 권한 · 종료 코드 · 초 단위 이름 · 덤프 범위, 되살리기는 <code>template0</code> 빈 DB에 <code>--exit-on-error --single-transaction</code>으로 검증 뒤 본 복구, 4-4 함수 본문 점검, 낱말 풀이 · 6절 차례 나눔. 쓰기 SQL의 문법은 읽기 전용 트랜잭션 안에서만 확인(저장 없음)</td></tr>
+</tbody></table></div>
+
+</main>
+<script>
+// 명령 블록마다 복사 단추를 붙인다. 스크립트가 없어도 명령은 다 보인다.
+(function () {
+  function copyText(text, btn) {
+    function done(ok) { btn.textContent = ok ? "복사됨" : "복사 실패"; setTimeout(function () { btn.textContent = "복사"; }, 1500); }
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(fallback(text)); });
+    } else { done(fallback(text)); }
+  }
+  function fallback(text) {
+    var ta = document.createElement("textarea");
+    ta.value = text; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta); ta.select();
+    var ok = false;
+    try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+    document.body.removeChild(ta);
+    return ok;
+  }
+  document.querySelectorAll(".cmd").forEach(function (box) {
+    var code = box.querySelector("pre");
+    var btn = document.createElement("button");
+    btn.type = "button"; btn.className = "copy"; btn.textContent = "복사";
+    btn.setAttribute("aria-label", "명령 복사");
+    btn.addEventListener("click", function () { copyText(code.innerText.replace(/\n$/, ""), btn); });
+    box.appendChild(btn);
+  });
+})();
+</script>
+</body>
+</html>
