@@ -6,20 +6,20 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/ROS_2_Jazzy-22314E?style=for-the-badge&logo=ros&logoColor=white" alt="ROS 2 Jazzy">
-  <img src="https://img.shields.io/badge/Ubuntu_24.04-E95420?style=for-the-badge&logo=ubuntu&logoColor=white" alt="Ubuntu 24.04">
-  <img src="https://img.shields.io/badge/Python-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python">
-  <img src="https://img.shields.io/badge/PyTorch-EE4C2C?style=for-the-badge&logo=pytorch&logoColor=white" alt="PyTorch">
-  <img src="https://img.shields.io/badge/OpenCV-5C3EE8?style=for-the-badge&logo=opencv&logoColor=white" alt="OpenCV">
-  <img src="https://img.shields.io/badge/YOLO_Seg-111F68?style=for-the-badge" alt="YOLO Seg">
+  <img src="https://img.shields.io/badge/ROS_2_Jazzy-22314E?logo=ros&logoColor=white" alt="ROS 2 Jazzy">
+  <img src="https://img.shields.io/badge/Ubuntu_24.04-E95420?logo=ubuntu&logoColor=white" alt="Ubuntu 24.04">
+  <img src="https://img.shields.io/badge/Python-3776AB?logo=python&logoColor=white" alt="Python">
+  <img src="https://img.shields.io/badge/PyTorch-EE4C2C?logo=pytorch&logoColor=white" alt="PyTorch">
+  <img src="https://img.shields.io/badge/OpenCV-5C3EE8?logo=opencv&logoColor=white" alt="OpenCV">
+  <img src="https://img.shields.io/badge/YOLO_Seg-111F68" alt="YOLO Seg">
   <br>
-  <img src="https://img.shields.io/badge/Nav2-0A7BBB?style=for-the-badge" alt="Nav2">
-  <img src="https://img.shields.io/badge/MoveIt_2-2F6DB5?style=for-the-badge" alt="MoveIt 2">
-  <img src="https://img.shields.io/badge/Isaac_Sim-76B900?style=for-the-badge&logo=nvidia&logoColor=white" alt="Isaac Sim">
-  <img src="https://img.shields.io/badge/Raspberry_Pi-A22846?style=for-the-badge&logo=raspberrypi&logoColor=white" alt="Raspberry Pi">
-  <img src="https://img.shields.io/badge/FastAPI-009688?style=for-the-badge&logo=fastapi&logoColor=white" alt="FastAPI">
-  <img src="https://img.shields.io/badge/PostgreSQL-4169E1?style=for-the-badge&logo=postgresql&logoColor=white" alt="PostgreSQL">
-  <img src="https://img.shields.io/badge/Docker-2496ED?style=for-the-badge&logo=docker&logoColor=white" alt="Docker">
+  <img src="https://img.shields.io/badge/Nav2-0A7BBB" alt="Nav2">
+  <img src="https://img.shields.io/badge/MoveIt_2-2F6DB5" alt="MoveIt 2">
+  <img src="https://img.shields.io/badge/Isaac_Sim-76B900?logo=nvidia&logoColor=white" alt="Isaac Sim">
+  <img src="https://img.shields.io/badge/Raspberry_Pi-A22846?logo=raspberrypi&logoColor=white" alt="Raspberry Pi">
+  <img src="https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white" alt="FastAPI">
+  <img src="https://img.shields.io/badge/PostgreSQL-4169E1?logo=postgresql&logoColor=white" alt="PostgreSQL">
+  <img src="https://img.shields.io/badge/Docker-2496ED?logo=docker&logoColor=white" alt="Docker">
 </p>
 
 <p align="center">
@@ -53,7 +53,7 @@
 ## 🚀 Introduction
 
 <p align="center">
-  <img src="docs/images/readme/map.jpg" width="380" alt="IFP 팝업스토어 모형 전경">
+  <img src="docs/images/readme/map.png" width="720" alt="IFP 운영 맵: Pode 대기 공간, Phony 입출고, Pode 출고 라인, Phody 작업대">
 </p>
 
 **IFP**는 상품이 준비되는 과정 자체를 고객이 볼 수 있게 만든 로봇 팝업스토어입니다.
