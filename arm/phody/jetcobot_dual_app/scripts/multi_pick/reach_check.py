@@ -111,4 +111,11 @@ def reach_of(obj):
     if 'reach' not in obj:
         xy = obj['center_xyz_mm'][:2]
         obj['reach'] = {side: _cell(side, xy) for side in ('left', 'right')}
+        if not any(obj['reach'].values()):
+            # 12-24 user (1): the grid had false holes (left x -130 at y 280: 12-24 Mentos
+            # [-128.6, 282.4] skipped, IK at the exact XY solves). Neither arm in the grid ->
+            # solve the same IK at the exact XY once (about 2 s per arm, only for these).
+            obj['reach'] = {side: arm_reaches(side, xy) for side in ('left', 'right')}
+            print(f'REACH {obj.get("id")}: grid none -> exact-XY IK '
+                  f'left={obj["reach"]["left"]} right={obj["reach"]["right"]}', flush=True)
     return obj['reach']

@@ -25,6 +25,9 @@ UNKNOWN_TARGET = 'UNKNOWN_TARGET'
 NOT_TEST_MODE = 'NOT_TEST_MODE'     # 12-09 시험 모드 요청 RQ-H1: 강제 입력은 두 팔 TEST일 때만(IR-63)
 NOT_FOUND = 'NOT_FOUND'
 NOT_IMPLEMENTED = 'NOT_IMPLEMENTED'
+# 12-16 RQ-H8 (contract 1.10): 비상정지 중이거나 /safety/estop 값을 아직 받지 못함. 거절 사유 · 결과 사유 ·
+# 팔 상태(ArmState.STATE_ESTOP) 모두 같은 글자.
+ESTOP = 'ESTOP'
 # 12-09 RQ-H1: ForceInput kind -> 받는 key. 값 뜻은 요청서 2-2절(STATE: ERROR · PAUSED, CONDITION: hide_kind)
 FORCE_KEYS = {'STATE': ('ERROR', 'PAUSED'), 'CONDITION': ('hide_kind',)}
 FORCE_CLEAR = 'CLEAR'
@@ -287,7 +290,7 @@ class SnapshotBox:
 class FleetLink:
     """fleet 연결 노드 뼈대. start()로 켜고 stop()으로 끈다."""
 
-    def __init__(self, snapshot=None, node_name='phody_fleet_link'):
+    def __init__(self, snapshot=None, node_name='phody_fleet_link', estop_required=True):
         self.node_name = node_name
         self.snapshot = snapshot if snapshot is not None else SnapshotBox()
         self.commands = queue.Queue()
@@ -309,6 +312,14 @@ class FleetLink:
         self.forced = {}
         # 12-09 RQ-H2: 강제 ERROR로 들어간 멈춤. 강제 값을 지워도 남고 fault_resolved로 푼다(값 = detail 사유).
         self.forced_latched = None
+        # 12-16 RQ-H8 (요청서 7회차 2-2절): /safety/estop 값. None = 아직 모름 = 정지와 같음(1번).
+        # estop_required=False(estop 노드 없는 실행, 2-2절 8번)면 처음부터 정지 아님으로 보고 구독하지 않는다.
+        self.estop_required = bool(estop_required)
+        self.estop = None if self.estop_required else False
+        self.estop_stamp = None        # 마지막으로 받은 EStop.stamp (sec, nanosec)
+        self.estop_source = ''
+        self.estop_seen_release = False   # 켜진 뒤 active=false를 받은 적 있나 (없이 풀리면 확인 불가)
+        self.estop_cleanup = []        # H-15: 해제 뒤 정리할 것. 있으면 ERROR, fault_resolved가 지움
         self._state_lock = threading.Lock()
         self._context = None
         self._node = None
@@ -358,6 +369,7 @@ class FleetLink:
         self._make_mode_servers()
         self._make_admin_servers()
         self._make_fill_server()
+        self._make_estop()
         self._executor = MultiThreadedExecutor(context=self._context)
         self._executor.add_node(self._node)
         self._thread = threading.Thread(target=self._executor.spin, name='fleet_link', daemon=True)
@@ -412,6 +424,63 @@ class FleetLink:
             self.last_request_id = {arm: '' for arm in ARMS}
         self.push_command({'type': 'bridge_restart', 'why': why})
 
+    # ---- 12-16 RQ-H8: 비상정지 /safety/estop (contract 1.10) ----
+    def _make_estop(self):
+        # 2-2절 8번: 켜질 때 값을 로그에 남긴다(실물에서 인자를 빠뜨려 정지를 무시하지 않게).
+        print(f'FLEET: estop_required={str(self.estop_required).lower()}'
+              + ('' if self.estop_required else ' (no /safety/estop; ESTOP never blocks)'), flush=True)
+        if not self.estop_required:
+            return
+        from fleet_interfaces.msg import EStop
+
+        contract = _load_yaml(contract_path())
+        entry = next(item for item in contract['topics'] if item['key'] == 'estop')
+        self._node.create_subscription(EStop, entry['name'], self._on_estop,
+                                       qos_from_contract(contract, entry['qos']))
+
+    def estop_blocked(self):
+        """비상정지 중이거나 값을 아직 모름(None). 움직이는 것은 모두 이것으로 막는다(2-2절 1 · 3번)."""
+        with self._state_lock:
+            return self.estop is not False
+
+    def add_estop_cleanup(self, items):
+        """앱이 정지 순간(또는 정지 중 브리지 재시작) 정리할 것을 넣는다(H-15)."""
+        with self._state_lock:
+            for item in items:
+                if item not in self.estop_cleanup:
+                    self.estop_cleanup.append(item)
+
+    def _on_estop(self, msg):
+        active = bool(msg.active)
+        stamp = (int(msg.stamp.sec), int(msg.stamp.nanosec))
+        with self._state_lock:
+            was = self.estop
+            if was is active and self.estop_stamp == stamp:
+                return   # 같은 값 재수신(estop 노드 재시작): 아무것도 바꾸지 않음(EStop.msg 주석)
+            self.estop, self.estop_stamp, self.estop_source = active, stamp, str(msg.source)
+            dropped = {}
+            if active and was is not True:
+                # 2-2절 5번: 강제 값을 지운다. 강제 ERROR였으면 해제 뒤 정리할 것(전부터 ERROR).
+                if self.forced_latched is not None and 'ERROR before ESTOP' not in self.estop_cleanup:
+                    self.estop_cleanup.append('ERROR before ESTOP')
+                dropped = dict(self.forced)
+                self.forced.clear()
+                self.forced_latched = None
+            unknown = not active and was is True and not self.estop_seen_release
+            if unknown and 'unknown after restart' not in self.estop_cleanup:
+                self.estop_cleanup.append('unknown after restart')   # 켜진 뒤 처음 값이 정지였음
+            if not active:
+                self.estop_seen_release = True
+        if active and was is not True:
+            print(f'FLEET: ESTOP ON (source {msg.source})'
+                  + (f'; forced values cleared: {dropped}' if dropped else ''), flush=True)
+            self.push_command({'type': 'estop', 'source': str(msg.source)})
+        elif not active and was is True:
+            print('FLEET: ESTOP released', flush=True)
+            self.push_command({'type': 'estop_release'})
+        elif not active and was is None:
+            print('FLEET: /safety/estop active=false received (not stopped)', flush=True)
+
     # ---- 11-27: 관제 신호 /fleet/heartbeat ----
     def _make_heartbeat(self):
         from std_msgs.msg import Header
@@ -450,7 +519,7 @@ class FleetLink:
                 return
             msg = ArmState()
             msg.arm_id = arm
-            msg.state, msg.detail = self._forced_fields(fields, snapshot)
+            msg.state, msg.detail = self._estop_fields(fields, snapshot)
             if lost:  # 작업은 계속하고 사유만 싣는다
                 msg.detail = f'{HEARTBEAT_LOST}; {msg.detail}' if msg.detail else HEARTBEAT_LOST
             # 11-27 PH-07 · PH-11 (contract 0.9 ArmState 칸)
@@ -465,6 +534,20 @@ class FleetLink:
             msg.placed_total = int(goal.get('placed', 0))  # 이번 담기 목표에서 담은 수(두 팔 합)
             msg.stamp = stamp
             pub.publish(msg)
+
+    def _estop_fields(self, fields, snapshot):
+        """12-16 RQ-H8: 비상정지 중이면 ESTOP, 해제 뒤 정리할 것이 있으면 ERROR. 아니면 지금대로."""
+        with self._state_lock:
+            estop, source = self.estop, self.estop_source
+            cleanup = list(self.estop_cleanup)
+        if estop is not False:
+            if estop is None:
+                return ESTOP, 'ESTOP (no value yet)'
+            state, detail = fields
+            return ESTOP, f'ESTOP ({source}); was {state}' + (f': {detail}' if detail else '')
+        if cleanup:
+            return 'ERROR', 'after ESTOP: ' + ', '.join(cleanup)
+        return self._forced_fields(fields, snapshot)
 
     def _forced_fields(self, fields, snapshot):
         """12-09 RQ-H2: 강제 값을 (state, detail)에 반영. 실제 error가 먼저(실제 장애 우선)."""
@@ -610,6 +693,8 @@ class FleetLink:
         def decide():
             if robot_id != arm:
                 return (False, UNKNOWN_TARGET, f'this is {arm}')
+            if self.estop_blocked():   # 12-16 RQ-H8: 모드 검사보다 먼저, CLEAR도
+                return (False, ESTOP, 'emergency stop')
             with self._state_lock:
                 modes = dict(self.mode)
             if any(mode != 'TEST' for mode in modes.values()):
@@ -646,6 +731,13 @@ class FleetLink:
         쥔 상품 확인(confirm_drop · HOLDING_ITEM)은 fleet이 보내기 전에 한다(PI-27).
         """
         def decide():
+            # 12-16 RQ-H8 (H-14): 비상정지 중 해제는 움직임(see_center · 그리퍼 열기)이 따르므로 거절.
+            # 다시 잠그기는 값만 바뀌므로 받는다.
+            if not locked and self.estop_blocked():
+                with self._state_lock:
+                    still_locked = self.lock[arm]
+                if still_locked:
+                    return (False, ESTOP, 'lock release refused during ESTOP')
             with self._state_lock:
                 was_locked = self.lock[arm]
                 self.lock[arm] = bool(locked)
@@ -664,6 +756,16 @@ class FleetLink:
         """
         def decide():
             from std_srvs.srv import SetBool
+            if self.estop_blocked():   # 12-16 RQ-H8: 정지 중에는 거절, 해제 뒤 정리(H-15)에만
+                return (False, ESTOP, 'emergency stop; release first')
+            # 12-16 H-15: 해제 뒤 정리할 것을 지운다. 게이트가 잠겼으면 아래 지금 길로 이어서 푼다.
+            with self._state_lock:
+                estop_cleared, self.estop_cleanup = self.estop_cleanup, []
+            if estop_cleared:
+                print(f'FLEET: after-ESTOP cleanup cleared ({", ".join(estop_cleared)})', flush=True)
+                snapshot = self.read_snapshot()
+                if not snapshot.get('gate_latched') and not snapshot.get('capture_error'):
+                    return (True, '', 'after ESTOP cleared')
             # 12-09 RQ-H2: 강제 ERROR는 강제 값을 지운 뒤에만 푼다. 게이트는 잠겼을 때만 부른다.
             with self._state_lock:
                 if 'ERROR' in self.forced:
@@ -712,9 +814,14 @@ class FleetLink:
         U처럼 앱이 멈춰 있을 때만 받는다. 실제 복구 성공 여부는 팔 상태(PAUSED를 벗어남)로 보인다.
         """
         def decide():
+            if self.estop_blocked():   # 12-16 RQ-H8
+                return (False, ESTOP, 'emergency stop')
             with self._state_lock:
                 forced_paused = 'PAUSED' in self.forced
                 forced_error = self.forced_latched is not None
+                after_estop = bool(self.estop_cleanup)
+            if after_estop:   # 12-16 H-15: 정리 → [장애 처리 완료] → [복구] 순서
+                return (False, NOT_READY, 'after ESTOP; fault_resolved first')
             if forced_paused:  # 12-09 RQ-H2
                 return (False, NOT_READY, 'forced PAUSED; clear first')
             if forced_error:
@@ -758,6 +865,14 @@ class FleetLink:
 
     def check_fill_goal(self, goal, snapshot):
         """거절 사유 또는 None. 작업지시서 단계 6 표의 조건만 본다(R9)."""
+        if self.estop_blocked():   # 12-16 RQ-H8: MODE_MISMATCH보다 먼저(IR-72), 값을 모를 때도
+            return ESTOP
+        with self._state_lock:
+            after_estop = list(self.estop_cleanup)
+        if after_estop:   # 12-16 H-15: 해제 뒤 ERROR 동안 담기를 받지 않음
+            print(f'FLEET NOT_READY: after ESTOP ({", ".join(after_estop)}); fault_resolved first.',
+                  flush=True)
+            return NOT_READY
         if not self.mode_ready():
             return MODE_MISMATCH
         with self._state_lock:
@@ -874,6 +989,8 @@ class FleetLink:
             handle.abort()
             return self._fill_result(goal, False, 0, NOT_READY)
         success, placed, reason, uncertain, missing_by = slot['result']
+        # 12-15 7회차 (12-10 잡기 실패 회신 5번): 결과보다 팔 상태를 먼저 한 번 보낸다(0.2 s 주기 밖 1회).
+        self.publish_arm_states()
         if isinstance(placed, dict):
             # 12-04 관제 K-I5-7: 결과 직전에 한 번 더 — 마지막 feedback placed = 결과 placed.
             # 팔은 마지막으로 보낸 feedback의 팔 · phase(움직이는 팔이 없으면 빈 값).

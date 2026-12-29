@@ -29,7 +29,7 @@ from .model import LIMITS_DEG, LEFT_LIMITS_DEG
 from .clearance import ArmClearance
 from .coordinated_route import (ALL_JOINTS, ARM_JOINTS, ordered_endpoint, ordered_points, safe_sections,
                                 continuous_sections, independent_path_valid,
-                                independent_arms_valid, dense_path,
+                                independent_arms_valid, dense_path, sampled_arm_path,
                                 chord_deviation)
 
 # 2026-12-03 (user decision): measured joints shake by more than 0.5 deg even while an arm
@@ -38,6 +38,22 @@ from .coordinated_route import (ALL_JOINTS, ARM_JOINTS, ordered_endpoint, ordere
 # from one fresh sample when it is within SETTLED_REUSE_DEG of where the arm stopped
 # (3 deg, the same number as the arm-moved check during gripper motion).
 STATIONARY_DEG = 1.0
+# 12-16 user: B enter / B return sections of a stored path (planned with a wide margin) are
+# sent without the arm-to-arm check (too slow); if they touch, the user deletes that path.
+# The app marks them with this trajectory.header.frame_id. Motion monitoring stays (user).
+B_STORED_PATH = 'b_stored_path'
+# 12-16 user: after a pick, the return from the lift pose to see_center cannot touch the
+# other arm -> sent without the arm-to-arm check, the same as a B stored-path section.
+PICK_RETURN = 'pick_return_see_center'
+# 12-16 멈춤 줄이기 2단계 (S6): a stored B path of several sections in ONE goal; the Pi goes
+# through the section ends without stopping (only the last one is settled). No arm-to-arm
+# check, like B_STORED_PATH. The Pi goal carries PI_VIA in trajectory.header.frame_id.
+B_STORED_VIA = 'b_stored_path_via'
+# 12-24 user: the A approach of a dual pair (the app's PAIR CHECK already passed). With the
+# other arm moving, check own path x the other arm's pose now and its target only, like a B
+# stored-path section (12-16 가). Full check took ~10 s for the second arm of the pair.
+A_PAIR_APPROACH = 'a_pair_approach'
+PI_VIA = 'via'
 SETTLED_REUSE_DEG = 3.0
 
 
@@ -116,6 +132,10 @@ def validate_gripper(request, side):
             raise ValueError('SDK gripper cannot reproduce preview reversal/overshoot')
     return values[-1]
 
+
+# 12-17 user: wait per batch before resending lost MoveIt validity replies (was 6 s;
+# replies normally arrive in ~30 ms, a lost one cost 6 s in the 17:19 team-network run).
+VALIDITY_REPLY_WAIT_S = 1.5
 
 class ExecutionGate(Node):
     def __init__(self):
@@ -201,6 +221,7 @@ class ExecutionGate(Node):
         self.lane_path_goals = getattr(self, 'lane_path_goals', False)
         self.selected_route = None
         self.guard = threading.Lock()
+        self._valid_log = threading.local()   # 12-17: per-thread stats for the TIME check log
         # 2026-11-25 per-arm execution: `active` = exclusive both-arm execution
         # (MoveIt trajectory, 12-joint goal). `lanes[side]` = one-arm joint goal or
         # gripper goal of that arm; the two lanes run at the same time.
@@ -371,6 +392,7 @@ class ExecutionGate(Node):
         return 'drag'
 
     def on_state(self, msg):
+        self._state_callbacks = getattr(self, '_state_callbacks', 0) + 1   # 12-17 timing log only
         names = [f'{side}_{i}_Joint' for side in ('left', 'right') for i in range(1, 7)]
         if len(msg.name) != 12 or len(msg.position) != 12 or set(msg.name) != set(names):
             self.latest = None
@@ -471,7 +493,12 @@ class ExecutionGate(Node):
             elif key not in seen:
                 seen.add(key)
                 todo.append(key)
+        stats = getattr(getattr(self, '_valid_log', None), 'stats', None)   # 12-17 timing log only
+        if stats is not None:
+            stats['asked'] += len(states)
+            stats['todo'] += len(todo)
         for begin in range(0, len(todo), chunk):
+            t_batch = time.monotonic()
             futures = []
             for key in todo[begin:begin+chunk]:
                 request = GetStateValidity.Request()
@@ -480,13 +507,24 @@ class ExecutionGate(Node):
                 request.robot_state.joint_state.name = list(ALL_JOINTS)
                 request.robot_state.joint_state.position = list(key)
                 futures.append((key, self.validity_client.call_async(request)))
+            arrivals = {}                       # 12-17 timing log only: when each reply came in
+            def mark(future, arrivals=arrivals):
+                arrivals[id(future)] = time.monotonic()
+            if stats is not None:
+                t_sent = time.monotonic()
+                resent_before = stats['resent']
+                for _, future in futures:
+                    future.add_done_callback(mark)
             for attempt in range(2):
-                deadline = time.monotonic() + 6.0
+                deadline = time.monotonic() + VALIDITY_REPLY_WAIT_S
                 while (rclpy.ok() and time.monotonic() < deadline and
                        not all(future.done() for _, future in futures)):
                     time.sleep(.002)
+                t_noticed = time.monotonic()
                 missing = [i for i, (_, f) in enumerate(futures)
                            if not f.done() or f.result() is None]
+                if stats is not None and missing and not attempt:
+                    stats['resent'] += len(missing)
                 if not missing or attempt:
                     break
                 self.get_logger().warning(
@@ -500,12 +538,14 @@ class ExecutionGate(Node):
                     request.robot_state.joint_state.name = list(ALL_JOINTS)
                     request.robot_state.joint_state.position = list(key)
                     futures[i] = (key, self.validity_client.call_async(request))
+                    if stats is not None:
+                        futures[i][1].add_done_callback(mark)
             ok = True
             for key, future in futures:
                 if not future.done() or future.result() is None:
                     # 2026-12-09 user: say which (no reply vs. call failed); a collision is not this path.
                     raise ValueError(
-                        f'Combined collision check: no MoveIt reply after 2 x 6 s for {len(futures)} '
+                        f'Combined collision check: no MoveIt reply after 2 x {VALIDITY_REPLY_WAIT_S:g} s for {len(futures)} '
                         'batched states (timed out; states not checked)'
                         if not future.done() else
                         'Combined collision check: MoveIt call failed (empty result; states not checked)')
@@ -516,6 +556,18 @@ class ExecutionGate(Node):
                     self.last_invalid_combined = (key, [
                         (item.contact_body_1, item.contact_body_2)
                         for item in response.contacts[:8]])
+            if stats is not None:
+                took = time.monotonic() - t_batch
+                stats['batches'] += 1
+                stats['wait'] += took
+                stats['longest'] = max(stats['longest'], took)
+                came = [arrivals[id(f)] for _, f in futures if id(f) in arrivals]
+                stats['send'] += t_sent - t_batch
+                if came and stats['resent'] == resent_before:     # batches with a resend not timed
+                    stats['timed'] += 1
+                    stats['first'] += min(came) - t_sent
+                    stats['last'] += max(came) - t_sent
+                    stats['noticed'] += max(0.0, t_noticed - max(came))
             if not ok:
                 return False
         return True
@@ -932,6 +984,7 @@ class ExecutionGate(Node):
 
     def _execute_section(self, handle, mode, route, path):
         planned_start, target = path[0], path[-1]
+        t_request = time.monotonic()     # 12-17 user: combined time log (log only)
         actual = self._wait_combined_fresh()
         if max(abs(a-b) for a, b in zip(actual, planned_start)) > math.radians(5):
             raise RuntimeError('Combined route start drifted more than 5 deg; replan')
@@ -976,6 +1029,12 @@ class ExecutionGate(Node):
                    else {side: self.sdk_clients[side, 'arm'] for side in sides})
         for side in sides:
             self.settled_ref[side] = None
+        t_sent = time.monotonic()
+        move_start = {side: tuple(actual[(0 if side == 'left' else 6):][:6]) for side in sides}
+        move_prev = dict(move_start)
+        first_move = dict.fromkeys(sides)
+        last_move = dict.fromkeys(sides)
+        t_result = dict.fromkeys(sides)
         pending = {side: clients[side].send_goal_async(
             self._section_goal(side, checked_path)) for side in sides}
         self.combined_pending = pending
@@ -1000,6 +1059,8 @@ class ExecutionGate(Node):
         while any(not future.done() for future in results.values()):
             for side, future in results.items():
                 if future.done():
+                    if t_result[side] is None:
+                        t_result[side] = time.monotonic()
                     reply = future.result()
                     if (reply.status != GoalStatus.STATUS_SUCCEEDED or
                             reply.result.error_code != FollowJointTrajectory.Result.SUCCESSFUL):
@@ -1020,7 +1081,18 @@ class ExecutionGate(Node):
                 continue
             if not self._combined_valid(measured):
                 raise RuntimeError('Measured arms entered a MoveIt collision state')
+            for side in sides:
+                own = tuple(measured[(0 if side == 'left' else 6):][:6])
+                if first_move[side] is None and max(abs(a-b) for a, b in zip(own, move_start[side])) > math.radians(.5):
+                    first_move[side] = time.monotonic()
+                if max(abs(a-b) for a, b in zip(own, move_prev[side])) > math.radians(.2):
+                    last_move[side] = time.monotonic()
+                move_prev[side] = own
             time.sleep(.05)
+        t_all = time.monotonic()
+        for side in sides:
+            if t_result[side] is None:
+                t_result[side] = t_all
         for side, future in results.items():
             reply = future.result()
             if (reply.status != GoalStatus.STATUS_SUCCEEDED or
@@ -1037,6 +1109,16 @@ class ExecutionGate(Node):
             offset = 0 if side == 'left' else 6
             self.settled_ref[side] = tuple(measured[offset:offset+6])
         self.combined_remotes = {}
+        t_done = time.monotonic()
+        def at(t, ref):
+            return '-' if t is None or ref is None else f'{t-ref:.2f}'
+        self.get_logger().info(
+            f'TIME combined {route} {mode}: wait+send {t_sent-t_request:.2f} s; ' + '; '.join(
+                f'{side} moving after {at(first_move[side], t_sent)} s, moved '
+                f'{at(last_move[side], first_move[side])} s, Pi result '
+                f'{at(t_result[side], last_move[side])} s after the last movement'
+                for side in sides)
+            + f'; next sample {t_done-t_all:.2f} s, total {t_done-t_request:.2f} s')
 
     def execute_combined(self, handle, endpoint_only=False):
         result = FollowJointTrajectory.Result()
@@ -1064,6 +1146,10 @@ class ExecutionGate(Node):
                 self.get_logger().warning(
                     'Checking combined shortcuts and drag detours; no arm command sent yet')
             checked_states = {}
+            pre_stats = self._new_valid_stats()          # 12-17 timing log only
+            if getattr(self, '_valid_log', None) is None:
+                self._valid_log = threading.local()
+            self._valid_log.stats = pre_stats
             def valid(q):
                 key = tuple(q)
                 if key not in checked_states:
@@ -1106,7 +1192,10 @@ class ExecutionGate(Node):
             self.get_logger().warning(
                 f'Combined preflight passed: {len(routes)} continuous routes, '
                 f'{drags} drag detours, {simultaneous} simultaneous; '
-                f'elapsed={time.monotonic()-preflight_started:.1f}s')
+                f'elapsed={time.monotonic()-preflight_started:.1f}s; batched {pre_stats["todo"]} '
+                f'states in {pre_stats["batches"]} batches, MoveIt reply wait {pre_stats["wait"]:.2f} s; '
+                f'{self._valid_split(pre_stats)}')
+            self._valid_log.stats = None
             for index, (mode, route, path) in enumerate(routes, 1):
                 if handle.is_cancel_requested:
                     raise RuntimeError('Combined motion canceled before next route')
@@ -1210,7 +1299,45 @@ class ExecutionGate(Node):
             time.sleep(.05)
         raise RuntimeError(f'{side} arm did not become stationary')
 
-    def _arm_goal_path_valid(self, side, measured, own_target):
+    def _arm_goal_path_valid(self, side, measured, own_target, a_pair=False):
+        """12-17 user: timing log around the check below (log only, same check)."""
+        stats = self._new_valid_stats()
+        peer = 'right' if side == 'left' else 'left'
+        with self.guard:
+            peer_moving = self.lanes[peer] is not None
+        combined = getattr(self, 'combined_points', None) is not None
+        if getattr(self, '_valid_log', None) is None:
+            self._valid_log = threading.local()
+        self._valid_log.stats = stats
+        started = time.monotonic()
+        try:
+            return self._arm_goal_path_check(side, measured, own_target, a_pair)
+        finally:
+            self._valid_log.stats = None
+            took = time.monotonic() - started
+            self.get_logger().info(
+                f'TIME check {side}: {stats["asked"]} states ({stats["todo"]} sent to MoveIt) in '
+                f'{stats["batches"]} batches of 8, MoveIt reply wait {stats["wait"]:.2f} s '
+                f'(longest batch {stats["longest"]:.3f} s), resent {stats["resent"]}, other '
+                f'{took-stats["wait"]:.2f} s, total {took:.2f} s; {peer} lane '
+                f'{"busy" if peer_moving else "idle"}, combined goal '
+                f'{"running" if combined else "none"}; {self._valid_split(stats)}')
+
+    def _new_valid_stats(self):
+        """12-17 user: timing log only (docs/설계안_게이트_검사시간로그_2026-12-17.md)."""
+        return {'asked': 0, 'todo': 0, 'batches': 0, 'wait': 0.0, 'longest': 0.0, 'resent': 0,
+                'timed': 0, 'send': 0.0, 'first': 0.0, 'last': 0.0, 'noticed': 0.0,
+                'callbacks0': getattr(self, '_state_callbacks', 0)}
+
+    def _valid_split(self, stats):
+        n = max(1, stats['batches'])
+        t = max(1, stats['timed'])
+        return (f'per batch: send {stats["send"]/n*1000:.1f} ms, reply first '
+                f'{stats["first"]/t*1000:.1f} / last {stats["last"]/t*1000:.1f} ms, noticed after '
+                f'{stats["noticed"]/t*1000:.1f} ms ({stats["timed"]} batches timed); gate joint-state '
+                f'callbacks during check: {getattr(self, "_state_callbacks", 0)-stats["callbacks0"]}')
+
+    def _arm_goal_path_check(self, side, measured, own_target, a_pair=False):
         """Own straight joint path x the other arm's remaining path (start->target)."""
         peer = 'right' if side == 'left' else 'left'
         offset = 0 if side == 'left' else 6
@@ -1220,6 +1347,7 @@ class ExecutionGate(Node):
         with self.guard:
             lane = self.lanes[peer]
             peer_target = lane['target'] if lane is not None and lane['target'] is not None else None
+            peer_b = lane is not None and lane.get('b_stored', False) and peer_target is not None
         peer_path = [peer_now] if peer_target is None else [peer_now, tuple(peer_target)]
         own_path = [own_start, tuple(own_target)]
         if len(peer_path) == 1:
@@ -1231,6 +1359,18 @@ class ExecutionGate(Node):
                 checked[key] = self._combined_valid(q)
             return checked[key]
         valid.many = lambda states: self._combined_valid_many(states, checked)
+        if peer_b or (a_pair and peer_target is not None):
+            # 12-24 user: A pair approach (A_PAIR_APPROACH) -> the same reduced check.
+            # 12-16 user (가): the other arm runs a stored B path section (planned with a wide
+            # margin, the other arm at its pick poses): own path x its pose now and its section
+            # end only, not its whole straight path (12:24 run: 7.5 s, both arms stood).
+            own = sampled_arm_path([q + (0.0,)*6 for q in own_path], 0)
+            peers = [peer_now, tuple(peer_target)]
+            states = [o + p if side == 'left' else p + o for o in own for p in peers]
+            self.get_logger().info(f'{side} joint goal: ' + (
+                f'{peer} on a B stored path; checked against its pose now and its section end'
+                if peer_b else f'A pair approach; checked against {peer} pose now and its target'))
+            return (valid.many(states) if states else True), True
         left, right = (own_path, peer_path) if side == 'left' else (peer_path, own_path)
         return independent_arms_valid(left, right, valid), peer_target is not None
 
@@ -1250,7 +1390,9 @@ class ExecutionGate(Node):
                 handle.canceled() if handle.is_cancel_requested else handle.abort()
             return result
         try:
+            t_request = time.monotonic()     # 12-16 user: per-goal time log (멈춤 줄이기 0단계)
             measured = self._wait_arm_stable(handle, side)
+            t_stable = time.monotonic()
             target = self._arm_goal_target(handle.request.trajectory, measured, side)
             own_target = tuple(target[offset:offset+6])
             if max(abs(a-b) for a, b in zip(measured[offset:offset+6], own_target)) <= 1e-4:
@@ -1260,11 +1402,25 @@ class ExecutionGate(Node):
                 return result
             self.dispatch_lock.acquire()
             dispatching = True
+            frame = handle.request.trajectory.header.frame_id
+            stored_b = frame in (B_STORED_PATH, PICK_RETURN, B_STORED_VIA)
+            via = frame == B_STORED_VIA and len(handle.request.trajectory.points) > 1
             with self.guard:
                 self.lanes[side]['target'] = own_target
+                self.lanes[side]['b_stored'] = stored_b
             started = time.monotonic()
-            self.get_logger().info(f'{side} joint goal: checking against the other arm path')
-            ok, peer_moving = self._arm_goal_path_valid(side, measured, own_target)
+            if stored_b:
+                self.get_logger().info(f'{side} ' + ('pick return to see_center' if frame == PICK_RETURN
+                                                     else 'B stored path through '
+                                                     f'{len(handle.request.trajectory.points)} '
+                                                     'section ends' if via
+                                                     else 'B stored-path section')
+                                       + ': no arm-to-arm check (12-16)')
+                ok, peer_moving = True, False
+            else:
+                self.get_logger().info(f'{side} joint goal: checking against the other arm path')
+                ok, peer_moving = self._arm_goal_path_valid(side, measured, own_target,
+                                                            frame == A_PAIR_APPROACH)
             if not ok and peer_moving:
                 # The other arm's remaining path blocks this one: wait for it to
                 # stop, then check again from the new measured state.
@@ -1276,7 +1432,8 @@ class ExecutionGate(Node):
                             raise RuntimeError('Canceled or fault while waiting; no motion sent')
                         self.cv.wait(0.1)
                 measured = self._wait_arm_stable(handle, side)
-                ok, _ = self._arm_goal_path_valid(side, measured, own_target)
+                ok, _ = self._arm_goal_path_valid(side, measured, own_target,
+                                                  frame == A_PAIR_APPROACH)
             if not ok:
                 raise ValueError(f'{side} joint goal collides with the other arm path; no Pi goal sent')
             self.get_logger().info(f'{side} joint goal checked in {time.monotonic()-started:.1f}s; sending')
@@ -1285,8 +1442,17 @@ class ExecutionGate(Node):
             command = list(measured)
             command[offset:offset+6] = own_target
             self.settled_ref[side] = None
-            pending = self.drag_hybrid_clients[side].send_goal_async(
-                self._section_goal(side, [measured, tuple(command)]))
+            t_sent = time.monotonic()
+            sent_stamp = self.latest[1] if self.latest is not None else None
+            if via:
+                # S6: every section end in one Pi goal, marked so the Pi passes through them.
+                # 12-17: the first point is the start pose (for the trajectory check); not sent.
+                ends = ordered_points(handle.request.trajectory, measured)[1:]
+                pi_goal = self._section_goal(side, [measured] + [tuple(q) for q in ends])
+                pi_goal.trajectory.header.frame_id = PI_VIA
+            else:
+                pi_goal = self._section_goal(side, [measured, tuple(command)])
+            pending = self.drag_hybrid_clients[side].send_goal_async(pi_goal)
             with self.guard:
                 self.lanes[side]['pending'] = pending
             may_move = True
@@ -1306,6 +1472,9 @@ class ExecutionGate(Node):
             reply_future = remote.get_result_async()
             deadline = time.monotonic() + 130.0
             last_fresh = time.monotonic()
+            # 12-16 user: time log only (no behavior change): first / last measured movement.
+            moved_start = tuple(measured[offset:offset+6])
+            moved_prev, first_move, last_move = moved_start, None, None
             while not reply_future.done():
                 if handle.is_cancel_requested:
                     raise RuntimeError(f'{side} joint goal canceled')
@@ -1324,18 +1493,48 @@ class ExecutionGate(Node):
                     continue
                 if not self._combined_valid(now):
                     raise RuntimeError('Measured arms entered a MoveIt collision state')
+                own_now = tuple(now[offset:offset+6])
+                if first_move is None and max(abs(a-b) for a, b in zip(own_now, moved_start)) > math.radians(.5):
+                    first_move = time.monotonic()
+                if max(abs(a-b) for a, b in zip(own_now, moved_prev)) > math.radians(.2):
+                    last_move = time.monotonic()
+                moved_prev = own_now
                 time.sleep(.05)
+            t_result = time.monotonic()
             reply = reply_future.result()
             if (reply.status != GoalStatus.STATUS_SUCCEEDED or
                     reply.result.error_code != FollowJointTrajectory.Result.SUCCESSFUL):
                 raise RuntimeError(f'{side} Pi joint goal failed: {reply.result.error_string}')
-            completed_stamp = self.latest[1] if self.latest is not None else None
-            reached = self._wait_combined_update(completed_stamp)
+            # 12-16 멈춤 줄이기 1단계 (S4): a sample newer than the goal send is already here ->
+            # use it (the Pi settled before it reported); else wait for one as before.
+            reached = None
+            if self.latest is not None and self.latest[1] != sent_stamp:
+                try:
+                    reached = self._combined_positions()
+                except ValueError:
+                    reached = None
+                if reached is not None and not self._combined_valid(reached):
+                    raise RuntimeError('Measured arms entered a MoveIt collision state')
+            if reached is None:
+                completed_stamp = self.latest[1] if self.latest is not None else None
+                reached = self._wait_combined_update(completed_stamp)
             # 12-07 user decision (나): the Pi may end an SDK goal "stopped short" within 10 deg
             # (sdk_goal_bridge STOPPED_SHORT_DEG); the caller checks the result (descent: TCP).
             if max(abs(a-b) for a, b in zip(reached[offset:offset+6], own_target)) > math.radians(10.0):
                 raise RuntimeError(f'Measured {side} arm is outside the Pi goal tolerance')
             self.settled_ref[side] = tuple(reached[offset:offset+6])
+            t_done = time.monotonic()
+            def at(t, ref):
+                return '-' if t is None or ref is None else f'{t-ref:.2f}'
+            pi_text = reply.result.error_string
+            pi_kind = ('stopped short' if 'stopped short' in pi_text else
+                       'reached' if 'reached' in pi_text else pi_text[:40])
+            self.get_logger().info(
+                f'TIME goal {side}: stationary wait {t_stable-t_request:.2f} s, check+send '
+                f'{t_sent-t_stable:.2f} s, moving after {at(first_move, t_sent)} s, moved '
+                f'{at(last_move, first_move)} s, Pi result {at(t_result, last_move)} s after the '
+                f'last movement ({pi_kind}), next sample {t_done-t_result:.2f} s, total '
+                f'{t_done-t_request:.2f} s')
             handle.succeed()
             result.error_code = FollowJointTrajectory.Result.SUCCESSFUL
             result.error_string = f'{side} joint goal completed'
@@ -1492,6 +1691,7 @@ class ExecutionGate(Node):
                     copy.deepcopy(handle.request.trajectory.points[-1])]
             if kind == 'arm':
                 self.settled_ref[side] = None
+            t_sent = time.monotonic()      # 12-16 user: gripper time log
             st.pending = client.send_goal_async(
                 remote_goal, feedback_callback=lambda msg: handle.publish_feedback(msg.feedback))
             sent = True
@@ -1563,6 +1763,10 @@ class ExecutionGate(Node):
                     response = remote_result.result()
                     result = response.result
                     if response.status == GoalStatus.STATUS_SUCCEEDED and result.error_code == 0:
+                        if kind == 'gripper':
+                            self.get_logger().info(
+                                f'TIME gripper {side}: Pi result {time.monotonic()-t_sent:.2f} s '
+                                f'after send ({result.error_string[:60]})')
                         handle.succeed()
                     else:
                         self.faulted = True

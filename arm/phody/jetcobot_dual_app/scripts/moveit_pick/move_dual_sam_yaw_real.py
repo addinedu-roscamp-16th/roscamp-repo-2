@@ -97,7 +97,9 @@ def main():
                                    'route':row['route']})
                 chosen={'phases':phases,'selected_arm':summary['selected_arm'],
                         'yield_strategy':summary['yield_strategy'],'cost_deg':summary['path_cost_deg'],
-                        'joint_goal':args.joint_goal}
+                        'joint_goal':args.joint_goal,
+                        # 12-24 user: A pair approach (app PAIR CHECK passed) -> reduced gate check
+                        'a_pair':bool((data.get('multi_object') or {}).get('dual_pair'))}
                 current=coordinator.ready()
                 # Selected arm only: the other arm may be placing meanwhile;
                 # the gate checks the pair (both arms' paths) before motion.

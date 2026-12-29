@@ -356,6 +356,7 @@ class LivePoses:
                        for j in ET.parse(urdf_path).getroot().findall('joint')}
         self.T_right_left, _ = urdf_base_transforms(urdf_path)
         self.samples = {}
+        self.history = {}    # 12-17: last few samples per arm (sam_multi_dual_a stillness check)
         rclpy.init()
         self.node = rclpy.create_node('dual_roi_measured_joints')
         self.subs = [self.node.create_subscription(
@@ -376,6 +377,8 @@ class LivePoses:
             q[name] = float(value)
         stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
         self.samples[side] = (time.monotonic(), stamp, q)
+        self.history.setdefault(side, []).append(self.samples[side])
+        del self.history[side][:-6]
 
     def poll(self):
         # Drain a bounded number of callbacks, including both subscriptions.
@@ -1098,7 +1101,7 @@ class SAMYawApp(AutoFineMixin):
                 cv2.rectangle(panel,a,b,(0,255,255),2)
             cv2.rectangle(panel,(0,0),(PANEL_W,32),(20,20,20),-1)
             status='FROZEN' if self.frozen is not None else ('LIVE' if self.cameras[idx].is_live() else 'WAITING')
-            cv2.putText(panel, f'{("LEFT","RIGHT")[idx]} | UDP {self.cameras[idx].port} | {status}',
+            cv2.putText(panel, f'{("LEFT ARM CAM","RIGHT ARM CAM")[idx]} | UDP {self.cameras[idx].port} | {status}',
                         (9,22),cv2.FONT_HERSHEY_SIMPLEX,.55,(255,255,255),1)
             panels.append(panel)
         out=np.hstack(panels)
@@ -1106,7 +1109,7 @@ class SAMYawApp(AutoFineMixin):
         controls = ('1: chocolate | 2: Mentos | R: recapture | Q: quit'
                     if self.preview_file is not None and self.selected_object_type is None
                     else 'AUTO GRASP + LIFT | S: stop | R: recapture | Q: quit'
-                    if self.args.auto_fine and self.execute_phase in ('fine_x', 'fine_y', 'fine_j6', 'fine_done')
+                    if self.args.auto_fine and self.execute_phase in ('fine_x', 'fine_y', 'fine_xy', 'fine_j6', 'fine_done')
                     else 'S: stop | C: return | R: recapture | Q: quit'
                     if self.args.auto_fine and self.execute_phase in ('descend', 'close', 'lift', 'grasp', 'done')
                     else 'E: approach | R: recapture | Q: quit')
@@ -1131,10 +1134,14 @@ class SAMYawApp(AutoFineMixin):
             return
         axis = self.fine_request['axis']
         roi = self.fine_request['roi_xyxy']
-        pixel = (roi[0] + roi[2]) / 2 if axis == 'x' else roi[1]
-        target_pixel = self.fine_request['target_pixel_xy'][0 if axis == 'x' else 1]
+        target_xy = self.fine_request['target_pixel_xy']
+        if axis == 'xy':    # 12-16 user (나): both axes in one move
+            error_px = [(roi[0] + roi[2]) / 2 - target_xy[0], roi[1] - target_xy[1]]
+        else:
+            pixel = (roi[0] + roi[2]) / 2 if axis == 'x' else roi[1]
+            error_px = pixel - target_xy[0 if axis == 'x' else 1]
         self.last_fine_observation = {
-            'axis': axis, 'pixel_error_px': pixel - target_pixel,
+            'axis': axis, 'pixel_error_px': error_px,
             'target_pixel_xy': self.fine_request['target_pixel_xy'],
             'start_joints_rad': self.fine_request['start_joints_rad'],
             'capture_id': self.capture_id}
@@ -1268,7 +1275,7 @@ class SAMYawApp(AutoFineMixin):
         camera = self.cameras[0 if self.args.arm == 'left' else 1]
         if camera.is_live():
             frame = camera.frame.copy()
-            if self.args.auto_fine and self.execute_phase in ('fine_y', 'fine_x', 'fine_j6', 'fine_done'):
+            if self.args.auto_fine and self.execute_phase in ('fine_y', 'fine_x', 'fine_xy', 'fine_j6', 'fine_done'):
                 return self.auto_fine_view(frame)
             return frame
         frame = np.zeros((PANEL_H, PANEL_W, 3), dtype=np.uint8)
@@ -1734,6 +1741,14 @@ class SAMYawApp(AutoFineMixin):
                 (self.auto_grasp_ready_at is not None and
                  time.monotonic() < self.auto_grasp_ready_at)):
             return
+        # 12-18 user: a stale measured-joint sample (Pi state gap) waits up to 6 s
+        # after fine OK instead of failing the G preview at once.
+        self.live_poses.poll()
+        sample = self.live_poses.samples.get(self.args.arm)
+        if ((sample is None or time.monotonic() - sample[0] > 1.5) and
+                self.auto_grasp_ready_at is not None and
+                time.monotonic() < self.auto_grasp_ready_at + 6.0):
+            return
         self.auto_grasp_attempted = True
         self.start_grasp(automatic=True)  # Check measured pose and calibrated Z.
         if self.grasp_preview_file != self.preview_file:
@@ -1788,6 +1803,12 @@ class SAMYawApp(AutoFineMixin):
             if self.motion_log_writer: self.motion_log_writer.close()
             self.motion_log_reader = self.motion_log_writer = self.motion_child = None
             self.status = 'GRIPPER OPEN WORKER FAILED'
+
+    def _spawn_motion_worker(self, cmd, logpath):
+        """Start the MoveIt plan/execute worker (12-17: a method so sam_multi_dual_a.py can hand
+        the command to a worker started before; here unchanged)."""
+        return subprocess.Popen(cmd, stdout=self.motion_log_writer, stderr=subprocess.STDOUT,
+                                start_new_session=True)
 
     def approach_command(self, preview, execute=False):
         worker = Path(__file__).with_name('move_dual_sam_yaw_real.py')
@@ -1898,9 +1919,7 @@ class SAMYawApp(AutoFineMixin):
         try:
             self.motion_log_writer = logpath.open('w')
             self.motion_log_reader = logpath.open('r')
-            self.motion_child = subprocess.Popen(
-                cmd, stdout=self.motion_log_writer, stderr=subprocess.STDOUT,
-                start_new_session=True)
+            self.motion_child = self._spawn_motion_worker(cmd, logpath)
             print(f'MoveIt {self.motion_stage} worker PID={self.motion_child.pid}, log={logpath}', flush=True)
         except Exception as exc:
             print('Worker failed to start:', exc, flush=True)
@@ -2393,7 +2412,7 @@ def main(*, max_state_change_deg=1.0, pause_key=False):
             elif key in (ord('o'), ord('O')):
                 app.start_open_gripper()
             elif key==ord('e'):
-                if app.execute_phase in ('fine_y', 'fine_x', 'fine_j6'):
+                if app.execute_phase in ('fine_y', 'fine_x', 'fine_xy', 'fine_j6'):
                     print('Fine alignment is automatic; E does not start a manual ROI move.', flush=True)
                 elif app.execute_phase == 'fine_done':
                     print('Fine alignment complete. Press G for grasp preview or R to recapture.', flush=True)

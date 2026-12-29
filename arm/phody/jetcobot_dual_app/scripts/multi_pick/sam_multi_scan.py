@@ -7,7 +7,8 @@ and pick.launch.py are NOT changed; this subclasses MultiApp.
   1. Capture (fill or M): see_center capture + recognition (as before), then both
      arms to see_left -> capture, see_right -> capture, back to see_center.
      Every fill and every [복구] recapture does the three zones.
-  2. Merge: same class and centre within 30 mm = the same bar; the centre view wins.
+  2. Merge: same class and centre within 30 mm = the same bar; the larger mask wins
+     (12-16 user (가); was the centre view).
      Each object gets zone = center | left | right. Saved in multi_capture_*/scan.json.
   3. Order: each arm's turn takes a centre bar first; when the centre has none left,
      its own zone (left zone -> left arm, right zone -> right arm), then the other
@@ -253,6 +254,8 @@ class ScanApp(base.MultiApp):
                   flush=True)
 
     def _scan_release_go(self):
+        if self._estop_refuse('scan go'):   # 12-16 RQ-H8
+            return
         scan = self.scan
         go = scan.pop('go', None)
         if go is None:
@@ -399,6 +402,8 @@ class ScanApp(base.MultiApp):
         return super().stop_motion()
 
     def _scan_next(self):
+        if self._estop_refuse('scan next move'):   # 12-16 RQ-H8
+            return
         scan = self.scan
         if scan.pop('released', False):      # 12-07: the next move already went at the freeze
             return
