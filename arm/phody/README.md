@@ -1,30 +1,202 @@
-# jetcobot_dual — 양팔 JetCobot 협동 픽앤플레이스
+# Phody: 양팔 협동 피킹 로봇
 
-myCobot 280(JetCobot) 두 대가 스테레오 카메라로 상품을 인식해 집고, 틴케이스(바구니)에 담는다. 한 팔이 담는 동안 다른 팔이 집는 동시 진행을 쓴다. 환경은 ROS 2 Jazzy와 MoveIt 2다.
+<p align="center">
+  <b>JetCobot 두 대가 카메라로 상품을 찾아 동시에 집고, 바구니에 담습니다</b><br>
+  <sub>팀 프로젝트 <a href="../../README.md">IFP</a>의 상품 담기 담당 &nbsp;|&nbsp; 작업대 <code>WORK</code> · <code>arm_left</code> · <code>arm_right</code></sub>
+</p>
 
-팀 프로젝트에서 이 양팔은 **Phody**(작업대 `WORK`, `arm_left` · `arm_right`)이고, 팀 관제(fleet)의 담기 명령을 받아 움직인다. 관제는 팀 저장소 `addinedu-roscamp-16th/roscamp-repo-2`의 `dev` 브랜치(`pc/fleet_manager` 등)에 있고, Phody 쪽 연결 코드는 `jetcobot_dual_app/scripts/multi_pick/fleet_link.py`, 시험용 가짜 관제는 같은 폴더의 `fake_fleet.py`다. 자세히는 [jetcobot_dual_app/README.md](jetcobot_dual_app/README.md)의 "팀 관제 연결"과 [INTERFACES.md](INTERFACES.md) 6절.
+<p align="center">
+  <img src="https://img.shields.io/badge/ROS_2_Jazzy-22314E?logo=ros&logoColor=white" alt="ROS 2 Jazzy">
+  <img src="https://img.shields.io/badge/MoveIt_2-2F6DB5" alt="MoveIt 2">
+  <img src="https://img.shields.io/badge/Python-3776AB?logo=python&logoColor=white" alt="Python">
+  <img src="https://img.shields.io/badge/PyTorch-EE4C2C?logo=pytorch&logoColor=white" alt="PyTorch">
+  <img src="https://img.shields.io/badge/YOLO26s_Seg-111F68" alt="YOLO26s Seg">
+  <img src="https://img.shields.io/badge/LightGlue-6A5ACD" alt="LightGlue">
+  <img src="https://img.shields.io/badge/OpenCV-5C3EE8?logo=opencv&logoColor=white" alt="OpenCV">
+  <img src="https://img.shields.io/badge/Raspberry_Pi-A22846?logo=raspberrypi&logoColor=white" alt="Raspberry Pi">
+</p>
 
-## 구성
+<p align="center">
+  <img src="../../docs/images/readme/phody.gif" width="640" alt="Phody 양팔 협동 동작">
+</p>
+<p align="center"><sub>🎬 실물 양팔 협동 동작 (4배속)</sub></p>
+
+---
+
+## 📑 Overview
+
+- 🚀 [Introduction](#-introduction)
+- 🔑 [Key Features](#-key-features)
+- 📐 [System Architecture](#-system-architecture)
+- 🛠 [Pipeline](#-pipeline)<br>
+  &nbsp;&nbsp;&nbsp;◦ [1. 인식](#1-인식)<br>
+  &nbsp;&nbsp;&nbsp;◦ [2. 카메라 자세 보정](#2-카메라-자세-보정)<br>
+  &nbsp;&nbsp;&nbsp;◦ [3. 계획과 안전 검사](#3-계획과-안전-검사)<br>
+  &nbsp;&nbsp;&nbsp;◦ [4. 양팔 협동](#4-양팔-협동)<br>
+  &nbsp;&nbsp;&nbsp;◦ [5. 관제 연동과 복구](#5-관제-연동과-복구)
+- 📊 [Results](#-results)
+- 🔧 [Getting Started](#-getting-started)
+- 📕 [Documents](#-documents)
+
+---
+
+## 🚀 Introduction
+
+<p align="center">
+  <img src="../../docs/images/readme/robot_phody.jpg" width="300" alt="Phody 로봇">
+</p>
+
+**Phody**는 JetCobot(myCobot 280) 두 대로 이루어진 양팔 로봇입니다.
+팀 관제(fleet)의 담기 명령을 받으면 작업대의 상품을 찾아 집고, 운반 로봇 Pode 위의 바구니에 담은 뒤 결과를 알려 줍니다.
+
+- **상품**: 초코바, 멘토스, M&M's
+- **구성**: PC 1대 + 라즈베리파이 2대 (팔마다 1대)
+
+---
+
+## 🔑 Key Features
+
+- **세 구역 자동 스캔**<br>
+  &nbsp;&nbsp;&nbsp;◦ 다음 구역으로 움직이는 동안 앞 구역 사진을 인식
+- **두 팔 동시 집기**<br>
+  &nbsp;&nbsp;&nbsp;◦ 첫 두 상품은 두 팔이 동시에 집고, 바구니에 담을 때만 한 팔씩
+- **충돌을 막는 실행 게이트**<br>
+  &nbsp;&nbsp;&nbsp;◦ 경로를 상대 팔 위치와 함께 검사한 뒤 실물에 전달
+- **멈춰도 이어서 하는 자동 복구**<br>
+  &nbsp;&nbsp;&nbsp;◦ 안전을 확인하고 최대 2회 스스로 재개, 안 되면 관제에 알림
+
+---
+
+## 📐 System Architecture
+
+```mermaid
+flowchart LR
+  F["🧭 팀 관제<br/>fleet"]
+  subgraph PC["🖥 PC"]
+    A["jetcobot_dual_app<br/>인식 · 팔 배정 · 순서"]
+    M["MoveIt 2<br/>경로 계획"]
+    G["execution_gate<br/>안전 검사"]
+  end
+  subgraph PI["🍓 Raspberry Pi × 2"]
+    B["jetcobot_dual_bridge<br/>SDK 명령 변환"]
+  end
+  R["🦾 JetCobot × 2"]
+  F <-->|"fill_basket · 상태"| A
+  A <--> M
+  A -->|"관절 목표"| G
+  G --> B
+  B <--> R
+  B -->|"관절 상태"| G
+  B -.->|"카메라 영상"| A
+```
 
 | 패키지 | 실행 위치 | 내용 |
 | --- | --- | --- |
-| `jetcobot_dual_bridge` | **Pi 2대**(팔마다 1대) | pymycobot SDK 브리지. 관절 상태 발행, 경로·끝점·그리퍼 액션, 미세조정 서비스 |
-| `jetcobot_dual_control` | PC | 12관절 모델, `state_aggregator`, MoveIt `move_group`, 안전 게이트 `execution_gate`, 장면(케이스·물체), RViz |
-| `jetcobot_dual_app` | PC | 픽 UI(스테레오 YOLO-seg 인식, 예전 SAM2 · LightGlue는 `--seg sam`), 팔별 상태 머신, 접근 · 미세조정 · 잡기 · 담기 worker, 팀 관제 연결(`fleet_link.py`) · 가짜 관제(`fake_fleet.py`) |
+| [`jetcobot_dual_app`](jetcobot_dual_app/README.md) | PC | 픽 UI와 인식, 팔별 상태 머신, 접근 · 미세조정 · 잡기 · 담기, 팀 관제 연결 |
+| [`jetcobot_dual_control`](jetcobot_dual_control) | PC | 12관절 모델, `state_aggregator`, MoveIt `move_group`, 안전 게이트 `execution_gate`, RViz |
+| [`jetcobot_dual_bridge`](jetcobot_dual_bridge/README.md) | **Pi 2대** | pymycobot SDK 브리지. 관절 상태 발행, 경로 · 끝점 · 그리퍼 액션, 카메라 송신 |
 
-- `docs/worklog/`: 날짜별 작업 기록(11-06 ~ 11-27)과 [양팔 협동 상태 설계](docs/worklog/2026-11-20_양팔_협동_상태_설계.md). 가장 최근 `*_할일.md`부터 읽는다
-- `docs/구간_정의.md`: 동작 구간 A(see_center → 픽 → see_center) · B(see_center ↔ pre_place) · C(pre_place → 놓기 → pre_place)
-- `docs/bridge_study.md`: 브리지 구조 해설
-- `docs/history/`: 이전 PC 패키지 README와 검증 기록
-- [INTERFACES.md](INTERFACES.md): 토픽, 액션, 서비스, 파일 인터페이스
+---
 
-## 의존성
+## 🛠 Pipeline
+
+```mermaid
+flowchart LR
+  S["📷 세 구역 스캔"] --> D["🔍 인식 · 좌우 매칭"] --> P["🧮 팔 배정 · 계획"] --> K["🎯 접근 · 미세조정"] --> H["🤏 집기"] --> C["🧺 바구니에 담기"]
+```
+
+### 1. 인식
+
+<p align="center">
+  <img src="../../docs/images/readme/scan.gif" width="720" alt="세 구역 스캔과 좌우 매칭">
+</p>
+
+- **검출**: YOLO26s-seg로 상품 종류와 윤곽을 찾음
+- **좌우 매칭**: SuperPoint + LightGlue로 두 카메라의 같은 점을 이어 같은 상품인지, 높이가 맞는지 확인
+- **위치와 방향**: 윤곽을 상품 윗면 높이에 투영해 실제 좌표로 계산
+
+### 2. 카메라 자세 보정
+
+<p align="center">
+  <img src="../../docs/images/readme/phody_calib.jpg" width="600" alt="카메라 자세 보정 전후">
+</p>
+<p align="center"><sub>보정 전(왼쪽, 23 px 벗어남)과 후(오른쪽, 3 px 벗어남)</sub></p>
+
+- 팔이 제자리로 돌아올 때마다 카메라 자세가 1~2° 달라져, 촬영마다 다시 계산
+- 작업판의 ArUco 마커를 쓰고, 마커를 쓸 수 없으면 배경 특징점으로 보정
+
+### 3. 계획과 안전 검사
+
+- **계획**: 실물은 계획한 길과 조금 다르게 움직이므로 15 mm 여유를 두고 계획
+- **검사**: 실행 게이트가 상대 팔과의 충돌을 확인한 뒤 Pi로 전달 (게이트를 거치지 않는 예외는 [INTERFACES.md](INTERFACES.md) 5절)
+- **미세조정**: 상품 위에서 손목 카메라로 다시 보고 위치를 맞춘 뒤 하강
+
+### 4. 양팔 협동
+
+한 팔의 작업은 세 구간으로 나뉩니다. 자세한 규칙은 [구간 정의](docs/구간_정의.md)에 있습니다.
+
+| 구간 | 동작 | 두 팔이 함께할 때 |
+|:---:|:---|:---|
+| **A** | 집으러 가서 집고 돌아오기 | 첫 두 상품은 **동시에** |
+| **B** | 바구니 앞으로 들어가기 · 돌아오기 | 앞 팔이 나오면서 다음 팔이 들어감 |
+| **C** | 바구니에 담기 | **한 팔씩** |
+
+### 5. 관제 연동과 복구
+
+- **담기 명령**: `/workcell/fill_basket` 액션으로 받고, 종류별로 담은 수와 못 담은 수를 돌려줌
+- **비상정지**: `/safety/estop`을 받으면 두 팔을 멈추고 쥔 상품은 놓지 않음
+- **복구**: 스스로 최대 2회 이어서 하고, 안 되면 `PAUSED`로 관리자의 [복구]를 기다림
+
+---
+
+## 📊 Results
+
+<div align="center">
+
+| 항목 | 개선 전 | 개선 후 |
+|:---|:---:|:---:|
+| 상품 2개 작업 시간 (평균) | 159초 | **78.5초** |
+| 상품 2개 작업 시간 (최단) | - | **70.1초** |
+| 카메라 에피폴라 오차 (101회 중간값) | 10.7 px | **0.5 px** |
+
+</div>
+
+<p align="center"><sub>78.5초는 12월 23일 실물에서 성공한 10건의 평균입니다. 날마다 차이가 있어 12월 24일 상품 2개 주문은 이보다 느렸습니다.</sub></p>
+
+---
+
+## 🔧 Getting Started
+
+### YOLO 모델 받기
+
+`dev`에는 모델 파일(`*.pt`)을 넣지 않습니다. 저장소 폴더에서 `phody-fleet` 브랜치의 v9 모델을 가져오면 앱이 자동으로 찾아 씁니다.
+
+```bash
+git fetch origin phody-fleet
+git archive FETCH_HEAD models/bar_mentos_yolo26s_seg_v9 | tar x -C arm/phody
+```
+
+받은 `arm/phody/models/`는 `dev`에 커밋하지 않습니다.
+
+### 한눈에 보는 실행 순서
+
+| 순서 | 어디서 | 명령 |
+|:---:|:---|:---|
+| 1 | 각 Pi | `ros2 launch jetcobot_dual_bridge camera.launch.py side:=<left\|right> host:=<PC IP>` |
+| 2 | 각 Pi | `ros2 launch jetcobot_dual_bridge bridge.launch.py side:=<left\|right>` |
+| 3 | PC | `ros2 launch jetcobot_dual_control system.launch.py tin_case_enabled:=false` |
+| 4 | PC | `ros2 launch jetcobot_dual_app pick.launch.py first_arm:=left concurrent_pick_place:=true fine_moveit_planning:=false` |
+
+팀 관제와 연결할 때는 4번 끝에 `fleet:=true`를 붙입니다. 자세한 내용은 [앱 README](jetcobot_dual_app/README.md)에 있습니다.
+
+<details>
+<summary><b>📦 의존성</b></summary>
 
 - PC
   - ROS 2 Jazzy, MoveIt 2
-  - 같은 워크스페이스의 `jetcobot_gazebo`(로봇 모델). `jetcobot_dual_control`이 이 패키지의 URDF로 12관절 모델을 만든다.
-  - 인식용 가상환경 `~/camera_code/.venv`: torch, ultralytics(YOLO), OpenCV, GStreamer(`gi`). 예전 인식(`--seg sam`)을 쓸 때만 SAM2 · LightGlue
-  - YOLO-seg 가중치: 이 저장소 `models/bar_mentos_yolo26s_seg_v2/best.pt`
+  - 같은 워크스페이스의 `jetcobot_gazebo`(로봇 모델, 이 저장소에는 없음). `jetcobot_dual_control`이 이 패키지의 URDF로 12관절 모델을 만든다.
+  - 인식용 가상환경 `~/camera_code/.venv`: torch, ultralytics(YOLO), LightGlue(SuperPoint 포함), OpenCV, GStreamer(`gi`). 예전 인식(`--seg sam`)을 쓸 때만 SAM2
+  - YOLO-seg 가중치: `models/bar_mentos_yolo26s_seg_v9/best.pt`. `dev`에는 없으므로 위 "YOLO 모델 받기"대로 받는다
   - SAM2 가중치(`--seg sam`일 때만) `~/sam2_src/checkpoints/sam2.1_hiera_small.pt`
   - 팀 관제 연결(`fleet:=true`)을 쓸 때: 팀 `fleet_interfaces`(Phody 복사본 `~/phody_fleet_ws`)를 따로 빌드
 - Pi
@@ -33,14 +205,17 @@ myCobot 280(JetCobot) 두 대가 스테레오 카메라로 상품을 인식해 �
   - `sdk_patch/`의 timed-angles 패치 적용
   - 카메라 송신: GStreamer(`gst-launch-1.0`, x264enc), 카메라 장치 `/dev/jetcocam0`
 - 네트워크
-  - 세 대(PC, Pi 2대) 모두 같은 통신 설정: `source ~/iponic_net/phody_net.sh dev`(개발: 도메인 83, 서버 없음) 또는 `real`(팀 실물 망: 도메인 6 + 디스커버리 서버, 팀 `tools/net/net_ds.sh` 그대로). `~/iponic_net/`은 PC와 두 Pi에 같은 내용으로 둔다
+  - 세 대(PC, Pi 2대) 모두 같은 통신 설정: `source ~/iponic_net/phody_net.sh dev`(개발: 도메인 83, 서버 없음) 또는 `real`(팀 실물 망: 도메인 6 + 디스커버리 서버, 팀 `tools/net/net_ds.sh` 그대로). `~/iponic_net/`은 PC와 두 Pi에 같은 내용으로 둔다(이 저장소에는 없음)
   - Pi WiFi 절전 끄기(`sudo iw dev wlan0 set power_save off`, 켜져 있으면 관절 상태가 1.5초 넘게 끊김, 11-27 확인)
 
-## 빌드
+</details>
+
+<details>
+<summary><b>🔨 빌드 (PC · Pi)</b></summary>
 
 ### PC
 ```bash
-cd ~/pinky_ws
+cd <워크스페이스>   # src/ 아래에 이 저장소와 jetcobot_gazebo가 있어야 함
 colcon build --symlink-install --packages-select jetcobot_dual_bridge jetcobot_dual_control jetcobot_dual_app
 source install/setup.bash
 ```
@@ -50,13 +225,16 @@ PC 게이트는 Pi와 같은 경로 축약 코드를 쓴다. 그래서 PC에서�
 ```bash
 mkdir -p ~/jetcobot_ws/src
 # PC에서 패키지를 보낸 뒤 (PC 터미널):
-#   scp -r ~/pinky_ws/src/jetcobot_dual/jetcobot_dual_bridge jetcobot@<Pi IP>:~/jetcobot_ws/src/
+#   scp -r <저장소>/arm/phody/jetcobot_dual_bridge jetcobot@<Pi IP>:~/jetcobot_ws/src/
 source /opt/ros/jazzy/setup.bash
 cd ~/jetcobot_ws && colcon build --packages-select jetcobot_dual_bridge
 echo 'source ~/jetcobot_ws/install/setup.bash' >> ~/.bashrc
 ```
 
-## How to use (실행 순서)
+</details>
+
+<details>
+<summary><b>▶️ 실행 순서와 주의사항 자세히</b></summary>
 
 모든 터미널(PC, 두 Pi)에서 먼저 `source ~/iponic_net/phody_net.sh dev`를 한다(팀 실물 망이면 `real`). 예전처럼 `export ROS_DOMAIN_ID=83`만 해도 개발 모드와 같다.
 
@@ -111,9 +289,22 @@ echo 'source ~/jetcobot_ws/install/setup.bash' >> ~/.bashrc
 ros2 service call /jetcobot_dual/reset_execution_fault std_srvs/srv/SetBool '{data: true}'
 ```
 
-## 기존 경로에서 옮겨 온 것 (2026-11-20)
+</details>
 
-이 저장소는 아래 원본을 **복사**해 정리한 것이다. 원본은 그대로 두었다. 검증을 마치면 원본 실행을 이 저장소 실행으로 바꾼다.
+---
+
+## 📕 Documents
+
+- [INTERFACES.md](INTERFACES.md): 토픽, 액션, 서비스, 파일 인터페이스 (팀 관제는 6절)
+- [구간 정의](docs/구간_정의.md): A · B · C 구간과 동시 진행 규칙
+- [브리지 구조 해설](docs/bridge_study.md)
+- [작업 기록](docs/worklog): 날짜별 작업 정리와 할 일. 마지막 기록은 [2026-12-24](docs/worklog/2026-12-24_할일.md)
+- [이전 기록](docs/history): 이전 PC 패키지 README와 검증 기록
+
+<details>
+<summary><b>기존 경로에서 옮겨 온 것 (2026-11-20)</b></summary>
+
+이 폴더는 아래 원본을 **복사**해 정리한 것이다. 원본은 그대로 두었다. 검증을 마치면 원본 실행을 이 저장소 실행으로 바꾼다.
 
 | 원본 | 여기 |
 | --- | --- |
@@ -128,8 +319,4 @@ ros2 service call /jetcobot_dual/reset_execution_fault std_srvs/srv/SetBool '{da
 - 앱의 경로 고정(하드코딩)은 패키지 경로 조회로 바꿨다. 패키지가 빌드되어 있지 않으면 이 저장소의 원본 소스 경로를 대신 쓴다.
 - `jetcobot_dual_app/test`는 상태 머신 변경(11-20) 이전 흐름을 가정한 테스트가 있어 갱신이 필요하다.
 
-## 현재 상태와 남은 일
-
-- 최근 정리: [2026-11-28 작업 정리](docs/worklog/2026-11-28_작업정리.md)(세 구역 찍기, 사본 `pick_mult.launch.py`), 다음 할 일: [2026-11-29 할 일](docs/worklog/2026-11-29_할일.md)
-- 그 전: [2026-11-27 작업 정리](docs/worklog/2026-11-27_작업정리.md)(팀 관제 연결 2차)
-- 그 전: [2026-11-20 작업 기록](docs/worklog/2026-11-20_작업정리.md)의 1절(설계 대비 구현)과 8절(다음 할 일)
+</details>
