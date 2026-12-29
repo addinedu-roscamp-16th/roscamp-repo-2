@@ -1,6 +1,6 @@
 # jetcobot_dual_app (PC)
 
-여러 상품을 스테레오로 인식하고, 왼팔과 오른팔이 번갈아 집어 바구니에 담는 UI와 worker다. 인터페이스는 [../INTERFACES.md](../INTERFACES.md) 4절에 있다.
+여러 상품을 스테레오로 인식하고, 두 팔이 동시에 집고 한 팔씩 바구니에 담는 UI와 worker다. 인터페이스는 [../INTERFACES.md](../INTERFACES.md) 4절에 있다.
 
 ```bash
 ros2 launch jetcobot_dual_app pick.launch.py first_arm:=left
@@ -9,16 +9,18 @@ ros2 launch jetcobot_dual_app pick.launch.py first_arm:=left
 | launch 인자 | 기본값 | 뜻 |
 | --- | --- | --- |
 | `python` | `~/camera_code/.venv/bin/python` | worker를 돌릴 파이썬 |
-| `script` | `multi_pick/sam_multi_real` | UI 스크립트 |
+| `script` | `multi_pick/sam_multi_dual_a` | UI 스크립트 |
 | `first_arm` | `left` | 먼저 집는 팔 |
 | `concurrent_pick_place` | `false` | `true` = 한 팔이 담는 동안 다른 팔이 집기(동시 진행) |
 | `fine_moveit_planning` | `true` | 미세조정을 MoveIt으로 계획. 동시 진행에서는 `false`로 쓴다(게이트를 거치게) |
 | `fleet` | `false` | `true` = 팀 관제(fleet)와 연결. 아래 "팀 관제 연결" |
-| `args` | `--stereo-fixed-see-center` | UI 스크립트에 넘기는 나머지 인자 |
+| `estop_required` | `true` | 관제 연결 때 `/safety/estop`의 해제 값을 받기 전에는 움직이지 않음 |
+| `fleet_short_no_pick` | `false` | `true` = 주문보다 적게 보이면 하나도 집지 않고 끝냄 |
+| `args` | `--stereo-fixed-see-center --yolo-classes chocolate_bar mentos mnms` | UI 스크립트에 넘기는 나머지 인자 |
 
 | 폴더 | 내용 |
 | --- | --- |
-| `scripts/multi_pick/` | `sam_multi_real.py`(UI·흐름), `state_machine.py`(팔별 상태와 구역 점유), `stereo_self_correct.py`(매 캡처 오른쪽 카메라 회전 보정), 다중 ROI 인식 |
+| `scripts/multi_pick/` | `sam_multi_dual_a.py`(지금 쓰는 앱, 두 팔 동시 집기), `sam_multi_real.py`(바탕이 되는 UI·흐름), `state_machine.py`(팔별 상태와 구역 점유), `stereo_self_correct.py`(매 캡처 오른쪽 카메라 회전 보정), 다중 ROI 인식 |
 | `scripts/moveit_pick/` | 단일 상품 인식과 계획 엔진(`sam_dual_yaw_moveit.py`), 접근(`move_dual_sam_yaw_real.py`), 미세조정·잡기(`move_right_sam_yaw.py`), 자동 미세조정, 쥔 물체 모델, 보정 도구, `calibration/` |
 | `scripts/right_place_trial/` | PLACE(`coordinated_right_case.py`), `see_center` 복귀, 양팔 경로 진행 |
 | `scripts/left_detail.py`, `left_mentos_detail.py` | 미세조정용 물체 검출 |
@@ -45,11 +47,11 @@ ros2 launch jetcobot_dual_app pick.launch.py first_arm:=left
 | `scripts/multi_pick/fleet_link.py` | 관제 연결 노드. 앱 안에서 자기 스레드로 돈다. 팔 상태 발행, 담기 액션 서버, 관리 명령 서버, heartbeat, 재시작 감지 |
 | `scripts/multi_pick/sam_multi_real.py` | 앱. 관제 명령을 실제 동작으로 바꾸는 곳은 `_fleet_tick` · `_fleet_start_fill` · `_fleet_check_goal_end` · `_fleet_end` · `_fleet_recapture`, 스스로 복구는 `_schedule_self_recovery` · `_poll_self_recovery` |
 | `scripts/multi_pick/fake_fleet.py` | **가짜 관제**(시험용). 팀 관제 없이 터미널에서 Phody에 명령을 보낸다 |
-| `config/fleet_names_pending.yaml` | 팀 contract에 아직 없는 이름: 상품 코드 표(`choco_bar` → `chocolate_bar`), 임시 이어서 하기 서비스 이름 |
+| `config/fleet_names_pending.yaml` | 팀 상품 코드 → YOLO 클래스 표(`choco_bar` → `chocolate_bar`, `choco_ball` → `mnms` 등) |
 | `test/test_fleet_link.py` | 관제 연결 단위 테스트 |
 | `~/iponic_net/phody_net.sh` (PC · Pi) | 통신 설정. `dev` = 도메인 83 · 서버 없음, `real` = 도메인 6 · 팀 디스커버리 서버(팀 `net_ds.sh` 그대로) |
 
-### 주고받는 것 (contract 0.9)
+### 주고받는 것 (contract 1.10 기준)
 
 | 이름 | 방향 | 뜻 |
 | --- | --- | --- |
@@ -59,6 +61,8 @@ ros2 launch jetcobot_dual_app pick.launch.py first_arm:=left
 | `/{arm}/set_lock` (`SetLock`) | 관제 → Phody | 락 해제 = 두 팔 see_center + 그리퍼 열기(힘 유지) |
 | `/{arm}/fault_resolved` (`RobotCommand`) | 관제 → Phody | 장애 처리 완료 = PC 실행 게이트 고장 잠금 해제 |
 | `/{arm}/set_pause` (`SetPause`, contract 1.3, 12-02) | 관제 → Phody | `paused=false` = [복구] = see_center 복귀 → 다시 캡처 → 남은 상품. `paused=true` = P(멈춤). fake_fleet `resume`은 `paused=false` |
+| `/{arm}/force` (`ForceInput`) | 관제 → Phody | 시험 모드에서 장애 상태를 강제로 넣어 봄 |
+| `/safety/estop` | 비상정지 노드 → Phody | 비상정지. 두 팔을 멈추고 팔 상태를 `ESTOP`으로 냄. 값을 받기 전에도 움직이지 않음 |
 | `/fleet/heartbeat` | 관제 → Phody | 30초 끊기면 `detail`에 `HEARTBEAT_LOST`, 앱 화면에 표시, 작업은 계속 |
 
 자세한 규칙과 결정: `docs/worklog/2026-11-26_fleet연결_작업지시.md`, `docs/worklog/2026-11-27_작업정리.md`, `docs/Phody_관제_확인목록_2026-11-27.md`.
@@ -77,7 +81,7 @@ ros2 launch jetcobot_dual_app pick.launch.py first_arm:=left concurrent_pick_pla
 ```bash
 # 가짜 관제 (새 터미널, 개발 때만. 실물 망에서는 진짜 관제가 붙으므로 띄우지 않음)
 source ~/iponic_net/phody_net.sh dev && source ~/phody_fleet_ws/install/setup.bash &&
-python3 ~/pinky_ws/src/jetcobot_dual/jetcobot_dual_app/scripts/multi_pick/fake_fleet.py
+python3 <저장소>/arm/phody/jetcobot_dual_app/scripts/multi_pick/fake_fleet.py
 ```
 
 가짜 관제 명령: `mode NORMAL|TEST`, `fill N [kind]`(기본 `choco_bar`), `cancel`, `resume [left|right]`, `lock off|on [left|right]`, `fault [left|right]`, `hb off|on`, `state`, `quit`.
@@ -85,6 +89,6 @@ python3 ~/pinky_ws/src/jetcobot_dual/jetcobot_dual_app/scripts/multi_pick/fake_f
 ```bash
 # 관제 연결 단위 테스트 (torch가 있는 venv 파이썬으로)
 source /opt/ros/jazzy/setup.bash && source ~/phody_fleet_ws/install/setup.bash && source ~/pinky_ws/install/setup.bash &&
-cd ~/pinky_ws/src/jetcobot_dual/jetcobot_dual_app && ~/camera_code/.venv/bin/python -m pytest test/test_fleet_link.py test/test_pi_move_limit.py -q
+cd <저장소>/arm/phody/jetcobot_dual_app && ~/camera_code/.venv/bin/python -m pytest test/test_fleet_link.py test/test_pi_move_limit.py -q
 ```
 - 테스트: `cd test && python -m pytest`. 이전 흐름을 가정한 테스트가 있어 갱신이 필요하다.
