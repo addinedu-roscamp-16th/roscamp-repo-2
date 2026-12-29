@@ -162,7 +162,9 @@ class DualArmCoordinator:
                 futures.append(self.validity.call_async(req))
             # 2026-11-20: a busy move_group can drop a reply; resend the
             # missing requests once (same states) before giving up.
-            for attempt,wait_s in enumerate((8,8)):
+            # 12-16 user (라): first wait 0.5 s (replies come in ms; 8 s per lost reply
+            # made the 19:14 scan 53 s), the resend still gets 8 s.
+            for attempt,wait_s in enumerate((0.5,8)):
                 end=time.monotonic()+wait_s
                 while not all(f.done() for f in futures) and time.monotonic()<end:
                     self.spin()

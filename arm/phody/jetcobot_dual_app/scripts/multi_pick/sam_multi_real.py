@@ -66,7 +66,7 @@ import numpy as np  # noqa: E402
 
 import sam_dual_yaw_moveit as sam  # noqa: E402
 from move_right_sam_yaw import FINE_PRE_MOTION_RETRY_EXIT, GRASP_FLOOR_Z_MM  # noqa: E402
-from grip_check import GRIP_DROPPED_EXIT, GRIP_EMPTY_EXIT  # noqa: E402
+from grip_check import GRIP_DROPPED_EXIT, GRIP_EMPTY_EXIT, UNREACHABLE_EXIT  # noqa: E402
 from multi_roi_perception import MultiROIPerception  # noqa: E402
 from state_machine import WorkState, alternating_assignments  # noqa: E402
 from stereo_self_correct import correct_right_rotation  # noqa: E402
@@ -92,6 +92,10 @@ def parse_multi_args():
                     help='team fleet link (docs/worklog/2026-11-26_fleet연결_작업지시.md)')
     # 12-09 시험 모드 요청 RQ-H6 (Phody 재고 부족 설계안 수용): 찍은 뒤 종류별로 모자라면 하나도 집지 않고
     # RECOGNITION_ERROR로 끝낸다. 관제 쪽(0개면 Pode 풀기 · [담기 재개])이 들어간 뒤 켠다 -> 기본 끔.
+    # 12-16 RQ-H8 (7회차 2-2절 8번): /safety/estop을 받기 전에는 정지와 같음. estop 노드가 없는
+    # 실행(혼자 시험)만 false. 기본 true: 실물에서 빠뜨려 정지를 무시하지 않게.
+    ap.add_argument('--estop-required', choices=('true', 'false'), default='true',
+                    help='fleet: wait for /safety/estop active=false before any motion (RQ-H8)')
     ap.add_argument('--fleet-short-no-pick', action='store_true',
                     help='fleet goal: if fewer of a kind are seen than needed, pick none (RQ-H6)')
     ap.add_argument('--fleet-short-recaptures', type=int, default=1,
@@ -169,6 +173,8 @@ PERCEPTION_SETTINGS = types.SimpleNamespace(
 # taken also while an arm is at the basket (B / C) (12-02 user request).
 ABORT_KEYS = (13, 10)          # Enter (OpenCV gives 13 or 10)
 OPERATOR_ABORT = 'OPERATOR_ABORT'   # contract 1.3 FillBasket.Result.REASON_OPERATOR_ABORT (copy is 0.9)
+ESTOP = 'ESTOP'                     # 12-16 RQ-H8: contract 1.10 FillBasket.Result.REASON_ESTOP
+ESTOP_KEYS = (ord('p'), ord('P'), ord('s'), ord('S'), ord('q'), 27)   # 12-16: keys still taken during ESTOP
 
 
 def install_abort_key():
@@ -178,6 +184,12 @@ def install_abort_key():
 
     def wait_key_with_abort(*args):
         key = wait_key(*args)
+        app = MultiApp.instance
+        if (key != -1 and app is not None and app.fleet is not None and
+                app.fleet.estop_blocked() and (key & 255) not in ESTOP_KEYS):
+            # 12-16 RQ-H8 (2-2절 2번): only stop (P · S) and quit (q · Esc) during ESTOP.
+            print(f'ESTOP: ignored key {chr(key & 255)!r}', flush=True)
+            return -1
         if key != -1 and (key & 255) in ABORT_KEYS and MultiApp.instance is not None:
             MultiApp.instance.operator_abort()
             return -1
@@ -188,6 +200,7 @@ def install_abort_key():
 class MultiApp(sam.SAMYawApp):
     instance = None           # for the Enter key hook (install_abort_key)
     abort_returning = False   # Enter force abort: see_center return running
+    abort_pending = False     # 12-17 user: Enter while workers stop -> the return starts by itself
     # Team fleet link defaults (class level so every instance has them; set only with --fleet).
     fleet = None
     fleet_placed = 0          # STAGE3_PLACE successes (gripper opened above the basket)
@@ -269,7 +282,7 @@ class MultiApp(sam.SAMYawApp):
         if MULTI.fleet:
             import atexit
             from fleet_link import FleetLink
-            self.fleet = FleetLink()
+            self.fleet = FleetLink(estop_required=MULTI.estop_required == 'true')
             self.fleet.start()
             atexit.register(self.fleet.stop)
             # 12-09 RQ-H7: WARN lines (and FLEET GOAL INFO) also go to /rosout (fleet_link.rosout_level).
@@ -761,6 +774,8 @@ class MultiApp(sam.SAMYawApp):
         multi = {'index': number, 'total': self.queue_total, 'id': obj['id'],
                  'original_capture_time_unix': self.multi_capture_time,
                  'assigned_arm': arm, 'peer_holding': False,
+                 # 12-24 user: dual pair (sam_multi_dual_a) -> reduced gate check on its A approach
+                 'dual_pair': bool(obj.get('dual_pair')),
                  # TEMP (2026-11-25, B6): right arm 15/20 mm side approach candidates when
                  # the nominal IK fails (J1 +168 deg limit at 14:27). Revisit later; see
                  # approach_goals() in moveit_pick/dual_arm_coordinator_real.py.
@@ -813,6 +828,8 @@ class MultiApp(sam.SAMYawApp):
         self.capture_consumed = True
 
     def start_next_object(self):
+        if self._estop_refuse('next object'):
+            return
         if not self.queue:
             self.queue_started = False
             self.status = f'ALL {self.queue_total} OBJECTS DONE - R NEW CAPTURE'
@@ -1047,6 +1064,8 @@ class MultiApp(sam.SAMYawApp):
         return [*super().approach_command(preview, execute), '--joint-goal']
 
     def start_motion(self, execute=False):
+        if self._estop_refuse('motion'):
+            return
         if self.return_settling is not None:
             return
         if (self.queue_started and self.execute_phase == 'approach' and self.preview_file is not None
@@ -1075,6 +1094,8 @@ class MultiApp(sam.SAMYawApp):
         return result
 
     def _launch_worker(self, stage, script, args, folder):
+        if self._estop_refuse('worker'):
+            return
         if MULTI.concurrent_pick_place and stage in PLACE_STAGES:
             return self._launch_place_worker(stage, script, args, folder)
         if self.motion_child is not None:
@@ -1217,6 +1238,8 @@ class MultiApp(sam.SAMYawApp):
               f'log={logpath}', flush=True)
 
     def _take_place_next(self, stage, args, folder):
+        if self._estop_refuse('prestarted place worker'):
+            return False
         nxt = self.place_next
         if nxt is None or (nxt['stage'], nxt['arm'], nxt['folder']) != (stage, job_arm(args), folder):
             return False
@@ -1232,6 +1255,8 @@ class MultiApp(sam.SAMYawApp):
         return True
 
     def start_grasp(self, automatic=False):
+        if self._estop_refuse('grasp'):
+            return
         before = self.motion_child
         if self.fleet_goal is not None and self.preview_file is not None:
             # 12-10 (fleet only): the grasp worker checks the gripper after the 5 cm lift and
@@ -1420,10 +1445,21 @@ class MultiApp(sam.SAMYawApp):
                 if self.fleet_goal is not None:
                     goal = self.fleet_goal
                     self._fleet_end(False, self.fleet_placed - goal['placed_start'], 'CANCELED')
+            elif command.get('type') == 'estop':
+                self._fleet_estop(command)
+            elif command.get('type') == 'estop_release':
+                # 12-16 RQ-H8 (2-2절 6번): no motion by itself. fleet_link shows ERROR while
+                # there is something to clean up (H-15), else the state the app is in.
+                cleanup = list(self.fleet.estop_cleanup)
+                print('FLEET: ESTOP released; nothing moves by itself. ' +
+                      (f'After ESTOP: {", ".join(cleanup)} -> ERROR; clean up, fault_resolved, '
+                       'then [복구].' if cleanup else 'Nothing to clean up.'), flush=True)
             elif command.get('type') == 'bridge_restart':
                 # 11-27 user decision: a Pi bridge restart is a restart ([초기화]) like an app
                 # restart: new boot_id (fleet_link), stop, and drop the goal (the fleet sends a
                 # new fill_basket for the rest on [복구]; it ignores this late result).
+                if self.fleet.estop_blocked():   # 12-16 H-15: gate and pose unknown after it
+                    self.fleet.add_estop_cleanup(['bridge restarted'])
                 print(f'FLEET: {command.get("why")} -> new boot_id; stopping, goal dropped. '
                       'Check the robot, then C / R before the next goal.', flush=True)
                 if (self.operator_paused or self.motion_child is not None or
@@ -1460,7 +1496,7 @@ class MultiApp(sam.SAMYawApp):
         if self.fleet_goal is not None:
             self._fleet_check_goal_end()
         if (self.fleet_after_stop is not None and self.motion_child is None and
-                not (self.bg and self.bg['child'] is not None)):
+                not (self.bg and self.bg['child'] is not None) and not self.fleet.estop_blocked()):
             action, self.fleet_after_stop = self.fleet_after_stop, None
             if action == 'reset_return':
                 self.start_reset_return()   # same as C while paused
@@ -1481,6 +1517,49 @@ class MultiApp(sam.SAMYawApp):
             self._fleet_recapture()
         self._fleet_write_snapshot()
 
+    def _fleet_estop(self, command):
+        """12-16 RQ-H8 (7회차 2-2절 2 · 6번): stop like a forced ERROR, end the goal ESTOP, drop
+        everything scheduled, and note what needs a person after the release (H-15)."""
+        print(f'FLEET: ESTOP ({command.get("source")}) -> stopping; servos and grippers stay on.',
+              flush=True)
+        cleanup = []
+        if any(not job.get('fleet_released') for job in self.held_jobs):   # same as ArmState.holding
+            cleanup.append('holding item')
+        returns = getattr(self, '_return_runs', None)
+        moving = (self.motion_child is not None or self.place_child is not None or
+                  bool(returns and any(run['child'].poll() is None for run in returns().values())))
+        if self.fleet_goal is not None or self.queue_started:
+            cleanup.append('fill interrupted')
+        elif moving:
+            cleanup.append('motion interrupted')
+        if self.fleet_capture_error:
+            cleanup.append('ERROR before ESTOP')
+        if self.operator_paused or moving or self.queue_started:
+            self.pause_motion('fleet ESTOP')   # 'fleet ...': no self-recovery, no B return resend
+        idle_stop = getattr(self, '_idle_scan_stop', None)
+        if idle_stop is not None:
+            idle_stop()                       # see_left worker started while idle
+        self._drop_place_next('ESTOP')
+        if self.fleet_goal is not None:
+            goal = self.fleet_goal
+            self._fleet_end(False, self.fleet_placed - goal['placed_start'], ESTOP)
+        # Dropped: nothing resumes by itself after the release.
+        self.fleet_after_stop = None
+        self.fleet_recover_pending = False
+        self.self_recovery = None
+        self.auto_reset_pending = False
+        if self.fleet_gate_latched:
+            cleanup.append('gate latched')
+        self.fleet.add_estop_cleanup(cleanup)
+
+    def _estop_refuse(self, what, quiet=False):
+        """12-16 RQ-H8 (2-2절 2번): checked again right before a motion starts."""
+        if self.fleet is None or not self.fleet.estop_blocked():
+            return False
+        if not quiet:
+            print(f'ESTOP: {what} not started (emergency stop).', flush=True)
+        return True
+
     def _fleet_idle(self):
         return (all(state == 'idle' for state in self.work.arms.values()) and
                 not self.queue_started and not self.operator_paused and not self.held_jobs and
@@ -1488,6 +1567,9 @@ class MultiApp(sam.SAMYawApp):
 
     def _fleet_start_fill(self, command):
         """Same steps a person does: R reset -> capture -> M (YOLO + match) -> auto execute."""
+        if self._estop_refuse('fill goal'):   # 12-16: a fill taken just before the ESTOP
+            self.fleet.finish_fill(command['goal'], False, 0, ESTOP)
+            return
         if not self._fleet_idle() or self.reset() is False:
             # 12-03 log only: say which condition refused the goal.
             why = ([f'{arm}={state}' for arm, state in self.work.arms.items() if state != 'idle'] +
@@ -1659,7 +1741,9 @@ class MultiApp(sam.SAMYawApp):
             # resume (= U) or reset (= cancel -> C). Old (가) ending: backup 20261127_111434.
             return
         elif (not self.queue_started and not self.held_jobs and
-              self.motion_child is None and self.place_child is None):
+              self.motion_child is None and self.place_child is None and
+              all(state == 'idle' for state in self.work.arms.values())):
+            # 12-15 7회차 (12-10 잡기 실패 회신 4 · 5번): 두 팔이 IDLE이 된 뒤 결과를 보낸다.
             # 12-04 (관제 K-S1): 한 종류라도 모자라면 short.
             found_by = goal.get('found_by') or {}
             short = any(found_by.get(cls, 0) < n for cls, n in goal['need_by'].items())
@@ -1670,6 +1754,8 @@ class MultiApp(sam.SAMYawApp):
             failed = bool(goal.get('pick_failed'))
             dropped = bool(goal.get('dropped'))
             reason = ('PICK_FAILED' if failed else 'RECOGNITION_ERROR' if short else '')
+            # 12-15: 두 팔 IDLE을 스냅샷에 먼저 적어 fleet_link가 결과 직전에 그 상태를 발행하게 한다.
+            self._fleet_write_snapshot()
             self._fleet_end(not (short or failed or dropped), placed, reason,
                             missing_by=goal.get('short_missing'))
 
@@ -1692,6 +1778,8 @@ class MultiApp(sam.SAMYawApp):
                                reason, uncertain=self._fleet_kinds(goal, uncertain_by), **extra)
 
     def _fleet_recapture(self):
+        if self._estop_refuse('recapture'):
+            return
         """11-27: [재개] after a see_center return -> capture again for the remaining items."""
         goal = self.fleet_goal
         # 12-04 (관제 K-S1): 남은 수를 클래스별로.
@@ -1760,6 +1848,8 @@ class MultiApp(sam.SAMYawApp):
         print(f'STATE: self-recovery {used + 1}/{SELF_RECOVERY_MAX} (U) for {key}.', flush=True)
 
     def _poll_self_recovery(self):
+        if self._estop_refuse('self-recovery', quiet=True):
+            return
         retry = self.self_recovery
         if not self.operator_paused:
             self.self_recovery = None
@@ -1856,6 +1946,8 @@ class MultiApp(sam.SAMYawApp):
             print(f'STATE: could not save the fine stop image ({exc}).', flush=True)
 
     def _poll_auto_reset(self):
+        if self._estop_refuse('auto reset', quiet=True):
+            return
         """11-27 user decision: same as R once everything is idle (fleet on or off)."""
         if self.operator_paused:
             self.auto_reset_pending = False   # a stop needs a person; no automatic reset
@@ -1920,6 +2012,29 @@ class MultiApp(sam.SAMYawApp):
                 return line.strip()[:200]
         return ''
 
+    APPROACH_PEER_BLOCKED = 'collides with the other arm path; no Pi goal sent'
+
+    def _approach_blocked_before_motion(self):
+        """12-18 user (가): True only when the newest worker log of this object is the A
+        approach log, its last step is the first goal (EXECUTE 1/n) and the gate refused it
+        with APPROACH_PEER_BLOCKED (no Pi goal sent)."""
+        try:
+            folder = self.preview_file.parent
+            logs = sorted(folder.glob('moveit_*.log'), key=lambda path: path.stat().st_mtime)
+            if not logs or logs[-1].name != 'moveit_approach.log':
+                return False
+            lines = logs[-1].read_text(errors='replace').splitlines()
+        except (OSError, AttributeError):
+            return False
+        steps = [line.split()[1] for line in lines
+                 if line.startswith('EXECUTE ') and len(line.split()) > 1 and '/' in line.split()[1]]
+        return (bool(steps) and steps[-1].startswith('1/') and
+                any(self.APPROACH_PEER_BLOCKED in line for line in lines))
+
+    def _peer_in_a(self, arm):
+        """One A at a time here; sam_multi_dual_a overrides (other arm owns a pick slot)."""
+        return False
+
     def _postpone_failed_plan(self, code):
         """11-27 user decision: a plan-only failure (nothing moved) does not stop the other arm.
 
@@ -1950,6 +2065,22 @@ class MultiApp(sam.SAMYawApp):
             super().reset()
             return True
         other = 'right' if arm == 'left' else 'left'
+        # 12-19 user: the other arm is in A -> the failure may be its doing. Not counted as this
+        # arm's failure; the same arm picks it alone (single_only) once the other arm's A is
+        # over (pick slot free). Once only: a single_only failure goes on as below.
+        if self._peer_in_a(arm) and not failed.get('single_only'):
+            if self.work.pick_owner == arm:
+                self.work.pick_owner = None
+            self.work.arms[arm] = 'idle'
+            failed['single_only'] = True
+            failed.pop('dual_pair', None)
+            self.queue.insert(0, failed)
+            print(f'STATE: {arm} plan failed (exit={code}) for {failed["id"]} while {other} is in '
+                  f'A; {arm} picks it alone after {other}\'s A (single only).', flush=True)
+            self.active_object = None
+            self.active_arm = None
+            super().reset()
+            return True
         tried = set(failed.get('plan_failed_arms', ())) | {arm}
         failed['plan_failed_arms'] = sorted(tried)
         if other in tried:
@@ -1989,13 +2120,48 @@ class MultiApp(sam.SAMYawApp):
             goal['dropped'] = goal.get('dropped', 0) + 1
             self._fleet_count(goal['dropped_by'], [class_name])
 
+    def _fleet_spare_for(self, obj, arm):
+        """12-17 user: a spare of obj's kind that an arm reaches (this arm's side first), taken
+        out of fleet_spares. None without a fleet goal or such a spare."""
+        if self.fleet_goal is None or not self.fleet_spares:
+            return None
+        from reach_check import reach_of
+        kind = obj.get('class_name')
+        options = [o for o in self.fleet_spares
+                   if o.get('class_name') == kind and any(reach_of(o).values())]
+        if not options:
+            return None
+        spare = self._order_by_side(options, [arm])[0]
+        self.fleet_spares = [o for o in self.fleet_spares if o['id'] != spare['id']]
+        reach = reach_of(spare)
+        spare['assigned_arm'] = arm if reach.get(arm) else ('right' if arm == 'left' else 'left')
+        return spare
+
     def _grip_result(self, code):
         """Grasp worker: nothing held after the 5 cm lift (EMPTY) or at see_center (DROPPED)."""
         arm, obj = self.active_arm, self.active_object
         nxt = self.place_next
         if nxt is not None and nxt['arm'] == arm and nxt['stage'] == 'STAGE2_ENTER':
             self._drop_place_next('nothing held')
-        if code == GRIP_EMPTY_EXIT:
+        if code == UNREACHABLE_EXIT:
+            # 12-16 user (가): the worker took this arm back to see_center; skip the item
+            # like the 3rd miss (PICK_FAILED at the goal end); the other arm goes on.
+            # 12-17 user: a recognised spare of the same kind takes its place (an arm reaches
+            # it); filled by spares -> the goal can still end success.
+            spare = self._fleet_spare_for(obj, arm)
+            goal = self.fleet_goal
+            if spare is not None:
+                self.queue.append(spare)
+                print(f'FLEET: {arm} skipped {obj["id"]} (cannot reach after fine alignment); '
+                      f'spare {spare["id"]} queued for {spare["assigned_arm"]} '
+                      f'({len(self.fleet_spares)} spare left); no pause.', flush=True)
+            else:
+                if goal is not None:
+                    goal['pick_failed'] = True
+                    self._fleet_count(goal.setdefault('pick_failed_by', {}), [obj.get('class_name')])
+                print(f'STATE GRIP: {arm} cannot reach {obj["id"]} after fine alignment -> skipped '
+                      '(PICK_FAILED at the goal end); no pause.', flush=True)
+        elif code == GRIP_EMPTY_EXIT:
             obj['grip_misses'] = misses = int(obj.get('grip_misses', 0)) + 1
             # The descent marker blocks a new descent and counts the item as held (uncertain).
             (self.preview_file.parent / 'descend_attempt.json').unlink(missing_ok=True)
@@ -2102,6 +2268,7 @@ class MultiApp(sam.SAMYawApp):
         })
 
     def poll_motion(self):
+        self._poll_abort_pending()
         if self.fleet is not None:
             self._fleet_tick()
         if self.self_recovery is not None:
@@ -2244,7 +2411,7 @@ class MultiApp(sam.SAMYawApp):
             return
         code = child.returncode
         if (stage == 'EXECUTE' and self.active_arm and self.active_object is not None and
-                code in (GRIP_EMPTY_EXIT, GRIP_DROPPED_EXIT)):
+                code in (GRIP_EMPTY_EXIT, GRIP_DROPPED_EXIT, UNREACHABLE_EXIT)):
             self._grip_result(code)
             return
         if (code != 0 and stage == 'PLAN' and self.active_arm and self.fleet_goal is not None
@@ -2253,6 +2420,14 @@ class MultiApp(sam.SAMYawApp):
             return
         if code != 0 and stage == 'PLAN' and self.active_arm and self._postpone_failed_plan(code):
             return
+        # 12-18 user (가): the gate refused the first A approach goal because the other arm's
+        # path blocks it (no Pi goal sent, nothing moved) -> handled like a plan failure.
+        if (code != 0 and stage == 'EXECUTE' and self.active_arm and
+                self.active_object is not None and self._approach_blocked_before_motion()):
+            print(f'STATE: {self.active_arm} A approach refused by the gate before any motion '
+                  '(other arm path blocks it); handled like a plan failure.', flush=True)
+            if self._postpone_failed_plan(code):
+                return
         if code != 0 and stage == 'PLAN' and self.active_arm and (self.held_jobs or self.place_child):
             # 11-27: a plan failure moved nothing; do not cancel the other arm's placement.
             # Pause once it has finished (same as a fine stop, see poll_motion).
@@ -2285,6 +2460,8 @@ class MultiApp(sam.SAMYawApp):
             self._start_background_plan(self.active_arm, center, timing='before first execution')
 
     def start_place_after_lift(self):
+        if self._estop_refuse('place'):
+            return
         """Stage 1 has returned to see_center; hand off to stage 2."""
         side = self.active_arm
         if side is None or any(job['arm'] == side for job in self.held_jobs):
@@ -2306,6 +2483,8 @@ class MultiApp(sam.SAMYawApp):
             super().reset()
 
     def start_reset_return(self):
+        if self._estop_refuse('C return'):
+            return
         """Discard an interrupted pick only after a checked observation return."""
         if not self.operator_paused or not self.args.enable_execute:
             return
@@ -2330,19 +2509,27 @@ class MultiApp(sam.SAMYawApp):
 
     # ---------------------------------------------- Enter = developer force abort
     def operator_abort(self):
-        if not self.operator_paused:
-            print('ABORT: press P first; Enter force abort works only while PAUSED.', flush=True)
-            return
+        # 12-17 user: Enter always resets, top priority (was: P first, workers stopped, and the
+        # gate cleared only when the app had marked it latched -> 17:47 "gripper open goal
+        # rejected" after a pair stop).
         if self.abort_returning:
             print('ABORT: already returning to see_center.', flush=True)
             return
-        if (self.motion_child is not None or self.place_child is not None or
-                (self.bg and self.bg['child'] is not None)):
-            print('ABORT: wait for the running worker to stop, then press Enter again.', flush=True)
+        if not self.operator_paused:
+            print('ABORT: Enter while running -> pause first (like P), then the force abort.',
+                  flush=True)
+            self.pause_motion('operator pressed Enter (force abort)')
+        if self._abort_workers_running():
+            if not self.abort_pending:
+                print('ABORT: workers are stopping; the see_center return starts by itself '
+                      'when they end (no need to press Enter again).', flush=True)
+            self.abort_pending = True
             return
+        self.abort_pending = False
         # 12-02 user decision: P during a motion (e.g. B) latches the gate; clear it first, like
         # the self-recovery U. Blocking (the app window freezes until the gate answers; OK'd).
-        if self.fleet_gate_latched and not self._abort_reset_gate():
+        # 12-17 user: always (the gate answers "already unlocked" when it is not latched).
+        if not self._abort_reset_gate():
             return
         # 12-02 user decision: the held item is dropped at see_center (grippers open).
         print('ABORT: developer force abort -> both arms see_center, open grippers '
@@ -2353,6 +2540,14 @@ class MultiApp(sam.SAMYawApp):
             return
         self.abort_returning = True
 
+    def _abort_workers_running(self):
+        return (self.motion_child is not None or self.place_child is not None or
+                bool(self.bg and self.bg['child'] is not None))
+
+    def _poll_abort_pending(self):
+        if self.abort_pending and not self._abort_workers_running():
+            self.operator_abort()
+
     def _abort_reset_gate(self):
         """Clear the gate fault latch before the abort return. True when cleared."""
         from std_srvs.srv import SetBool
@@ -2360,11 +2555,16 @@ class MultiApp(sam.SAMYawApp):
         if client is None:
             client = self._gate_reset_client = self.live_poses.node.create_client(
                 SetBool, GATE_RESET_SERVICE)
+        # 12-17: a client made just now needs discovery first -> wait for it (same limit).
+        deadline = time.monotonic() + GATE_RESET_WAIT_SEC
+        while not client.service_is_ready() and time.monotonic() < deadline:
+            self.live_poses.poll()
+            time.sleep(0.05)
         if not client.service_is_ready():
-            print(f'ABORT: gate fault latched and {GATE_RESET_SERVICE} not found; '
+            print(f'ABORT: {GATE_RESET_SERVICE} not found; '
                   'clear it (fault) and press Enter again.', flush=True)
             return False
-        print('ABORT: gate fault latched -> clearing it first (app waits).', flush=True)
+        print('ABORT: clearing the gate latch first (always on Enter; app waits).', flush=True)
         future = client.call_async(SetBool.Request(data=True))
         deadline = time.monotonic() + GATE_RESET_WAIT_SEC
         while not future.done() and time.monotonic() < deadline:
@@ -2394,6 +2594,8 @@ class MultiApp(sam.SAMYawApp):
             print('ABORT: done (no fleet goal).', flush=True)
 
     def start_miss_return(self):
+        if self._estop_refuse('see_center return'):
+            return
         script = HERE.parent / 'moveit_pick' / 'return_see_center.py'
         folder = self.preview_file.parent if self.preview_file is not None else self.multi_folder
         if folder is None:
@@ -2410,6 +2612,8 @@ class MultiApp(sam.SAMYawApp):
             print(f'STATE: cannot start missed-grasp return ({exc}).', flush=True)
 
     def start_return_see_center(self, open_grippers=True):
+        if self._estop_refuse('see_center return'):
+            return
         if self.queue_started:
             print('STATE: C return blocked during an active queue; inspect the '
                   'robot and worker log before manual recovery.', flush=True)
@@ -2417,13 +2621,22 @@ class MultiApp(sam.SAMYawApp):
         return super().start_return_see_center(open_grippers=open_grippers)
 
     def start_open_gripper(self):
+        if self._estop_refuse('gripper open'):
+            return
         if self.queue_started:
             print('STATE: O blocked during active queue; held-object ownership '
                   'must be resolved before opening a gripper.', flush=True)
             return
         return super().start_open_gripper()
 
+    def start_fine(self):
+        if self._estop_refuse('fine'):   # 12-16 RQ-H8
+            return
+        return super().start_fine()
+
     def start_lift(self):
+        if self._estop_refuse('lift'):
+            return
         if any(job['arm'] == self.active_arm for job in self.held_jobs):
             print('STATE: this arm already completed its grasp lift.', flush=True)
             return
@@ -2447,7 +2660,8 @@ class MultiApp(sam.SAMYawApp):
                    if child is not None and child.poll() is None and run_stage != 'PLAN']
         latched_now = bool(running) or any(
             word in worker_error for word in ('latched', 'physical stop',
-                                       'Gripper close failed'))  # 12-01: SDK gripper failure latches the gate
+                                       'Gripper close failed',   # 12-01: SDK gripper failure latches the gate
+                                       'gripper open failed'))   # 12-21: same for a failed open (grip_check release)
         if latched_now:
             self.fleet_gate_latched = True   # fleet shows it until fault_resolved
         first_pause = not self.operator_paused

@@ -53,6 +53,15 @@ class GripCheckTests(unittest.TestCase):
         self.assertEqual((self.g.GRIP_EMPTY_EXIT, self.g.GRIP_DROPPED_EXIT), (76, 77))
         self.assertEqual(self.g.GRIP_WAIT_S, 2.0)
 
+    def test_reach_grid_after_fine(self):
+        # 12-16 18:48 run: stereo (-148, 3) mm reachable by right; after fine (-124, 18) not.
+        import grip_check
+        self.assertEqual(grip_check.UNREACHABLE_EXIT, 78)
+        self.assertTrue(grip_check.reach_grid_ok('right', (-148.3, 2.7)))
+        self.assertFalse(grip_check.reach_grid_ok('right', (-124.0, 18.4)))
+        self.assertFalse(grip_check.reach_grid_ok('left', (-124.0, 18.4)))
+        self.assertFalse(grip_check.reach_grid_ok('right', (5000.0, 0.0)))   # off the grid
+
 
 if __name__ == '__main__':
     unittest.main()

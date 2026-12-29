@@ -483,6 +483,7 @@ def checked_goal(coord, state, case_xy, rim_z_mm, allow_staged=False, arm='right
 
 
 PREPLACE_CACHE = Path(__file__).resolve().parent / 'preplace_cache'
+REPLY_WAIT_S = 1.5     # 12-23 user: a MoveIt reply missing this long is asked again
 
 
 def named_goals(coord, state_name):
@@ -493,8 +494,18 @@ def named_goals(coord, state_name):
         GetParameters, '/jetcobot_dual/move_group/get_parameters')
     if not client.wait_for_service(timeout_sec=6.0):
         raise RuntimeError('MoveIt semantic model unavailable')
-    response = coord.wait(client.call_async(GetParameters.Request(
-        names=['robot_description_semantic'])), 8.0)
+    # 12-23 user: the first reply to a new client can be lost (11:08 run, move_group 'client
+    # will not receive response'): ask once more after REPLY_WAIT_S, then 8 s as before.
+    for wait_s in (REPLY_WAIT_S, 8.0):
+        future = client.call_async(GetParameters.Request(names=['robot_description_semantic']))
+        try:
+            response = coord.wait(future, wait_s)
+            break
+        except RuntimeError as exc:
+            if 'timed out' not in str(exc) or wait_s == 8.0:
+                raise
+            future.cancel()
+            print('NAMED GOALS RETRY: MoveIt reply missing; asking again', flush=True)
     root = ET.fromstring(response.values[0].string_value)
     goals = {}
     for side in ('left', 'right'):
@@ -612,9 +623,16 @@ def preplace_route(coord, state, arm, held_type, use_cache=True, *, from_center=
         if phase is None:
             return None
         phase['reusable'] = True
-        if use_cache:
+        # 12-19 user: store only a path that starts at see_center (same 3 deg as above). A U
+        # resume from mid-path planned from there was stored as see_center -> pre_place and,
+        # reversed for a B return, ended 86 deg off see_center (16:06 run).
+        away = max(abs(math.degrees(projected[n] - v)) for n, v in see_center.items())
+        if use_cache and away <= 3.0:
             _save_preplace_cache(phase, arm, held_type)
             print(f'{label}: path saved for reuse.', flush=True)
+        elif use_cache:
+            print(f'{label}: path not saved (starts {away:.1f} deg from see_center).',
+                  flush=True)
     phases.append(phase)
     return phases
 

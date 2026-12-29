@@ -18,6 +18,7 @@ from trajectory_msgs.msg import JointTrajectoryPoint
 from std_msgs.msg import Int32
 from std_srvs.srv import SetBool, Trigger
 from example_interfaces.srv import AddTwoInts
+from pymycobot.common import ProtocolCode
 
 from hardware_bridge import HardwareBridge
 from trajectory_guard import ARM, LIMITS_DEG, sdk_goal_target
@@ -28,7 +29,12 @@ HARDWARE_LIMIT_MARGIN_DEG = 2.0  # Existing joint-limit and movement-envelope ma
 # 12-07 user decision (나): an SDK goal that moved and then stood still this long within this
 # many degrees of the target ends as success ("stopped short", errors logged); the PC checks
 # the result (pick descent: TCP within 10 mm). Inside goal_tolerance_deg: unchanged.
-STOPPED_SHORT_S = 1.0
+STOPPED_SHORT_S = 0.5   # 12-16 멈춤 줄이기 2단계 (S3): was 1.0 (one 2 Hz sample apart is enough)
+# 12-16 멈춤 줄이기 2단계 (S6): the PC gate marks a stored B path of several sections with
+# this trajectory.header.frame_id; the points between start and end are passed through
+# (next command once within goal_tolerance, no settle); only the last point is settled.
+VIA_FRAME = 'via'
+VIA_POINT_TIMEOUT_S = 30.0
 STOPPED_SHORT_DEG = 10.0
 
 
@@ -558,6 +564,17 @@ class SDKGoalBridge(HardwareBridge):
             self.busy = True
         return GoalResponse.ACCEPT
 
+    # 12-19 user: pymycobot 4.0.7 waits for a reply to SET_GRIPPER_VALUE; the firmware sends
+    # none, so each command held the serial lock 0.5 s x 3 tries (sent 3 times) and get_angles
+    # waited 1.1-1.4 s (publish gap 1.6-1.9 s, PC "No fresh measured joints"). Same bytes,
+    # write only (as send_angles _async). The read loop below still confirms the target.
+    def _gripper_set(self, value, speed):
+        self.mc._mesg(ProtocolCode.SET_GRIPPER_VALUE, value, speed, _async=True)
+
+    def _gripper_stop(self):
+        # = MyCobot280.gripper_stop(): set_gripper_value(0, 0, gripper_type=1, is_torque=1)
+        self.mc._mesg(ProtocolCode.SET_GRIPPER_VALUE, 0, 0, 1, 1, _async=True)
+
     @staticmethod
     def normalize_gripper_value(raw):
         if isinstance(raw, (int, float)) and not isinstance(raw, bool):
@@ -590,15 +607,18 @@ class SDKGoalBridge(HardwareBridge):
             sent = True
             # Match the user's known-working JetCobot example exactly:
             # set_gripper_value(value, speed), leaving type selection to firmware.
-            self.mc.set_gripper_value(sdk_value, 50)
-            deadline = time.monotonic() + 12.0
+            self._gripper_set(sdk_value, 50)
+            sent_at = time.monotonic()
+            deadline = sent_at + 12.0
             stable_since = None
             last_value = None
             stopped_samples = 0
+            start_value = None    # 12-21: first reading, for the one open resend below
+            resent = False
             while rclpy.ok():
                 if handle.is_cancel_requested:
                     try:
-                        self.mc.gripper_stop()
+                        self._gripper_stop()
                     except Exception as exc:
                         self.get_logger().error(f'Gripper stop failed: {exc}')
                     handle.canceled()
@@ -614,6 +634,23 @@ class SDKGoalBridge(HardwareBridge):
                     self.gripper_sample = None
                     self.gripper.publish(Int32(data=-1))
                 moving = self.mc.is_gripper_moving()
+                if start_value is None and measured is not None:
+                    start_value = measured
+                # 12-21 user (O-TEST-0001 09:33): after an empty close to 0 the open got
+                # moving=1 for 12 s but stayed at 0; the same open sent again later opened in
+                # 1.8 s. 09:51: a close stayed at 100 with moving=0 for 12 s (never ran).
+                # Before 12-19 pymycobot sent each command 3 times (no reply). Now: a gripper
+                # command (open or close) that has not moved toward its target 2 s after the
+                # send is sent once more.
+                if (not resent and time.monotonic() - sent_at >= 2.0 and
+                        measured is not None and start_value is not None and
+                        abs(measured - sdk_value) >= abs(start_value - sdk_value) - 2):
+                    resent = True
+                    self.get_logger().warning(
+                        f'GRIPPER RESEND: no movement toward {sdk_value}/100 in 2 s '
+                        f'(reading {measured:.0f}, start {start_value:.0f}, moving={moving!r}); '
+                        'sending the same command once more.')
+                    self._gripper_set(sdk_value, 50)
                 # A grasp can stop before the empty-gripper endpoint (0/100).
                 # Accept a close command only after a valid, sufficiently closed
                 # reading stays stable; firmware may keep reporting moving=1 at contact.
@@ -624,11 +661,11 @@ class SDKGoalBridge(HardwareBridge):
                         stable_since = time.monotonic()
                     last_value = measured
                     stopped_samples = stopped_samples + 1 if moving == 0 else 0
-                    close_confirmed = close_contact and time.monotonic() - stable_since >= 0.75
-                    open_confirmed = open_reached and time.monotonic() - stable_since >= 0.75 and stopped_samples >= 2
+                    close_confirmed = close_contact and time.monotonic() - stable_since >= 0.5   # S8: was 0.75
+                    open_confirmed = open_reached and time.monotonic() - stable_since >= 0.5 and stopped_samples >= 2   # S9: was 0.75
                     if close_confirmed or open_confirmed:
                         if close_confirmed and moving != 0:
-                            self.mc.gripper_stop()
+                            self._gripper_stop()
                         result.error_code = FollowJointTrajectory.Result.SUCCESSFUL
                         result.error_string = (f'Gripper stable at SDK value {measured:.0f}/100 '
                                                f'(target {sdk_value}/100; moving={moving!r})')
@@ -647,7 +684,7 @@ class SDKGoalBridge(HardwareBridge):
         except Exception as exc:
             if sent:
                 try:
-                    self.mc.gripper_stop()
+                    self._gripper_stop()
                 except Exception as stop_exc:
                     self.get_logger().error(f'Gripper stop failed: {stop_exc}')
             result.error_code = FollowJointTrajectory.Result.GOAL_TOLERANCE_VIOLATED
@@ -662,7 +699,8 @@ class SDKGoalBridge(HardwareBridge):
 
     def validated(self, request):
         points=super().validated(request)
-        sdk_goal_target(points)
+        if request.trajectory.header.frame_id != VIA_FRAME:   # S6: via goals are not one line
+            sdk_goal_target(points)
         return points
 
     def execute(self, handle):
@@ -683,7 +721,8 @@ class SDKGoalBridge(HardwareBridge):
         sent=False
         try:
             points=SDKGoalBridge.validated(self, handle.request)
-            target=sdk_goal_target(points)
+            via=handle.request.trajectory.header.frame_id==VIA_FRAME
+            target=tuple(points[-1][1]) if via else sdk_goal_target(points)
             initial=self.current()
             active=[i for i,(a,b) in enumerate(zip(initial,target)) if abs(a-b)>math.radians(.2)]
             self.get_logger().warning(
@@ -693,6 +732,38 @@ class SDKGoalBridge(HardwareBridge):
                 result.error_code=0
                 result.error_string='Canceled before motion command'
                 return result
+            # S6: pass through the section ends, then the last point as before.
+            via_points=[q for _,q in points[1:-1]] if via else []
+            for number,waypoint in enumerate(via_points,1):
+                sent=True
+                self.mc.send_angles([round(math.degrees(q),2) for q in waypoint],speed,_async=True)
+                via_deadline=time.monotonic()+VIA_POINT_TIMEOUT_S
+                while True:
+                    if handle.is_cancel_requested:
+                        self.stop_arm()
+                        handle.canceled()
+                        result.error_code=0
+                        result.error_string='SDK goal canceled; stop requested'
+                        return result
+                    sample=self.motion_sample()
+                    if sample is None:
+                        time.sleep(.1)
+                        continue
+                    _,actual=sample
+                    if any(abs(a-b)>math.radians(self.max_move_deg+HARDWARE_LIMIT_MARGIN_DEG)
+                           for a,b in zip(actual,initial)):
+                        raise RuntimeError('Actual position left SDK goal movement envelope')
+                    for value,(low,high) in zip(actual,LIMITS_DEG):
+                        if not math.radians(low-HARDWARE_LIMIT_MARGIN_DEG)<=value<=math.radians(high+HARDWARE_LIMIT_MARGIN_DEG):
+                            raise RuntimeError('Actual feedback exceeds hardware limits')
+                    if all(abs(a-b)<=self.goal_tolerance for a,b in zip(actual,waypoint)):
+                        break
+                    if time.monotonic()>via_deadline:
+                        raise RuntimeError(f'SDK via point {number} not reached in '
+                                           f'{VIA_POINT_TIMEOUT_S:g} s')
+                    time.sleep(.05)
+                self.get_logger().info(f'SDK GOAL via point {number}/{len(via_points)} passed '
+                                       '(no settle)')
             if active:
                 sent=True
                 if len(active)==1:

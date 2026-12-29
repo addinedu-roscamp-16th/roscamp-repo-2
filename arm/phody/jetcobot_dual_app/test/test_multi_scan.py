@@ -30,6 +30,17 @@ class MergeTests(unittest.TestCase):
                                       'right': [bar('right_o1', 'right', 5, 0, cls='mentos')]})
         self.assertEqual(len(kept), 2)
 
+    def test_larger_mask_wins(self):
+        # 12-16 19:14: centre view cut the Mentos (51 x 16 mm), the right view saw all of it.
+        centre, right = bar('object_1', 'center', -173, 35, 'mentos'), bar('right_object_1', 'right', -174, 25, 'mentos')
+        centre['estimated_footprint_mm'], right['estimated_footprint_mm'] = [51.3, 15.6], [55.0, 33.4]
+        kept, dropped = merge_zone_objects({'center': [centre], 'right': [right]})
+        self.assertEqual(([o['id'] for o in kept], dropped), (['right_object_1'], [('object_1', 'right_object_1')]))
+
+    def test_equal_or_no_size_keeps_centre(self):
+        kept, _ = merge_zone_objects({'center': [bar('c1', 'center', 0, 0)], 'left': [bar('l1', 'left', 5, 0)]})
+        self.assertEqual([o['id'] for o in kept], ['c1'])
+
     def test_missing_zone(self):
         kept, dropped = merge_zone_objects({'right': [bar('right_o1', 'right', 0, 0)]})
         self.assertEqual(([o['id'] for o in kept], dropped), (['right_o1'], []))

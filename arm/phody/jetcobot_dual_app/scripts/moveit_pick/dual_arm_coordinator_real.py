@@ -61,6 +61,7 @@ class GoalRejectedNoMotion(RuntimeError):
 # Same value as the Pi bridge (hardware_bridge.py max_move_deg default, trajectory_guard.py):
 # the Pi rejects a goal whose point moves a joint more than this from the current pose.
 PI_MAX_MOVE_DEG = 180.0
+REPLY_WAIT_S = 1.5     # 12-23 user: a MoveIt reply missing this long is asked again
 
 
 def pi_move_limit_error(trajectory, start):
@@ -110,6 +111,11 @@ class DualArmCoordinator:
         self.plan_time=plan_time;self.max_plans=max_plans;self.planning_budget=planning_budget
         self.sub=self.node.create_subscription(JointState,'/jetcobot_dual/joint_states',self.receive,10)
         self.fk = self.node.create_client(GetPositionFK, '/jetcobot_dual/compute_fk')
+        # 12-16: IK client made now (during start-up) so its first call is not on a new client.
+        from held_object import cached_client
+        from joint_goal import IK_SERVICE
+        from moveit_msgs.srv import GetPositionIK
+        cached_client(self.node, GetPositionIK, IK_SERVICE)
         self.planner=self.node.create_client(GetMotionPlan,'/jetcobot_dual/plan_kinematic_path')
         self.validity=self.node.create_client(GetStateValidity,'/jetcobot_dual/check_state_validity')
         self.clients={s:ActionClient(self.node,FollowJointTrajectory,f'/jetcobot_dual/guarded_{s}_controller/follow_joint_trajectory') for s in SIDES}
@@ -164,6 +170,48 @@ class DualArmCoordinator:
         from moveit_msgs.srv import GetStateValidity
         req=GetStateValidity.Request();req.robot_state=self.robot_state(values)
         return self.wait(self.validity.call_async(req),timeout=5).valid
+
+    def peer_margin_contact(self, side, goal, margin_deg=2.):
+        """12-21 (1안): the mover's goal with every +-margin_deg combination of its 6 joints
+        (64 states). Return the first contact between the two arms, else None.
+        12-21 09:57 the real left arm stood 1-2 deg off on 4 joints at once and touched the
+        right gripper in the model although the goal itself was free."""
+        import itertools
+        from moveit_msgs.srv import GetStateValidity
+        peer = 'right' if side == 'left' else 'left'
+        states = []
+        for signs in itertools.product((1, -1), repeat=6):
+            values = dict(goal)
+            for index, sign in enumerate(signs, 1):
+                values[f'{side}_{index}_Joint'] += sign * math.radians(margin_deg)
+            states.append(values)
+        for begin in range(0, len(states), 8):  # batches of 8, like valid_many
+            futures = []
+            for values in states[begin:begin + 8]:
+                req = GetStateValidity.Request(); req.robot_state = self.robot_state(values)
+                futures.append(self.validity.call_async(req))
+            # 12-23 user: MoveIt can lose a reply (11:07 run: the right arm never started).
+            # Missing after REPLY_WAIT_S -> the same question once more, then 8 s as before.
+            end = time.monotonic() + REPLY_WAIT_S
+            while not all(f.done() for f in futures) and time.monotonic() < end:
+                self.spin()
+                if self.stop: raise StopRequested()
+            missing = [i for i, f in enumerate(futures) if not f.done()]
+            if missing:
+                print(f'PEER MARGIN RETRY: {len(missing)}/{len(futures)} replies missing; '
+                      'resending', flush=True)
+            for i in missing:
+                futures[i].cancel()
+                req = GetStateValidity.Request()
+                req.robot_state = self.robot_state(states[begin + i])
+                futures[i] = self.validity.call_async(req)
+            for future in futures:
+                for c in self.wait(future, timeout=8).contacts:
+                    bodies = (c.contact_body_1, c.contact_body_2)
+                    if (any(b.startswith(peer + '_') for b in bodies) and
+                            any(b.startswith(side + '_') for b in bodies)):
+                        return bodies
+        return None
 
     def tcp_distances(self, current, position):
         from moveit_msgs.msg import MoveItErrorCodes
@@ -430,6 +478,16 @@ class DualArmCoordinator:
                 except RuntimeError as exc:
                     print(f'REJECT {chosen["selected_arm"]} {strategy}: {exc}',flush=True)
                     continue
+                if joint_goal:
+                    # 12-21 (1안): drop a goal that touches the other arm within +-2 deg.
+                    last = chosen['phases'][-1]
+                    traj = last['result'].trajectory.joint_trajectory
+                    goal = dict(last['start']); goal.update(zip(traj.joint_names, traj.points[-1].positions))
+                    contact = self.peer_margin_contact(chosen['selected_arm'], goal)
+                    if contact is not None:
+                        print(f'REJECT {chosen["selected_arm"]} {strategy}: goal within 2 deg of the '
+                              f'other arm {contact}', flush=True)
+                        continue
                 print(f'ARM CHOICE: {chosen["selected_arm"]} (distance {chosen["distance_m"]*1000:.0f} mm, '
                       f'cost {chosen["cost_deg"]:.1f} deg; J6 travel {chosen["j6_travel_deg"]:.1f} deg)', flush=True)
                 return chosen
@@ -490,6 +548,10 @@ class DualArmCoordinator:
                 goal = dict(zip(trajectory.joint_names, trajectory.points[-1].positions))
                 request = endpoint_request(goal)
                 actual_route = 'direct joint goal'
+                if chosen.get('a_pair'):
+                    # 12-24 user: A pair approach -> the gate's reduced check (execution_gate.A_PAIR_APPROACH)
+                    request.trajectory.header.frame_id = 'a_pair_approach'
+                    actual_route = 'direct joint goal (A pair: reduced arm-to-arm check)'
                 client = self.clients['joint_goal']
             else:
                 request = FollowJointTrajectory.Goal(trajectory=trajectory)
